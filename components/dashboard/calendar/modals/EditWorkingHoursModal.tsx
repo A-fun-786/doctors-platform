@@ -468,8 +468,8 @@ export default function EditWorkingHoursModal({
             onClick={handleAddSchedule}
             className="w-full py-2.5 px-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 text-blue-700 text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-2xs hover:shadow-xs"
           >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>+ Add Another Schedule Window ({shifts.length}/4)</span>
+            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Add Another Schedule Window ({shifts.length}/4)</span>
           </button>
         )}
 
