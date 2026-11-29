@@ -1,12 +1,13 @@
-"""014_align_doctor_working_hours_closed_days
+"""016_align_doctor_working_hours_closed_days
 
-Revision ID: 014_align_doctor_working_hours_closed_days
-Revises: 013_add_token_version_to_doctors
+Revision ID: 016_align_doctor_working_hours_closed_days
+Revises: 015_staff_case_insensitive_unique_indexes
 Create Date: 2026-11-26 15:08:00.000000
 
 Forward migration to align existing doctor working_hours.closed_days:
-- Replaces legacy default [0] (from 009) and legacy ISO Sunday [6] with []
-  so Sunday appointments are permitted by default and day indexing matches JS getDay() (0=Sun..6=Sat).
+- Replaces legacy default [0] (from 009) with [] so Sunday appointments are
+  permitted by default, while preserving intentional Saturday [6] and other
+  custom weekly closed_days under JS getDay() (0=Sun..6=Sat) indexing.
 """
 import json
 from typing import Sequence, Union
@@ -16,8 +17,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "014_align_doctor_working_hours_closed_days"
-down_revision: Union[str, None] = "013_add_token_version_to_doctors"
+revision: str = "016_align_doctor_working_hours_closed_days"
+down_revision: Union[str, None] = "015_staff_case_insensitive_unique_indexes"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -51,8 +52,10 @@ def _rewrite_closed_days(target_from: tuple[list[int], ...], target_to: list[int
 
 
 def upgrade() -> None:
-    _rewrite_closed_days(([0], [6]), [])
+    _rewrite_closed_days(([0],), [])
 
 
 def downgrade() -> None:
-    _rewrite_closed_days(([],), [0])
+    # Intentional no-op: cannot safely distinguish migrated legacy [0] rows
+    # from doctors who explicitly configured [] (open 7 days).
+    pass

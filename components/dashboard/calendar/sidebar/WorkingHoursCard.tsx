@@ -17,19 +17,12 @@ interface WorkingHoursCardProps {
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
 export default function WorkingHoursCard({
   config = DEFAULT_WORKING_HOURS,
   onEditHours,
 }: WorkingHoursCardProps) {
   const shifts = config.shifts || DEFAULT_WORKING_HOURS.shifts;
   const enabledShifts = shifts.filter((s) => s.enabled);
-  const closedDays = config.closed_days ?? DEFAULT_WORKING_HOURS.closed_days ?? [];
-  const closedDaysText =
-    closedDays.length === 0
-      ? "Open 7 Days"
-      : closedDays.map((d) => DAY_LABELS[d]).join(", ");
   const closedDays = config.closed_days ?? DEFAULT_WORKING_HOURS.closed_days ?? [];
   const closedDaysText =
     closedDays.length === 0

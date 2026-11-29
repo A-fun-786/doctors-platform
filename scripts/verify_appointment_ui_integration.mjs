@@ -154,7 +154,7 @@ runCheck("V7", "calendarUtils.ts WorkingHoursConfig schema & default Sunday clos
 
   assert.ok(code.includes("closed_days?: number[]"), "WorkingHoursConfig must support closed_days");
   assert.ok(code.includes("breakTime?: WorkingHoursBreak"), "WorkingHoursConfig must support breakTime");
-  assert.ok(code.includes("closed_days: [0]"), "DEFAULT_WORKING_HOURS must default Sunday (0) to closed");
+  assert.ok(code.includes("closed_days: []"), "DEFAULT_WORKING_HOURS must default to open 7 days ([])");
   assert.ok(code.includes("isSlotInBreak"), "isSlotWithinWorkingHours must check break time intervals");
 });
 
