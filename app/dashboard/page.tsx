@@ -26,6 +26,7 @@ const TabLoader = () => (
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
+const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
 const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
 const MandatoryChangePasswordModal = dynamic(
@@ -200,6 +201,39 @@ export default function DashboardPage() {
 
           {activeTab === "staff" && (
             <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
+          )}
+
+          {activeTab === "settings" && (
+            <SettingsTab
+              doctor={doctor}
+              profile={profile}
+              onNavigateTab={handleTabChange}
+              onProfileUpdated={(updated) => {
+                logger.action("Dashboard", "Clinic profile updated in UI state", {
+                  clinicName: updated.clinic_name,
+                });
+                setProfile(updated);
+                setDoctor((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        phone: updated.phone,
+                        tenant: prev.tenant
+                          ? {
+                              ...prev.tenant,
+                              clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
+                              location: updated.location ?? prev.tenant.location,
+                              service_appointment: updated.services.appointment,
+                              service_video_consultation: updated.services.video_consultation,
+                              service_medicine_inventory: updated.services.medicine_inventory,
+                              service_lab_reports: updated.services.lab_reports,
+                            }
+                          : prev.tenant,
+                      }
+                    : prev
+                );
+              }}
+            />
           )}
 
           {activeTab === "profile" && (

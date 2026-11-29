@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Activity,
   Users,
+  Settings,
 } from "lucide-react";
 import { DoctorMeResponse, DoctorProfileResponse, DEFAULT_DOCTOR_AVATAR } from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
@@ -23,6 +24,7 @@ export type DashboardTabId =
   | "overview"
   | "appointment"
   | "staff"
+  | "settings"
   | "profile"
   | "android";
 
@@ -222,6 +224,8 @@ export default function DashboardShell({
   if (canManageStaff) {
     desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
   }
+
+  desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
 
   // Mobile navigation: Preserves Android App if enabled
   const navItems: {

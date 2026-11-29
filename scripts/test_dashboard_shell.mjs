@@ -116,6 +116,14 @@ describe("Navigation & Mobile/Tablet Shell Architecture", () => {
   test("Interface backward compatibility is maintained for onOpenDiagnostics", () => {
     assert.ok(source.includes("onOpenDiagnostics?: () => void;"), "onOpenDiagnostics must remain an optional prop in DashboardShellProps");
   });
+
+  test("Settings menu item is registered in DashboardTabId and desktopNavItems", () => {
+    assert.ok(source.includes('| "settings"'), "DashboardTabId must include 'settings'");
+    assert.ok(
+      source.includes('{ id: "settings", label: "Settings", icon: Settings }'),
+      "desktopNavItems must include Settings menu item"
+    );
+  });
 });
 
 // ============================================================================
