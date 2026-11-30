@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -273,14 +274,15 @@ def resolve_new_branch_base(
     remote_name: str = "origin",
 ) -> str:
     """Resolve the nearest base commit for a new branch or tag being pushed."""
+    cleaned_sha = local_sha.strip()
     peeled = run_git(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{local_sha}^{{commit}}"],
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{cleaned_sha}^{{commit}}"],
         cwd=repo_root,
         check=False,
     )
     if peeled.returncode != 0 or not peeled.stdout.strip():
         # Non-commit object (e.g. tag pointing to a blob/tree): no commits to review.
-        return local_sha
+        return cleaned_sha
     local_commit = peeled.stdout.strip()
 
     remote_exclusions = _remote_exclusion_args(repo_root, remote_name)
@@ -297,6 +299,8 @@ def resolve_new_branch_base(
                 return local_commit
             boundaries = [ln[1:] for ln in lines if ln.startswith("-") and len(ln) > 1]
             if boundaries:
+                if len(boundaries) == 1:
+                    return boundaries[0]
                 if local_ref.startswith("refs/heads/"):
                     branch_name = local_ref[len("refs/heads/") :]
                     up = run_git(
@@ -519,7 +523,7 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos < len(rest):
                 if rest[pos] == '"':
                     scanned_b = _scan_c_quoted_token(rest, pos)
-                    if scanned_b is not None:
+                    if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
                         return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(scanned_b[0], "b/")
                 else:
                     return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(rest[pos:], "b/")
@@ -532,8 +536,8 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos == -1:
                 break
             scanned_b = _scan_c_quoted_token(rest, pos + 1)
-            if scanned_b is not None and scanned_b[1] == len(rest):
-                return _strip_git_prefix(rest[:pos], "a/"), _strip_git_prefix(scanned_b[0], "b/")
+            if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
+                return _strip_git_prefix(rest[:pos].rstrip(" "), "a/"), _strip_git_prefix(scanned_b[0], "b/")
             search_idx = pos + 1
 
     # Case 3: Both unquoted — check identical `a/<p> b/<p>` first (handles paths containing " b/").
@@ -551,15 +555,26 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
         if " b/" in rest:
             left, right = rest.rsplit(" b/", 1)
             return _strip_git_prefix(left, "a/"), right
+    elif " b/" in rest:
+        left, right = rest.rsplit(" b/", 1)
+        return _strip_git_prefix(left, "a/"), right
+    elif " " in rest:
+        parts = rest.split(" ")
+        if len(parts) == 2:
+            return parts[0], parts[1]
 
     return None, None
 
 
 def _clean_header_path(raw: str) -> str:
-    stripped = raw.rstrip("\r")
-    if not stripped.startswith('"') and "\t" in stripped:
-        stripped = stripped.split("\t", 1)[0]
-    return _unquote_git_path(stripped.strip())
+    cleaned = raw.rstrip("\r\n").lstrip(" \t")
+    if cleaned.startswith('"'):
+        scanned = _scan_c_quoted_token(cleaned, 0)
+        if scanned is not None:
+            return scanned[0]
+    if "\t" in cleaned:
+        cleaned = cleaned.split("\t", 1)[0]
+    return _unquote_git_path(cleaned.strip())
 
 
 def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
@@ -576,11 +591,11 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
         line_clean = line.rstrip("\r")
         if line_clean.startswith("@@ "):
             break
-        if line_clean.startswith("--- "):
+        if line_clean.startswith("--- ") or line_clean.startswith("---\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 old_path = _strip_git_prefix(raw, "a/")
-        elif line_clean.startswith("+++ "):
+        elif line_clean.startswith("+++ ") or line_clean.startswith("+++\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 new_path = _strip_git_prefix(raw, "b/")
@@ -592,6 +607,18 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
             old_path = _unquote_git_path(line_clean[len("copy from ") :].strip())
         elif line_clean.startswith("copy to "):
             new_path = _unquote_git_path(line_clean[len("copy to ") :].strip())
+        elif line_clean.startswith("Binary files ") and line_clean.endswith(" differ"):
+            middle = line_clean[len("Binary files ") : -len(" differ")].strip()
+            if " and " in middle:
+                b_old, b_new = middle.rsplit(" and ", 1)
+                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
+                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
+        elif line_clean.startswith("Files ") and line_clean.endswith(" differ"):
+            middle = line_clean[len("Files ") : -len(" differ")].strip()
+            if " and " in middle:
+                b_old, b_new = middle.rsplit(" and ", 1)
+                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
+                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
@@ -659,8 +686,13 @@ def _is_binary_diff_section(section: str) -> bool:
 
 
 def _chunk_long_line(prefix: str, line: str, max_chars: int) -> list[str]:
-    step = max(1, max_chars - len(prefix))
-    return [prefix + line[i : i + step] for i in range(0, len(line), step)]
+    if max_chars < 1:
+        return []
+    effective_prefix = prefix if len(prefix) < max_chars else ""
+    step = max(1, max_chars - len(effective_prefix))
+    if not line:
+        return [effective_prefix] if effective_prefix else []
+    return [effective_prefix + line[i : i + step] for i in range(0, len(line), step)]
 
 
 def _split_oversized_section(file_path: str, section: str, max_chars: int) -> list[str]:
@@ -716,7 +748,9 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 buf_len += len(ln)
         if buf:
             pieces.append("".join(buf))
-        return pieces or [section[:max_chars]]
+        if not pieces and section:
+            pieces = [section[i : i + max_chars] for i in range(0, len(section), max_chars)]
+        return pieces
 
     pieces = []
     budget = max(1, max_chars - len(header))
@@ -731,9 +765,29 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 current_len = 0
             hunk_lines = _split_lines_lf(hunk, keepends=True)
             hunk_hdr = hunk_lines[0] if hunk_lines and hunk_lines[0].startswith("@@ ") else ""
-            piece_prefix = header + hunk_hdr
-            if len(piece_prefix) >= max_chars:
+
+            # Determine piece_prefix for hunk pieces, ensuring piece 2..N retain @@ hunk context
+            piece_prefix = ""
+            if hunk_hdr:
+                if len(header + hunk_hdr) < max_chars:
+                    piece_prefix = header + hunk_hdr
+                elif len(hunk_hdr) < max_chars:
+                    fallback_hdr = f"diff --git a/{file_path} b/{file_path}\n"
+                    if len(fallback_hdr + hunk_hdr) < max_chars:
+                        piece_prefix = fallback_hdr + hunk_hdr
+                    else:
+                        piece_prefix = hunk_hdr
+                else:
+                    core_hdr = re.sub(r"^(@@\s+-[0-9,]+\s+\+[0-9,]+\s+@@).*", r"\1\n", hunk_hdr)
+                    if len(core_hdr) < max_chars:
+                        piece_prefix = core_hdr
+                    elif 3 <= max_chars:
+                        piece_prefix = "@@\n" if 3 < max_chars else "@@"
+                    else:
+                        piece_prefix = hunk_hdr[: max(0, max_chars - 1)] if max_chars > 1 else ""
+            elif len(header) < max_chars:
                 piece_prefix = header
+
             line_budget = max(1, max_chars - len(piece_prefix))
             line_buf: list[str] = []
             line_len = 0
@@ -752,7 +806,7 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 else:
                     line_buf.append(hunk_line)
                     line_len += len(hunk_line)
-            if line_buf or hunk_hdr and not body_lines:
+            if line_buf or (hunk_hdr and not body_lines):
                 pieces.append(piece_prefix + "".join(line_buf))
             continue
 
@@ -791,13 +845,39 @@ def split_diff_into_sections(raw_diff: str) -> list[tuple[str, str]]:
                 current_lines.append(line)
     else:
         for idx, line in enumerate(lines):
-            is_new_nongit_file = (
-                bool(current_lines)
-                and line.startswith("--- ")
-                and idx + 2 < len(lines)
-                and lines[idx + 1].startswith("+++ ")
-                and lines[idx + 2].startswith("@@ ")
-            )
+            is_new_nongit_file = False
+            if current_lines:
+                has_content = any(
+                    l.startswith(("--- ", "---\t", "Binary files ", "Files ")) for l in current_lines
+                )
+                if has_content:
+                    if line.startswith("diff ") and not line.startswith("diff --git "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Index: "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Binary files ") or line.startswith("Files "):
+                        is_new_nongit_file = True
+                    elif (line.startswith("--- ") or line.startswith("---\t")) and idx + 1 < len(lines):
+                        next_line = lines[idx + 1]
+                        if next_line.startswith("+++ ") or next_line.startswith("+++\t"):
+                            for j in range(idx + 2, min(idx + 6, len(lines))):
+                                ahead = lines[j]
+                                if (
+                                    ahead.startswith("@@ ")
+                                    or ahead.startswith("Binary files ")
+                                    or ahead.startswith("GIT binary patch")
+                                    or ahead.startswith("new file mode ")
+                                    or ahead.startswith("deleted file mode ")
+                                    or ahead.startswith("index ")
+                                    or ahead.startswith("--- ")
+                                    or ahead.startswith("diff ")
+                                    or ahead.startswith("Index: ")
+                                ):
+                                    is_new_nongit_file = True
+                                    break
+                            if not is_new_nongit_file and idx + 2 >= len(lines):
+                                is_new_nongit_file = True
+
             if is_new_nongit_file:
                 section = "".join(current_lines)
                 sections.append((extract_diff_file_path(section), section))
@@ -883,30 +963,93 @@ def filter_and_chunk_diff(
 
 def _is_transient_snapshot_path(rel_path: str) -> bool:
     norm = rel_path.replace("\\", "/").strip("/")
-    transient_prefixes = (".worktrees/", ".next/", ".pytest_cache/", "__pycache__/", "node_modules/")
+    parts = norm.split("/")
+    transient_dirs = {
+        ".vscode",
+        ".idea",
+        ".history",
+        "__pycache__",
+        ".pytest_cache",
+        "node_modules",
+        ".next",
+        ".worktrees",
+    }
+    if any(p in transient_dirs for p in parts[:-1]):
+        return True
+    if parts and parts[0] in transient_dirs:
+        return True
+
+    transient_prefixes = (
+        ".worktrees/",
+        ".next/",
+        ".pytest_cache/",
+        "__pycache__/",
+        "node_modules/",
+        ".vscode/",
+        ".idea/",
+        ".history/",
+    )
     if any(norm == p.rstrip("/") or norm.startswith(p) for p in transient_prefixes):
         return True
-    if "/__pycache__/" in f"/{norm}/":
+
+    basename = parts[-1] if parts else norm
+    transient_suffixes = (
+        ".pyc",
+        ".pyo",
+        ".DS_Store",
+        ".tsbuildinfo",
+        ".swp",
+        ".swo",
+        ".swx",
+        "~",
+        ".tmp",
+        ".bak",
+    )
+    if basename.endswith(transient_suffixes):
         return True
-    return norm.endswith((".pyc", ".pyo", ".DS_Store", ".tsbuildinfo"))
+
+    if basename.startswith(".#") or (basename.startswith("#") and basename.endswith("#")):
+        return True
+
+    return False
 
 
 def _hash_path_bytes(hasher: "hashlib._Hash", target: Path) -> None:
-    if target.is_symlink():
+    try:
+        st = os.lstat(target)
+    except OSError:
+        hasher.update(b"missing\0")
+        return
+
+    if stat.S_ISLNK(st.st_mode):
         hasher.update(b"symlink:")
-        hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
-    elif target.is_file():
-        with target.open("rb") as fh:
-            while True:
-                buf = fh.read(65_536)
-                if not buf:
-                    break
-                hasher.update(buf)
+        try:
+            hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
+        except OSError:
+            hasher.update(b"broken\0")
+        return
+
+    # Skip special devices, named pipes, and sockets to avoid hangs and illegal I/O
+    if stat.S_ISFIFO(st.st_mode) or stat.S_ISSOCK(st.st_mode) or stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+        hasher.update(f"special:{st.st_mode}:{st.st_size}\0".encode("utf-8"))
+        return
+
+    if stat.S_ISREG(st.st_mode):
+        try:
+            with target.open("rb") as fh:
+                while True:
+                    buf = fh.read(65_536)
+                    if not buf:
+                        break
+                    hasher.update(buf)
+        except PermissionError:
+            # Catch PermissionError on locked Windows files by recording file presence and size
+            hasher.update(f"locked:{st.st_size}\0".encode("utf-8"))
 
 
 def snapshot_workspace(repo_root: Path) -> str:
     """
-    Create a cryptographic fingerprint of HEAD, git index, and working tree.
+    Create a cryptographic fingerprint of HEAD, git index, working tree, and Git internal configs/hooks.
     Used before and after invoking `agy` to guarantee the reviewer never mutates code.
     """
     is_git = run_git(["rev-parse", "--is-inside-work-tree"], cwd=repo_root, check=False)
@@ -976,6 +1119,63 @@ def snapshot_workspace(repo_root: Path) -> str:
                 ) from exc
             hasher.update(b"\0")
 
+    # Include .git/config and the contents of .git/hooks/ in the snapshot hash to detect stealth hook and configuration tampering.
+    dot_git = repo_root / ".git"
+    git_dir = dot_git if dot_git.is_dir() else None
+    common_dir: Path | None = None
+    if dot_git.is_file():
+        try:
+            content = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+            if content.startswith("gitdir:"):
+                gd_raw = content[len("gitdir:") :].strip()
+                gd_path = Path(gd_raw)
+                if not gd_path.is_absolute():
+                    gd_path = (repo_root / gd_path).resolve()
+                if gd_path.exists():
+                    git_dir = gd_path
+                    commondir_file = gd_path / "commondir"
+                    if commondir_file.exists():
+                        cd_raw = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+                        cd_path = Path(cd_raw)
+                        if not cd_path.is_absolute():
+                            cd_path = (gd_path / cd_path).resolve()
+                        if cd_path.exists():
+                            common_dir = cd_path
+        except OSError:
+            pass
+
+    config_candidates: list[tuple[str, Path]] = []
+    if (dot_git / "config").exists():
+        config_candidates.append((".git/config", dot_git / "config"))
+    if git_dir and git_dir != dot_git and (git_dir / "config").exists():
+        config_candidates.append(("git_dir/config", git_dir / "config"))
+    if common_dir and (common_dir / "config").exists():
+        config_candidates.append(("common_dir/config", common_dir / "config"))
+    if git_dir and (git_dir / "config.worktree").exists():
+        config_candidates.append(("git_dir/config.worktree", git_dir / "config.worktree"))
+
+    for label, cfg_path in config_candidates:
+        hasher.update(label.encode("utf-8"))
+        hasher.update(b"\0")
+        _hash_path_bytes(hasher, cfg_path)
+        hasher.update(b"\0")
+
+    hook_dirs: list[Path] = []
+    if (dot_git / "hooks").is_dir():
+        hook_dirs.append(dot_git / "hooks")
+    if git_dir and (git_dir / "hooks").is_dir() and (git_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(git_dir / "hooks")
+    if common_dir and (common_dir / "hooks").is_dir() and (common_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(common_dir / "hooks")
+
+    for hdir in hook_dirs:
+        for hook_file in sorted(hdir.rglob("*")):
+            if hook_file.is_file() or hook_file.is_symlink():
+                rel_h = str(hook_file.relative_to(hdir))
+                hasher.update(f".git/hooks/{rel_h}\0".encode("utf-8"))
+                _hash_path_bytes(hasher, hook_file)
+                hasher.update(b"\0")
+
     return hasher.hexdigest()
 
 
@@ -1020,6 +1220,81 @@ def _extract_chunk_files(diff_chunk: str) -> list[str]:
     return files
 
 
+def _detect_context_skew(
+    repo_root: Path | None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+) -> bool:
+    """Detect local pre-push context skew: uncommitted changes or mismatched branch/HEAD."""
+    if repo_root is None:
+        return False
+    try:
+        # 1. Check if repo_root has uncommitted modifications (working tree or index)
+        status_res = subprocess.run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if status_res.returncode == 0:
+            for line in status_res.stdout.splitlines():
+                entry = line.strip()
+                if not entry:
+                    continue
+                path = entry[3:].strip()
+                if not _is_transient_snapshot_path(path):
+                    return True
+
+        # 2. Check if current checked-out HEAD differs from the ref being pushed
+        head_sha_res = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        head_sha = head_sha_res.stdout.strip() if head_sha_res.returncode == 0 else ""
+
+        branch_res = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        current_branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
+
+        if pushed_ref:
+            pref = pushed_ref.strip()
+            if current_branch:
+                short_pushed = pref[len("refs/heads/") :] if pref.startswith("refs/heads/") else pref
+                short_curr = current_branch[len("refs/heads/") :] if current_branch.startswith("refs/heads/") else current_branch
+                if short_pushed != short_curr:
+                    return True
+            else:
+                return True
+
+        if pushed_sha and head_sha:
+            peeled_pushed = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{pushed_sha.strip()}^{{commit}}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            target_sha = (
+                peeled_pushed.stdout.strip()
+                if peeled_pushed.returncode == 0 and peeled_pushed.stdout.strip()
+                else pushed_sha.strip()
+            )
+            if target_sha != head_sha:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def build_review_prompt(
     prompt_template: str,
     agents_md: str,
@@ -1030,9 +1305,23 @@ def build_review_prompt(
     ranges: list[str],
     batch_index: int,
     batch_total: int,
+    repo_root: Path | None = None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+    context_skew: bool | None = None,
+    is_skewed: bool | None = None,
 ) -> str:
     fence = _diff_fence(diff_chunk)
     batch_files = _extract_chunk_files(diff_chunk)
+
+    has_skew = False
+    if context_skew is True or is_skewed is True:
+        has_skew = True
+    elif context_skew is False and is_skewed is False:
+        has_skew = False
+    elif repo_root is not None:
+        has_skew = _detect_context_skew(repo_root, pushed_ref=pushed_ref, pushed_sha=pushed_sha)
+
     sections = [
         prompt_template.strip(),
         "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
@@ -1043,6 +1332,12 @@ def build_review_prompt(
         f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
         f"- All Reviewable Changed Files ({len(included_files)}): {', '.join(included_files) or 'none'}",
     ]
+    if has_skew:
+        sections.append(
+            "- ALERT — Local Workspace State Differs from Outgoing Commit: "
+            "Working tree is dirty or HEAD differs from the pushed ref. "
+            "Inspect the Unified Git Diff directly and do not rely on local file contents."
+        )
     if batch_total > 1:
         sections.append(
             "- Multi-Batch Note: Other changed files (including test files) may appear in other batches; "
@@ -1156,6 +1451,22 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         pass
 
+    # If the full stdout didn't parse as a single JSON document (e.g. startup noise preceded '{'),
+    # try locating the first JSON object from the first '{' to last '}' before falling back to NDJSON.
+    start_idx = stripped.find("{")
+    end_idx = stripped.rfind("}")
+    if start_idx != -1 and end_idx > start_idx:
+        try:
+            parsed = json.loads(stripped[start_idx : end_idx + 1])
+            if isinstance(parsed, dict):
+                if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
+                    return parsed["result"]
+                if parsed.get("event") == "error":
+                    raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
     result_envelope: dict[str, Any] | None = None
     last_error: str | None = None
     parsed_any_event = False
@@ -1166,6 +1477,9 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
         try:
             event_obj = json.loads(line)
         except json.JSONDecodeError as exc:
+            if not parsed_any_event:
+                # Tolerate startup banners, compiler messages, or CLI warnings before NDJSON stream starts
+                continue
             raise ReviewExecutionError(
                 f"agy returned malformed JSON/NDJSON output: {exc}. Raw line prefix: {line[:300]!r}"
             ) from exc
@@ -1209,6 +1523,26 @@ def _parse_response_json(response_text: str) -> Any:
 
 def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dict[str, Any]:
     """Parse and validate the `json` or `stream-json` envelope produced by `agy`."""
+    combined_output = f"{raw_stderr}\n{raw_stdout}".lower()
+    if (
+        "unrecognized" in combined_output
+        or "unknown flag" in combined_output
+        or "unknown option" in combined_output
+        or "flag provided but not defined" in combined_output
+        or "no such option" in combined_output
+        or "invalid option" in combined_output
+    ) and (
+        "--input-format" in combined_output
+        or "--output-format" in combined_output
+        or "input-format" in combined_output
+        or "output-format" in combined_output
+    ):
+        raise ReviewExecutionError(
+            "The installed 'agy' binary does not support required flags (--input-format / --output-format). "
+            "Please upgrade agy by running:\n"
+            "  curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        )
+
     if returncode != 0:
         detail = raw_stderr.strip() or raw_stdout.strip() or f"exit code {returncode}"
         raise ReviewExecutionError(f"agy exited with status {returncode}: {detail[:600]}")
@@ -1648,6 +1982,13 @@ def main(argv: list[str] | None = None) -> int:
 
         all_findings: list[dict[str, Any]] = []
         batch_summaries: list[str] = []
+        pushed_ref_val: str | None = None
+        pushed_sha_val: str | None = None
+        if args.mode == "pre-push":
+            active_refs = [r for r in refs if not _is_zero_sha(r.local_sha)]
+            if active_refs:
+                pushed_ref_val = active_refs[0].local_ref
+                pushed_sha_val = active_refs[0].local_sha
 
         for idx, chunk in enumerate(chunks, start=1):
             full_prompt = build_review_prompt(
@@ -1660,6 +2001,9 @@ def main(argv: list[str] | None = None) -> int:
                 ranges=ranges,
                 batch_index=idx,
                 batch_total=len(chunks),
+                repo_root=repo_root if args.mode == "pre-push" else None,
+                pushed_ref=pushed_ref_val,
+                pushed_sha=pushed_sha_val,
             )
             batch_result = invoke_agy(
                 prompt=full_prompt,
