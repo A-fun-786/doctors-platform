@@ -330,13 +330,26 @@ class TestAuthAndDiffHelpers(unittest.TestCase):
             {"id": 1, "body": "LGTM!"},
             {
                 "id": 2,
+                "user": {"login": "github-actions[bot]"},
                 "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nOld run",
                 "updated_at": "2026-11-25T07:00:00Z",
             },
             {
                 "id": 3,
+                "user": {"login": "github-actions[bot]"},
                 "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nLatest run",
                 "updated_at": "2026-11-25T08:00:00Z",
+            },
+            {
+                "id": 4,
+                "user": None,
+                "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nDeleted user spoof",
+                "updated_at": "2026-11-25T09:00:00Z",
+            },
+            {
+                "id": 5,
+                "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nMissing user spoof",
+                "updated_at": "2026-11-25T10:00:00Z",
             },
         ]
         latest = show_pr_review.extract_ai_review_comment(comments)
@@ -353,6 +366,46 @@ class TestAuthAndDiffHelpers(unittest.TestCase):
         self.assertIsNotNone(check)
         assert check is not None
         self.assertEqual(check["conclusion"], "FAILURE")
+
+        queued_check = show_pr_review.extract_ai_check_status(
+            [
+                {
+                    "name": "AI Code Review",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "completedAt": "2026-11-25T08:00:00Z",
+                },
+                {
+                    "name": "AI Code Review",
+                    "status": "QUEUED",
+                    "conclusion": None,
+                    "startedAt": None,
+                    "completedAt": None,
+                },
+            ]
+        )
+        self.assertIsNotNone(queued_check)
+        assert queued_check is not None
+        self.assertEqual(queued_check["status"], "QUEUED")
+
+        status_ctx = show_pr_review.extract_ai_check_status(
+            [
+                {
+                    "name": "AI Code Review",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "completedAt": "2026-11-25T08:00:00Z",
+                },
+                {
+                    "context": "AI Code Review",
+                    "state": "FAILURE",
+                    "createdAt": "2026-11-25T09:00:00Z",
+                },
+            ]
+        )
+        self.assertIsNotNone(status_ctx)
+        assert status_ctx is not None
+        self.assertEqual(status_ctx["state"], "FAILURE")
 
         rendered = show_pr_review.format_pr_review_output(
             "A-fun-786/doctors-platform",
@@ -1082,6 +1135,30 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         )
         with self.assertRaises(run_review.ReviewExecutionError):
             run_review.filter_and_chunk_diff(nul_diff)
+
+    def test_unpushed_main_falls_back_to_empty_tree_and_nongit_deleted_file_path(self) -> None:
+        # 1. Pushing a local main branch to an empty remote (no remote-tracking refs) must review from empty tree.
+        solo_repo = self.temp_dir / "solo_repo"
+        subprocess.run(["git", "init", "-b", "main", str(solo_repo)], check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=solo_repo, check=True)
+        subprocess.run(["git", "config", "user.name", "Test User"], cwd=solo_repo, check=True)
+        (solo_repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app.py"], cwd=solo_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "initial"], cwd=solo_repo, check=True, capture_output=True)
+        main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=solo_repo, text=True).strip()
+
+        base = run_review.resolve_new_branch_base(main_sha, solo_repo, local_ref="refs/heads/main")
+        self.assertNotEqual(base, main_sha)
+        self.assertEqual(base, run_review._empty_tree_sha(solo_repo))
+
+        # 2. Non-git unified diff for a deleted file parses '--- a/...' on line 0.
+        nongit_deleted = "--- a/.githooks/pre-push\n+++ /dev/null\n@@ -1 +0,0 @@\n-exit 1\n"
+        self.assertEqual(run_review.extract_diff_paths(nongit_deleted), (".githooks/pre-push", None))
+        chunks, inc, skip = run_review.filter_and_chunk_diff(nongit_deleted)
+        self.assertEqual(skip, [])
+        self.assertEqual(inc, [".githooks/pre-push"])
+        self.assertEqual(run_review.find_protected_review_files(inc), [".githooks/pre-push"])
+        self.assertEqual(len(chunks), 1)
 
 
 if __name__ == "__main__":

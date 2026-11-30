@@ -307,23 +307,24 @@ def resolve_new_branch_base(
                 return _pick_nearest_base(boundaries, local_commit, repo_root)
 
     # Fallback when no remote-tracking refs exist locally: check standard base branches.
-    candidates: list[str] = []
-    for ref_name in (
+    remote_candidate_refs = (
         f"{remote_name}/HEAD",
         f"{remote_name}/main",
         f"{remote_name}/develop",
         "origin/HEAD",
         "origin/main",
         "origin/develop",
-        "main",
-        "develop",
-    ):
+    )
+    candidates: list[str] = []
+    for ref_name in (*remote_candidate_refs, "main", "develop"):
         verify = run_git(["rev-parse", "--verify", "--quiet", ref_name], cwd=repo_root, check=False)
         if verify.returncode != 0:
             continue
         candidate_sha = verify.stdout.strip()
         if candidate_sha == local_commit:
-            return local_commit
+            if ref_name in remote_candidate_refs:
+                return local_commit
+            continue
         mb = run_git(["merge-base", candidate_sha, local_commit], cwd=repo_root, check=False)
         if mb.returncode == 0 and mb.stdout.strip():
             candidates.append(mb.stdout.strip())
@@ -545,7 +546,8 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
     old_path: str | None = None
     new_path: str | None = None
 
-    for line in lines[1:]:
+    start_idx = 1 if lines[0].startswith("diff --git ") else 0
+    for line in lines[start_idx:]:
         line_clean = line.rstrip("\r")
         if line_clean.startswith("@@ "):
             break
