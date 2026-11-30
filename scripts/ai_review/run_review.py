@@ -266,14 +266,15 @@ def resolve_new_branch_base(
     remote_name: str = "origin",
 ) -> str:
     """Resolve the nearest base commit for a new branch or tag being pushed."""
+    cleaned_sha = local_sha.strip()
     peeled = run_git(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{local_sha}^{{commit}}"],
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{cleaned_sha}^{{commit}}"],
         cwd=repo_root,
         check=False,
     )
     if peeled.returncode != 0 or not peeled.stdout.strip():
         # Non-commit object (e.g. tag pointing to a blob/tree): no commits to review.
-        return local_sha
+        return cleaned_sha
     local_commit = peeled.stdout.strip()
 
     remote_exclusions = _remote_exclusion_args(repo_root, remote_name)
@@ -290,6 +291,8 @@ def resolve_new_branch_base(
                 return local_commit
             boundaries = [ln[1:] for ln in lines if ln.startswith("-") and len(ln) > 1]
             if boundaries:
+                if len(boundaries) == 1:
+                    return boundaries[0]
                 if local_ref.startswith("refs/heads/"):
                     branch_name = local_ref[len("refs/heads/") :]
                     up = run_git(
@@ -1426,6 +1429,22 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         pass
 
+    # If the full stdout didn't parse as a single JSON document (e.g. startup noise preceded '{'),
+    # try locating the first JSON object from the first '{' to last '}' before falling back to NDJSON.
+    start_idx = stripped.find("{")
+    end_idx = stripped.rfind("}")
+    if start_idx != -1 and end_idx > start_idx:
+        try:
+            parsed = json.loads(stripped[start_idx : end_idx + 1])
+            if isinstance(parsed, dict):
+                if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
+                    return parsed["result"]
+                if parsed.get("event") == "error":
+                    raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
     result_envelope: dict[str, Any] | None = None
     last_error: str | None = None
     parsed_any_event = False
@@ -1436,6 +1455,9 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
         try:
             event_obj = json.loads(line)
         except json.JSONDecodeError as exc:
+            if not parsed_any_event:
+                # Tolerate startup banners, compiler messages, or CLI warnings before NDJSON stream starts
+                continue
             raise ReviewExecutionError(
                 f"agy returned malformed JSON/NDJSON output: {exc}. Raw line prefix: {line[:300]!r}"
             ) from exc
@@ -1479,6 +1501,26 @@ def _parse_response_json(response_text: str) -> Any:
 
 def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dict[str, Any]:
     """Parse and validate the `json` or `stream-json` envelope produced by `agy`."""
+    combined_output = f"{raw_stderr}\n{raw_stdout}".lower()
+    if (
+        "unrecognized" in combined_output
+        or "unknown flag" in combined_output
+        or "unknown option" in combined_output
+        or "flag provided but not defined" in combined_output
+        or "no such option" in combined_output
+        or "invalid option" in combined_output
+    ) and (
+        "--input-format" in combined_output
+        or "--output-format" in combined_output
+        or "input-format" in combined_output
+        or "output-format" in combined_output
+    ):
+        raise ReviewExecutionError(
+            "The installed 'agy' binary does not support required flags (--input-format / --output-format). "
+            "Please upgrade agy by running:\n"
+            "  curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        )
+
     if returncode != 0:
         detail = raw_stderr.strip() or raw_stdout.strip() or f"exit code {returncode}"
         raise ReviewExecutionError(f"agy exited with status {returncode}: {detail[:600]}")
