@@ -182,7 +182,7 @@ export default function WeekView({
             </span>
           </div>
           {currentWeekDays.map((day) => {
-            const status = getDayStatus(day.dateStr);
+            const status = getDayStatus(day.dateStr, workingHoursConfig, getEventsForDate(day.dateStr));
             return (
               <div
                 key={`status-${day.dateStr}`}

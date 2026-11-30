@@ -154,9 +154,16 @@ describe("Dashboard Header Clinic Identity & Logo Integration", () => {
 // ============================================================================
 describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
   test("Mobile top bar uses clinicLogo and clinicName", () => {
+    const mobileHeaderStart = dashboardShellSrc.indexOf("MOBILE TOP BAR");
+    const mobileHeaderEnd = dashboardShellSrc.indexOf("MOBILE HAMBURGER SLIDE-OUT DRAWER");
     assert.ok(
-      dashboardShellSrc.includes("src={clinicLogo}") &&
-      dashboardShellSrc.includes("alt={clinicName}"),
+      mobileHeaderStart !== -1 && mobileHeaderEnd !== -1 && mobileHeaderEnd > mobileHeaderStart,
+      "Mobile top bar header section must exist"
+    );
+    const mobileHeaderSrc = dashboardShellSrc.slice(mobileHeaderStart, mobileHeaderEnd);
+    assert.ok(
+      mobileHeaderSrc.includes("src={clinicLogo}") &&
+      mobileHeaderSrc.includes("alt={clinicName}"),
       "Mobile top bar must render clinic logo"
     );
   });

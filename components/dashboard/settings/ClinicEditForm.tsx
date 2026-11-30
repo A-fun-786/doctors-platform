@@ -11,6 +11,7 @@ import {
   Camera,
   RotateCcw,
 } from "lucide-react";
+import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
 export interface ClinicEditFormProps {
   clinicName: string;
@@ -137,8 +138,12 @@ export default function ClinicEditForm({
           <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-brand-200 shadow-xs shrink-0 bg-brand-50 flex items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={displayIconUrl || "/gosmartclinic-icon.png"}
+              src={displayIconUrl || DEFAULT_CLINIC_LOGO}
               alt="Clinic Logo Preview"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = DEFAULT_CLINIC_LOGO;
+              }}
               className="w-full h-full object-cover"
             />
           </div>

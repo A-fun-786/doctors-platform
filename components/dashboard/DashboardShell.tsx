@@ -80,8 +80,8 @@ function ProfileDropdownMenu({
       <button
         type="button"
         onClick={onNavigateProfile}
-        aria-label="Open Admin Profile and clinic settings"
-        title="View & edit Admin Profile"
+        aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
+        title={isStaff ? "View & edit My Profile" : "View & edit Admin Profile"}
         className="w-full p-2.5 bg-slate-50/90 hover:bg-brand-50/80 rounded-xl border border-slate-100 hover:border-brand-200/80 text-left transition-all duration-150 group cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
         <div className="flex items-center justify-between gap-2">
@@ -248,11 +248,11 @@ export default function DashboardShell({
       ? trimmedAppIcon
       : DEFAULT_CLINIC_LOGO;
 
-  // Resolve clinic name: prioritize clinic_name from profile or tenant, fallback to doctor's clinic or generic
+  // Resolve clinic name: prioritize clinic_name from profile or tenant, fallback to doctor's clinic (owners only) or generic
   const clinicName =
     profile?.clinic_name?.trim() ||
     doctor.tenant?.clinic_name?.trim() ||
-    (doctor.full_name?.trim() ? `${doctor.full_name.trim()}'s Clinic` : "My Clinic");
+    (!isStaff && doctor.full_name?.trim() ? `${doctor.full_name.trim()}'s Clinic` : "My Clinic");
 
   const doctorDisplayName = doctor.full_name?.trim() || (isStaff ? "User" : "Doctor");
   const formattedDoctorName = isStaff

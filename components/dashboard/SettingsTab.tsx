@@ -30,6 +30,7 @@ export default function SettingsTab({
   onProfileUpdated,
 }: SettingsTabProps) {
   const isStaff = doctor.user_type === "staff";
+  const canEditClinic = !isStaff && profile !== null;
   const [isEditing, setIsEditing] = useState(false);
 
   const initialClinicName = (profile?.clinic_name ?? doctor.tenant?.clinic_name)?.trim() || "";
@@ -114,6 +115,10 @@ export default function SettingsTab({
 
   const handleSaveClinic = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditClinic) {
+      setSaveError("Clinic profile is still loading. Please wait and try again.");
+      return;
+    }
     try {
       setSaving(true);
       setSaveError(null);
@@ -189,7 +194,7 @@ export default function SettingsTab({
         </div>
       )}
 
-      {isEditing && !isStaff ? (
+      {isEditing && canEditClinic ? (
         <ClinicEditForm
           clinicName={clinicName}
           location={location}
@@ -210,13 +215,16 @@ export default function SettingsTab({
       ) : (
         <ClinicViewCard
           isStaff={isStaff}
+          canEdit={canEditClinic}
           clinicName={clinicName}
           location={location}
           phone={phone}
           email={initialEmail}
           bio={bio}
           appIconUrl={appIconUrl}
-          onEditClick={() => setIsEditing(true)}
+          onEditClick={() => {
+            if (canEditClinic) setIsEditing(true);
+          }}
         />
       )}
     </div>

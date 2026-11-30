@@ -64,14 +64,12 @@ export default function DashboardPage() {
         return;
       }
 
-      // Only load clinic doctor profile for non-staff doctor owners (non-blocking so OverviewTab mounts immediately)
-      if (meData.user_type !== "staff") {
-        getDoctorProfile()
-          .then((profileData) => {
-            if (profileData) setProfile(profileData);
-          })
-          .catch(() => null);
-      }
+      // Load clinic profile for all authenticated users (non-blocking so OverviewTab mounts immediately)
+      getDoctorProfile()
+        .then((profileData) => {
+          if (profileData) setProfile(profileData);
+        })
+        .catch(() => null);
 
       logger.info("Dashboard", "Doctor portal initialized successfully", {
         doctorId: meData.id,

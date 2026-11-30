@@ -8,9 +8,11 @@ import {
   Mail,
   Edit3,
 } from "lucide-react";
+import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
 export interface ClinicViewCardProps {
   isStaff: boolean;
+  canEdit?: boolean;
   clinicName: string;
   location: string;
   phone: string;
@@ -27,6 +29,7 @@ export interface ClinicViewCardProps {
  */
 export default function ClinicViewCard({
   isStaff,
+  canEdit = true,
   clinicName,
   location,
   phone,
@@ -35,6 +38,7 @@ export default function ClinicViewCard({
   appIconUrl,
   onEditClick,
 }: ClinicViewCardProps) {
+  const allowEdit = !isStaff && canEdit;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -53,7 +57,8 @@ export default function ClinicViewCard({
           <button
             type="button"
             onClick={onEditClick}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow transition-all cursor-pointer min-h-[42px] shrink-0"
+            disabled={!allowEdit}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow transition-all cursor-pointer min-h-[42px] shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Edit3 className="w-4 h-4" />
             <span>Edit Profile</span>
@@ -66,20 +71,24 @@ export default function ClinicViewCard({
         <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
           {/* Clinic Logo / Default Logo with quick edit click trigger */}
           <div
-            onClick={!isStaff ? onEditClick : undefined}
+            onClick={allowEdit ? onEditClick : undefined}
             className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-brand-50 flex items-center justify-center ${
-              !isStaff ? "cursor-pointer group" : ""
+              allowEdit ? "cursor-pointer group" : ""
             }`}
-            title={!isStaff ? "Click to upload or edit clinic logo" : undefined}
+            title={allowEdit ? "Click to upload or edit clinic logo" : undefined}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={appIconUrl || "/gosmartclinic-icon.png"}
+              src={appIconUrl || DEFAULT_CLINIC_LOGO}
               alt={clinicName || "Clinic logo"}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = DEFAULT_CLINIC_LOGO;
+              }}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
 
-            {!isStaff && (
+            {allowEdit && (
               <div className="absolute inset-0 bg-slate-900/40 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
                 <Camera className="w-5 h-5" />
               </div>

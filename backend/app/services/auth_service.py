@@ -1,3 +1,4 @@
+import copy
 import re
 from datetime import datetime, timezone
 from typing import Optional
@@ -138,7 +139,7 @@ class AuthService:
                     avatar_url=avatar_url,
                     auth_provider="google",
                     provider_id=provider_id,
-                    working_hours=dict(DEFAULT_DOCTOR_WORKING_HOURS),
+                    working_hours=copy.deepcopy(DEFAULT_DOCTOR_WORKING_HOURS),
                     is_active=True,
                 )
                 db.add(doctor)
@@ -236,7 +237,7 @@ class AuthService:
                 phone=phone,
                 auth_provider="email",
                 hashed_password=hashed_pw,
-                working_hours=dict(DEFAULT_DOCTOR_WORKING_HOURS),
+                working_hours=copy.deepcopy(DEFAULT_DOCTOR_WORKING_HOURS),
                 is_active=True,
             )
             db.add(doctor)
