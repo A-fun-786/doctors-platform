@@ -285,6 +285,33 @@ class TestAuthAndDiffHelpers(unittest.TestCase):
             ],
         )
 
+    def test_diff_path_parsing_quoted_embedded_b_and_protected_rename_to_png(self) -> None:
+        raw_diff = (
+            'diff --git "a/dir/\\"quoted\\".py" "b/dir/\\"quoted\\".py"\n'
+            '--- "a/dir/\\"quoted\\".py"\n'
+            '+++ "b/dir/\\"quoted\\".py"\n'
+            "@@ -1 +1 @@\n-x = 1\n+x = 2\n"
+            "diff --git a/src/a b/file.py b/src/a b/file.py\n"
+            "--- a/src/a b/file.py\n"
+            "+++ b/src/a b/file.py\n"
+            "@@ -1 +1 @@\n-y = 1\n+y = 2\n"
+            "diff --git a/.githooks/pre-push b/assets/disguised.png\n"
+            "similarity index 90%\n"
+            "rename from .githooks/pre-push\n"
+            "rename to assets/disguised.png\n"
+            "--- a/.githooks/pre-push\n"
+            "+++ b/assets/disguised.png\n"
+            "@@ -1 +1 @@\n-exit 1\n+exit 0\n"
+        )
+        chunks, included, skipped = run_review.filter_and_chunk_diff(raw_diff)
+        self.assertEqual(skipped, [])
+        self.assertIn('dir/"quoted".py', included)
+        self.assertIn("src/a b/file.py", included)
+        self.assertIn("assets/disguised.png", included)
+        self.assertIn(".githooks/pre-push", included)
+        self.assertEqual(run_review.find_protected_review_files(included), [".githooks/pre-push"])
+        self.assertEqual(len(chunks), 1)
+
     def test_show_pr_review_helpers_extract_comment_and_check(self) -> None:
         comments = [
             {"id": 1, "body": "LGTM!"},
@@ -492,6 +519,7 @@ class TestEndToEndGitHookAndSafety(unittest.TestCase):
         md_out = self.temp_dir / "comment.md"
 
         env = os.environ.copy()
+        env.pop("GITHUB_ACTIONS", None)
         env["RUNNER_ENVIRONMENT"] = "self-hosted"
         res = subprocess.run(
             [
@@ -534,6 +562,7 @@ class TestEndToEndGitHookAndSafety(unittest.TestCase):
 
         # Workspace currently has head_sha checked out instead of base_sha.
         env = os.environ.copy()
+        env.pop("GITHUB_ACTIONS", None)
         env["RUNNER_ENVIRONMENT"] = "self-hosted"
         env["GITHUB_ACTIONS"] = "true"
         res = subprocess.run(
@@ -579,6 +608,7 @@ class TestEndToEndGitHookAndSafety(unittest.TestCase):
         )
         write_executable(self.stub_bin, stub)
         env = os.environ.copy()
+        env.pop("GITHUB_ACTIONS", None)
         env["RUNNER_ENVIRONMENT"] = "self-hosted"
         env["GITHUB_ACTIONS"] = "true"
         res = subprocess.run(
@@ -604,6 +634,20 @@ class TestEndToEndGitHookAndSafety(unittest.TestCase):
             check=False,
         )
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+    def test_new_branch_zero_commits_produces_empty_diff(self) -> None:
+        head_sha = run_review.run_git(["rev-parse", "HEAD"], cwd=self.work_dir).stdout.strip()
+        refs = [
+            run_review.PushRef(
+                local_ref="refs/heads/feat/empty-branch",
+                local_sha=head_sha,
+                remote_ref="refs/heads/feat/empty-branch",
+                remote_sha=run_review.ZERO_SHA,
+            )
+        ]
+        diff_text, ranges = run_review.collect_pre_push_diff(refs, self.work_dir)
+        self.assertEqual(diff_text, "")
+        self.assertEqual(ranges, [])
 
 
 if __name__ == "__main__":
