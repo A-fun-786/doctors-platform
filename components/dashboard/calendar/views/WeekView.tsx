@@ -13,6 +13,7 @@ import {
   doesEventOverlapSlot,
   getDayStatus,
   getWorkingHoursTimeRows,
+  isSlotWithinWorkingHours,
   WorkingHoursConfig,
   timeToMinutes,
   WorkingHoursShift,
@@ -262,6 +263,12 @@ export default function WeekView({
                       (ev) => ev.type === "LEAVE" || ev.type === "HOLIDAY"
                     );
                     const blockedEvent = cellEvents.find((ev) => ev.type === "BLOCKED");
+                    const isWithinShift = isSlotWithinWorkingHours(
+                      day.dateStr,
+                      slotStart,
+                      slotEnd,
+                      workingHoursConfig
+                    );
 
                     return (
                       <div
@@ -302,6 +309,14 @@ export default function WeekView({
                             <span className="text-[11px] font-bold text-purple-950 truncate w-full">
                               {blockedEvent.reason || "Blocked Period"}
                             </span>
+                          </div>
+                        ) : !isWithinShift ? (
+                          /* NON-WORKING / CLOSED DAY SLOT */
+                          <div
+                            className="w-full h-full min-h-[38px] rounded-md bg-slate-100/40 border border-transparent select-none flex items-center justify-center cursor-not-allowed"
+                            title={`Clinic Closed / Outside Shift (${format12Hour(slotStart)} - ${format12Hour(slotEnd)})`}
+                          >
+                            <span className="text-[10px] text-slate-300 font-medium select-none">•</span>
                           </div>
                         ) : (
                           /* PREFERENCE-COLORED EMPTY SLOT */
