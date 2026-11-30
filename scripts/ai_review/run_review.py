@@ -156,6 +156,14 @@ def resolve_new_branch_base(local_sha: str, repo_root: Path) -> str:
         parent = run_git(["rev-parse", "--verify", "--quiet", f"{oldest}^"], cwd=repo_root, check=False)
         if parent.returncode == 0 and parent.stdout.strip():
             return parent.stdout.strip()
+    else:
+        # Zero outgoing commits: if local_sha is already on a remote-tracking ref,
+        # return local_sha so collect_pre_push_diff produces an empty diff.
+        remote_contains = run_git(
+            ["branch", "-r", "--contains", local_sha], cwd=repo_root, check=False
+        )
+        if remote_contains.returncode == 0 and remote_contains.stdout.strip():
+            return local_sha
     return EMPTY_TREE_SHA
 
 
@@ -222,17 +230,150 @@ def collect_pr_diff(
     return two_dot.stdout, [f"{base_sha[:12]}..{head_sha[:12]}"]
 
 
+def _unquote_git_path(token: str) -> str:
+    """Decode a git diff path token, unquoting C-style escapes when quoted."""
+    if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
+        inner = token[1:-1]
+        raw_bytes = bytearray()
+        i = 0
+        escape_map = {
+            "a": 0x07,
+            "b": 0x08,
+            "f": 0x0C,
+            "n": 0x0A,
+            "r": 0x0D,
+            "t": 0x09,
+            "v": 0x0B,
+            "\\": ord("\\"),
+            '"': ord('"'),
+        }
+        while i < len(inner):
+            ch = inner[i]
+            if ch == "\\" and i + 1 < len(inner):
+                nxt = inner[i + 1]
+                if nxt in escape_map:
+                    raw_bytes.append(escape_map[nxt])
+                    i += 2
+                    continue
+                if nxt in "01234567" and i + 3 < len(inner) and all(c in "01234567" for c in inner[i + 1 : i + 4]):
+                    raw_bytes.append(int(inner[i + 1 : i + 4], 8))
+                    i += 4
+                    continue
+            raw_bytes.extend(ch.encode("utf-8"))
+            i += 1
+        return raw_bytes.decode("utf-8", errors="replace")
+    return token
+
+
+def _strip_git_prefix(path: str, prefix: str) -> str:
+    return path[len(prefix) :] if path.startswith(prefix) else path
+
+
+def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
+    """Parse `diff --git <a_path> <b_path>` handling C-quoted paths and embedded ` b/`."""
+    if not first_line.startswith("diff --git "):
+        return None, None
+    rest = first_line[len("diff --git ") :].strip()
+    if not rest:
+        return None, None
+
+    # Parse C-quoted tokens if present.
+    if rest.startswith('"'):
+        tokens: list[str] = []
+        i = 0
+        while i < len(rest) and len(tokens) < 2:
+            while i < len(rest) and rest[i] == " ":
+                i += 1
+            if i >= len(rest):
+                break
+            if rest[i] == '"':
+                j = i + 1
+                while j < len(rest):
+                    if rest[j] == "\\" and j + 1 < len(rest):
+                        j += 2
+                        continue
+                    if rest[j] == '"':
+                        j += 1
+                        break
+                    j += 1
+                tokens.append(_unquote_git_path(rest[i:j]))
+                i = j
+            else:
+                j = rest.find(" ", i)
+                if j == -1:
+                    j = len(rest)
+                tokens.append(rest[i:j])
+                i = j
+        if len(tokens) == 2:
+            return _strip_git_prefix(tokens[0], "a/"), _strip_git_prefix(tokens[1], "b/")
+
+    # Unquoted: check for identical a/<p> b/<p> split first (handles paths containing " b/").
+    if rest.startswith("a/"):
+        idx = 0
+        while True:
+            pos = rest.find(" b/", idx)
+            if pos == -1:
+                break
+            left = rest[2:pos]
+            right = rest[pos + 3 :]
+            if left == right:
+                return left, right
+            idx = pos + 1
+        if " b/" in rest:
+            left, right = rest.rsplit(" b/", 1)
+            return _strip_git_prefix(left, "a/"), right
+
+    return None, None
+
+
+def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
+    """Extract (old_path, new_path) from a unified git diff section."""
+    lines = section.splitlines()
+    if not lines:
+        return None, None
+
+    old_path: str | None = None
+    new_path: str | None = None
+
+    for line in lines[1:]:
+        if line.startswith("@@ "):
+            break
+        if line.startswith("--- "):
+            raw = line[4:].strip()
+            if raw != "/dev/null":
+                old_path = _strip_git_prefix(_unquote_git_path(raw), "a/")
+        elif line.startswith("+++ "):
+            raw = line[4:].strip()
+            if raw != "/dev/null":
+                new_path = _strip_git_prefix(_unquote_git_path(raw), "b/")
+        elif line.startswith("rename from "):
+            old_path = _unquote_git_path(line[len("rename from ") :].strip())
+        elif line.startswith("rename to "):
+            new_path = _unquote_git_path(line[len("rename to ") :].strip())
+
+    if old_path is not None or new_path is not None:
+        return old_path, new_path
+
+    hdr_old, hdr_new = _parse_diff_git_header(lines[0])
+    if hdr_old is not None or hdr_new is not None:
+        return hdr_old, hdr_new
+
+    return None, lines[0].strip()
+
+
 def extract_diff_file_path(section: str) -> str:
-    first_line = section.splitlines()[0] if section else ""
-    # Format: diff --git a/<path> b/<path>
-    if " b/" in first_line:
-        return first_line.split(" b/", 1)[1].strip()
-    return first_line.strip()
+    old_path, new_path = extract_diff_paths(section)
+    return new_path or old_path or ""
 
 
 def should_skip_diff_file(file_path: str) -> bool:
     lower = file_path.lower()
     return any(lower.endswith(suffix) for suffix in IGNORED_DIFF_SUFFIXES)
+
+
+def should_skip_diff_section(old_path: str | None, new_path: str | None) -> bool:
+    paths = [p for p in (old_path, new_path) if p]
+    return bool(paths) and all(should_skip_diff_file(p) for p in paths)
 
 
 def find_protected_review_files(files: list[str]) -> list[str]:
@@ -366,10 +507,13 @@ def filter_and_chunk_diff(
     reviewable_sections: list[str] = []
 
     for file_path, section in sections:
-        if should_skip_diff_file(file_path) or "\nBinary files " in section:
+        old_path, new_path = extract_diff_paths(section)
+        if should_skip_diff_section(old_path, new_path) or "\nBinary files " in section:
             skipped_files.append(file_path)
             continue
         included_files.append(file_path)
+        if old_path and old_path != file_path:
+            included_files.append(old_path)
         reviewable_sections.extend(_split_oversized_section(file_path, section, max_chars))
 
     chunks: list[str] = []
