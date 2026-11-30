@@ -224,7 +224,13 @@ def parse_pre_push_stdin(raw: str) -> list[PushRef]:
 
 def _remote_exclusion_args(repo_root: Path, remote_name: str) -> list[str]:
     cleaned = remote_name.strip()
-    if cleaned and "/" not in cleaned and "\\" not in cleaned and ":" not in cleaned:
+    if (
+        cleaned
+        and not cleaned.startswith("-")
+        and "/" not in cleaned
+        and "\\" not in cleaned
+        and ":" not in cleaned
+    ):
         has_refs = run_git(
             ["for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/{cleaned}/"],
             cwd=repo_root,
@@ -243,7 +249,9 @@ def _remote_exclusion_args(repo_root: Path, remote_name: str) -> list[str]:
 
 
 def _pick_nearest_base(candidates: list[str], local_commit: str, repo_root: Path) -> str:
-    unique = list(dict.fromkeys(c for c in candidates if c and c != local_commit))
+    unique = list(dict.fromkeys(c for c in candidates if c and c != local_commit and not c.startswith("-")))
+    if not unique:
+        return local_commit
     if len(unique) == 1:
         return unique[0]
     best_sha = unique[0]
@@ -307,10 +315,19 @@ def resolve_new_branch_base(
                 return _pick_nearest_base(boundaries, local_commit, repo_root)
 
     # Fallback when no remote-tracking refs exist locally: check standard base branches.
+    cleaned_remote = remote_name.strip()
+    valid_remote = (
+        cleaned_remote
+        and not cleaned_remote.startswith("-")
+        and "/" not in cleaned_remote
+        and "\\" not in cleaned_remote
+        and ":" not in cleaned_remote
+    )
     remote_candidate_refs = (
-        f"{remote_name}/HEAD",
-        f"{remote_name}/main",
-        f"{remote_name}/develop",
+        (f"{cleaned_remote}/HEAD", f"{cleaned_remote}/main", f"{cleaned_remote}/develop")
+        if valid_remote
+        else ()
+    ) + (
         "origin/HEAD",
         "origin/main",
         "origin/develop",
@@ -1584,7 +1601,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raw_refs = sys.stdin.read()
             refs = parse_pre_push_stdin(raw_refs)
-            raw_diff, ranges = collect_pre_push_diff(refs, repo_root, remote_name=args.remote_name)
+            remote_name = args.remote_name.strip() if args.remote_name and args.remote_name.strip() else "origin"
+            raw_diff, ranges = collect_pre_push_diff(refs, repo_root, remote_name=remote_name)
         elif args.mode == "pr":
             require_base_checkout = env.get("GITHUB_ACTIONS", "").lower() == "true"
             raw_diff, ranges = collect_pr_diff(
