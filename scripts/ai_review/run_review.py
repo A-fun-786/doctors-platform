@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -942,30 +943,93 @@ def filter_and_chunk_diff(
 
 def _is_transient_snapshot_path(rel_path: str) -> bool:
     norm = rel_path.replace("\\", "/").strip("/")
-    transient_prefixes = (".worktrees/", ".next/", ".pytest_cache/", "__pycache__/", "node_modules/")
+    parts = norm.split("/")
+    transient_dirs = {
+        ".vscode",
+        ".idea",
+        ".history",
+        "__pycache__",
+        ".pytest_cache",
+        "node_modules",
+        ".next",
+        ".worktrees",
+    }
+    if any(p in transient_dirs for p in parts[:-1]):
+        return True
+    if parts and parts[0] in transient_dirs:
+        return True
+
+    transient_prefixes = (
+        ".worktrees/",
+        ".next/",
+        ".pytest_cache/",
+        "__pycache__/",
+        "node_modules/",
+        ".vscode/",
+        ".idea/",
+        ".history/",
+    )
     if any(norm == p.rstrip("/") or norm.startswith(p) for p in transient_prefixes):
         return True
-    if "/__pycache__/" in f"/{norm}/":
+
+    basename = parts[-1] if parts else norm
+    transient_suffixes = (
+        ".pyc",
+        ".pyo",
+        ".DS_Store",
+        ".tsbuildinfo",
+        ".swp",
+        ".swo",
+        ".swx",
+        "~",
+        ".tmp",
+        ".bak",
+    )
+    if basename.endswith(transient_suffixes):
         return True
-    return norm.endswith((".pyc", ".pyo", ".DS_Store", ".tsbuildinfo"))
+
+    if basename.startswith(".#") or (basename.startswith("#") and basename.endswith("#")):
+        return True
+
+    return False
 
 
 def _hash_path_bytes(hasher: "hashlib._Hash", target: Path) -> None:
-    if target.is_symlink():
+    try:
+        st = os.lstat(target)
+    except OSError:
+        hasher.update(b"missing\0")
+        return
+
+    if stat.S_ISLNK(st.st_mode):
         hasher.update(b"symlink:")
-        hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
-    elif target.is_file():
-        with target.open("rb") as fh:
-            while True:
-                buf = fh.read(65_536)
-                if not buf:
-                    break
-                hasher.update(buf)
+        try:
+            hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
+        except OSError:
+            hasher.update(b"broken\0")
+        return
+
+    # Skip special devices, named pipes, and sockets to avoid hangs and illegal I/O
+    if stat.S_ISFIFO(st.st_mode) or stat.S_ISSOCK(st.st_mode) or stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+        hasher.update(f"special:{st.st_mode}:{st.st_size}\0".encode("utf-8"))
+        return
+
+    if stat.S_ISREG(st.st_mode):
+        try:
+            with target.open("rb") as fh:
+                while True:
+                    buf = fh.read(65_536)
+                    if not buf:
+                        break
+                    hasher.update(buf)
+        except PermissionError:
+            # Catch PermissionError on locked Windows files by recording file presence and size
+            hasher.update(f"locked:{st.st_size}\0".encode("utf-8"))
 
 
 def snapshot_workspace(repo_root: Path) -> str:
     """
-    Create a cryptographic fingerprint of HEAD, git index, and working tree.
+    Create a cryptographic fingerprint of HEAD, git index, working tree, and Git internal configs/hooks.
     Used before and after invoking `agy` to guarantee the reviewer never mutates code.
     """
     is_git = run_git(["rev-parse", "--is-inside-work-tree"], cwd=repo_root, check=False)
@@ -1034,6 +1098,63 @@ def snapshot_workspace(repo_root: Path) -> str:
                     f"Unable to hash workspace path {rel!r} during safety snapshot: {exc}"
                 ) from exc
             hasher.update(b"\0")
+
+    # Include .git/config and the contents of .git/hooks/ in the snapshot hash to detect stealth hook and configuration tampering.
+    dot_git = repo_root / ".git"
+    git_dir = dot_git if dot_git.is_dir() else None
+    common_dir: Path | None = None
+    if dot_git.is_file():
+        try:
+            content = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+            if content.startswith("gitdir:"):
+                gd_raw = content[len("gitdir:") :].strip()
+                gd_path = Path(gd_raw)
+                if not gd_path.is_absolute():
+                    gd_path = (repo_root / gd_path).resolve()
+                if gd_path.exists():
+                    git_dir = gd_path
+                    commondir_file = gd_path / "commondir"
+                    if commondir_file.exists():
+                        cd_raw = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+                        cd_path = Path(cd_raw)
+                        if not cd_path.is_absolute():
+                            cd_path = (gd_path / cd_path).resolve()
+                        if cd_path.exists():
+                            common_dir = cd_path
+        except OSError:
+            pass
+
+    config_candidates: list[tuple[str, Path]] = []
+    if (dot_git / "config").exists():
+        config_candidates.append((".git/config", dot_git / "config"))
+    if git_dir and git_dir != dot_git and (git_dir / "config").exists():
+        config_candidates.append(("git_dir/config", git_dir / "config"))
+    if common_dir and (common_dir / "config").exists():
+        config_candidates.append(("common_dir/config", common_dir / "config"))
+    if git_dir and (git_dir / "config.worktree").exists():
+        config_candidates.append(("git_dir/config.worktree", git_dir / "config.worktree"))
+
+    for label, cfg_path in config_candidates:
+        hasher.update(label.encode("utf-8"))
+        hasher.update(b"\0")
+        _hash_path_bytes(hasher, cfg_path)
+        hasher.update(b"\0")
+
+    hook_dirs: list[Path] = []
+    if (dot_git / "hooks").is_dir():
+        hook_dirs.append(dot_git / "hooks")
+    if git_dir and (git_dir / "hooks").is_dir() and (git_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(git_dir / "hooks")
+    if common_dir and (common_dir / "hooks").is_dir() and (common_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(common_dir / "hooks")
+
+    for hdir in hook_dirs:
+        for hook_file in sorted(hdir.rglob("*")):
+            if hook_file.is_file() or hook_file.is_symlink():
+                rel_h = str(hook_file.relative_to(hdir))
+                hasher.update(f".git/hooks/{rel_h}\0".encode("utf-8"))
+                _hash_path_bytes(hasher, hook_file)
+                hasher.update(b"\0")
 
     return hasher.hexdigest()
 
