@@ -1160,6 +1160,66 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         self.assertEqual(run_review.find_protected_review_files(inc), [".githooks/pre-push"])
         self.assertEqual(len(chunks), 1)
 
+    def test_git_config_relative_textconv_and_cli_option_injection_hardening(self) -> None:
+        # 1. diff.relative and diff.textconv in git config must not alter paths or execute textconv.
+        marker = self.temp_dir / "textconv_ran.txt"
+        (self.work_dir / ".gitattributes").write_text("*.py diff=evil\n", encoding="utf-8")
+        (self.work_dir / "backend/app").mkdir(parents=True, exist_ok=True)
+        (self.work_dir / "backend/app/mod.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitattributes", "backend/app/mod.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add mod"], cwd=self.work_dir, check=True, capture_output=True)
+        prev_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+
+        (self.work_dir / "backend/app/mod.py").write_text("x = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/mod.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "update mod"], cwd=self.work_dir, check=True, capture_output=True)
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+
+        subprocess.run(["git", "config", "diff.relative", "true"], cwd=self.work_dir, check=True)
+        subprocess.run(
+            ["git", "config", "diff.evil.textconv", f"python3 -c \"open({str(marker)!r}, 'w').write('pwn')\" #"],
+            cwd=self.work_dir,
+            check=True,
+        )
+
+        diff_text, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", prev_sha)],
+            self.work_dir,
+        )
+        self.assertFalse(marker.exists())
+        _, included, skipped = run_review.filter_and_chunk_diff(diff_text)
+        self.assertEqual(skipped, [])
+        self.assertIn("backend/app/mod.py", included)
+
+        subdir_diff = run_review._run_git_diff(
+            ["--unified=3", f"{prev_sha}..{head_sha}", "--"],
+            cwd=self.work_dir / "backend/app",
+        )
+        self.assertFalse(marker.exists())
+        _, sub_included, _ = run_review.filter_and_chunk_diff(subdir_diff.stdout)
+        self.assertIn("backend/app/mod.py", sub_included)
+
+        # 2. Option injection via head_sha, pre-push SHAs, and remote_name fails closed or stays safe.
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pr_diff(prev_sha, "--output=/tmp/pwn", self.work_dir)
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pre_push_diff(
+                [run_review.PushRef("refs/heads/main", "--output=/tmp/pwn", "refs/heads/main", prev_sha)],
+                self.work_dir,
+            )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pre_push_diff(
+                [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", "--output=/tmp/pwn")],
+                self.work_dir,
+            )
+        base = run_review.resolve_new_branch_base(
+            head_sha,
+            self.work_dir,
+            local_ref="refs/heads/-flag-branch",
+            remote_name="--evil-remote",
+        )
+        self.assertTrue(base)
+
 
 if __name__ == "__main__":
     unittest.main()

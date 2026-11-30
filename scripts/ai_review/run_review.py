@@ -292,7 +292,7 @@ def resolve_new_branch_base(
                 if local_ref.startswith("refs/heads/"):
                     branch_name = local_ref[len("refs/heads/") :]
                     up = run_git(
-                        ["rev-parse", "--verify", "--quiet", f"{branch_name}@{{upstream}}"],
+                        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{branch_name}@{{upstream}}"],
                         cwd=repo_root,
                         check=False,
                     )
@@ -317,7 +317,11 @@ def resolve_new_branch_base(
     )
     candidates: list[str] = []
     for ref_name in (*remote_candidate_refs, "main", "develop"):
-        verify = run_git(["rev-parse", "--verify", "--quiet", ref_name], cwd=repo_root, check=False)
+        verify = run_git(
+            ["rev-parse", "--verify", "--quiet", "--end-of-options", ref_name],
+            cwd=repo_root,
+            check=False,
+        )
         if verify.returncode != 0:
             continue
         candidate_sha = verify.stdout.strip()
@@ -346,8 +350,12 @@ def collect_pre_push_diff(
             # Remote branch/tag deletion — no outgoing code changes to review.
             continue
 
+        cleaned_local = ref.local_sha.strip()
+        if not cleaned_local or cleaned_local.startswith("-"):
+            raise ReviewExecutionError(f"Invalid local_sha revision: {ref.local_sha!r}")
+
         peeled_local = run_git(
-            ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref.local_sha}^{{commit}}"],
+            ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{cleaned_local}^{{commit}}"],
             cwd=repo_root,
             check=False,
         )
@@ -928,7 +936,12 @@ def snapshot_workspace(repo_root: Path) -> str:
         elif rel:
             dirty_tracked_files.append(rel)
 
-    for diff_args in (["--raw", "--no-abbrev"], ["--cached", "--raw", "--no-abbrev"], [], ["--cached"]):
+    for diff_args in (
+        ["--raw", "--no-abbrev", "--"],
+        ["--cached", "--raw", "--no-abbrev", "--"],
+        ["--"],
+        ["--cached", "--"],
+    ):
         diff_res = _run_git_diff(diff_args, cwd=repo_root)
         hasher.update(diff_res.stdout.encode("utf-8"))
         hasher.update(b"\0")
