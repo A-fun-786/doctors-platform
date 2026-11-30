@@ -172,6 +172,8 @@ def _run_git_diff(args: list[str], cwd: Path, check: bool = True) -> subprocess.
     return run_git(
         [
             "-c",
+            "core.attributesFile=",
+            "-c",
             "diff.noprefix=false",
             "-c",
             "diff.mnemonicPrefix=false",
@@ -810,13 +812,21 @@ def filter_and_chunk_diff(
         is_protected = bool(find_protected_review_files(paths))
         is_binary = _is_binary_diff_section(section)
 
-        if is_protected and is_binary:
+        if is_binary:
+            if is_protected:
+                raise ReviewExecutionError(
+                    f"Protected review/workflow/agent file modified as unreviewable binary diff: {', '.join(paths)}. "
+                    "Failing closed."
+                )
+            if should_skip_diff_section(old_path, new_path):
+                skipped_files.append(file_path)
+                continue
             raise ReviewExecutionError(
-                f"Protected review/workflow/agent file modified as unreviewable binary diff: {', '.join(paths)}. "
+                f"Reviewable file modified as unreviewable binary diff: {', '.join(paths)}. "
                 "Failing closed."
             )
 
-        if not is_protected and (should_skip_diff_section(old_path, new_path) or is_binary):
+        if not is_protected and should_skip_diff_section(old_path, new_path):
             skipped_files.append(file_path)
             continue
 

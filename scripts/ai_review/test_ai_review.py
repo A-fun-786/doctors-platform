@@ -1014,6 +1014,75 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         assert chosen is not None
         self.assertEqual(chosen["id"], 1)
 
+    def test_source_binary_nul_byte_and_gitattributes_bypass_fail_closed(self) -> None:
+        # 1. Ignored binary assets (e.g. .png) are still skipped cleanly.
+        asset_binary = (
+            "diff --git a/assets/logo.png b/assets/logo.png\n"
+            "index 1111111..2222222 100644\n"
+            "Binary files a/assets/logo.png and b/assets/logo.png differ\n"
+        )
+        chunks, included, skipped = run_review.filter_and_chunk_diff(asset_binary)
+        self.assertEqual(chunks, [])
+        self.assertEqual(included, [])
+        self.assertEqual(skipped, ["assets/logo.png"])
+
+        # 2. Source code or mixed-rename binary diffs must fail closed (cannot bypass via NUL byte).
+        for binary_diff in (
+            (
+                "diff --git a/backend/app/auth.py b/backend/app/auth.py\n"
+                "index 1111111..2222222 100644\n"
+                "Binary files a/backend/app/auth.py and b/backend/app/auth.py differ\n"
+            ),
+            (
+                "diff --git a/backend/app/auth.py b/assets/disguised.png\n"
+                "similarity index 90%\n"
+                "rename from backend/app/auth.py\n"
+                "rename to assets/disguised.png\n"
+                "Binary files a/backend/app/auth.py and b/assets/disguised.png differ\n"
+            ),
+        ):
+            with self.assertRaises(run_review.ReviewExecutionError):
+                run_review.filter_and_chunk_diff(binary_diff)
+
+        # 3. User/global core.attributesFile marking *.py binary is ignored by _run_git_diff.
+        global_attr = self.temp_dir / "global_attributes"
+        global_attr.write_text("*.py binary\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "config", "core.attributesFile", str(global_attr)],
+            cwd=self.work_dir,
+            check=True,
+        )
+        (self.work_dir / "backend/app").mkdir(parents=True, exist_ok=True)
+        (self.work_dir / "backend/app/sample.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add sample"], cwd=self.work_dir, check=True, capture_output=True)
+        (self.work_dir / "backend/app/sample.py").write_text("x = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "edit sample"], cwd=self.work_dir, check=True, capture_output=True)
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+        prev_sha = subprocess.check_output(["git", "rev-parse", "HEAD~1"], cwd=self.work_dir, text=True).strip()
+
+        diff_text, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", prev_sha)],
+            self.work_dir,
+        )
+        chunks, included, skipped = run_review.filter_and_chunk_diff(diff_text)
+        self.assertEqual(skipped, [])
+        self.assertIn("backend/app/sample.py", included)
+        self.assertIn("+x = 2", chunks[0])
+
+        # 4. NUL byte injected into a Python file in git history fails closed instead of exiting 0.
+        (self.work_dir / "backend/app/sample.py").write_bytes(b"# \x00\nx = 999\n")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "nul spoof"], cwd=self.work_dir, check=True, capture_output=True)
+        nul_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+        nul_diff, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", nul_head, "refs/heads/main", head_sha)],
+            self.work_dir,
+        )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(nul_diff)
+
 
 if __name__ == "__main__":
     unittest.main()
