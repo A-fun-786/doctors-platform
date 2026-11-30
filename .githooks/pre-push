@@ -11,11 +11,38 @@ if [ "${AGY_SKIP_REVIEW:-0}" = "1" ]; then
   exit 0
 fi
 
+# Include standard CLI install directories for GUI/IDE Git clients with minimal PATH.
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [ -n "${LOCALAPPDATA:-}" ] && [ -d "$LOCALAPPDATA/agy/bin" ]; then
+  PATH="$LOCALAPPDATA/agy/bin:$PATH"
+fi
+export PATH
+
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if command -v cygpath >/dev/null 2>&1; then
+  REPO_ROOT="$(cygpath -m "$REPO_ROOT")"
+fi
 RUNNER="$REPO_ROOT/scripts/ai_review/run_review.py"
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "[ai-review] ERROR: python3 is required for the pre-push AI code review hook. Failing closed." >&2
+PYTHON_BIN=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    # Verify interpreter executes cleanly (filters out Windows Store python3.exe alias stubs).
+    if "$candidate" -c "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)" >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      break
+    fi
+  fi
+done
+
+if [ -z "$PYTHON_BIN" ] && command -v py >/dev/null 2>&1; then
+  if py -3 -c "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)" >/dev/null 2>&1; then
+    PYTHON_BIN="py"
+  fi
+fi
+
+if [ -z "$PYTHON_BIN" ]; then
+  echo "[ai-review] ERROR: Python 3 is required for the pre-push AI code review hook. Failing closed." >&2
   exit 2
 fi
 
@@ -24,5 +51,10 @@ if [ ! -f "$RUNNER" ]; then
   exit 2
 fi
 
+REMOTE_NAME="${1:-origin}"
+
 echo "[ai-review] Running read-only Antigravity (agy) code review on outgoing commits..." >&2
-exec python3 "$RUNNER" --mode pre-push --repo-root "$REPO_ROOT"
+if [ "$PYTHON_BIN" = "py" ]; then
+  exec py -3 "$RUNNER" --mode pre-push --repo-root "$REPO_ROOT" --remote-name "$REMOTE_NAME"
+fi
+exec "$PYTHON_BIN" "$RUNNER" --mode pre-push --repo-root "$REPO_ROOT" --remote-name "$REMOTE_NAME"

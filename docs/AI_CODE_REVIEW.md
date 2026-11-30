@@ -24,7 +24,7 @@ Both gates share the centralized rubric ([`scripts/ai_review/review_prompt.md`](
 ### 1. PR Tampering Prevention
 - **Trusted workflow definition**: `.github/workflows/ai-code-review.yml` triggers on `pull_request_target`, so GitHub **always** executes the workflow YAML from the target base branch—PR commits cannot edit workflow steps, thresholds, or `runs-on`.
 - **Trusted execution workspace**: The job checks out **only `base.sha`** (`clean: true`, `persist-credentials: false`), fetches `head.sha` solely as Git objects, and verifies `HEAD == base.sha` in `run_review.py`. PR code, PR `.agents/hooks.json`, or PR-modified reviewer scripts are **never** checked out or executed on the runner.
-- **Protected-path audit + `CODEOWNERS`**: Any PR touching `.github/workflows/`, `.github/CODEOWNERS`, `scripts/ai_review/`, `.agents/`, or `.githooks/` is flagged for strict tamper auditing and gated by `.github/CODEOWNERS`.
+- **Protected-path audit + `CODEOWNERS`**: Any PR touching `.github/workflows/`, `.github/actions/`, `CODEOWNERS`, `scripts/ai_review/`, `.agents/`, `.agent/`, `_agents/`, `_agent/`, `AGENTS.md`, `GEMINI.md`, `.gitattributes`, or `.githooks/` is flagged for strict tamper auditing and gated by `.github/CODEOWNERS`.
 - **Lockfiles included**: Dependency manifests and lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Cargo.lock`, `requirements*.txt`) are **never** excluded from analysis—they are chunked across hunks and audited for supply-chain risks. Only binary/generated build artifacts (`.tsbuildinfo`, images, `.apk`, `.db`, etc.) are skipped.
 
 ### 2. Isolated & Ephemeral Self-Hosted Runner Setup
@@ -76,11 +76,11 @@ gh api \
 
 Even if `AI Code Review` is **not** marked as a mandatory status check in GitHub branch rules:
 - **Human reviewers** see the `<!-- agy-ai-code-review -->` comment directly on the PR conversation tab (with severity counts, `file:line`, explanation, and suggested fix) and can request changes or approve accordingly.
-- **AI assistants** merging PRs (`gh pr merge`) must run:
+- **AI assistants** merging PRs (`gh pr merge`) should run:
   ```bash
   python3 scripts/ai_review/show_pr_review.py <pr-number>
   ```
-  (enforced by [`AGENTS.md`](../AGENTS.md)) to fetch and report the latest `AI Code Review` check status and findings to the developer before merging.
+  to fetch and report the latest `AI Code Review` check status and findings to the developer before merging.
 
 ---
 
@@ -106,9 +106,9 @@ flowchart TD
     L -->|"No reviewable diff"| M["Exit 0: PASS"]
     L -->|"1..N diff chunks"| N["Build prompt: review_prompt.md + AGENTS.md + diff chunk"]
 
-    N --> O["Snapshot git working tree & index (SHA-256)"]
-    O --> P["Run agy --agent ai-code-reviewer --sandbox --output-format json --json-schema review_schema.json"]
-    P --> Q["Re-snapshot git working tree & index"]
+    N --> O["Snapshot git HEAD, working tree & index (SHA-256)"]
+    O --> P["Run agy --agent ai-code-reviewer --sandbox --input-format stream-json --output-format stream-json --json-schema review_schema.json"]
+    P --> Q["Re-snapshot git HEAD, working tree & index"]
 
     Q -->|"Workspace mutated"| G
     Q -->|"Unchanged"| R["Validate envelope & JSON schema"]
