@@ -60,6 +60,16 @@ class TenantResponse(BaseModel):
 
     id: uuid.UUID
     slug: str
+    clinic_name: Optional[str] = None
+    location: Optional[str] = None
+    clinic_phone: Optional[str] = None
+    clinic_email: Optional[str] = None
+    clinic_bio: Optional[str] = None
+    clinic_logo_url: Optional[str] = None
+    service_appointment: bool = True
+    service_video_consultation: bool = True
+    service_medicine_inventory: bool = False
+    service_lab_reports: bool = False
 
 
 COMMON_EASY_PASSWORDS = {

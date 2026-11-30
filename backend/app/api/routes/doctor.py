@@ -1,5 +1,6 @@
 import uuid
 from pathlib import Path
+from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
@@ -7,23 +8,38 @@ from app.api.deps import get_current_doctor, require_doctor_owner
 from app.core.database import get_db
 from app.core.storage import get_storage
 from app.models.doctor import Doctor
+from app.models.tenant import Tenant
 from app.schemas.profile import (
+    ClinicSettingsResponse,
+    ClinicSettingsUpdateRequest,
     DoctorProfileResponse,
     DoctorProfileUpdateRequest,
     ServicesConfig,
 )
 
+ALLOWED_IMAGE_EXTENSIONS: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
+MAX_CLINIC_LOGO_BYTES = 2 * 1024 * 1024
+
 router = APIRouter(prefix="/doctor", tags=["doctor"])
 
 
-def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
-    tenant = doctor.tenant
-    services = ServicesConfig(
+def _build_services_config(tenant: Optional[Tenant]) -> ServicesConfig:
+    """Build ServicesConfig from a Tenant record with safe defaults."""
+    return ServicesConfig(
         appointment=tenant.service_appointment if tenant else True,
         video_consultation=tenant.service_video_consultation if tenant else True,
         medicine_inventory=tenant.service_medicine_inventory if tenant else False,
         lab_reports=tenant.service_lab_reports if tenant else False,
     )
+
+
+def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
+    tenant = doctor.tenant
+    services = _build_services_config(tenant)
 
     return DoctorProfileResponse(
         id=doctor.id,
@@ -132,5 +148,108 @@ def upload_doctor_avatar(
     return {
         "message": "Avatar successfully uploaded.",
         "avatar_url": file_url,
+    }
+
+
+def _build_clinic_settings_response(doctor: Doctor) -> ClinicSettingsResponse:
+    tenant = doctor.tenant
+    services = _build_services_config(tenant)
+    return ClinicSettingsResponse(
+        tenant_id=tenant.id if tenant else None,
+        tenant_slug=tenant.slug if tenant else None,
+        clinic_name=tenant.clinic_name if tenant else None,
+        location=tenant.location if tenant else None,
+        clinic_phone=(tenant.clinic_phone if tenant and tenant.clinic_phone is not None else doctor.phone),
+        clinic_email=(tenant.clinic_email if tenant and tenant.clinic_email is not None else doctor.email),
+        clinic_bio=tenant.clinic_bio if tenant else None,
+        clinic_logo_url=tenant.clinic_logo_url if tenant else None,
+        services=services,
+    )
+
+
+@router.get("/clinic-settings", response_model=ClinicSettingsResponse)
+def get_clinic_settings(
+    current_doctor: Doctor = Depends(get_current_doctor),
+) -> ClinicSettingsResponse:
+    """Retrieve clinic-centric settings for the authenticated doctor or staff member."""
+    return _build_clinic_settings_response(current_doctor)
+
+
+@router.put("/clinic-settings", response_model=ClinicSettingsResponse)
+def update_clinic_settings(
+    payload: ClinicSettingsUpdateRequest,
+    current_doctor: Doctor = Depends(require_doctor_owner),
+    db: Session = Depends(get_db),
+) -> ClinicSettingsResponse:
+    """Update clinic-centric settings without mutating doctor personal bio, app icon, or onboarding status."""
+    tenant = current_doctor.tenant
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinic workspace not found for this account.",
+        )
+
+    fields_set = payload.model_fields_set
+    if "clinic_name" in fields_set and payload.clinic_name is not None:
+        tenant.clinic_name = payload.clinic_name.strip()
+    if "location" in fields_set:
+        tenant.location = payload.location.strip() if payload.location is not None else None
+    if "clinic_phone" in fields_set:
+        tenant.clinic_phone = payload.clinic_phone.strip() if payload.clinic_phone is not None else None
+    if "clinic_email" in fields_set:
+        tenant.clinic_email = payload.clinic_email.strip() if payload.clinic_email is not None else None
+    if "clinic_bio" in fields_set:
+        tenant.clinic_bio = payload.clinic_bio.strip() if payload.clinic_bio is not None else None
+    if "clinic_logo_url" in fields_set:
+        cleaned_logo = payload.clinic_logo_url.strip() if payload.clinic_logo_url else ""
+        tenant.clinic_logo_url = cleaned_logo or None
+
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+
+    return _build_clinic_settings_response(current_doctor)
+
+
+@router.post("/clinic-logo")
+def upload_clinic_logo(
+    file: UploadFile = File(...),
+    current_doctor: Doctor = Depends(require_doctor_owner),
+):
+    """Upload a clinic logo image to storage without committing to DB until settings are saved."""
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file must be a valid raster image (PNG, JPG, or WebP).",
+        )
+
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    if size > MAX_CLINIC_LOGO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image file size must be less than 2MB.",
+        )
+
+    tenant = current_doctor.tenant
+    owner_key = tenant.id if tenant else current_doctor.id
+    storage = get_storage()
+    # Derive extension strictly from validated MIME type rather than untrusted filename
+    ext = ALLOWED_IMAGE_EXTENSIONS[content_type]
+    filename = f"clinic_logo_{owner_key}_{uuid.uuid4().hex[:6]}{ext}"
+    storage_path = f"clinic_logos/{filename}"
+
+    storage.save_file(
+        file.file,
+        destination_path=storage_path,
+        content_type=content_type,
+    )
+    file_url = storage.get_url(storage_path)
+
+    return {
+        "message": "Clinic logo uploaded. Save clinic settings to apply.",
+        "clinic_logo_url": file_url,
     }
 

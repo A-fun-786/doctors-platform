@@ -1,0 +1,251 @@
+import io
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import sessionmaker
+
+from app.main import app
+from app.core.database import get_db
+from app.core.storage import LocalStorage
+from app.models.base import Base
+from app.models.doctor import Doctor
+from app.models.tenant import Tenant
+from app.models.staff import StaffMember
+from app.core.security import create_access_token, hash_password
+
+TEST_DATABASE_URL = "sqlite:///:memory:"
+test_engine = create_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+@pytest.fixture(autouse=True)
+def isolated_storage(tmp_path, monkeypatch):
+    storage = LocalStorage(base_dir=str(tmp_path))
+    monkeypatch.setattr("app.api.routes.doctor.get_storage", lambda: storage)
+    return storage
+
+
+@pytest.fixture(scope="function")
+def db_session():
+    Base.metadata.create_all(bind=test_engine)
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture(scope="function")
+def client(db_session):
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def _seed_clinic(db_session):
+    doctor = Doctor(
+        email="owner@clinic.com",
+        full_name="Dr. Owner",
+        phone="+91 99999 00001",
+        bio="Doctor personal bio",
+        app_icon_url="/uploads/icons/app_icon.png",
+        onboarding_completed=False,
+        auth_provider="email",
+        is_active=True,
+    )
+    db_session.add(doctor)
+    db_session.commit()
+    db_session.refresh(doctor)
+
+    tenant = Tenant(
+        doctor_id=doctor.id,
+        slug="owner-clinic",
+        status="active",
+        clinic_name="Original Clinic",
+        location="Bengaluru",
+        clinic_phone="+91 80 1234 5678",
+        clinic_email="desk@clinic.com",
+        clinic_bio="Original clinic description",
+    )
+    db_session.add(tenant)
+    db_session.commit()
+    db_session.refresh(tenant)
+
+    staff = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Receptionist Rita",
+        phone="+91 90000 00002",
+        role="Receptionist",
+        department="Front Desk",
+        can_login=True,
+        username="rita_desk",
+        hashed_password=hash_password("Secret@123"),
+        must_change_password=False,
+        token_version=1,
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+
+    owner_token = create_access_token(str(doctor.id))
+    staff_token = create_access_token(
+        str(staff.id),
+        claims={
+            "user_type": "staff",
+            "doctor_id": str(doctor.id),
+            "token_version": staff.token_version,
+        },
+    )
+    return doctor, tenant, staff, owner_token, staff_token
+
+
+def test_clinic_settings_isolation_and_partial_update(client, db_session):
+    doctor, tenant, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    # Update clinic settings
+    res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={
+            "clinic_name": "Updated Care Clinic",
+            "clinic_bio": "New clinic overview",
+            "clinic_phone": "+91 80 9999 8888",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["clinic_name"] == "Updated Care Clinic"
+    assert data["clinic_bio"] == "New clinic overview"
+    assert data["clinic_phone"] == "+91 80 9999 8888"
+    # Unchanged fields preserved
+    assert data["location"] == "Bengaluru"
+    assert data["clinic_email"] == "desk@clinic.com"
+
+    # Doctor personal fields and onboarding status must remain untouched
+    db_session.refresh(doctor)
+    assert doctor.bio == "Doctor personal bio"
+    assert doctor.phone == "+91 99999 00001"
+    assert doctor.app_icon_url == "/uploads/icons/app_icon.png"
+    assert doctor.onboarding_completed is False
+
+
+def test_clinic_settings_rejects_blank_clinic_name(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_name": "   "},
+    )
+    assert res.status_code == 422
+
+
+def test_clinic_logo_upload_is_atomic_and_rejects_svg(client, db_session):
+    _, tenant, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    # Reject SVG
+    svg_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("evil.svg", io.BytesIO(b"<svg></svg>"), "image/svg+xml")},
+    )
+    assert svg_res.status_code == 400
+
+    # Valid PNG upload returns URL without mutating DB yet
+    png_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32), "image/png")},
+    )
+    assert png_res.status_code == 200
+    logo_url = png_res.json()["clinic_logo_url"]
+    assert logo_url
+
+    db_session.refresh(tenant)
+    assert tenant.clinic_logo_url is None
+
+    # Committing via PUT persists the logo
+    save_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_logo_url": logo_url},
+    )
+    assert save_res.status_code == 200
+    assert save_res.json()["clinic_logo_url"] == logo_url
+
+
+def test_staff_can_read_clinic_settings_but_cannot_mutate(client, db_session):
+    _, _, _, _, staff_token = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {staff_token}"}
+
+    get_res = client.get("/api/v1/doctor/clinic-settings", headers=headers)
+    assert get_res.status_code == 200
+    data = get_res.json()
+    assert data["clinic_name"] == "Original Clinic"
+    assert data["clinic_phone"] == "+91 80 1234 5678"
+    assert data["clinic_email"] == "desk@clinic.com"
+    assert data["clinic_bio"] == "Original clinic description"
+
+    put_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_name": "Hacked Clinic"},
+    )
+    assert put_res.status_code == 403
+
+    logo_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
+    )
+    assert logo_res.status_code == 403
+
+
+def test_clinic_settings_rejects_invalid_email_and_unsafe_logo_url(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    bad_email_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_email": "not-an-email"},
+    )
+    assert bad_email_res.status_code == 422
+
+    bad_logo_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_logo_url": "javascript:alert(1)"},
+    )
+    assert bad_logo_res.status_code == 422
+
+
+def test_clinic_logo_ignores_spoofed_filename_extension(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("evil.svg", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+    )
+    assert res.status_code == 200
+    logo_url = res.json()["clinic_logo_url"]
+    assert logo_url.endswith(".png")

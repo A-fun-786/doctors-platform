@@ -1,6 +1,7 @@
 import uuid
 from typing import Optional, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.auth import validate_email_id
 
 
 class ServicesConfig(BaseModel):
@@ -45,6 +46,65 @@ class DoctorProfileUpdateRequest(BaseModel):
     location: Optional[str] = None
     services: Optional[ServicesConfig] = None
     onboarding_completed: Optional[bool] = None
+
+
+class ClinicSettingsResponse(BaseModel):
+    """Clinic-centric settings shared across clinic owner and staff members."""
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_id: Optional[uuid.UUID] = None
+    tenant_slug: Optional[str] = None
+    clinic_name: Optional[str] = None
+    location: Optional[str] = None
+    clinic_phone: Optional[str] = None
+    clinic_email: Optional[str] = None
+    clinic_bio: Optional[str] = None
+    clinic_logo_url: Optional[str] = None
+    services: ServicesConfig
+
+
+class ClinicSettingsUpdateRequest(BaseModel):
+    """Partial update payload for clinic-centric settings (owner only)."""
+    clinic_name: Optional[str] = Field(default=None, max_length=255)
+    location: Optional[str] = Field(default=None, max_length=500)
+    clinic_phone: Optional[str] = Field(default=None, max_length=50)
+    clinic_email: Optional[str] = Field(default=None, max_length=255)
+    clinic_bio: Optional[str] = Field(default=None, max_length=500)
+    clinic_logo_url: Optional[str] = None
+
+    @field_validator("clinic_name")
+    @classmethod
+    def validate_clinic_name_not_blank(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not v.strip():
+            raise ValueError("Clinic name cannot be empty or whitespace.")
+        return v.strip() if v is not None else None
+
+    @field_validator("clinic_email")
+    @classmethod
+    def validate_clinic_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        return validate_email_id(cleaned)
+
+    @field_validator("clinic_logo_url")
+    @classmethod
+    def validate_clinic_logo_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        lowered = cleaned.lower()
+        if not (
+            lowered.startswith("/uploads/")
+            or lowered.startswith("https://")
+            or lowered.startswith("http://")
+        ):
+            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        return cleaned
 
 
 class PublicDoctorProfileResponse(BaseModel):

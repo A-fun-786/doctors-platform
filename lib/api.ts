@@ -19,6 +19,10 @@ export interface Tenant {
   slug: string;
   clinic_name?: string | null;
   location?: string | null;
+  clinic_phone?: string | null;
+  clinic_email?: string | null;
+  clinic_bio?: string | null;
+  clinic_logo_url?: string | null;
   service_appointment?: boolean;
   service_video_consultation?: boolean;
   service_medicine_inventory?: boolean;
@@ -79,6 +83,27 @@ export interface DoctorProfileResponse {
   clinic_name?: string | null;
   location?: string | null;
   services: ServicesConfig;
+}
+
+export interface ClinicSettingsResponse {
+  tenant_id?: string | null;
+  tenant_slug?: string | null;
+  clinic_name?: string | null;
+  location?: string | null;
+  clinic_phone?: string | null;
+  clinic_email?: string | null;
+  clinic_bio?: string | null;
+  clinic_logo_url?: string | null;
+  services: ServicesConfig;
+}
+
+export interface ClinicSettingsUpdateRequest {
+  clinic_name?: string;
+  location?: string;
+  clinic_phone?: string;
+  clinic_email?: string;
+  clinic_bio?: string;
+  clinic_logo_url?: string;
 }
 
 export interface DoctorProfileUpdateRequest {
@@ -596,6 +621,46 @@ export async function updateDoctorProfile(
     method: "PUT",
     requireAuth: true,
     body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Retrieve clinic-centric settings shared across clinic owner and staff members.
+ */
+export async function getClinicSettings(): Promise<ClinicSettingsResponse> {
+  return apiFetch<ClinicSettingsResponse>("/api/v1/doctor/clinic-settings", {
+    method: "GET",
+    requireAuth: true,
+    cache: "no-store",
+  });
+}
+
+/**
+ * Update clinic-centric settings (owner only) without mutating doctor personal bio or onboarding.
+ */
+export async function updateClinicSettings(
+  payload: ClinicSettingsUpdateRequest
+): Promise<ClinicSettingsResponse> {
+  return apiFetch<ClinicSettingsResponse>("/api/v1/doctor/clinic-settings", {
+    method: "PUT",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Upload a clinic logo image (returns URL without committing until clinic settings are saved).
+ */
+export async function uploadClinicLogo(
+  file: File
+): Promise<{ message: string; clinic_logo_url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return apiFetch<{ message: string; clinic_logo_url: string }>("/api/v1/doctor/clinic-logo", {
+    method: "POST",
+    requireAuth: true,
+    body: formData,
   });
 }
 

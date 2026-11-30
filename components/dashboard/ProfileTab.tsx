@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { CheckCircle2, AlertCircle, X } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   DoctorMeResponse,
   DoctorProfileResponse,
@@ -10,6 +9,8 @@ import {
   uploadDoctorAvatar,
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
+import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
+import StatusBanner from "@/components/ui/StatusBanner";
 import ProfileViewCard from "./profile/ProfileViewCard";
 import ProfileEditForm from "./profile/ProfileEditForm";
 
@@ -41,8 +42,12 @@ export default function ProfileTab({
   );
 
   // Avatar lifecycle buffer state (avoids orphaned uploads if cancelled)
-  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
-  const [previewAvatarUrl, setPreviewAvatarUrl] = useState<string | null>(null);
+  const {
+    pendingFile: pendingAvatarFile,
+    previewUrl: previewAvatarUrl,
+    selectFile: selectAvatarFile,
+    clearPending: clearPendingAvatar,
+  } = useBufferedImageUpload();
 
   const [services, setServices] = useState<ServicesConfig>(
     initialProfile?.services || {
@@ -57,33 +62,39 @@ export default function ProfileTab({
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const successTimerRef = useRef<number | null>(null);
 
-  // Clean up object URLs on unmount or when preview changes
+  // Sync local state with props when not actively editing
+  useEffect(() => {
+    if (isEditing) return;
+    setFullName(initialProfile?.full_name || doctor.full_name || "");
+    setClinicName(initialProfile?.clinic_name || "");
+    setLocation(initialProfile?.location || "");
+    setSpeciality(initialProfile?.speciality || "");
+    setBio(initialProfile?.bio || "");
+    setPhone(initialProfile?.phone || doctor.phone || "");
+    setAvatarUrl(initialProfile?.avatar_url || doctor.avatar_url || DEFAULT_DOCTOR_AVATAR);
+    if (initialProfile?.services) {
+      setServices(initialProfile.services);
+    }
+  }, [isEditing, initialProfile, doctor]);
+
   useEffect(() => {
     return () => {
-      if (previewAvatarUrl) {
-        URL.revokeObjectURL(previewAvatarUrl);
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
       }
     };
-  }, [previewAvatarUrl]);
+  }, []);
 
   // Buffer avatar file locally without immediate network upload
   const handleSelectAvatarFile = (file: File) => {
-    if (previewAvatarUrl) {
-      URL.revokeObjectURL(previewAvatarUrl);
-    }
-    const newPreviewUrl = URL.createObjectURL(file);
-    setPendingAvatarFile(file);
-    setPreviewAvatarUrl(newPreviewUrl);
+    selectAvatarFile(file);
     setSaveError(null);
   };
 
   const handleResetAvatar = () => {
-    if (previewAvatarUrl) {
-      URL.revokeObjectURL(previewAvatarUrl);
-    }
-    setPendingAvatarFile(null);
-    setPreviewAvatarUrl(null);
+    clearPendingAvatar();
     setAvatarUrl(DEFAULT_DOCTOR_AVATAR);
   };
 
@@ -96,11 +107,7 @@ export default function ProfileTab({
 
   // Revert changes back to initial state
   const handleCancelEdit = () => {
-    if (previewAvatarUrl) {
-      URL.revokeObjectURL(previewAvatarUrl);
-    }
-    setPendingAvatarFile(null);
-    setPreviewAvatarUrl(null);
+    clearPendingAvatar();
 
     setFullName(initialProfile?.full_name || doctor.full_name || "");
     setClinicName(initialProfile?.clinic_name || "");
@@ -136,11 +143,7 @@ export default function ProfileTab({
         const uploadRes = await uploadDoctorAvatar(pendingAvatarFile);
         finalAvatarUrl = uploadRes.avatar_url;
         setAvatarUrl(finalAvatarUrl);
-        setPendingAvatarFile(null);
-        if (previewAvatarUrl) {
-          URL.revokeObjectURL(previewAvatarUrl);
-          setPreviewAvatarUrl(null);
-        }
+        clearPendingAvatar();
       }
 
       const updated = await updateDoctorProfile({
@@ -157,7 +160,10 @@ export default function ProfileTab({
       onProfileUpdated(updated);
       setSaveSuccess("Profile updated successfully! Changes are live on your practice portal.");
       setIsEditing(false);
-      setTimeout(() => setSaveSuccess(null), 4000);
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = window.setTimeout(() => setSaveSuccess(null), 4000);
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : "Failed to update profile settings.");
     } finally {
@@ -171,35 +177,19 @@ export default function ProfileTab({
     <div className="space-y-6">
       {/* Feedback Notifications */}
       {saveSuccess && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-800 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{saveSuccess}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSaveSuccess(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <StatusBanner
+          variant="success"
+          message={saveSuccess}
+          onDismiss={() => setSaveSuccess(null)}
+        />
       )}
 
       {saveError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm font-semibold text-red-700 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-            <span>{saveError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSaveError(null)}
-            className="text-red-700 hover:text-red-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <StatusBanner
+          variant="error"
+          message={saveError}
+          onDismiss={() => setSaveError(null)}
+        />
       )}
 
       {!isEditing ? (
