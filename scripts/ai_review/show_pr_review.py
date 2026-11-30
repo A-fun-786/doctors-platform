@@ -10,12 +10,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
 from typing import Any
 
 COMMENT_MARKER = "<!-- agy-ai-code-review -->"
+TRUSTED_BOT_LOGINS = frozenset({"github-actions[bot]", "agy-reviewer[bot]"})
+PR_URL_RE = re.compile(r"^https?://[^/]+/([^/]+/[^/]+)/pull/\d+")
+
+
+def _configure_utf8_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -33,8 +46,11 @@ def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def extract_ai_review_comment(comments: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Return the latest PR comment containing the `agy` review marker."""
+    """Return the latest bot-authored PR comment containing the `agy` review marker."""
     for comment in reversed(comments):
+        user = comment.get("user")
+        if isinstance(user, dict) and user.get("login") not in TRUSTED_BOT_LOGINS:
+            continue
         body = comment.get("body")
         if isinstance(body, str) and COMMENT_MARKER in body:
             return comment
@@ -42,11 +58,27 @@ def extract_ai_review_comment(comments: list[dict[str, Any]]) -> dict[str, Any] 
 
 
 def extract_ai_check_status(status_checks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Extract the `AI Code Review` check entry from `gh pr view --json statusCheckRollup`."""
-    for item in status_checks:
-        if item.get("name") == "AI Code Review" or item.get("context") == "AI Code Review":
-            return item
-    return None
+    """Extract the latest `AI Code Review` check entry from `gh pr view --json statusCheckRollup`."""
+    matches = [
+        item
+        for item in status_checks
+        if item.get("name") == "AI Code Review" or item.get("context") == "AI Code Review"
+    ]
+    if not matches:
+        return None
+    return max(
+        matches,
+        key=lambda item: str(item.get("completedAt") or item.get("startedAt") or ""),
+    )
+
+
+def _flatten_paginated_comments(raw_stdout: str) -> list[dict[str, Any]]:
+    payload = json.loads(raw_stdout or "[]")
+    if not isinstance(payload, list):
+        return []
+    if payload and all(isinstance(item, list) for item in payload):
+        return [comment for page in payload for comment in page if isinstance(comment, dict)]
+    return [comment for comment in payload if isinstance(comment, dict)]
 
 
 def resolve_pr_context(pr_ref: str | None) -> tuple[str, int, str, dict[str, Any] | None]:
@@ -65,11 +97,14 @@ def resolve_pr_context(pr_ref: str | None) -> tuple[str, int, str, dict[str, Any
     checks = data.get("statusCheckRollup") or []
     ai_check = extract_ai_check_status(checks)
 
-    # Derive owner/repo reliably from `gh repo view`.
-    repo_res = run_gh(["repo", "view", "--json", "nameWithOwner"])
-    if repo_res.returncode != 0:
-        raise RuntimeError(repo_res.stderr.strip() or "Failed to resolve repository via `gh repo view`.")
-    repo_slug = json.loads(repo_res.stdout)["nameWithOwner"]
+    url_match = PR_URL_RE.match(url)
+    if url_match:
+        repo_slug = url_match.group(1)
+    else:
+        repo_res = run_gh(["repo", "view", "--json", "nameWithOwner"])
+        if repo_res.returncode != 0:
+            raise RuntimeError(repo_res.stderr.strip() or "Failed to resolve repository via `gh repo view`.")
+        repo_slug = json.loads(repo_res.stdout)["nameWithOwner"]
     return repo_slug, number, url, ai_check
 
 
@@ -87,7 +122,7 @@ def format_pr_review_output(
     ]
     if ai_check:
         status = ai_check.get("status") or ai_check.get("state") or "UNKNOWN"
-        conclusion = ai_check.get("conclusion") or "PENDING"
+        conclusion = ai_check.get("conclusion") or ai_check.get("state") or "PENDING"
         lines.append(f"Check (`AI Code Review`): status={status}, conclusion={conclusion}")
     else:
         lines.append("Check (`AI Code Review`): NOT FOUND (workflow may not have started or workflow file is not on base branch yet)")
@@ -106,6 +141,7 @@ def format_pr_review_output(
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_utf8_streams()
     parser = argparse.ArgumentParser(
         description="Display the latest `agy` AI Code Review status and PR comment for a pull request."
     )
@@ -120,13 +156,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         repo_slug, pr_number, pr_url, ai_check = resolve_pr_context(args.pr)
         comments_res = run_gh(
-            ["api", "--paginate", f"/repos/{repo_slug}/issues/{pr_number}/comments"]
+            ["api", "--paginate", "--slurp", f"/repos/{repo_slug}/issues/{pr_number}/comments"]
         )
         if comments_res.returncode != 0:
             raise RuntimeError(
                 comments_res.stderr.strip() or "Failed to fetch PR comments via `gh api`."
             )
-        comments = json.loads(comments_res.stdout or "[]")
+        comments = _flatten_paginated_comments(comments_res.stdout)
         comment = extract_ai_review_comment(comments)
         print(format_pr_review_output(repo_slug, pr_number, pr_url, ai_check, comment))
         return 0
