@@ -665,8 +665,13 @@ def _is_binary_diff_section(section: str) -> bool:
 
 
 def _chunk_long_line(prefix: str, line: str, max_chars: int) -> list[str]:
-    step = max(1, max_chars - len(prefix))
-    return [prefix + line[i : i + step] for i in range(0, len(line), step)]
+    if max_chars < 1:
+        return []
+    effective_prefix = prefix if len(prefix) < max_chars else ""
+    step = max(1, max_chars - len(effective_prefix))
+    if not line:
+        return [effective_prefix] if effective_prefix else []
+    return [effective_prefix + line[i : i + step] for i in range(0, len(line), step)]
 
 
 def _split_oversized_section(file_path: str, section: str, max_chars: int) -> list[str]:
@@ -722,7 +727,9 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 buf_len += len(ln)
         if buf:
             pieces.append("".join(buf))
-        return pieces or [section[:max_chars]]
+        if not pieces and section:
+            pieces = [section[i : i + max_chars] for i in range(0, len(section), max_chars)]
+        return pieces
 
     pieces = []
     budget = max(1, max_chars - len(header))
@@ -737,9 +744,29 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 current_len = 0
             hunk_lines = _split_lines_lf(hunk, keepends=True)
             hunk_hdr = hunk_lines[0] if hunk_lines and hunk_lines[0].startswith("@@ ") else ""
-            piece_prefix = header + hunk_hdr
-            if len(piece_prefix) >= max_chars:
+
+            # Determine piece_prefix for hunk pieces, ensuring piece 2..N retain @@ hunk context
+            piece_prefix = ""
+            if hunk_hdr:
+                if len(header + hunk_hdr) < max_chars:
+                    piece_prefix = header + hunk_hdr
+                elif len(hunk_hdr) < max_chars:
+                    fallback_hdr = f"diff --git a/{file_path} b/{file_path}\n"
+                    if len(fallback_hdr + hunk_hdr) < max_chars:
+                        piece_prefix = fallback_hdr + hunk_hdr
+                    else:
+                        piece_prefix = hunk_hdr
+                else:
+                    core_hdr = re.sub(r"^(@@\s+-[0-9,]+\s+\+[0-9,]+\s+@@).*", r"\1\n", hunk_hdr)
+                    if len(core_hdr) < max_chars:
+                        piece_prefix = core_hdr
+                    elif 3 <= max_chars:
+                        piece_prefix = "@@\n" if 3 < max_chars else "@@"
+                    else:
+                        piece_prefix = hunk_hdr[: max(0, max_chars - 1)] if max_chars > 1 else ""
+            elif len(header) < max_chars:
                 piece_prefix = header
+
             line_budget = max(1, max_chars - len(piece_prefix))
             line_buf: list[str] = []
             line_len = 0
@@ -758,7 +785,7 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 else:
                     line_buf.append(hunk_line)
                     line_len += len(hunk_line)
-            if line_buf or hunk_hdr and not body_lines:
+            if line_buf or (hunk_hdr and not body_lines):
                 pieces.append(piece_prefix + "".join(line_buf))
             continue
 
