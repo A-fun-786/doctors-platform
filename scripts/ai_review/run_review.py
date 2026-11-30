@@ -502,7 +502,7 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos < len(rest):
                 if rest[pos] == '"':
                     scanned_b = _scan_c_quoted_token(rest, pos)
-                    if scanned_b is not None:
+                    if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
                         return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(scanned_b[0], "b/")
                 else:
                     return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(rest[pos:], "b/")
@@ -515,8 +515,8 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos == -1:
                 break
             scanned_b = _scan_c_quoted_token(rest, pos + 1)
-            if scanned_b is not None and scanned_b[1] == len(rest):
-                return _strip_git_prefix(rest[:pos], "a/"), _strip_git_prefix(scanned_b[0], "b/")
+            if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
+                return _strip_git_prefix(rest[:pos].rstrip(" "), "a/"), _strip_git_prefix(scanned_b[0], "b/")
             search_idx = pos + 1
 
     # Case 3: Both unquoted — check identical `a/<p> b/<p>` first (handles paths containing " b/").
@@ -534,15 +534,26 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
         if " b/" in rest:
             left, right = rest.rsplit(" b/", 1)
             return _strip_git_prefix(left, "a/"), right
+    elif " b/" in rest:
+        left, right = rest.rsplit(" b/", 1)
+        return _strip_git_prefix(left, "a/"), right
+    elif " " in rest:
+        parts = rest.split(" ")
+        if len(parts) == 2:
+            return parts[0], parts[1]
 
     return None, None
 
 
 def _clean_header_path(raw: str) -> str:
-    stripped = raw.rstrip("\r")
-    if not stripped.startswith('"') and "\t" in stripped:
-        stripped = stripped.split("\t", 1)[0]
-    return _unquote_git_path(stripped.strip())
+    cleaned = raw.rstrip("\r\n").lstrip(" \t")
+    if cleaned.startswith('"'):
+        scanned = _scan_c_quoted_token(cleaned, 0)
+        if scanned is not None:
+            return scanned[0]
+    if "\t" in cleaned:
+        cleaned = cleaned.split("\t", 1)[0]
+    return _unquote_git_path(cleaned.strip())
 
 
 def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
@@ -559,11 +570,11 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
         line_clean = line.rstrip("\r")
         if line_clean.startswith("@@ "):
             break
-        if line_clean.startswith("--- "):
+        if line_clean.startswith("--- ") or line_clean.startswith("---\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 old_path = _strip_git_prefix(raw, "a/")
-        elif line_clean.startswith("+++ "):
+        elif line_clean.startswith("+++ ") or line_clean.startswith("+++\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 new_path = _strip_git_prefix(raw, "b/")
@@ -575,6 +586,18 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
             old_path = _unquote_git_path(line_clean[len("copy from ") :].strip())
         elif line_clean.startswith("copy to "):
             new_path = _unquote_git_path(line_clean[len("copy to ") :].strip())
+        elif line_clean.startswith("Binary files ") and line_clean.endswith(" differ"):
+            middle = line_clean[len("Binary files ") : -len(" differ")].strip()
+            if " and " in middle:
+                b_old, b_new = middle.rsplit(" and ", 1)
+                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
+                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
+        elif line_clean.startswith("Files ") and line_clean.endswith(" differ"):
+            middle = line_clean[len("Files ") : -len(" differ")].strip()
+            if " and " in middle:
+                b_old, b_new = middle.rsplit(" and ", 1)
+                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
+                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
@@ -774,13 +797,39 @@ def split_diff_into_sections(raw_diff: str) -> list[tuple[str, str]]:
                 current_lines.append(line)
     else:
         for idx, line in enumerate(lines):
-            is_new_nongit_file = (
-                bool(current_lines)
-                and line.startswith("--- ")
-                and idx + 2 < len(lines)
-                and lines[idx + 1].startswith("+++ ")
-                and lines[idx + 2].startswith("@@ ")
-            )
+            is_new_nongit_file = False
+            if current_lines:
+                has_content = any(
+                    l.startswith(("--- ", "---\t", "Binary files ", "Files ")) for l in current_lines
+                )
+                if has_content:
+                    if line.startswith("diff ") and not line.startswith("diff --git "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Index: "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Binary files ") or line.startswith("Files "):
+                        is_new_nongit_file = True
+                    elif (line.startswith("--- ") or line.startswith("---\t")) and idx + 1 < len(lines):
+                        next_line = lines[idx + 1]
+                        if next_line.startswith("+++ ") or next_line.startswith("+++\t"):
+                            for j in range(idx + 2, min(idx + 6, len(lines))):
+                                ahead = lines[j]
+                                if (
+                                    ahead.startswith("@@ ")
+                                    or ahead.startswith("Binary files ")
+                                    or ahead.startswith("GIT binary patch")
+                                    or ahead.startswith("new file mode ")
+                                    or ahead.startswith("deleted file mode ")
+                                    or ahead.startswith("index ")
+                                    or ahead.startswith("--- ")
+                                    or ahead.startswith("diff ")
+                                    or ahead.startswith("Index: ")
+                                ):
+                                    is_new_nongit_file = True
+                                    break
+                            if not is_new_nongit_file and idx + 2 >= len(lines):
+                                is_new_nongit_file = True
+
             if is_new_nongit_file:
                 section = "".join(current_lines)
                 sections.append((extract_diff_file_path(section), section))
