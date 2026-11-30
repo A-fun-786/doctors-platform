@@ -1125,10 +1125,15 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
     try:
         parsed = json.loads(stripped)
         if isinstance(parsed, dict):
-            if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
-                return parsed["result"]
+            if parsed.get("event") == "result":
+                res = parsed.get("result")
+                if not isinstance(res, dict):
+                    raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
+                return res
             if parsed.get("event") == "error":
                 raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
+            if "event" in parsed:
+                raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
             return parsed
         raise ReviewExecutionError("agy JSON envelope must be a JSON object.")
     except json.JSONDecodeError:
@@ -1159,10 +1164,10 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
                 raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
             result_envelope = res
 
+    if last_error:
+        raise ReviewExecutionError(f"agy execution emitted stream error: {last_error[:500]}")
     if result_envelope is not None:
         return result_envelope
-    if last_error:
-        raise ReviewExecutionError(f"agy execution emitted stream error without result: {last_error[:500]}")
     if parsed_any_event:
         raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
     raise ReviewExecutionError(f"agy returned malformed JSON envelope. Raw output prefix: {raw_stdout[:300]!r}")
@@ -1294,8 +1299,12 @@ def invoke_agy(
     except OSError as exc:
         exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
         exec_error.__cause__ = exc
+    except Exception as exc:
+        exec_error = ReviewExecutionError(f"Unexpected error executing agy binary {resolved_bin!r}: {exc}")
+        exec_error.__cause__ = exc
+    finally:
+        after_snapshot = snapshot_workspace(repo_root)
 
-    after_snapshot = snapshot_workspace(repo_root)
     if before_snapshot != after_snapshot:
         raise ReviewExecutionError(
             "SAFETY VIOLATION: Repository working tree or index changed during AI review execution. "
