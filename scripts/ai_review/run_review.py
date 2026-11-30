@@ -1200,6 +1200,81 @@ def _extract_chunk_files(diff_chunk: str) -> list[str]:
     return files
 
 
+def _detect_context_skew(
+    repo_root: Path | None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+) -> bool:
+    """Detect local pre-push context skew: uncommitted changes or mismatched branch/HEAD."""
+    if repo_root is None:
+        return False
+    try:
+        # 1. Check if repo_root has uncommitted modifications (working tree or index)
+        status_res = subprocess.run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if status_res.returncode == 0:
+            for line in status_res.stdout.splitlines():
+                entry = line.strip()
+                if not entry:
+                    continue
+                path = entry[3:].strip()
+                if not _is_transient_snapshot_path(path):
+                    return True
+
+        # 2. Check if current checked-out HEAD differs from the ref being pushed
+        head_sha_res = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        head_sha = head_sha_res.stdout.strip() if head_sha_res.returncode == 0 else ""
+
+        branch_res = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        current_branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
+
+        if pushed_ref:
+            pref = pushed_ref.strip()
+            if current_branch:
+                short_pushed = pref[len("refs/heads/") :] if pref.startswith("refs/heads/") else pref
+                short_curr = current_branch[len("refs/heads/") :] if current_branch.startswith("refs/heads/") else current_branch
+                if short_pushed != short_curr:
+                    return True
+            else:
+                return True
+
+        if pushed_sha and head_sha:
+            peeled_pushed = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{pushed_sha.strip()}^{{commit}}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            target_sha = (
+                peeled_pushed.stdout.strip()
+                if peeled_pushed.returncode == 0 and peeled_pushed.stdout.strip()
+                else pushed_sha.strip()
+            )
+            if target_sha != head_sha:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def build_review_prompt(
     prompt_template: str,
     agents_md: str,
@@ -1210,9 +1285,23 @@ def build_review_prompt(
     ranges: list[str],
     batch_index: int,
     batch_total: int,
+    repo_root: Path | None = None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+    context_skew: bool | None = None,
+    is_skewed: bool | None = None,
 ) -> str:
     fence = _diff_fence(diff_chunk)
     batch_files = _extract_chunk_files(diff_chunk)
+
+    has_skew = False
+    if context_skew is True or is_skewed is True:
+        has_skew = True
+    elif context_skew is False and is_skewed is False:
+        has_skew = False
+    elif repo_root is not None:
+        has_skew = _detect_context_skew(repo_root, pushed_ref=pushed_ref, pushed_sha=pushed_sha)
+
     sections = [
         prompt_template.strip(),
         "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
@@ -1223,6 +1312,12 @@ def build_review_prompt(
         f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
         f"- All Reviewable Changed Files ({len(included_files)}): {', '.join(included_files) or 'none'}",
     ]
+    if has_skew:
+        sections.append(
+            "- ALERT — Local Workspace State Differs from Outgoing Commit: "
+            "Working tree is dirty or HEAD differs from the pushed ref. "
+            "Inspect the Unified Git Diff directly and do not rely on local file contents."
+        )
     if batch_total > 1:
         sections.append(
             "- Multi-Batch Note: Other changed files (including test files) may appear in other batches; "
@@ -1818,6 +1913,13 @@ def main(argv: list[str] | None = None) -> int:
 
         all_findings: list[dict[str, Any]] = []
         batch_summaries: list[str] = []
+        pushed_ref_val: str | None = None
+        pushed_sha_val: str | None = None
+        if args.mode == "pre-push":
+            active_refs = [r for r in refs if not _is_zero_sha(r.local_sha)]
+            if active_refs:
+                pushed_ref_val = active_refs[0].local_ref
+                pushed_sha_val = active_refs[0].local_sha
 
         for idx, chunk in enumerate(chunks, start=1):
             full_prompt = build_review_prompt(
@@ -1830,6 +1932,9 @@ def main(argv: list[str] | None = None) -> int:
                 ranges=ranges,
                 batch_index=idx,
                 batch_total=len(chunks),
+                repo_root=repo_root if args.mode == "pre-push" else None,
+                pushed_ref=pushed_ref_val,
+                pushed_sha=pushed_sha_val,
             )
             batch_result = invoke_agy(
                 prompt=full_prompt,
