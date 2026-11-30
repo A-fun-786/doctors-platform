@@ -24,6 +24,17 @@ ALLOWED_IMAGE_EXTENSIONS: dict[str, str] = {
 }
 MAX_CLINIC_LOGO_BYTES = 2 * 1024 * 1024
 
+
+def _has_valid_image_signature(header: bytes, content_type: str) -> bool:
+    """Verify file magic bytes match the declared raster image MIME type."""
+    if content_type == "image/png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return header.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
+
 router = APIRouter(prefix="/doctor", tags=["doctor"])
 
 
@@ -227,10 +238,23 @@ def upload_clinic_logo(
     file.file.seek(0, 2)
     size = file.file.tell()
     file.file.seek(0)
+    if size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded image file cannot be empty.",
+        )
     if size > MAX_CLINIC_LOGO_BYTES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Image file size must be less than 2MB.",
+        )
+
+    header = file.file.read(12)
+    file.file.seek(0)
+    if not _has_valid_image_signature(header, content_type):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File contents do not match a valid PNG, JPG, or WebP image.",
         )
 
     tenant = current_doctor.tenant

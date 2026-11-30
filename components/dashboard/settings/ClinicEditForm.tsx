@@ -141,7 +141,7 @@ export default function ClinicEditForm({
               id={clinicNameId}
               type="text"
               required
-              maxLength={100}
+              maxLength={255}
               value={clinicName}
               onChange={(e) => onClinicNameChange(e.target.value)}
               className="w-full h-11 pl-11 pr-3.5 border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 bg-slate-50/60 hover:bg-white focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
@@ -163,7 +163,7 @@ export default function ClinicEditForm({
             <input
               id={locationId}
               type="text"
-              maxLength={100}
+              maxLength={500}
               value={location}
               onChange={(e) => onLocationChange(e.target.value)}
               className="w-full h-11 pl-11 pr-3.5 border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 bg-slate-50/60 hover:bg-white focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
@@ -185,7 +185,7 @@ export default function ClinicEditForm({
             <input
               id={phoneId}
               type="tel"
-              maxLength={20}
+              maxLength={50}
               value={phone}
               onChange={(e) => {
                 const val = e.target.value.replace(/[^\d+()\s-]/g, "");

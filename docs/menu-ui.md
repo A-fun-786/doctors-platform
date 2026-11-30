@@ -22,5 +22,4 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - Fetches clinic-centric settings via `GET /api/v1/doctor/clinic-settings` for both clinic owners and staff members, and saves owner updates via `POST /api/v1/doctor/clinic-logo` and `PUT /api/v1/doctor/clinic-settings` without mutating doctor personal bio, Android app icon, or onboarding status.
 - Renders:
   - **Settings Header & Section Navigation (`SETTINGS_SECTIONS`):** Extensible section registry starting with **Clinic Profile** (`clinic`).
-  - **Clinic Profile (`ClinicViewCard` / `ClinicEditForm`):** Displays the clinic logo (with `/gosmartclinic-icon.png` fallback), clinic name, copyable clinic ID/slug, an **Edit Clinic Profile** button for clinic owners, a 3-column contact & location grid (**Clinic Location**, **Contact Phone**, **Clinic Email**), and **About Clinic**.
-  - **Admin & Doctor Profile / My Profile Card:** Displays the logged-in user's name and email and navigates to the `profile` tab on click.
+  - **Clinic Profile (`ClinicViewCard` / `ClinicEditForm`):** Displays the clinic logo (with `/gosmartclinic-icon.png` fallback), clinic name, an **Edit Clinic Profile** button for clinic owners, a 3-column contact & location grid (**Clinic Location**, **Contact Phone**, **Clinic Email**), and **About Clinic**.

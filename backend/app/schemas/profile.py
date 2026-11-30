@@ -70,7 +70,7 @@ class ClinicSettingsUpdateRequest(BaseModel):
     clinic_phone: Optional[str] = Field(default=None, max_length=50)
     clinic_email: Optional[str] = Field(default=None, max_length=255)
     clinic_bio: Optional[str] = Field(default=None, max_length=500)
-    clinic_logo_url: Optional[str] = None
+    clinic_logo_url: Optional[str] = Field(default=None, max_length=1000)
 
     @field_validator("clinic_name")
     @classmethod
@@ -98,11 +98,11 @@ class ClinicSettingsUpdateRequest(BaseModel):
         if not cleaned:
             return ""
         lowered = cleaned.lower()
-        if not (
-            lowered.startswith("/uploads/")
-            or lowered.startswith("https://")
-            or lowered.startswith("http://")
-        ):
+        if lowered.startswith("/uploads/"):
+            if "\\" in cleaned or ".." in cleaned.split("/"):
+                raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+            return cleaned
+        if not (lowered.startswith("https://") or lowered.startswith("http://")):
             raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
         return cleaned
 

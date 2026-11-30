@@ -249,3 +249,50 @@ def test_clinic_logo_ignores_spoofed_filename_extension(client, db_session):
     assert res.status_code == 200
     logo_url = res.json()["clinic_logo_url"]
     assert logo_url.endswith(".png")
+
+
+def test_clinic_logo_rejects_empty_file_and_spoofed_magic_bytes(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    empty_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("empty.png", io.BytesIO(b""), "image/png")},
+    )
+    assert empty_res.status_code == 400
+
+    spoofed_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("fake.png", io.BytesIO(b"<script>alert(1)</script>"), "image/png")},
+    )
+    assert spoofed_res.status_code == 400
+
+    jpg_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.jpg", io.BytesIO(b"\xff\xd8\xff\xe0" + b"\x00" * 16), "image/jpeg")},
+    )
+    assert jpg_res.status_code == 200
+    assert jpg_res.json()["clinic_logo_url"].endswith(".jpg")
+
+    webp_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.webp", io.BytesIO(b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 8), "image/webp")},
+    )
+    assert webp_res.status_code == 200
+    assert webp_res.json()["clinic_logo_url"].endswith(".webp")
+
+
+def test_clinic_settings_rejects_path_traversal_logo_url(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_logo_url": "/uploads/../etc/passwd"},
+    )
+    assert res.status_code == 422
