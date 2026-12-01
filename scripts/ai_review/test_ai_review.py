@@ -1581,6 +1581,31 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         self.assertTrue(run_review._is_transient_snapshot_path("frontend/.next/"))
         self.assertFalse(run_review._is_transient_snapshot_path("backend/app/auth.py"))
 
+        # 8. Unquoted-old, C-quoted-new binary rename containing ' and ' must still fail closed.
+        quoted_and_rename = (
+            'diff --git a/backend/app/auth.py "b/assets/x.png and \\"y\\".png"\n'
+            "similarity index 100%\n"
+            "rename from backend/app/auth.py\n"
+            'rename to "assets/x.png and \\"y\\".png"\n'
+            'Binary files a/backend/app/auth.py and "b/assets/x.png and \\"y\\".png" differ\n'
+        )
+        old_p, new_p = run_review.extract_diff_paths(quoted_and_rename)
+        self.assertEqual(old_p, "backend/app/auth.py")
+        self.assertEqual(new_p, 'assets/x.png and "y".png')
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(quoted_and_rename)
+
+        no_rename_quoted = (
+            'diff --git a/AGENTS.md "b/assets/x.png and \\"y\\".png"\n'
+            'Binary files a/AGENTS.md and "b/assets/x.png and \\"y\\".png" differ\n'
+        )
+        self.assertEqual(
+            run_review.extract_diff_paths(no_rename_quoted),
+            ("AGENTS.md", 'assets/x.png and "y".png'),
+        )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(no_rename_quoted)
+
 
 if __name__ == "__main__":
     unittest.main()

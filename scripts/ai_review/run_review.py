@@ -604,6 +604,21 @@ def _parse_binary_differ_line(middle: str) -> tuple[str | None, str | None]:
         raw_old = _clean_header_path(middle[: -len(" and /dev/null")])
         return (None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")), None
 
+    if middle.endswith('"'):
+        search_idx = 0
+        while True:
+            pos = middle.find(' and "', search_idx)
+            if pos == -1:
+                break
+            scanned_b = _scan_c_quoted_token(middle, pos + len(" and "))
+            if scanned_b is not None and scanned_b[1] == len(middle):
+                raw_old = _clean_header_path(middle[:pos])
+                raw_new = scanned_b[0]
+                old_p = None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")
+                new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+                return old_p, new_p
+            search_idx = pos + 1
+
     if middle.startswith("a/") and " and b/" in middle:
         idx = 0
         while True:
@@ -665,8 +680,10 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
             prefix_len = len("Binary files ") if line_clean.startswith("Binary files ") else len("Files ")
             middle = line_clean[prefix_len : -len(" differ")].strip()
             b_old_p, b_new_p = _parse_binary_differ_line(middle)
-            if b_old_p is not None or b_new_p is not None:
-                old_path, new_path = b_old_p, b_new_p
+            if old_path is None and b_old_p is not None:
+                old_path = b_old_p
+            if new_path is None and b_new_p is not None:
+                new_path = b_new_p
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
