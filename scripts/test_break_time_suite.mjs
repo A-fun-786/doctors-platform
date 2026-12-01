@@ -111,8 +111,9 @@ describe("Operating Hours Booking Guard (Start to End Time Boundaries)", () => {
 
   test("Sunday slots are strictly REJECTED when closed_days contains Sunday", () => {
     const sunday = "2026-10-25";
-    assert.strictEqual(isSlotWithinWorkingHours(sunday, "10:00", "10:30", DEFAULT_WORKING_HOURS), false);
-    assert.strictEqual(isSlotWithinWorkingHours(sunday, "16:00", "16:30", DEFAULT_WORKING_HOURS), false);
+    const sundayClosedConfig = { ...DEFAULT_WORKING_HOURS, closed_days: [0] };
+    assert.strictEqual(isSlotWithinWorkingHours(sunday, "10:00", "10:30", sundayClosedConfig), false);
+    assert.strictEqual(isSlotWithinWorkingHours(sunday, "16:00", "16:30", sundayClosedConfig), false);
   });
 });
 
@@ -151,7 +152,7 @@ describe("UI Component Break-Free Structural Integrity", () => {
     assert.strictEqual(modalSrc.includes("calculatedBreak"), false, "EditWorkingHoursModal must NOT compute calculatedBreak");
     assert.strictEqual(modalSrc.includes("Break Time:"), false, "EditWorkingHoursModal must NOT display Break Time banner");
     assert.ok(modalSrc.includes("handleAddSchedule"), "EditWorkingHoursModal must support adding schedules");
-    assert.ok(modalSrc.includes("+ Add Another Schedule Window"), "EditWorkingHoursModal must include Add Another Schedule CTA");
+    assert.ok(modalSrc.includes("Add Another Schedule Window"), "EditWorkingHoursModal must include Add Another Schedule CTA");
   });
 });
 

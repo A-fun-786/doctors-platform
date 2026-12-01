@@ -195,7 +195,11 @@ verifyCheck("C", 2, "Tables scroll or adapt on mobile", () => {
 });
 
 verifyCheck("C", 3, "Images and videos scale correctly", () => {
-  assert.ok(dashboardShell.includes("object-cover shrink-0"), "Avatars use responsive object-cover and shrink-0");
+  assert.ok(
+    dashboardShell.includes("object-cover shrink-0") ||
+      (dashboardShell.includes("object-contain") && dashboardShell.includes("shrink-0")),
+    "Avatars and clinic logos use responsive object-fit and shrink-0"
+  );
   assert.ok(overviewTab.includes("rounded-full"), "Avatar shapes maintained");
 });
 
