@@ -6,7 +6,9 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_REGEX = re.compile(
+    r"^(?:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)$"
+)
 
 
 def validate_email_id(email: str) -> str:

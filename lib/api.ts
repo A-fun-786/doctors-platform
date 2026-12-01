@@ -1174,3 +1174,17 @@ export async function deleteStaffMember(staffId: string): Promise<void> {
     requireAuth: true,
   });
 }
+
+export async function suggestStaffUsername(
+  fullName: string,
+  phone: string = ""
+): Promise<{ username: string }> {
+  const query = new URLSearchParams({ full_name: fullName.trim() });
+  if (phone.trim()) {
+    query.set("phone", phone.trim());
+  }
+  return apiFetch<{ username: string }>(`/api/v1/staff/suggest-username?${query.toString()}`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}

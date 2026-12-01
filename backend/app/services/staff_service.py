@@ -15,100 +15,153 @@ from app.schemas.staff import (
     StaffMemberCreate,
     StaffMemberUpdate,
     StaffSummaryMetricsResponse,
+    USERNAME_ALLOWED_CHARS_REGEX,
 )
 
 HONORIFICS = {
     "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
     "prof", "prof.", "nurse", "sister", "brother"
 }
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_REGEX = USERNAME_ALLOWED_CHARS_REGEX
+STAFF_USER_DOMAIN_SUFFIX = "gosmartclinic.com"
+MAX_STAFF_USERNAME_LEN = 60
+MAX_CLINIC_LABEL_LEN = 20
 
 
-def generate_username_candidates(full_name: str) -> List[str]:
+def normalize_clinic_domain_label(
+    clinic_name: Optional[str],
+    tenant_slug: Optional[str] = None,
+) -> str:
+    """Normalize a clinic name (or tenant slug) into a compact alphanumeric subdomain label."""
+    raw = (clinic_name or "").strip() or (tenant_slug or "").strip()
+    cleaned = re.sub(r"[^a-z0-9]", "", raw.lower())
+    if not cleaned:
+        return "clinic"
+    return cleaned[:MAX_CLINIC_LABEL_LEN]
+
+
+def _format_clinic_username(local: str, domain: str) -> str:
+    """Combine local part and domain while keeping total length within MAX_STAFF_USERNAME_LEN."""
+    max_local = MAX_STAFF_USERNAME_LEN - len(domain) - 1
+    if max_local < 3:
+        max_local = 3
+    trimmed = local[:max_local]
+    return f"{trimmed}@{domain}"
+
+
+def generate_username_candidates(
+    full_name: str,
+    phone: str = "",
+    clinic_name: Optional[str] = None,
+    tenant_slug: Optional[str] = None,
+    start: int = 1,
+    limit: int = 100,
+) -> List[str]:
     """
-    Generate candidate staff User IDs derived from the staff member's full name.
-    Follows name-derived alphanumeric patterns (e.g., John Doe ->
-    john.doe, j.doe, john.d, johndoe, jdoe, johnd,
-    then minimal numbers like j1.doe, john.d1, j2.doe, john.d2).
+    Generate ordered candidate staff User IDs in the format:
+    <name_part>@<clinic>.gosmartclinic.com
+    Priority for "Zara Khan" + "Apollo Clinic":
+      1. zara@apolloclinic.gosmartclinic.com
+      2. zara1@apolloclinic.gosmartclinic.com
+      3. zara2@apolloclinic.gosmartclinic.com
+      ...
     """
-    raw_tokens = re.findall(r"[a-zA-Z0-9]+", full_name.lower())
+    raw_tokens = re.findall(r"[a-zA-Z0-9]+", (full_name or "").lower())
     tokens = [t for t in raw_tokens if t not in HONORIFICS]
     if not tokens:
         tokens = raw_tokens or ["staff"]
 
-    candidates: List[str] = []
+    clinic_label = normalize_clinic_domain_label(clinic_name, tenant_slug)
+    domain = f"{clinic_label}.{STAFF_USER_DOMAIN_SUFFIX}"
+    max_local = MAX_STAFF_USERNAME_LEN - len(domain) - 1
 
-    if len(tokens) == 1:
-        base = tokens[0]
-        candidates.append(base)
-        for i in range(1, 100):
-            candidates.append(f"{base}{i}")
-        return candidates
+    def build_local(name_part: str, suffix: str = "") -> str:
+        head_limit = max(1, max_local - len(suffix))
+        return f"{name_part[:head_limit]}{suffix}"
 
-    first = tokens[0]
-    last = tokens[-1]
-    f_init = first[0]
-    l_init = last[0]
-
-    # Priority 1: Pure name patterns without numbers
-    candidates.append(f"{first}.{last}")
-    candidates.append(f"{f_init}.{last}")
-    candidates.append(f"{first}.{l_init}")
-    candidates.append(f"{first}{last}")
-    candidates.append(f"{f_init}{last}")
-    candidates.append(f"{first}{l_init}")
-
-    # For 3 or more tokens (e.g. John Robert Doe)
-    if len(tokens) >= 3:
-        candidates.append(f"{tokens[0]}.{tokens[1]}.{tokens[2]}")
-        candidates.append(f"{tokens[0][0]}.{tokens[1][0]}.{tokens[2]}")
-
-    # Priority 2: Minimal numeric patterns matching specification:
-    # j1.doe, john.d1, j2.doe, john.d2...
-    for i in range(1, 100):
-        candidates.append(f"{f_init}{i}.{last}")
-        candidates.append(f"{first}.{l_init}{i}")
-        candidates.append(f"{first}.{last}{i}")
-        candidates.append(f"{first}{i}.{last}")
-        candidates.append(f"{f_init}{last}{i}")
+    base = tokens[0]
+    local_candidates: List[str] = []
+    if start <= 1:
+        local_candidates.append(build_local(base))
+    for i in range(max(1, start), start + limit):
+        local_candidates.append(build_local(base, f"{i}"))
 
     # Deduplicate preserving priority order
     seen = set()
-    ordered = []
-    for c in candidates:
-        if c not in seen:
-            seen.add(c)
-            ordered.append(c)
+    ordered: List[str] = []
+    for local in local_candidates:
+        candidate = _format_clinic_username(local, domain)
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
     return ordered
 
 
-def generate_unique_staff_username(db: Session, full_name: str) -> str:
+def generate_unique_staff_username(
+    db: Session,
+    full_name: str,
+    phone: str = "",
+    clinic_name: Optional[str] = None,
+    tenant_slug: Optional[str] = None,
+) -> str:
     """
-    Generate the next available unique User ID for a staff member.
-    Queries database in batches of candidate names to minimize DB roundtrips (O(1) roundtrip for typical case).
+    Generate the next available globally unique User ID for a staff member.
+    Queries database in batches of candidate names to minimize DB roundtrips (O(1) roundtrip for typical case),
+    and scales beyond 100 collisions by paginating numeric suffixes before UUID fallback.
     """
-    candidates = generate_username_candidates(full_name)
-    chunk_size = 50
-    for i in range(0, len(candidates), chunk_size):
-        chunk = candidates[i : i + chunk_size]
-        chunk_lowers = [c.lower() for c in chunk]
-        existing = set(
-            db.scalars(
-                select(func.lower(StaffMember.username)).where(
-                    func.lower(StaffMember.username).in_(chunk_lowers)
-                )
-            ).all()
+    batch_windows = [(1, 100), (101, 200), (301, 200)]
+    for start, limit in batch_windows:
+        candidates = generate_username_candidates(
+            full_name,
+            phone=phone,
+            clinic_name=clinic_name,
+            tenant_slug=tenant_slug,
+            start=start,
+            limit=limit,
         )
-        for candidate in chunk:
-            if candidate.lower() not in existing:
-                return candidate
+        chunk_size = 50
+        for i in range(0, len(candidates), chunk_size):
+            chunk = candidates[i : i + chunk_size]
+            chunk_lowers = [c.lower() for c in chunk]
+            existing = set(
+                db.scalars(
+                    select(func.lower(StaffMember.username)).where(
+                        func.lower(StaffMember.username).in_(chunk_lowers)
+                    )
+                ).all()
+            )
+            for candidate in chunk:
+                if candidate.lower() not in existing:
+                    return candidate
 
-    return f"staff.{uuid.uuid4().hex[:6]}"
+    clinic_label = normalize_clinic_domain_label(clinic_name, tenant_slug)
+    domain = f"{clinic_label}.{STAFF_USER_DOMAIN_SUFFIX}"
+    return _format_clinic_username(f"staff.{uuid.uuid4().hex[:6]}", domain)
 
 
 class StaffService:
     def __init__(self, db: Session):
         self.db = db
+
+    def _get_doctor_clinic_info(self, doctor_id: uuid.UUID) -> tuple[Optional[str], Optional[str]]:
+        """Return (clinic_name, tenant_slug) for the owning doctor."""
+        doctor = self.db.scalar(select(Doctor).where(Doctor.id == doctor_id))
+        if not doctor or not doctor.tenant:
+            return None, None
+        return doctor.tenant.clinic_name, doctor.tenant.slug
+
+    def suggest_username(
+        self, doctor_id: uuid.UUID, full_name: str, phone: str = ""
+    ) -> str:
+        """Return the next available collision-free User ID for a prospective staff member."""
+        clinic_name, tenant_slug = self._get_doctor_clinic_info(doctor_id)
+        return generate_unique_staff_username(
+            self.db,
+            full_name,
+            phone=phone,
+            clinic_name=clinic_name,
+            tenant_slug=tenant_slug,
+        )
 
     def list_staff(
         self,
@@ -159,12 +212,15 @@ class StaffService:
         email = data.email.strip().lower() if data.email else None
 
         # User ID assignment & uniqueness validation
+        auto_generated_username = False
+        clinic_name: Optional[str] = None
+        tenant_slug: Optional[str] = None
         if data.username and data.username.strip():
             username = data.username.strip().lower()
-            if not (3 <= len(username) <= 60 and USERNAME_REGEX.match(username)):
+            if username.startswith("@") or not (3 <= len(username) <= 60 and USERNAME_REGEX.match(username)):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.",
+                    detail="User ID must be 3-60 characters (alphanumeric, dots, underscores, hyphens, or user@clinic.gosmartclinic.com). Leading '@' is not allowed.",
                 )
             existing_user = self.db.scalar(
                 select(StaffMember).where(func.lower(StaffMember.username) == username)
@@ -175,7 +231,15 @@ class StaffService:
                     detail="A staff member with this User ID already exists",
                 )
         else:
-            username = generate_unique_staff_username(self.db, data.full_name)
+            auto_generated_username = True
+            clinic_name, tenant_slug = self._get_doctor_clinic_info(doctor_id)
+            username = generate_unique_staff_username(
+                self.db,
+                data.full_name,
+                phone=data.phone,
+                clinic_name=clinic_name,
+                tenant_slug=tenant_slug,
+            )
 
         # Validate email uniqueness against any active login-enabled staff account or doctor
         if email:
@@ -232,15 +296,27 @@ class StaffService:
             token_version=1,
         )
         self.db.add(staff)
-        try:
-            self.db.commit()
-            self.db.refresh(staff)
-        except IntegrityError:
-            self.db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A database conflict occurred while creating the staff record (duplicate User ID or email).",
-            )
+        for attempt in range(3):
+            try:
+                self.db.commit()
+                self.db.refresh(staff)
+                return staff
+            except IntegrityError:
+                self.db.rollback()
+                if auto_generated_username and attempt < 2:
+                    staff.username = generate_unique_staff_username(
+                        self.db,
+                        data.full_name,
+                        phone=data.phone,
+                        clinic_name=clinic_name,
+                        tenant_slug=tenant_slug,
+                    )
+                    self.db.add(staff)
+                    continue
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A database conflict occurred while creating the staff record (duplicate User ID or email).",
+                )
         return staff
 
     def update_staff(
@@ -257,10 +333,10 @@ class StaffService:
             new_username = update_dict.pop("username")
             if new_username:
                 new_username = new_username.strip().lower()
-                if not (3 <= len(new_username) <= 60 and USERNAME_REGEX.match(new_username)):
+                if new_username.startswith("@") or not (3 <= len(new_username) <= 60 and USERNAME_REGEX.match(new_username)):
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.",
+                        detail="User ID must be 3-60 characters (alphanumeric, dots, underscores, hyphens, or user@clinic.gosmartclinic.com). Leading '@' is not allowed.",
                     )
                 existing = self.db.scalar(
                     select(StaffMember).where(
@@ -293,7 +369,14 @@ class StaffService:
         # Handle can_login toggle
         if "can_login" in update_dict and update_dict["can_login"] is True:
             if not staff.username:
-                staff.username = generate_unique_staff_username(self.db, staff.full_name)
+                c_name, t_slug = self._get_doctor_clinic_info(doctor_id)
+                staff.username = generate_unique_staff_username(
+                    self.db,
+                    staff.full_name,
+                    phone=staff.phone,
+                    clinic_name=c_name,
+                    tenant_slug=t_slug,
+                )
             if not staff.hashed_password and "password" not in data.model_dump(exclude_unset=True):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

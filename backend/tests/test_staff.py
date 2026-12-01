@@ -255,7 +255,7 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
     staff_data = create_res.json()
     staff_id = staff_data["id"]
     initial_username = staff_data["username"]
-    assert initial_username == "rohit.sharma"
+    assert initial_username == "rohit@apolloheartclinic.gosmartclinic.com"
 
     # 2. Edit Profile: Update personal, contact, compensation, and notes
     edit_res = client.put(
@@ -498,7 +498,7 @@ def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):
         headers=headers,
     )
     assert res.status_code == 422
-    assert "do not include '@'" in str(res.json()).lower()
+    assert "leading '@' is not allowed" in str(res.json()).lower()
 
     # Creating with exact User ID without '@' succeeds
     valid_res = client.post(
@@ -522,7 +522,7 @@ def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):
         headers=headers,
     )
     assert upd_res.status_code == 422
-    assert "do not include '@'" in str(upd_res.json()).lower()
+    assert "leading '@' is not allowed" in str(upd_res.json()).lower()
 
 
 def test_staff_update_email_collision_prevented(client, test_doctor_and_auth):
@@ -1050,6 +1050,100 @@ def test_migration_015_deduplicates_case_colliding_usernames_and_login_emails():
         assert rows[0] == ("11111111-1111-1111-1111-111111111111", "john.doe", "nurse@clinic.com")
         assert rows[1][1] == "john.doe.222222"
         assert rows[1][2] is None
+
+
+def test_suggest_username_resolves_same_name_collisions(client, test_doctor_and_auth):
+    _, headers = test_doctor_and_auth
+
+    # 1. Initial suggestion for "John Doe"
+    r0 = client.get(
+        "/api/v1/staff/suggest-username",
+        params={"full_name": "John Doe", "phone": "+919876504821"},
+        headers=headers,
+    )
+    assert r0.status_code == 200
+    assert r0.json()["username"] == "john@apolloheartclinic.gosmartclinic.com"
+
+    # 2. Create staff members with the same name and verify 1, 2, ... suffixes
+    expected_sequence = [
+        "john@apolloheartclinic.gosmartclinic.com",
+        "john1@apolloheartclinic.gosmartclinic.com",
+        "john2@apolloheartclinic.gosmartclinic.com",
+        "john3@apolloheartclinic.gosmartclinic.com",
+        "john4@apolloheartclinic.gosmartclinic.com",
+    ]
+    for idx, expected_username in enumerate(expected_sequence):
+        suggest_res = client.get(
+            "/api/v1/staff/suggest-username",
+            params={"full_name": "John Doe", "phone": f"+9198765{idx}4821"},
+            headers=headers,
+        )
+        assert suggest_res.status_code == 200
+        assert suggest_res.json()["username"] == expected_username
+
+        create_res = client.post(
+            "/api/v1/staff",
+            json={
+                "full_name": "John Doe",
+                "phone": f"+9198765{idx}4821",
+                "role": "Receptionist",
+                "department": "Front Desk",
+                "can_login": False,
+            },
+            headers=headers,
+        )
+        assert create_res.status_code == 201
+        assert create_res.json()["username"] == expected_username
+
+
+def test_staff_username_rejects_third_party_email_domains(client, test_doctor_and_auth):
+    """Third-party personal emails (e.g. @gmail.com from browser autofill) must be rejected as Staff User ID."""
+    _, headers = test_doctor_and_auth
+
+    # 1. Create with @gmail.com as username -> must be rejected (422)
+    bad_create = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Ali Khan",
+            "username": "mdmatloobgaya@gmail.com",
+            "phone": "+919876543219",
+            "role": "Doctor",
+            "speciality": "General Physician",
+            "department": "Clinical",
+            "can_login": True,
+            "password": "TempPass@123",
+        },
+        headers=headers,
+    )
+    assert bad_create.status_code == 422
+
+    # 2. Create without username -> auto-generates from full_name ("ali@apolloheartclinic.gosmartclinic.com")
+    good_create = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Ali Khan",
+            "phone": "+919876543219",
+            "role": "Doctor",
+            "speciality": "General Physician",
+            "department": "Clinical",
+            "can_login": True,
+            "password": "TempPass@123",
+        },
+        headers=headers,
+    )
+    assert good_create.status_code == 201
+    created = good_create.json()
+    assert created["username"] == "ali@apolloheartclinic.gosmartclinic.com"
+
+    # 3. Updating username to @gmail.com -> must also be rejected (422)
+    bad_update = client.put(
+        f"/api/v1/staff/{created['id']}",
+        json={"username": "mdmatloobgaya@gmail.com"},
+        headers=headers,
+    )
+    assert bad_update.status_code == 422
+
+
 
 
 

@@ -138,10 +138,10 @@ it("3.3 test_staff.py includes test_create_and_update_staff_rejects_existing_doc
 // ------------------------------------------------------------------
 // 4. Staff User ID Only Decoupling Checks
 // ------------------------------------------------------------------
-it("4.1 auth_service login_email rejects email addresses in staff portal", () => {
+it("4.1 auth_service login_email rejects leading @ in staff portal", () => {
   assert.ok(
-    authServiceSource.includes('if "@" in identifier:'),
-    "Staff portal must reject email addresses with @"
+    authServiceSource.includes('if identifier.startswith("@"):'),
+    "Staff portal must reject leading @ in User IDs"
   );
   assert.ok(
     authServiceSource.includes("Invalid User ID or password"),

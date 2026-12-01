@@ -10,6 +10,7 @@ from app.schemas.staff import (
     StaffMemberUpdate,
     StaffMemberResponse,
     StaffSummaryMetricsResponse,
+    StaffUsernameSuggestionResponse,
     StaffPasswordResetRequest,
 )
 from app.services.staff_service import StaffService
@@ -41,6 +42,22 @@ def get_staff_summary(
 ):
     service = StaffService(db)
     return service.get_summary_metrics(current_doctor.id)
+
+
+@router.get(
+    "/suggest-username",
+    response_model=StaffUsernameSuggestionResponse,
+    summary="Suggest the next available collision-free staff User ID",
+)
+def suggest_staff_username(
+    full_name: str = Query(..., min_length=1, max_length=120, description="Staff full name"),
+    phone: str = Query("", max_length=30, description="Staff phone number"),
+    current_doctor: Doctor = Depends(require_doctor_owner),
+    db: Session = Depends(get_db),
+):
+    service = StaffService(db)
+    username = service.suggest_username(current_doctor.id, full_name=full_name, phone=phone)
+    return StaffUsernameSuggestionResponse(username=username)
 
 
 @router.get(

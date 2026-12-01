@@ -44,6 +44,7 @@ import {
   updateStaffMember,
   resetStaffPassword,
   deleteStaffMember,
+  suggestStaffUsername,
   isDoctorRole,
 } from "@/lib/api";
 import { DashboardTabId } from "./DashboardShell";
@@ -110,6 +111,29 @@ function formatINR(paise: number): string {
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(paise / 100);
+}
+
+const USERNAME_HONORIFICS = new Set([
+  "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
+  "prof", "prof.", "nurse", "sister", "brother",
+]);
+
+function deriveStaffPreviewUsername(
+  fullName: string,
+  clinicName?: string | null,
+  tenantSlug?: string | null
+): string {
+  const raw = (fullName || "").toLowerCase().trim();
+  const clinicRaw = (clinicName || tenantSlug || "clinic").toLowerCase();
+  const clinicLabel = clinicRaw.replace(/[^a-z0-9]/g, "").slice(0, 20) || "clinic";
+  const domain = `${clinicLabel}.gosmartclinic.com`;
+  if (!raw) return `name@${domain}`;
+  const tokens = raw.match(/[a-z0-9]+/g) || [];
+  const filtered = tokens.filter((t) => !USERNAME_HONORIFICS.has(t));
+  const parts = filtered.length > 0 ? filtered : tokens;
+  const first = parts[0] || "staff";
+  const maxLocal = Math.max(3, 60 - domain.length - 1);
+  return `${first.slice(0, maxLocal)}@${domain}`;
 }
 
 export default function StaffTab({ doctor }: StaffTabProps) {
@@ -202,20 +226,23 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }, 2000);
   };
 
-  const derivePreviewUsername = (fullName: string): string => {
-    const raw = (fullName || "").toLowerCase().trim();
-    if (!raw) return "username";
-    const honorifics = new Set([
-      "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
-      "prof", "prof.", "nurse", "sister", "brother"
-    ]);
-    const tokens = raw.match(/[a-z0-9]+/g) || [];
-    const filtered = tokens.filter((t) => !honorifics.has(t));
-    const parts = filtered.length > 0 ? filtered : tokens;
-    if (parts.length === 0) return "staff";
-    if (parts.length === 1) return parts[0];
-    return `${parts[0]}.${parts[parts.length - 1]}`;
+  const isValidStaffUserId = (val: string): boolean => {
+    const cleaned = val.trim();
+    if (!cleaned || cleaned.startsWith("@") || cleaned.length < 3 || cleaned.length > 60) {
+      return false;
+    }
+    return (
+      /^[a-zA-Z0-9._-]+$/.test(cleaned) ||
+      /^[a-zA-Z0-9._-]+@[a-zA-Z0-9-]+\.gosmartclinic\.com$/i.test(cleaned)
+    );
   };
+
+  const derivePreviewUsername = (fullName: string): string =>
+    deriveStaffPreviewUsername(
+      fullName,
+      doctor?.tenant?.clinic_name,
+      doctor?.tenant?.slug
+    );
 
   const filterPhoneInput = (val: string): string => {
     return val.replace(/[^0-9+\s\-().]/g, "");
@@ -256,6 +283,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
+  const [suggestedUsername, setSuggestedUsername] = useState<string>("");
+  const [isUsernameManuallyEdited, setIsUsernameManuallyEdited] = useState<boolean>(false);
   const [staffForm, setStaffForm] = useState({
     full_name: "",
     username: "",
@@ -279,6 +308,58 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return () => clearTimeout(timer);
     }
   }, [successMsg]);
+
+  // Fetch collision-aware suggested User ID from backend and auto-fill when portal access is enabled
+  useEffect(() => {
+    const trimmedName = staffForm.full_name.trim();
+    if (!staffForm.can_login || !trimmedName) {
+      setSuggestedUsername("");
+      if (!trimmedName) {
+        setIsUsernameManuallyEdited(false);
+        setStaffForm((prev) => (prev.username ? { ...prev, username: "" } : prev));
+      } else if (!isUsernameManuallyEdited) {
+        setStaffForm((prev) => (prev.username ? { ...prev, username: "" } : prev));
+      }
+      return;
+    }
+    if (isUsernameManuallyEdited) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await suggestStaffUsername(trimmedName, staffForm.phone);
+        if (!cancelled && res?.username) {
+          setSuggestedUsername(res.username);
+          setStaffForm((prev) => ({ ...prev, username: res.username }));
+        }
+      } catch {
+        // Fallback to local deriveStaffPreviewUsername if suggestion request fails
+        if (!cancelled) {
+          const fallback = deriveStaffPreviewUsername(
+            trimmedName,
+            doctor?.tenant?.clinic_name,
+            doctor?.tenant?.slug
+          );
+          setSuggestedUsername("");
+          setStaffForm((prev) => ({ ...prev, username: fallback }));
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    staffForm.can_login,
+    staffForm.full_name,
+    staffForm.phone,
+    isUsernameManuallyEdited,
+    doctor?.tenant?.clinic_name,
+    doctor?.tenant?.slug,
+  ]);
 
   // Load staff list
   const loadData = async () => {
@@ -349,8 +430,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (staffForm.username && staffForm.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    if (staffForm.username && !isValidStaffUserId(staffForm.username)) {
+      setErrorMsg("Staff User ID must be 3-60 characters (letters, numbers, dots, hyphens, or user@clinic.gosmartclinic.com) without a leading '@'.");
       return;
     }
 
@@ -358,7 +439,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       const paise = Math.round(parseFloat(staffForm.base_salary_rupees || "0") * 100);
       const created = await createStaffMember({
         full_name: staffForm.full_name,
-        username: staffForm.username ? staffForm.username.trim() : undefined,
+        username: isUsernameManuallyEdited && staffForm.username ? staffForm.username.trim() : undefined,
         email: staffForm.email ? staffForm.email.trim() : undefined,
         phone: staffForm.phone,
         role: staffForm.role,
@@ -392,6 +473,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         });
       }
 
+      setIsUsernameManuallyEdited(false);
+      setSuggestedUsername("");
       setStaffForm({
         full_name: "",
         username: "",
@@ -484,8 +567,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (editingStaff.username && editingStaff.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    if (editingStaff.username && !isValidStaffUserId(editingStaff.username)) {
+      setErrorMsg("Staff User ID must be 3-60 characters (letters, numbers, dots, hyphens, or user@clinic.gosmartclinic.com) without a leading '@'.");
       return;
     }
 
@@ -653,7 +736,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           )}
 
           {/* Form Content in Single Complete Page */}
-          <form id="add-staff-form" onSubmit={handleCreateStaff} className="p-4 sm:p-6 space-y-5 text-xs">
+          <form id="add-staff-form" onSubmit={handleCreateStaff} autoComplete="off" className="p-4 sm:p-6 space-y-5 text-xs">
             {/* Card 1: Staff Profile & Contact */}
             <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
               <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
@@ -833,6 +916,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                     <input
                       type="email"
+                      name="staff-contact-email"
+                      autoComplete="off"
                       placeholder="doctor@clinic.com"
                       value={staffForm.email}
                       onBlur={() => setStaffFormTouched((prev) => ({ ...prev, email: true }))}
@@ -1024,21 +1109,29 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                         <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                           Staff User ID <span className="text-slate-400 font-normal lowercase">(optional)</span>
                         </label>
-                        <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                          Preview: {staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name)}
+                        <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold truncate max-w-[230px]">
+                          Preview: {staffForm.username ? staffForm.username.trim().toLowerCase() : (suggestedUsername || derivePreviewUsername(staffForm.full_name))}
                         </span>
                       </div>
                       <div className="relative flex items-center group">
                         <input
                           type="text"
-                          placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name) : "e.g. john.doe"}
+                          name="staff-user-id"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-form-type="other"
+                          placeholder={suggestedUsername || (staffForm.full_name ? derivePreviewUsername(staffForm.full_name) : derivePreviewUsername(""))}
                           value={staffForm.username}
-                          onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
+                          onChange={(e) => {
+                            setIsUsernameManuallyEdited(true);
+                            setStaffForm({ ...staffForm, username: e.target.value });
+                          }}
                           className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
                         />
                       </div>
                       <p className="mt-1 text-[11px] text-slate-500">
-                        Leave blank to auto-generate from name (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name)}</span>).
+                        Auto-generated from name (editable). Leave blank to auto-generate on save (e.g. <span className="font-mono text-slate-700 font-semibold">{suggestedUsername || derivePreviewUsername(staffForm.full_name)}</span>).
                       </p>
                     </div>
 
@@ -1054,6 +1147,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                           <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                           <input
                             type={showAddPassword ? "text" : "password"}
+                            name="staff-initial-password"
+                            autoComplete="new-password"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
+                            data-form-type="other"
                             required={staffForm.can_login}
                             placeholder="Minimum 6 characters (e.g. TempPass@123)"
                             value={staffForm.password}
@@ -1212,7 +1310,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           )}
 
           {/* Unified Form Body */}
-          <form id="edit-staff-form" onSubmit={handleUpdateStaff} className="p-4 sm:p-6 space-y-5 text-xs">
+          <form id="edit-staff-form" onSubmit={handleUpdateStaff} autoComplete="off" className="p-4 sm:p-6 space-y-5 text-xs">
             {/* Card 1: Staff Profile & Contact */}
             <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
               <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
@@ -1386,6 +1484,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                     <input
                       type="email"
+                      name="staff-edit-contact-email"
+                      autoComplete="off"
                       value={editingStaff.email || ""}
                       onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })}
                       className={`w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border rounded-xl text-xs font-medium transition-all shadow-2xs ${
@@ -1600,6 +1700,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       <div className="relative flex items-center group">
                         <input
                           type="text"
+                          name="staff-edit-user-id"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-form-type="other"
                           placeholder="e.g. john.doe"
                           value={editingStaff.username || ""}
                           onChange={(e) => setEditingStaff({ ...editingStaff, username: e.target.value })}
@@ -1627,6 +1732,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                                 <input
                                   type={showAddPassword ? "text" : "password"}
+                                  name="staff-edit-password"
+                                  autoComplete="new-password"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  data-form-type="other"
                                   placeholder={
                                     hasExistingLogin
                                       ? "Leave blank to keep unchanged (min 6 chars to change)"
@@ -2497,7 +2607,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
               Set a new temporary password for <strong>{resetPasswordStaff.full_name}</strong>.
             </p>
 
-            <form onSubmit={handleResetPassword} className="space-y-3 text-xs">
+            <form onSubmit={handleResetPassword} autoComplete="off" className="space-y-3 text-xs">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-slate-700 font-semibold">New Password *</label>
@@ -2505,6 +2615,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
+                    name="staff-reset-password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
                     required
                     placeholder="Minimum 6 characters"
                     value={newPasswordInput}

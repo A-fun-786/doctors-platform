@@ -107,8 +107,8 @@ it("3.1 auth_service strictly checks username with norm_identifier and rejects @
     "auth_service must normalize identifier with lower()"
   );
   assert.ok(
-    authServiceSource.includes('if "@" in identifier:'),
-    "auth_service must block @ in staff User ID"
+    authServiceSource.includes('if identifier.startswith("@"):'),
+    "auth_service must block leading @ in staff User ID"
   );
   assert.ok(
     authServiceSource.includes("func.lower(StaffMember.username) == norm_identifier"),

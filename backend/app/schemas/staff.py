@@ -24,18 +24,23 @@ EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
 PHONE_ALLOWED_CHARS_REGEX = re.compile(r"^\+?[0-9\s\-().]{7,25}$")
-USERNAME_ALLOWED_CHARS_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_ALLOWED_CHARS_REGEX = re.compile(
+    r"^(?:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+@[a-zA-Z0-9-]+\.gosmartclinic\.com)$",
+    re.IGNORECASE,
+)
 
 
 def validate_staff_username(val: Optional[str]) -> Optional[str]:
-    """Validate and normalize staff User ID ensuring lowercase alphanumeric format (rejecting '@')."""
+    """Validate and normalize staff User ID (plain or clinic-scoped user@clinic.gosmartclinic.com)."""
     if val is None:
         return None
     cleaned = str(val).strip().lower()
     if not cleaned:
         return None
-    if not (3 <= len(cleaned) <= 60 and USERNAME_ALLOWED_CHARS_REGEX.match(cleaned)):
-        raise ValueError("User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.")
+    if cleaned.startswith("@") or not (3 <= len(cleaned) <= 60 and USERNAME_ALLOWED_CHARS_REGEX.match(cleaned)):
+        raise ValueError(
+            "User ID must be 3-60 characters (alphanumeric, dots, underscores, hyphens, or user@clinic.gosmartclinic.com). Leading '@' is not allowed."
+        )
     return cleaned
 
 
@@ -216,3 +221,7 @@ class StaffSummaryMetricsResponse(BaseModel):
     active_staff: int
     doctors_count: int
     departments_count: int
+
+
+class StaffUsernameSuggestionResponse(BaseModel):
+    username: str

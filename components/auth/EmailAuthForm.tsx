@@ -181,8 +181,13 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
         return;
       }
     } else {
-      // Staff mode: strictly accept exact clinic-assigned User ID (e.g. john.doe)
-      const isUsername = /^[a-zA-Z0-9._-]+$/.test(cleanEmail) && cleanEmail.length >= 3;
+      // Staff mode: accept clinic-assigned User ID (e.g. john4821@apolloclinic.gosmartclinic.com or john.doe), reject leading '@'
+      const isUsername =
+        !cleanEmail.startsWith("@") &&
+        (/^[a-zA-Z0-9._-]+$/.test(cleanEmail) ||
+          /^[a-zA-Z0-9._-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(cleanEmail)) &&
+        cleanEmail.length >= 3 &&
+        cleanEmail.length <= 60;
       if (!isUsername) {
         logger.warn("Auth", `Validation rejected invalid staff identifier: ${cleanEmail}`);
         setError("Invalid User ID or password");

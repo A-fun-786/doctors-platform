@@ -363,7 +363,7 @@ class AuthService:
         # Branch 1: Staff Portal Sign-In (Direct Staff Lookup by User ID)
         # -------------------------------------------------------------
         if portal_type == "staff":
-            if "@" in identifier:
+            if identifier.startswith("@"):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid User ID or password",
