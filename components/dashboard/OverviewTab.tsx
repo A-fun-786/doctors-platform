@@ -37,8 +37,18 @@ function getStatusBadgeStyle(status: string): string {
 
 interface OverviewTabProps {
   doctor: DoctorMeResponse;
-  profile: DoctorProfileResponse | null;
+  profile?: DoctorProfileResponse | null;
   onNavigateTab: (tab: DashboardTabId) => void;
+}
+
+interface KpiCardConfig {
+  id: string;
+  label: string;
+  sublabel: string;
+  value: number;
+  Icon: React.ComponentType<{ className?: string }>;
+  bg: string;
+  text: string;
 }
 
 export default function OverviewTab({
@@ -48,6 +58,7 @@ export default function OverviewTab({
 }: OverviewTabProps) {
   const [loading, setLoading] = useState(true);
   const [todayAppointments, setTodayAppointments] = useState<AppointmentEntry[]>([]);
+  const [todayTotalCount, setTodayTotalCount] = useState<number>(0);
   const [totalBookedCount, setTotalBookedCount] = useState<number>(0);
   const [completedCount, setCompletedCount] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
@@ -70,11 +81,12 @@ export default function OverviewTab({
   const bannerBadgeText = useMemo(() => {
     if (!isStaff) return "Practice Active";
     const roleLabel = doctor.role?.trim() || (isStaffDoctor ? "Staff Doctor" : "Clinic Staff");
+    const clinicName = doctor.tenant?.clinic_name?.trim() || profile?.clinic_name?.trim();
     const contextLabel = isStaffDoctor
-      ? doctor.speciality?.trim() || profile?.clinic_name?.trim() || "Clinic Team"
-      : profile?.clinic_name?.trim() || "Clinic Operations";
+      ? doctor.speciality?.trim() || clinicName || "Clinic Team"
+      : clinicName || "Clinic Operations";
     return `${roleLabel} • ${contextLabel}`;
-  }, [isStaff, isStaffDoctor, doctor.role, doctor.speciality, profile?.clinic_name]);
+  }, [isStaff, isStaffDoctor, doctor.role, doctor.speciality, doctor.tenant?.clinic_name, profile?.clinic_name]);
 
   const bannerSubtitle = useMemo(() => {
     if (isStaffDoctor) {
@@ -109,7 +121,9 @@ export default function OverviewTab({
         const fetchErrors: string[] = [];
 
         if (todayApptRes.status === "fulfilled") {
-          setTodayAppointments(todayApptRes.value.items || []);
+          const items = todayApptRes.value.items || [];
+          setTodayAppointments(items);
+          setTodayTotalCount(todayApptRes.value.total ?? items.length);
         } else {
           fetchErrors.push(todayApptRes.reason?.message || "Failed to load today's appointments");
         }
@@ -146,12 +160,47 @@ export default function OverviewTab({
     };
   }, []);
 
+  const kpiCards: KpiCardConfig[] = useMemo(
+    () => [
+      {
+        id: "today",
+        label: "Today's Appointments",
+        sublabel: "Scheduled for today",
+        value: todayTotalCount,
+        Icon: Calendar,
+        bg: "bg-brand-50",
+        text: "text-brand-700",
+      },
+      {
+        id: "booked",
+        label: "Upcoming Booked",
+        sublabel: "Confirmed appointments",
+        value: totalBookedCount,
+        Icon: ClipboardList,
+        bg: "bg-emerald-50",
+        text: "text-emerald-700",
+      },
+      {
+        id: "completed",
+        label: "Completed",
+        sublabel: "Consultations finished",
+        value: completedCount,
+        Icon: UserCheck,
+        bg: "bg-teal-50",
+        text: "text-teal-700",
+      },
+    ],
+    [todayTotalCount, totalBookedCount, completedCount]
+  );
+
+  const kpiColsClass = kpiCards.length === 4 ? "grid-cols-2" : "grid-cols-3";
+
   return (
     <div className="space-y-6">
       {/* Welcome Banner */}
       <div className="bg-gradient-to-r from-brand-700 via-brand-600 to-brand-800 rounded-2xl p-5 sm:p-7 text-white shadow-sm relative overflow-hidden">
         <div className="relative z-10 max-w-2xl space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-medium border border-white/20">
+          <div className="inline-flex max-w-full items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-medium border border-white/20">
             <CheckCircle2 className="w-3.5 h-3.5 text-brand-300 shrink-0" />
             <span className="truncate">{bannerBadgeText}</span>
           </div>
@@ -165,108 +214,44 @@ export default function OverviewTab({
         <div className="absolute right-0 bottom-0 translate-x-10 translate-y-10 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none" />
       </div>
 
-    {error && (
-      <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2">
-        <AlertCircle className="w-4 h-4 shrink-0" />
-        <span>{error}</span>
-      </div>
-    )}
-
-    {/* ── Smart KPI Grid ──
-           3 cards → 3 cols (1 row)
-           4 cards → 2 cols (2×2)
-           5 cards → 3 cols (3+2)
-           6 cards → 3 cols (3×3)
-           Mobile  → 1 col, horizontal card layout
-      */}
-    {(() => {
-      const colorMap: Record<string, { bg: string; text: string }> = {
-        blue: { bg: "bg-brand-50", text: "text-brand-700" },
-        indigo: { bg: "bg-emerald-50", text: "text-emerald-700" },
-        emerald: { bg: "bg-teal-50", text: "text-teal-700" },
-        amber: { bg: "bg-amber-50", text: "text-amber-700" },
-        rose: { bg: "bg-rose-50", text: "text-rose-700" },
-        violet: { bg: "bg-slate-100", text: "text-slate-700" },
-      };
-
-      const kpiCards = [
-        {
-          id: "today",
-          label: "Today's Appointments",
-          sublabel: "Booked for today",
-          value: todayAppointments.length,
-          Icon: Calendar,
-          color: "blue",
-        },
-        {
-          id: "booked",
-          label: "Upcoming Booked",
-          sublabel: "Confirmed appointments",
-          value: totalBookedCount,
-          Icon: ClipboardList,
-          color: "indigo",
-        },
-        {
-          id: "completed",
-          label: "Completed",
-          sublabel: "Consultations finished",
-          value: completedCount,
-          Icon: UserCheck,
-          color: "emerald",
-        },
-        // 👇 Future cards — uncomment to test layouts:
-        // { id: "cancelled", label: "Cancelled",  sublabel: "Appointments cancelled", value: 0, Icon: AlertCircle, color: "rose"   },
-        // { id: "noshow",    label: "No-shows",   sublabel: "Patients did not arrive", value: 0, Icon: UserCheck,   color: "amber"  },
-        // { id: "reschedule",label: "Rescheduled",sublabel: "Moved to new slot",       value: 0, Icon: CalendarDays,color: "violet" },
-      ];
-
-      const n = kpiCards.length;
-
-      // Same grid logic on ALL screens (mobile + desktop):
-      // 3 → 3 cols (1 row)
-      // 4 → 2 cols (2×2)
-      // 5 → 3 cols (3+2)
-      // 6 → 3 cols (3×3)
-      const colsClass = n === 4 ? "grid-cols-2" : "grid-cols-3";
-
-      return (
-        <div className={`grid ${colsClass} gap-2 sm:gap-4`}>
-          {kpiCards.map(({ id, label, sublabel, value, Icon, color }) => {
-            const { bg, text } = colorMap[color] ?? colorMap.blue;
-            return (
-              <div
-                key={id}
-                className="bg-white border border-slate-200 shadow-xs rounded-xl sm:rounded-2xl
-                             p-2.5 sm:p-5
-                             flex flex-col items-center text-center gap-1 sm:gap-2"
-              >
-                {/* Icon */}
-                <div className={`w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl ${bg} ${text} flex items-center justify-center shrink-0`}>
-                  <Icon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
-                </div>
-
-                {/* Number */}
-                {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
-                ) : (
-                  <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
-                    {value}
-                  </p>
-                )}
-
-                {/* Label & Sublabel */}
-                <p className="text-[11px] sm:text-xs font-semibold text-slate-700 leading-tight">
-                  {label}
-                </p>
-                <p className="hidden sm:block text-[11px] text-slate-400">
-                  {sublabel}
-                </p>
-              </div>
-            );
-          })}
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
-      );
-    })()}
+      )}
+
+      {/* Smart KPI Grid (3 cols; switches to 2x2 when 4 cards) */}
+      <div className={`grid ${kpiColsClass} gap-2 sm:gap-4`}>
+        {kpiCards.map(({ id, label, sublabel, value, Icon, bg, text }) => (
+          <div
+            key={id}
+            className="bg-white border border-slate-200 shadow-xs rounded-xl sm:rounded-2xl p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2"
+          >
+            {/* Icon */}
+            <div className={`w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl ${bg} ${text} flex items-center justify-center shrink-0`}>
+              <Icon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
+            </div>
+
+            {/* Number */}
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
+            ) : (
+              <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
+                {value}
+              </p>
+            )}
+
+            {/* Label & Sublabel */}
+            <p className="text-[11px] sm:text-xs font-semibold text-slate-700 leading-tight">
+              {label}
+            </p>
+            <p className="hidden sm:block text-[11px] text-slate-400">
+              {sublabel}
+            </p>
+          </div>
+        ))}
+      </div>
 
       {/* Today's Appointments Section */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
