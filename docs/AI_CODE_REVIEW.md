@@ -44,13 +44,21 @@ Do **not** rely on GitHub-hosted `ubuntu-latest` cached OAuth credentials (there
 
 1. Ensure `agy` is installed and signed in interactively once (`agy`).
 2. Activate the versioned pre-push hook:
-   ```bash
-   ./scripts/install-git-hooks.sh
-   ```
+   - macOS / Linux / Git Bash:
+     ```bash
+     ./scripts/install-git-hooks.sh
+     ```
+   - Windows PowerShell:
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File scripts/install-git-hooks.ps1
+     ```
 3. Optional environment variables:
    - `AGY_MODEL` — override `agy`'s configured default model.
    - `AGY_REVIEW_TIMEOUT` — per-batch timeout in seconds (default: `180`).
+   - `AGY_TOTAL_TIMEOUT` — global timeout in seconds across all batches (default: `600`).
    - `AGY_MAX_DIFF_CHARS` — per-batch diff size budget (default: `80000`).
+   - `AGY_MAX_BATCHES` — maximum batches allowed before failing closed (default: `12`).
+   - `AGY_EMBED_AGENTS_MD` — set to `1` to inline `AGENTS.md` into prompts (default: `0`; `agy` auto-loads it).
 
 ---
 
@@ -104,7 +112,7 @@ flowchart TD
     K --> L
 
     L -->|"No reviewable diff"| M["Exit 0: PASS"]
-    L -->|"1..N diff chunks"| N["Build prompt: review_prompt.md + AGENTS.md + diff chunk"]
+    L -->|"1..N diff chunks"| N["Build prompt: review_prompt.md + diff chunk"]
 
     N --> O["Snapshot git HEAD, working tree & index (SHA-256)"]
     O --> P["Run agy --agent ai-code-reviewer --sandbox --input-format stream-json --output-format stream-json --json-schema review_schema.json"]
@@ -124,7 +132,7 @@ flowchart TD
 
 ## 6. Isolated Testing & Live Verification
 
-- **Automated unit & git-hook suite** (runs inside disposable `/tmp` git repositories):
+- **Automated unit & git-hook suite** (runs inside disposable `/tmp` git repositories and in CI via [`.github/workflows/ai-review-tests.yml`](../.github/workflows/ai-review-tests.yml) on Ubuntu and Windows):
   ```bash
   python3 -m unittest discover -s scripts/ai_review -p "test_*.py" -v
   ```

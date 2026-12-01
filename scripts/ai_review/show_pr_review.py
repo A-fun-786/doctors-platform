@@ -49,12 +49,18 @@ def extract_ai_review_comment(comments: list[dict[str, Any]]) -> dict[str, Any] 
     """Return the latest bot-authored PR comment containing the `agy` review marker."""
     for comment in reversed(comments):
         user = comment.get("user")
-        if isinstance(user, dict) and user.get("login") not in TRUSTED_BOT_LOGINS:
+        if not isinstance(user, dict) or user.get("login") not in TRUSTED_BOT_LOGINS:
             continue
         body = comment.get("body")
         if isinstance(body, str) and COMMENT_MARKER in body:
             return comment
     return None
+
+
+def _check_sort_key(item: dict[str, Any]) -> tuple[int, str]:
+    ts = str(item.get("completedAt") or item.get("startedAt") or item.get("createdAt") or "")
+    is_pending_without_ts = 1 if (not ts and item.get("status") != "COMPLETED") else 0
+    return (is_pending_without_ts, ts)
 
 
 def extract_ai_check_status(status_checks: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -66,10 +72,7 @@ def extract_ai_check_status(status_checks: list[dict[str, Any]]) -> dict[str, An
     ]
     if not matches:
         return None
-    return max(
-        matches,
-        key=lambda item: str(item.get("completedAt") or item.get("startedAt") or ""),
-    )
+    return max(matches, key=_check_sort_key)
 
 
 def _flatten_paginated_comments(raw_stdout: str) -> list[dict[str, Any]]:

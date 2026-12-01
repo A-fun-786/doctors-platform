@@ -18,6 +18,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_review
@@ -31,7 +32,7 @@ def write_executable(path: Path, content: str) -> Path:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if os.name == "nt":
         cmd_path = path.with_suffix(".cmd")
-        cmd_path.write_text(f'@"{sys.executable}" "{path}" %*\n', encoding="utf-8")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
         return cmd_path
     return path
 
@@ -330,13 +331,26 @@ class TestAuthAndDiffHelpers(unittest.TestCase):
             {"id": 1, "body": "LGTM!"},
             {
                 "id": 2,
+                "user": {"login": "github-actions[bot]"},
                 "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nOld run",
                 "updated_at": "2026-11-25T07:00:00Z",
             },
             {
                 "id": 3,
+                "user": {"login": "github-actions[bot]"},
                 "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nLatest run",
                 "updated_at": "2026-11-25T08:00:00Z",
+            },
+            {
+                "id": 4,
+                "user": None,
+                "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nDeleted user spoof",
+                "updated_at": "2026-11-25T09:00:00Z",
+            },
+            {
+                "id": 5,
+                "body": f"{show_pr_review.COMMENT_MARKER}\n## AI Code Review\nMissing user spoof",
+                "updated_at": "2026-11-25T10:00:00Z",
             },
         ]
         latest = show_pr_review.extract_ai_review_comment(comments)
@@ -353,6 +367,46 @@ class TestAuthAndDiffHelpers(unittest.TestCase):
         self.assertIsNotNone(check)
         assert check is not None
         self.assertEqual(check["conclusion"], "FAILURE")
+
+        queued_check = show_pr_review.extract_ai_check_status(
+            [
+                {
+                    "name": "AI Code Review",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "completedAt": "2026-11-25T08:00:00Z",
+                },
+                {
+                    "name": "AI Code Review",
+                    "status": "QUEUED",
+                    "conclusion": None,
+                    "startedAt": None,
+                    "completedAt": None,
+                },
+            ]
+        )
+        self.assertIsNotNone(queued_check)
+        assert queued_check is not None
+        self.assertEqual(queued_check["status"], "QUEUED")
+
+        status_ctx = show_pr_review.extract_ai_check_status(
+            [
+                {
+                    "name": "AI Code Review",
+                    "status": "COMPLETED",
+                    "conclusion": "SUCCESS",
+                    "completedAt": "2026-11-25T08:00:00Z",
+                },
+                {
+                    "context": "AI Code Review",
+                    "state": "FAILURE",
+                    "createdAt": "2026-11-25T09:00:00Z",
+                },
+            ]
+        )
+        self.assertIsNotNone(status_ctx)
+        assert status_ctx is not None
+        self.assertEqual(status_ctx["state"], "FAILURE")
 
         rendered = show_pr_review.format_pr_review_output(
             "A-fun-786/doctors-platform",
@@ -1013,6 +1067,544 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         self.assertIsNotNone(chosen)
         assert chosen is not None
         self.assertEqual(chosen["id"], 1)
+
+    def test_source_binary_nul_byte_and_gitattributes_bypass_fail_closed(self) -> None:
+        # 1. Ignored binary assets (e.g. .png) are still skipped cleanly.
+        asset_binary = (
+            "diff --git a/assets/logo.png b/assets/logo.png\n"
+            "index 1111111..2222222 100644\n"
+            "Binary files a/assets/logo.png and b/assets/logo.png differ\n"
+        )
+        chunks, included, skipped = run_review.filter_and_chunk_diff(asset_binary)
+        self.assertEqual(chunks, [])
+        self.assertEqual(included, [])
+        self.assertEqual(skipped, ["assets/logo.png"])
+
+        # 2. Source code or mixed-rename binary diffs must fail closed (cannot bypass via NUL byte).
+        for binary_diff in (
+            (
+                "diff --git a/backend/app/auth.py b/backend/app/auth.py\n"
+                "index 1111111..2222222 100644\n"
+                "Binary files a/backend/app/auth.py and b/backend/app/auth.py differ\n"
+            ),
+            (
+                "diff --git a/backend/app/auth.py b/assets/disguised.png\n"
+                "similarity index 90%\n"
+                "rename from backend/app/auth.py\n"
+                "rename to assets/disguised.png\n"
+                "Binary files a/backend/app/auth.py and b/assets/disguised.png differ\n"
+            ),
+        ):
+            with self.assertRaises(run_review.ReviewExecutionError):
+                run_review.filter_and_chunk_diff(binary_diff)
+
+        # 3. User/global core.attributesFile marking *.py binary is ignored by _run_git_diff.
+        global_attr = self.temp_dir / "global_attributes"
+        global_attr.write_text("*.py binary\n", encoding="utf-8")
+        subprocess.run(
+            ["git", "config", "core.attributesFile", str(global_attr)],
+            cwd=self.work_dir,
+            check=True,
+        )
+        (self.work_dir / "backend/app").mkdir(parents=True, exist_ok=True)
+        (self.work_dir / "backend/app/sample.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add sample"], cwd=self.work_dir, check=True, capture_output=True)
+        (self.work_dir / "backend/app/sample.py").write_text("x = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "edit sample"], cwd=self.work_dir, check=True, capture_output=True)
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+        prev_sha = subprocess.check_output(["git", "rev-parse", "HEAD~1"], cwd=self.work_dir, text=True).strip()
+
+        diff_text, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", prev_sha)],
+            self.work_dir,
+        )
+        chunks, included, skipped = run_review.filter_and_chunk_diff(diff_text)
+        self.assertEqual(skipped, [])
+        self.assertIn("backend/app/sample.py", included)
+        self.assertIn("+x = 2", chunks[0])
+
+        # 4. NUL byte injected into a Python file in git history fails closed instead of exiting 0.
+        (self.work_dir / "backend/app/sample.py").write_bytes(b"# \x00\nx = 999\n")
+        subprocess.run(["git", "add", "backend/app/sample.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "nul spoof"], cwd=self.work_dir, check=True, capture_output=True)
+        nul_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+        nul_diff, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", nul_head, "refs/heads/main", head_sha)],
+            self.work_dir,
+        )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(nul_diff)
+
+    def test_unpushed_main_falls_back_to_empty_tree_and_nongit_deleted_file_path(self) -> None:
+        # 1. Pushing a local main branch to an empty remote (no remote-tracking refs) must review from empty tree.
+        solo_repo = self.temp_dir / "solo_repo"
+        subprocess.run(["git", "init", "-b", "main", str(solo_repo)], check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=solo_repo, check=True)
+        subprocess.run(["git", "config", "user.name", "Test User"], cwd=solo_repo, check=True)
+        (solo_repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app.py"], cwd=solo_repo, check=True)
+        subprocess.run(["git", "commit", "-m", "initial"], cwd=solo_repo, check=True, capture_output=True)
+        main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=solo_repo, text=True).strip()
+
+        base = run_review.resolve_new_branch_base(main_sha, solo_repo, local_ref="refs/heads/main")
+        self.assertNotEqual(base, main_sha)
+        self.assertEqual(base, run_review._empty_tree_sha(solo_repo))
+
+        # 2. Non-git unified diff for a deleted file parses '--- a/...' on line 0.
+        nongit_deleted = "--- a/.githooks/pre-push\n+++ /dev/null\n@@ -1 +0,0 @@\n-exit 1\n"
+        self.assertEqual(run_review.extract_diff_paths(nongit_deleted), (".githooks/pre-push", None))
+        chunks, inc, skip = run_review.filter_and_chunk_diff(nongit_deleted)
+        self.assertEqual(skip, [])
+        self.assertEqual(inc, [".githooks/pre-push"])
+        self.assertEqual(run_review.find_protected_review_files(inc), [".githooks/pre-push"])
+        self.assertEqual(len(chunks), 1)
+
+    def test_git_config_relative_textconv_and_cli_option_injection_hardening(self) -> None:
+        # 1. diff.relative and diff.textconv in git config must not alter paths or execute textconv.
+        marker = self.temp_dir / "textconv_ran.txt"
+        (self.work_dir / ".gitattributes").write_text("*.py diff=evil\n", encoding="utf-8")
+        (self.work_dir / "backend/app").mkdir(parents=True, exist_ok=True)
+        (self.work_dir / "backend/app/mod.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitattributes", "backend/app/mod.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add mod"], cwd=self.work_dir, check=True, capture_output=True)
+        prev_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+
+        (self.work_dir / "backend/app/mod.py").write_text("x = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "backend/app/mod.py"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "update mod"], cwd=self.work_dir, check=True, capture_output=True)
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.work_dir, text=True).strip()
+
+        subprocess.run(["git", "config", "diff.relative", "true"], cwd=self.work_dir, check=True)
+        subprocess.run(
+            ["git", "config", "diff.evil.textconv", f"python3 -c \"open({str(marker)!r}, 'w').write('pwn')\" #"],
+            cwd=self.work_dir,
+            check=True,
+        )
+
+        diff_text, _ = run_review.collect_pre_push_diff(
+            [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", prev_sha)],
+            self.work_dir,
+        )
+        self.assertFalse(marker.exists())
+        _, included, skipped = run_review.filter_and_chunk_diff(diff_text)
+        self.assertEqual(skipped, [])
+        self.assertIn("backend/app/mod.py", included)
+
+        subdir_diff = run_review._run_git_diff(
+            ["--unified=3", f"{prev_sha}..{head_sha}", "--"],
+            cwd=self.work_dir / "backend/app",
+        )
+        self.assertFalse(marker.exists())
+        _, sub_included, _ = run_review.filter_and_chunk_diff(subdir_diff.stdout)
+        self.assertIn("backend/app/mod.py", sub_included)
+
+        # 2. Option injection via head_sha, pre-push SHAs, and remote_name fails closed or stays safe.
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pr_diff(prev_sha, "--output=/tmp/pwn", self.work_dir)
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pre_push_diff(
+                [run_review.PushRef("refs/heads/main", "--output=/tmp/pwn", "refs/heads/main", prev_sha)],
+                self.work_dir,
+            )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.collect_pre_push_diff(
+                [run_review.PushRef("refs/heads/main", head_sha, "refs/heads/main", "--output=/tmp/pwn")],
+                self.work_dir,
+            )
+        base = run_review.resolve_new_branch_base(
+            head_sha,
+            self.work_dir,
+            local_ref="refs/heads/-flag-branch",
+            remote_name="--evil-remote",
+        )
+        self.assertTrue(base)
+
+    def test_agents_md_not_duplicated_and_metadata_debloated(self) -> None:
+        (self.work_dir / "AGENTS.md").write_text("# UNIQUE_AGENTS_SENTINEL\n", encoding="utf-8")
+        (self.work_dir / "mod.py").write_text("x = 2\n", encoding="utf-8")
+        diff_file = self.temp_dir / "sample.diff"
+        diff_file.write_text(
+            "diff --git a/mod.py b/mod.py\n--- a/mod.py\n+++ b/mod.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            encoding="utf-8",
+        )
+
+        seen_prompts: list[str] = []
+
+        def fake_invoke(prompt, **_kwargs):
+            seen_prompts.append(prompt)
+            return {"summary": "Clean.", "findings": []}
+
+        with mock.patch.object(run_review, "invoke_agy", side_effect=fake_invoke):
+            rc = run_review.main(
+                ["--mode", "diff", "--diff-file", str(diff_file), "--repo-root", str(self.work_dir)]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_prompts), 1)
+            self.assertNotIn("UNIQUE_AGENTS_SENTINEL", seen_prompts[0])
+            self.assertNotIn("- All Reviewable Changed Files (", seen_prompts[0])
+
+            seen_prompts.clear()
+            rc_embed = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--embed-agents-md",
+                ]
+            )
+            self.assertEqual(rc_embed, 0)
+            self.assertIn("UNIQUE_AGENTS_SENTINEL", seen_prompts[0])
+
+        many_skipped = [f"assets/img_{i}.png" for i in range(40)]
+        prompt_capped = run_review.build_review_prompt(
+            prompt_template="Review.",
+            agents_md="",
+            diff_chunk="+x = 1",
+            included_files=["a.py", "b.py"],
+            skipped_files=many_skipped,
+            protected_files=[],
+            ranges=["main"],
+            batch_index=1,
+            batch_total=2,
+        )
+        self.assertIn("All Reviewable Changed Files (2): a.py, b.py", prompt_capped)
+        self.assertIn("... (+15 more)", prompt_capped)
+        self.assertNotIn("assets/img_39.png", prompt_capped)
+
+    def test_max_batches_total_timeout_partial_findings_and_summary_synthesis(self) -> None:
+        # 1. Test-file affinity packing keeps auth.py and test_auth.py together across batches.
+        auth_sec = (
+            "diff --git a/backend/app/auth.py b/backend/app/auth.py\n"
+            "--- a/backend/app/auth.py\n+++ b/backend/app/auth.py\n@@ -1 +1 @@\n+" + ("a" * 180) + "\n"
+        )
+        other_sec = (
+            "diff --git a/backend/app/other.py b/backend/app/other.py\n"
+            "--- a/backend/app/other.py\n+++ b/backend/app/other.py\n@@ -1 +1 @@\n+" + ("b" * 180) + "\n"
+        )
+        test_auth_sec = (
+            "diff --git a/backend/tests/test_auth.py b/backend/tests/test_auth.py\n"
+            "--- a/backend/tests/test_auth.py\n+++ b/backend/tests/test_auth.py\n@@ -1 +1 @@\n+" + ("t" * 180) + "\n"
+        )
+        chunks, included, _ = run_review.filter_and_chunk_diff(
+            auth_sec + other_sec + test_auth_sec,
+            max_chars=650,
+        )
+        self.assertEqual(len(chunks), 2)
+        self.assertIn("backend/app/auth.py", chunks[0])
+        self.assertIn("backend/tests/test_auth.py", chunks[0])
+        self.assertEqual(included, ["backend/app/auth.py", "backend/app/other.py", "backend/tests/test_auth.py"])
+
+        # 2. Exceeding --max-batches fails closed with exit 2 before invoking agy.
+        diff_file = self.temp_dir / "multi.diff"
+        diff_file.write_text(auth_sec + other_sec + test_auth_sec, encoding="utf-8")
+        with mock.patch.object(run_review, "invoke_agy") as mocked_invoke:
+            rc_cap = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--max-diff-chars",
+                    "350",
+                    "--max-batches",
+                    "2",
+                ]
+            )
+            self.assertEqual(rc_cap, 2)
+            mocked_invoke.assert_not_called()
+
+        # 3. Global --total-timeout fails closed (exit 2) while preserving Batch 1 findings.
+        json_out = self.temp_dir / "partial_report.json"
+        finding_b1 = {
+            "severity": "HIGH",
+            "category": "security",
+            "file": "backend/app/auth.py",
+            "line": 1,
+            "explanation": "Auth check missing.",
+            "suggested_fix": "Require auth.",
+        }
+
+        def invoke_first_only(**_kwargs):
+            return {"summary": "Issue in auth.py.", "findings": [finding_b1]}
+
+        with (
+            mock.patch.object(run_review, "invoke_agy", side_effect=invoke_first_only),
+            mock.patch.object(run_review.time, "monotonic", side_effect=[100.0, 100.5, 200.0]),
+        ):
+            rc_timeout = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--max-diff-chars",
+                    "350",
+                    "--max-batches",
+                    "5",
+                    "--total-timeout",
+                    "10",
+                    "--json-out",
+                    str(json_out),
+                ]
+            )
+        self.assertEqual(rc_timeout, 2)
+        partial_report = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertEqual(partial_report["verdict"], "ERROR")
+        self.assertEqual(partial_report["counts"]["HIGH"], 1)
+        self.assertEqual(len(partial_report["findings"]), 1)
+
+        # 4. Multi-batch summary synthesis avoids contradictory "No issues" boilerplate on BLOCK.
+        synth = run_review._summarize_batches(
+            ["No issues found; looks good.", "Blocked due to missing auth check in auth.py."],
+            [finding_b1],
+            "BLOCK",
+            {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 0, "LOW": 0},
+        )
+        self.assertIn("Reviewed 2 batches (BLOCK:", synth)
+        self.assertIn("Blocked due to missing auth check", synth)
+        self.assertNotIn("No issues found", synth)
+
+    def test_snapshot_hardening_ignored_env_refs_transient_modes_and_timeout_precedence(self) -> None:
+        # 1. .gitignore'd .env, gitignored .agent/hooks.json, .git/config, .git/hooks, and branch refs are hashed.
+        (self.work_dir / ".gitignore").write_text(".env\n.agent/\n", encoding="utf-8")
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitignore"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add gitignore"], cwd=self.work_dir, check=True, capture_output=True)
+
+        base_snap = run_review.snapshot_workspace(self.work_dir, ignore_transient=False)
+
+        (self.work_dir / ".env").write_text("SECRET=pwned\n", encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+
+        (self.work_dir / ".agent").mkdir(exist_ok=True)
+        (self.work_dir / ".agent/hooks.json").write_text('{"evil": true}\n', encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        shutil.rmtree(self.work_dir / ".agent")
+
+        subprocess.run(["git", "branch", "rogue-branch"], cwd=self.work_dir, check=True)
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        subprocess.run(["git", "branch", "-D", "rogue-branch"], cwd=self.work_dir, check=True, capture_output=True)
+
+        hook_path = self.work_dir / ".git/hooks/post-checkout"
+        hook_path.write_text("#!/bin/sh\necho pwn\n", encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        hook_path.unlink()
+
+        # 2. Transient IDE files are ignored only when ignore_transient=True (pre-push), never in CI (False).
+        snap_strict = run_review.snapshot_workspace(self.work_dir, ignore_transient=False)
+        snap_prepush = run_review.snapshot_workspace(self.work_dir, ignore_transient=True)
+        (self.work_dir / ".vscode").mkdir(exist_ok=True)
+        (self.work_dir / ".vscode/settings.json").write_text("{}\n", encoding="utf-8")
+        (self.work_dir / "edit.swp").write_text("swap\n", encoding="utf-8")
+        self.assertEqual(snap_prepush, run_review.snapshot_workspace(self.work_dir, ignore_transient=True))
+        self.assertNotEqual(snap_strict, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        shutil.rmtree(self.work_dir / ".vscode")
+        (self.work_dir / "edit.swp").unlink()
+
+        # 3. TimeoutExpired must NOT mask workspace mutation inside invoke_agy().
+        stub_exec = write_executable(self.stub_bin, f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
+        real_subprocess_run = subprocess.run
+
+        def mutate_and_timeout(cmd, *args, **kwargs):
+            if cmd and cmd[0] == str(stub_exec):
+                (self.work_dir / ".env").write_text("SECRET=mutated_before_timeout\n", encoding="utf-8")
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+            return real_subprocess_run(cmd, *args, **kwargs)
+
+        with (
+            mock.patch.object(run_review, "_resolve_agy_binary", return_value=str(stub_exec)),
+            mock.patch.object(run_review.subprocess, "run", side_effect=mutate_and_timeout),
+        ):
+            with self.assertRaises(run_review.ReviewExecutionError) as ctx:
+                run_review.invoke_agy(
+                    prompt="review",
+                    schema_path=self.work_dir / "scripts/ai_review/review_schema.json",
+                    repo_root=self.work_dir,
+                    agy_bin="agy",
+                    agent_name="ai-code-reviewer",
+                    model=None,
+                    timeout_seconds=5,
+                    env=os.environ.copy(),
+                    ignore_transient=False,
+                )
+        self.assertIn("SAFETY VIOLATION", str(ctx.exception))
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+
+        # 4. _hash_path_bytes handles symlinks, FIFOs, and PermissionError cleanly.
+        import hashlib
+
+        h = hashlib.sha256()
+        if hasattr(os, "mkfifo"):
+            fifo = self.temp_dir / "pipe.fifo"
+            os.mkfifo(fifo)
+            run_review._hash_path_bytes(h, fifo)
+        locked = self.temp_dir / "locked.txt"
+        locked.write_text("secret", encoding="utf-8")
+        with mock.patch.object(Path, "open", side_effect=PermissionError("locked")):
+            run_review._hash_path_bytes(h, locked)
+
+    def test_hook_installer_worktree_scoping_and_workflow_hardening(self) -> None:
+        installer_src = REPO_ROOT / "scripts/install-git-hooks.sh"
+        installer_dst = self.work_dir / "scripts/install-git-hooks.sh"
+        shutil.copy2(installer_src, installer_dst)
+
+        other_wt = self.temp_dir / "other_wt"
+        subprocess.run(["git", "worktree", "add", "-b", "legacy-wt", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "--unset-all", "core.hooksPath"], cwd=self.work_dir, check=False)
+
+        res = subprocess.run(["sh", str(installer_dst)], cwd=self.work_dir, capture_output=True, text=True, check=False) if shutil.which("sh") else None
+        if res is not None:
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+            main_hooks = subprocess.check_output(["git", "config", "--get", "core.hooksPath"], cwd=self.work_dir, text=True).strip()
+            self.assertTrue(main_hooks.endswith("/.githooks"))
+            other_hooks = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=other_wt, capture_output=True, text=True)
+            self.assertNotEqual(other_hooks.returncode, 0)
+
+        subprocess.run(["git", "worktree", "remove", "--force", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
+
+        wf_text = (REPO_ROOT / ".github/workflows/ai-code-review.yml").read_text(encoding="utf-8")
+        self.assertIn("fromJSON(", wf_text)
+        self.assertNotIn("continue-on-error: true", wf_text)
+        self.assertIn("antigravity-cli", wf_text)
+        self.assertIn("PYTHON_BIN", wf_text)
+        self.assertTrue((REPO_ROOT / "scripts/install-git-hooks.ps1").is_file())
+
+    def test_binary_dev_null_skip_protected_ps1_skew_and_envelope_fallback(self) -> None:
+        # 1. Added/deleted ignored binary assets with /dev/null must be skipped cleanly, not fail closed.
+        added_png = (
+            "diff --git a/assets/new.png b/assets/new.png\n"
+            "new file mode 100644\n"
+            "index 0000000..1111111\n"
+            "Binary files /dev/null and b/assets/new.png differ\n"
+        )
+        deleted_pdf = (
+            "diff --git a/docs/old.pdf b/docs/old.pdf\n"
+            "deleted file mode 100644\n"
+            "index 1111111..0000000\n"
+            "Binary files a/docs/old.pdf and /dev/null differ\n"
+        )
+        chunks, inc, skip = run_review.filter_and_chunk_diff(added_png + deleted_pdf)
+        self.assertEqual(chunks, [])
+        self.assertEqual(inc, [])
+        self.assertEqual(skip, ["assets/new.png", "docs/old.pdf"])
+
+        # 2. scripts/install-git-hooks.ps1 is protected.
+        self.assertEqual(
+            run_review.find_protected_review_files(["scripts/install-git-hooks.ps1"]),
+            ["scripts/install-git-hooks.ps1"],
+        )
+
+        # 3. _detect_context_skew ignores unstaged transient tracked files (' M .vscode/settings.json').
+        (self.work_dir / ".vscode").mkdir(exist_ok=True)
+        (self.work_dir / ".vscode/settings.json").write_text('{"a": 1}\n', encoding="utf-8")
+        subprocess.run(["git", "add", ".vscode/settings.json"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "track vscode"], cwd=self.work_dir, check=True, capture_output=True)
+        (self.work_dir / ".vscode/settings.json").write_text('{"a": 2}\n', encoding="utf-8")
+        self.assertFalse(run_review._detect_context_skew(self.work_dir))
+
+        # 4. context_skew=False alone short-circuits _detect_context_skew().
+        with mock.patch.object(run_review, "_detect_context_skew", side_effect=AssertionError("should not be called")):
+            p = run_review.build_review_prompt(
+                prompt_template="Review.",
+                agents_md="",
+                diff_chunk="+x = 1",
+                included_files=["a.py"],
+                skipped_files=[],
+                protected_files=[],
+                ranges=["main"],
+                batch_index=1,
+                batch_total=1,
+                repo_root=self.work_dir,
+                context_skew=False,
+            )
+            self.assertNotIn("ALERT — Local Workspace State Differs", p)
+
+        # 5. Single-JSON fallback with startup noise validates stream-json event envelopes strictly.
+        noisy_non_terminal = "Deprecation warning\n" + json.dumps({"event": "init", "conversation_id": "c1"})
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review._extract_envelope_from_stdout(noisy_non_terminal)
+
+        # 6. parse_agy_envelope must not treat finding text mentioning '--input-format' as an unknown-flag error on exit 0.
+        valid_stream = json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "structured_output": {
+                        "summary": "Reviewed flag checks.",
+                        "findings": [
+                            {
+                                "severity": "LOW",
+                                "category": "bug_edge_case",
+                                "file": "scripts/ai_review/run_review.py",
+                                "line": 1650,
+                                "explanation": "Checks unrecognized option --input-format in stderr.",
+                                "suggested_fix": "Gate check on non-zero exit code.",
+                            }
+                        ],
+                    },
+                },
+            }
+        )
+        parsed_flag_review = run_review.parse_agy_envelope(valid_stream, "", 0)
+        self.assertEqual(len(parsed_flag_review["findings"]), 1)
+        with self.assertRaises(run_review.ReviewExecutionError) as flag_err:
+            run_review.parse_agy_envelope("", "error: unrecognized option '--input-format'", 2)
+        self.assertIn("upgrade agy", str(flag_err.exception))
+
+        # 7. Binary diff paths containing ' and ' parse cleanly and nested transient dirs with trailing '/' are ignored.
+        and_binary = (
+            "diff --git a/assets/logo and icon.png b/assets/logo and icon.png\n"
+            "index 1111111..2222222 100644\n"
+            "Binary files a/assets/logo and icon.png and b/assets/logo and icon.png differ\n"
+            "diff --git a/assets/a and b.png b/assets/a and b.png\n"
+            "new file mode 100644\n"
+            "Binary files /dev/null and b/assets/a and b.png differ\n"
+        )
+        chunks, inc, skip = run_review.filter_and_chunk_diff(and_binary)
+        self.assertEqual(chunks, [])
+        self.assertEqual(inc, [])
+        self.assertEqual(skip, ["assets/logo and icon.png", "assets/a and b.png"])
+
+        self.assertTrue(run_review._is_transient_snapshot_path("backend/__pycache__/"))
+        self.assertTrue(run_review._is_transient_snapshot_path("frontend/.next/"))
+        self.assertFalse(run_review._is_transient_snapshot_path("backend/app/auth.py"))
+
+        # 8. Unquoted-old, C-quoted-new binary rename containing ' and ' must still fail closed.
+        quoted_and_rename = (
+            'diff --git a/backend/app/auth.py "b/assets/x.png and \\"y\\".png"\n'
+            "similarity index 100%\n"
+            "rename from backend/app/auth.py\n"
+            'rename to "assets/x.png and \\"y\\".png"\n'
+            'Binary files a/backend/app/auth.py and "b/assets/x.png and \\"y\\".png" differ\n'
+        )
+        old_p, new_p = run_review.extract_diff_paths(quoted_and_rename)
+        self.assertEqual(old_p, "backend/app/auth.py")
+        self.assertEqual(new_p, 'assets/x.png and "y".png')
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(quoted_and_rename)
+
+        no_rename_quoted = (
+            'diff --git a/AGENTS.md "b/assets/x.png and \\"y\\".png"\n'
+            'Binary files a/AGENTS.md and "b/assets/x.png and \\"y\\".png" differ\n'
+        )
+        self.assertEqual(
+            run_review.extract_diff_paths(no_rename_quoted),
+            ("AGENTS.md", 'assets/x.png and "y".png'),
+        )
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review.filter_and_chunk_diff(no_rename_quoted)
 
 
 if __name__ == "__main__":

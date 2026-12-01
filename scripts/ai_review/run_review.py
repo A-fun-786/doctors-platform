@@ -20,8 +20,10 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,13 +93,18 @@ PROTECTED_REVIEW_PREFIXES = (
     "_agent/",
     ".githooks/",
     "scripts/install-git-hooks.sh",
+    "scripts/install-git-hooks.ps1",
     ".gitattributes",
 )
 PROTECTED_RULE_BASENAMES = frozenset({"agents.md", "gemini.md"})
 
 DEFAULT_MAX_DIFF_CHARS = 80_000
 DEFAULT_TIMEOUT_SECONDS = 180
+DEFAULT_MAX_BATCHES = 12
+DEFAULT_TOTAL_TIMEOUT_SECONDS = 600
 MAX_MARKDOWN_COMMENT_CHARS = 60_000
+MAX_METADATA_SKIPPED_FILES = 25
+MAX_METADATA_INCLUDED_FILES = 200
 COMMENT_MARKER = "<!-- agy-ai-code-review -->"
 
 
@@ -172,6 +179,8 @@ def _run_git_diff(args: list[str], cwd: Path, check: bool = True) -> subprocess.
     return run_git(
         [
             "-c",
+            "core.attributesFile=",
+            "-c",
             "diff.noprefix=false",
             "-c",
             "diff.mnemonicPrefix=false",
@@ -222,7 +231,13 @@ def parse_pre_push_stdin(raw: str) -> list[PushRef]:
 
 def _remote_exclusion_args(repo_root: Path, remote_name: str) -> list[str]:
     cleaned = remote_name.strip()
-    if cleaned and "/" not in cleaned and "\\" not in cleaned and ":" not in cleaned:
+    if (
+        cleaned
+        and not cleaned.startswith("-")
+        and "/" not in cleaned
+        and "\\" not in cleaned
+        and ":" not in cleaned
+    ):
         has_refs = run_git(
             ["for-each-ref", "--count=1", "--format=%(refname)", f"refs/remotes/{cleaned}/"],
             cwd=repo_root,
@@ -241,7 +256,9 @@ def _remote_exclusion_args(repo_root: Path, remote_name: str) -> list[str]:
 
 
 def _pick_nearest_base(candidates: list[str], local_commit: str, repo_root: Path) -> str:
-    unique = list(dict.fromkeys(c for c in candidates if c and c != local_commit))
+    unique = list(dict.fromkeys(c for c in candidates if c and c != local_commit and not c.startswith("-")))
+    if not unique:
+        return local_commit
     if len(unique) == 1:
         return unique[0]
     best_sha = unique[0]
@@ -263,14 +280,15 @@ def resolve_new_branch_base(
     remote_name: str = "origin",
 ) -> str:
     """Resolve the nearest base commit for a new branch or tag being pushed."""
+    cleaned_sha = local_sha.strip()
     peeled = run_git(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{local_sha}^{{commit}}"],
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{cleaned_sha}^{{commit}}"],
         cwd=repo_root,
         check=False,
     )
     if peeled.returncode != 0 or not peeled.stdout.strip():
         # Non-commit object (e.g. tag pointing to a blob/tree): no commits to review.
-        return local_sha
+        return cleaned_sha
     local_commit = peeled.stdout.strip()
 
     remote_exclusions = _remote_exclusion_args(repo_root, remote_name)
@@ -287,10 +305,12 @@ def resolve_new_branch_base(
                 return local_commit
             boundaries = [ln[1:] for ln in lines if ln.startswith("-") and len(ln) > 1]
             if boundaries:
+                if len(boundaries) == 1:
+                    return boundaries[0]
                 if local_ref.startswith("refs/heads/"):
                     branch_name = local_ref[len("refs/heads/") :]
                     up = run_git(
-                        ["rev-parse", "--verify", "--quiet", f"{branch_name}@{{upstream}}"],
+                        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{branch_name}@{{upstream}}"],
                         cwd=repo_root,
                         check=False,
                     )
@@ -305,23 +325,37 @@ def resolve_new_branch_base(
                 return _pick_nearest_base(boundaries, local_commit, repo_root)
 
     # Fallback when no remote-tracking refs exist locally: check standard base branches.
-    candidates: list[str] = []
-    for ref_name in (
-        f"{remote_name}/HEAD",
-        f"{remote_name}/main",
-        f"{remote_name}/develop",
+    cleaned_remote = remote_name.strip()
+    valid_remote = (
+        cleaned_remote
+        and not cleaned_remote.startswith("-")
+        and "/" not in cleaned_remote
+        and "\\" not in cleaned_remote
+        and ":" not in cleaned_remote
+    )
+    remote_candidate_refs = (
+        (f"{cleaned_remote}/HEAD", f"{cleaned_remote}/main", f"{cleaned_remote}/develop")
+        if valid_remote
+        else ()
+    ) + (
         "origin/HEAD",
         "origin/main",
         "origin/develop",
-        "main",
-        "develop",
-    ):
-        verify = run_git(["rev-parse", "--verify", "--quiet", ref_name], cwd=repo_root, check=False)
+    )
+    candidates: list[str] = []
+    for ref_name in (*remote_candidate_refs, "main", "develop"):
+        verify = run_git(
+            ["rev-parse", "--verify", "--quiet", "--end-of-options", ref_name],
+            cwd=repo_root,
+            check=False,
+        )
         if verify.returncode != 0:
             continue
         candidate_sha = verify.stdout.strip()
         if candidate_sha == local_commit:
-            return local_commit
+            if ref_name in remote_candidate_refs:
+                return local_commit
+            continue
         mb = run_git(["merge-base", candidate_sha, local_commit], cwd=repo_root, check=False)
         if mb.returncode == 0 and mb.stdout.strip():
             candidates.append(mb.stdout.strip())
@@ -343,8 +377,12 @@ def collect_pre_push_diff(
             # Remote branch/tag deletion — no outgoing code changes to review.
             continue
 
+        cleaned_local = ref.local_sha.strip()
+        if not cleaned_local or cleaned_local.startswith("-"):
+            raise ReviewExecutionError(f"Invalid local_sha revision: {ref.local_sha!r}")
+
         peeled_local = run_git(
-            ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref.local_sha}^{{commit}}"],
+            ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{cleaned_local}^{{commit}}"],
             cwd=repo_root,
             check=False,
         )
@@ -491,7 +529,7 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos < len(rest):
                 if rest[pos] == '"':
                     scanned_b = _scan_c_quoted_token(rest, pos)
-                    if scanned_b is not None:
+                    if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
                         return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(scanned_b[0], "b/")
                 else:
                     return _strip_git_prefix(a_tok, "a/"), _strip_git_prefix(rest[pos:], "b/")
@@ -504,8 +542,8 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
             if pos == -1:
                 break
             scanned_b = _scan_c_quoted_token(rest, pos + 1)
-            if scanned_b is not None and scanned_b[1] == len(rest):
-                return _strip_git_prefix(rest[:pos], "a/"), _strip_git_prefix(scanned_b[0], "b/")
+            if scanned_b is not None and (scanned_b[1] == len(rest) or not rest[scanned_b[1] :].strip()):
+                return _strip_git_prefix(rest[:pos].rstrip(" "), "a/"), _strip_git_prefix(scanned_b[0], "b/")
             search_idx = pos + 1
 
     # Case 3: Both unquoted — check identical `a/<p> b/<p>` first (handles paths containing " b/").
@@ -523,15 +561,87 @@ def _parse_diff_git_header(first_line: str) -> tuple[str | None, str | None]:
         if " b/" in rest:
             left, right = rest.rsplit(" b/", 1)
             return _strip_git_prefix(left, "a/"), right
+    elif " b/" in rest:
+        left, right = rest.rsplit(" b/", 1)
+        return _strip_git_prefix(left, "a/"), right
+    elif " " in rest:
+        parts = rest.split(" ")
+        if len(parts) == 2:
+            return parts[0], parts[1]
 
     return None, None
 
 
 def _clean_header_path(raw: str) -> str:
-    stripped = raw.rstrip("\r")
-    if not stripped.startswith('"') and "\t" in stripped:
-        stripped = stripped.split("\t", 1)[0]
-    return _unquote_git_path(stripped.strip())
+    cleaned = raw.rstrip("\r\n").lstrip(" \t")
+    if cleaned.startswith('"'):
+        scanned = _scan_c_quoted_token(cleaned, 0)
+        if scanned is not None:
+            return scanned[0]
+    if "\t" in cleaned:
+        cleaned = cleaned.split("\t", 1)[0]
+    return _unquote_git_path(cleaned.strip())
+
+
+def _parse_binary_differ_line(middle: str) -> tuple[str | None, str | None]:
+    """Parse `<old> and <new>` from `Binary files ... differ` or `Files ... differ` safely."""
+    if middle.startswith('"'):
+        scanned_a = _scan_c_quoted_token(middle, 0)
+        if scanned_a is not None:
+            a_tok, pos = scanned_a
+            if middle[pos:].startswith(" and "):
+                b_raw = middle[pos + len(" and ") :]
+                raw_new = _clean_header_path(b_raw)
+                old_p = None if a_tok == "/dev/null" else _strip_git_prefix(a_tok, "a/")
+                new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+                return old_p, new_p
+
+    if middle.startswith("/dev/null and "):
+        raw_new = _clean_header_path(middle[len("/dev/null and ") :])
+        return None, (None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/"))
+
+    if middle.endswith(" and /dev/null"):
+        raw_old = _clean_header_path(middle[: -len(" and /dev/null")])
+        return (None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")), None
+
+    if middle.endswith('"'):
+        search_idx = 0
+        while True:
+            pos = middle.find(' and "', search_idx)
+            if pos == -1:
+                break
+            scanned_b = _scan_c_quoted_token(middle, pos + len(" and "))
+            if scanned_b is not None and scanned_b[1] == len(middle):
+                raw_old = _clean_header_path(middle[:pos])
+                raw_new = scanned_b[0]
+                old_p = None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")
+                new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+                return old_p, new_p
+            search_idx = pos + 1
+
+    if middle.startswith("a/") and " and b/" in middle:
+        idx = 0
+        while True:
+            pos = middle.find(" and b/", idx)
+            if pos == -1:
+                break
+            left = middle[2:pos]
+            right = middle[pos + len(" and b/") :]
+            if left == right:
+                return left, right
+            idx = pos + 1
+        left_raw, right_raw = middle.rsplit(" and b/", 1)
+        return _strip_git_prefix(_clean_header_path(left_raw), "a/"), _clean_header_path(right_raw)
+
+    if " and " in middle:
+        b_old, b_new = middle.rsplit(" and ", 1)
+        raw_old = _clean_header_path(b_old)
+        raw_new = _clean_header_path(b_new)
+        old_p = None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")
+        new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+        return old_p, new_p
+
+    return None, None
 
 
 def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
@@ -543,15 +653,16 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
     old_path: str | None = None
     new_path: str | None = None
 
-    for line in lines[1:]:
+    start_idx = 1 if lines[0].startswith("diff --git ") else 0
+    for line in lines[start_idx:]:
         line_clean = line.rstrip("\r")
         if line_clean.startswith("@@ "):
             break
-        if line_clean.startswith("--- "):
+        if line_clean.startswith("--- ") or line_clean.startswith("---\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 old_path = _strip_git_prefix(raw, "a/")
-        elif line_clean.startswith("+++ "):
+        elif line_clean.startswith("+++ ") or line_clean.startswith("+++\t"):
             raw = _clean_header_path(line_clean[4:])
             if raw != "/dev/null":
                 new_path = _strip_git_prefix(raw, "b/")
@@ -563,6 +674,16 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
             old_path = _unquote_git_path(line_clean[len("copy from ") :].strip())
         elif line_clean.startswith("copy to "):
             new_path = _unquote_git_path(line_clean[len("copy to ") :].strip())
+        elif (line_clean.startswith("Binary files ") or line_clean.startswith("Files ")) and line_clean.endswith(
+            " differ"
+        ):
+            prefix_len = len("Binary files ") if line_clean.startswith("Binary files ") else len("Files ")
+            middle = line_clean[prefix_len : -len(" differ")].strip()
+            b_old_p, b_new_p = _parse_binary_differ_line(middle)
+            if old_path is None and b_old_p is not None:
+                old_path = b_old_p
+            if new_path is None and b_new_p is not None:
+                new_path = b_new_p
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
@@ -630,8 +751,13 @@ def _is_binary_diff_section(section: str) -> bool:
 
 
 def _chunk_long_line(prefix: str, line: str, max_chars: int) -> list[str]:
-    step = max(1, max_chars - len(prefix))
-    return [prefix + line[i : i + step] for i in range(0, len(line), step)]
+    if max_chars < 1:
+        return []
+    effective_prefix = prefix if len(prefix) < max_chars else ""
+    step = max(1, max_chars - len(effective_prefix))
+    if not line:
+        return [effective_prefix] if effective_prefix else []
+    return [effective_prefix + line[i : i + step] for i in range(0, len(line), step)]
 
 
 def _split_oversized_section(file_path: str, section: str, max_chars: int) -> list[str]:
@@ -687,7 +813,9 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 buf_len += len(ln)
         if buf:
             pieces.append("".join(buf))
-        return pieces or [section[:max_chars]]
+        if not pieces and section:
+            pieces = [section[i : i + max_chars] for i in range(0, len(section), max_chars)]
+        return pieces
 
     pieces = []
     budget = max(1, max_chars - len(header))
@@ -702,9 +830,29 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 current_len = 0
             hunk_lines = _split_lines_lf(hunk, keepends=True)
             hunk_hdr = hunk_lines[0] if hunk_lines and hunk_lines[0].startswith("@@ ") else ""
-            piece_prefix = header + hunk_hdr
-            if len(piece_prefix) >= max_chars:
+
+            # Determine piece_prefix for hunk pieces, ensuring piece 2..N retain @@ hunk context
+            piece_prefix = ""
+            if hunk_hdr:
+                if len(header + hunk_hdr) < max_chars:
+                    piece_prefix = header + hunk_hdr
+                elif len(hunk_hdr) < max_chars:
+                    fallback_hdr = f"diff --git a/{file_path} b/{file_path}\n"
+                    if len(fallback_hdr + hunk_hdr) < max_chars:
+                        piece_prefix = fallback_hdr + hunk_hdr
+                    else:
+                        piece_prefix = hunk_hdr
+                else:
+                    core_hdr = re.sub(r"^(@@\s+-[0-9,]+\s+\+[0-9,]+\s+@@).*", r"\1\n", hunk_hdr)
+                    if len(core_hdr) < max_chars:
+                        piece_prefix = core_hdr
+                    elif 3 <= max_chars:
+                        piece_prefix = "@@\n" if 3 < max_chars else "@@"
+                    else:
+                        piece_prefix = hunk_hdr[: max(0, max_chars - 1)] if max_chars > 1 else ""
+            elif len(header) < max_chars:
                 piece_prefix = header
+
             line_budget = max(1, max_chars - len(piece_prefix))
             line_buf: list[str] = []
             line_len = 0
@@ -723,7 +871,7 @@ def _split_oversized_section(file_path: str, section: str, max_chars: int) -> li
                 else:
                     line_buf.append(hunk_line)
                     line_len += len(hunk_line)
-            if line_buf or hunk_hdr and not body_lines:
+            if line_buf or (hunk_hdr and not body_lines):
                 pieces.append(piece_prefix + "".join(line_buf))
             continue
 
@@ -762,13 +910,39 @@ def split_diff_into_sections(raw_diff: str) -> list[tuple[str, str]]:
                 current_lines.append(line)
     else:
         for idx, line in enumerate(lines):
-            is_new_nongit_file = (
-                bool(current_lines)
-                and line.startswith("--- ")
-                and idx + 2 < len(lines)
-                and lines[idx + 1].startswith("+++ ")
-                and lines[idx + 2].startswith("@@ ")
-            )
+            is_new_nongit_file = False
+            if current_lines:
+                has_content = any(
+                    l.startswith(("--- ", "---\t", "Binary files ", "Files ")) for l in current_lines
+                )
+                if has_content:
+                    if line.startswith("diff ") and not line.startswith("diff --git "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Index: "):
+                        is_new_nongit_file = True
+                    elif line.startswith("Binary files ") or line.startswith("Files "):
+                        is_new_nongit_file = True
+                    elif (line.startswith("--- ") or line.startswith("---\t")) and idx + 1 < len(lines):
+                        next_line = lines[idx + 1]
+                        if next_line.startswith("+++ ") or next_line.startswith("+++\t"):
+                            for j in range(idx + 2, min(idx + 6, len(lines))):
+                                ahead = lines[j]
+                                if (
+                                    ahead.startswith("@@ ")
+                                    or ahead.startswith("Binary files ")
+                                    or ahead.startswith("GIT binary patch")
+                                    or ahead.startswith("new file mode ")
+                                    or ahead.startswith("deleted file mode ")
+                                    or ahead.startswith("index ")
+                                    or ahead.startswith("--- ")
+                                    or ahead.startswith("diff ")
+                                    or ahead.startswith("Index: ")
+                                ):
+                                    is_new_nongit_file = True
+                                    break
+                            if not is_new_nongit_file and idx + 2 >= len(lines):
+                                is_new_nongit_file = True
+
             if is_new_nongit_file:
                 section = "".join(current_lines)
                 sections.append((extract_diff_file_path(section), section))
@@ -781,6 +955,46 @@ def split_diff_into_sections(raw_diff: str) -> list[tuple[str, str]]:
         sections.append((extract_diff_file_path(section), section))
 
     return sections
+
+
+def _canonical_test_stem(file_path: str) -> tuple[str, bool]:
+    """Return `(canonical_stem, is_test_file)` so source and matching test diffs pack together."""
+    norm = _normalize_repo_path(file_path).lower()
+    parts = [p for p in norm.split("/") if p]
+    base = parts[-1] if parts else norm
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    is_test = any(p in ("tests", "__tests__", "test") for p in parts[:-1])
+    if stem.startswith("test_"):
+        stem = stem[len("test_") :]
+        is_test = True
+    elif stem.endswith("_test"):
+        stem = stem[: -len("_test")]
+        is_test = True
+    elif stem.endswith(".test"):
+        stem = stem[: -len(".test")]
+        is_test = True
+    elif stem.endswith(".spec"):
+        stem = stem[: -len(".spec")]
+        is_test = True
+    return stem, is_test
+
+
+def _pair_test_sections(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Order matching test file sections adjacent to their source file while preserving other order."""
+    source_group: dict[str, int] = {}
+    for idx, (fp, _) in enumerate(items):
+        stem, is_test = _canonical_test_stem(fp)
+        if stem and not is_test and stem not in source_group:
+            source_group[stem] = idx
+
+    def _key(entry: tuple[int, tuple[str, str]]) -> tuple[int, int, int]:
+        orig_idx, (fp, _) = entry
+        stem, is_test = _canonical_test_stem(fp)
+        if is_test and stem in source_group:
+            return (source_group[stem], 1, orig_idx)
+        return (orig_idx, 0, orig_idx)
+
+    return [item for _, item in sorted(enumerate(items), key=_key)]
 
 
 def filter_and_chunk_diff(
@@ -802,7 +1016,7 @@ def filter_and_chunk_diff(
 
     included_files: list[str] = []
     skipped_files: list[str] = []
-    reviewable_sections: list[str] = []
+    reviewable_items: list[tuple[str, str]] = []
 
     for file_path, section in sections:
         old_path, new_path = extract_diff_paths(section)
@@ -810,26 +1024,37 @@ def filter_and_chunk_diff(
         is_protected = bool(find_protected_review_files(paths))
         is_binary = _is_binary_diff_section(section)
 
-        if is_protected and is_binary:
+        if is_binary:
+            if is_protected:
+                raise ReviewExecutionError(
+                    f"Protected review/workflow/agent file modified as unreviewable binary diff: {', '.join(paths)}. "
+                    "Failing closed."
+                )
+            if should_skip_diff_section(old_path, new_path):
+                skipped_files.append(file_path)
+                continue
             raise ReviewExecutionError(
-                f"Protected review/workflow/agent file modified as unreviewable binary diff: {', '.join(paths)}. "
+                f"Reviewable file modified as unreviewable binary diff: {', '.join(paths)}. "
                 "Failing closed."
             )
 
-        if not is_protected and (should_skip_diff_section(old_path, new_path) or is_binary):
+        if not is_protected and should_skip_diff_section(old_path, new_path):
             skipped_files.append(file_path)
             continue
 
         for candidate_path in (file_path, old_path):
             if candidate_path and candidate_path not in included_files:
                 included_files.append(candidate_path)
-        reviewable_sections.extend(_split_oversized_section(file_path, section, max_chars))
+        for piece in _split_oversized_section(file_path, section, max_chars):
+            reviewable_items.append((file_path, piece))
+
+    ordered_sections = [piece for _, piece in _pair_test_sections(reviewable_items)]
 
     chunks: list[str] = []
     current_chunk: list[str] = []
     current_len = 0
 
-    for section in reviewable_sections:
+    for section in ordered_sections:
         if current_chunk and current_len + len(section) > max_chars:
             chunks.append("".join(current_chunk))
             current_chunk = [section]
@@ -846,30 +1071,105 @@ def filter_and_chunk_diff(
 
 def _is_transient_snapshot_path(rel_path: str) -> bool:
     norm = rel_path.replace("\\", "/").strip("/")
-    transient_prefixes = (".worktrees/", ".next/", ".pytest_cache/", "__pycache__/", "node_modules/")
+    parts = norm.split("/")
+    transient_dirs = {
+        ".vscode",
+        ".idea",
+        ".history",
+        "__pycache__",
+        ".pytest_cache",
+        "node_modules",
+        ".next",
+        ".worktrees",
+    }
+    if any(p in transient_dirs for p in parts):
+        return True
+
+    transient_prefixes = (
+        ".worktrees/",
+        ".next/",
+        ".pytest_cache/",
+        "__pycache__/",
+        "node_modules/",
+        ".vscode/",
+        ".idea/",
+        ".history/",
+    )
     if any(norm == p.rstrip("/") or norm.startswith(p) for p in transient_prefixes):
         return True
-    if "/__pycache__/" in f"/{norm}/":
+
+    basename = parts[-1] if parts else norm
+    transient_suffixes = (
+        ".pyc",
+        ".pyo",
+        ".DS_Store",
+        ".tsbuildinfo",
+        ".swp",
+        ".swo",
+        ".swx",
+        "~",
+        ".tmp",
+        ".bak",
+    )
+    if basename.endswith(transient_suffixes):
         return True
-    return norm.endswith((".pyc", ".pyo", ".DS_Store", ".tsbuildinfo"))
+
+    if basename.startswith(".#") or (basename.startswith("#") and basename.endswith("#")):
+        return True
+
+    return False
 
 
 def _hash_path_bytes(hasher: "hashlib._Hash", target: Path) -> None:
-    if target.is_symlink():
+    try:
+        st = os.lstat(target)
+    except OSError:
+        hasher.update(b"missing\0")
+        return
+
+    if stat.S_ISLNK(st.st_mode):
         hasher.update(b"symlink:")
-        hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
-    elif target.is_file():
-        with target.open("rb") as fh:
-            while True:
-                buf = fh.read(65_536)
-                if not buf:
-                    break
-                hasher.update(buf)
+        try:
+            hasher.update(os.readlink(target).encode("utf-8", errors="replace"))
+        except OSError:
+            hasher.update(b"broken\0")
+        return
+
+    # Skip special devices, named pipes, and sockets to avoid hangs and illegal I/O
+    if stat.S_ISFIFO(st.st_mode) or stat.S_ISSOCK(st.st_mode) or stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+        hasher.update(f"special:{st.st_mode}:{st.st_size}\0".encode("utf-8"))
+        return
+
+    if stat.S_ISREG(st.st_mode):
+        try:
+            with target.open("rb") as fh:
+                while True:
+                    buf = fh.read(65_536)
+                    if not buf:
+                        break
+                    hasher.update(buf)
+        except PermissionError:
+            # Catch PermissionError on locked Windows files by recording file presence and size
+            hasher.update(f"locked:{st.st_size}\0".encode("utf-8"))
 
 
-def snapshot_workspace(repo_root: Path) -> str:
+def _hash_extra_path(hasher: "hashlib._Hash", repo_root: Path, rel: str) -> None:
+    target = repo_root / rel
+    if target.exists() or target.is_symlink():
+        hasher.update(rel.encode("utf-8"))
+        try:
+            _hash_path_bytes(hasher, target)
+        except OSError as exc:
+            raise ReviewExecutionError(
+                f"Unable to hash workspace path {rel!r} during safety snapshot: {exc}"
+            ) from exc
+        hasher.update(b"\0")
+
+
+def snapshot_workspace(repo_root: Path, ignore_transient: bool = False) -> str:
     """
-    Create a cryptographic fingerprint of HEAD, git index, and working tree.
+    Create a cryptographic fingerprint of HEAD, refs, git index, working tree,
+    non-transient ignored files (e.g. .env), and Git internal configs/hooks.
     Used before and after invoking `agy` to guarantee the reviewer never mutates code.
     """
     is_git = run_git(["rev-parse", "--is-inside-work-tree"], cwd=repo_root, check=False)
@@ -879,6 +1179,10 @@ def snapshot_workspace(repo_root: Path) -> str:
     hasher = hashlib.sha256()
     head_sha = run_git(["rev-parse", "--verify", "--quiet", "HEAD"], cwd=repo_root, check=False)
     hasher.update(head_sha.stdout.strip().encode("utf-8"))
+    hasher.update(b"\0")
+
+    refs_res = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], cwd=repo_root, check=False)
+    hasher.update(refs_res.stdout.encode("utf-8"))
     hasher.update(b"\0")
 
     status_raw = subprocess.run(
@@ -907,7 +1211,7 @@ def snapshot_workspace(repo_root: Path) -> str:
         rel = decoded[3:] if len(decoded) > 3 else ""
         if status_code[0] in ("R", "C") and idx < len(entries):
             idx += 1  # consume secondary rename/copy source path
-        if _is_transient_snapshot_path(rel):
+        if ignore_transient and _is_transient_snapshot_path(rel):
             continue
         hasher.update(decoded.encode("utf-8"))
         hasher.update(b"\0")
@@ -916,23 +1220,113 @@ def snapshot_workspace(repo_root: Path) -> str:
         elif rel:
             dirty_tracked_files.append(rel)
 
-    for diff_args in (["--raw", "--no-abbrev"], ["--cached", "--raw", "--no-abbrev"], [], ["--cached"]):
+    for diff_args in (
+        ["--raw", "--no-abbrev", "--"],
+        ["--cached", "--raw", "--no-abbrev", "--"],
+        ["--"],
+        ["--cached", "--"],
+    ):
         diff_res = _run_git_diff(diff_args, cwd=repo_root)
         hasher.update(diff_res.stdout.encode("utf-8"))
         hasher.update(b"\0")
 
+    hashed_paths: set[str] = set()
     # Hash untracked and dirty tracked file bytes incrementally so binary edits are also detected.
     for rel in sorted(set(untracked_files + dirty_tracked_files)):
-        target = repo_root / rel
-        if target.exists() or target.is_symlink():
-            hasher.update(rel.encode("utf-8"))
-            try:
-                _hash_path_bytes(hasher, target)
-            except OSError as exc:
-                raise ReviewExecutionError(
-                    f"Unable to hash workspace path {rel!r} during safety snapshot: {exc}"
-                ) from exc
+        hashed_paths.add(rel)
+        _hash_extra_path(hasher, repo_root, rel)
+
+    # Hash non-transient gitignored files (e.g. .env) without walking node_modules/.next.
+    ignored_raw = subprocess.run(
+        ["git", "status", "--porcelain=v1", "--ignored=matching", "-z"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=False,
+        check=False,
+    )
+    if ignored_raw.returncode == 0:
+        for entry in ignored_raw.stdout.split(b"\0"):
+            if not entry:
+                continue
+            decoded = entry.decode("utf-8", errors="replace")
+            if not decoded.startswith("!! "):
+                continue
+            rel = decoded[3:]
+            if ignore_transient and _is_transient_snapshot_path(rel):
+                continue
+            hasher.update(decoded.encode("utf-8"))
             hasher.update(b"\0")
+            if not rel.endswith("/") and rel not in hashed_paths:
+                hashed_paths.add(rel)
+                _hash_extra_path(hasher, repo_root, rel)
+
+    # Also hash any files under agy auto-discovered config roots even if their parent directory is gitignored.
+    for cfg_root in (".agent", ".agents", "_agent", "_agents"):
+        cfg_dir = repo_root / cfg_root
+        if cfg_dir.is_dir():
+            for child in sorted(cfg_dir.rglob("*")):
+                if child.is_file() or child.is_symlink():
+                    rel_child = child.relative_to(repo_root).as_posix()
+                    if rel_child not in hashed_paths:
+                        hashed_paths.add(rel_child)
+                        _hash_extra_path(hasher, repo_root, rel_child)
+
+    # Include .git/config and the contents of .git/hooks/ in the snapshot hash to detect stealth hook and configuration tampering.
+    dot_git = repo_root / ".git"
+    git_dir = dot_git if dot_git.is_dir() else None
+    common_dir: Path | None = None
+    if dot_git.is_file():
+        try:
+            content = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+            if content.startswith("gitdir:"):
+                gd_raw = content[len("gitdir:") :].strip()
+                gd_path = Path(gd_raw)
+                if not gd_path.is_absolute():
+                    gd_path = (repo_root / gd_path).resolve()
+                if gd_path.exists():
+                    git_dir = gd_path
+                    commondir_file = gd_path / "commondir"
+                    if commondir_file.exists():
+                        cd_raw = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+                        cd_path = Path(cd_raw)
+                        if not cd_path.is_absolute():
+                            cd_path = (gd_path / cd_path).resolve()
+                        if cd_path.exists():
+                            common_dir = cd_path
+        except OSError:
+            pass
+
+    config_candidates: list[tuple[str, Path]] = []
+    if (dot_git / "config").exists():
+        config_candidates.append((".git/config", dot_git / "config"))
+    if git_dir and git_dir != dot_git and (git_dir / "config").exists():
+        config_candidates.append(("git_dir/config", git_dir / "config"))
+    if common_dir and (common_dir / "config").exists():
+        config_candidates.append(("common_dir/config", common_dir / "config"))
+    if git_dir and (git_dir / "config.worktree").exists():
+        config_candidates.append(("git_dir/config.worktree", git_dir / "config.worktree"))
+
+    for label, cfg_path in config_candidates:
+        hasher.update(label.encode("utf-8"))
+        hasher.update(b"\0")
+        _hash_path_bytes(hasher, cfg_path)
+        hasher.update(b"\0")
+
+    hook_dirs: list[Path] = []
+    if (dot_git / "hooks").is_dir():
+        hook_dirs.append(dot_git / "hooks")
+    if git_dir and (git_dir / "hooks").is_dir() and (git_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(git_dir / "hooks")
+    if common_dir and (common_dir / "hooks").is_dir() and (common_dir / "hooks") not in hook_dirs:
+        hook_dirs.append(common_dir / "hooks")
+
+    for hdir in hook_dirs:
+        for hook_file in sorted(hdir.rglob("*")):
+            if hook_file.is_file() or hook_file.is_symlink():
+                rel_h = str(hook_file.relative_to(hdir))
+                hasher.update(f".git/hooks/{rel_h}\0".encode("utf-8"))
+                _hash_path_bytes(hasher, hook_file)
+                hasher.update(b"\0")
 
     return hasher.hexdigest()
 
@@ -978,6 +1372,97 @@ def _extract_chunk_files(diff_chunk: str) -> list[str]:
     return files
 
 
+def _detect_context_skew(
+    repo_root: Path | None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+) -> bool:
+    """Detect local pre-push context skew: uncommitted changes or mismatched branch/HEAD."""
+    if repo_root is None:
+        return False
+    try:
+        # 1. Check if repo_root has uncommitted modifications (working tree or index)
+        status_res = subprocess.run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=False,
+            check=False,
+        )
+        if status_res.returncode == 0:
+            entries = status_res.stdout.split(b"\0")
+            idx = 0
+            while idx < len(entries):
+                raw_entry = entries[idx]
+                idx += 1
+                if not raw_entry:
+                    continue
+                decoded = raw_entry.decode("utf-8", errors="replace")
+                status_code = decoded[:2]
+                path = decoded[3:] if len(decoded) > 3 else ""
+                if status_code[0] in ("R", "C") and idx < len(entries):
+                    idx += 1
+                if path and not _is_transient_snapshot_path(path):
+                    return True
+
+        # 2. Check if current checked-out HEAD differs from the ref being pushed
+        head_sha_res = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        head_sha = head_sha_res.stdout.strip() if head_sha_res.returncode == 0 else ""
+
+        branch_res = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "HEAD"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        current_branch = branch_res.stdout.strip() if branch_res.returncode == 0 else ""
+
+        if pushed_ref:
+            pref = pushed_ref.strip()
+            if current_branch:
+                short_pushed = pref[len("refs/heads/") :] if pref.startswith("refs/heads/") else pref
+                short_curr = current_branch[len("refs/heads/") :] if current_branch.startswith("refs/heads/") else current_branch
+                if short_pushed != short_curr:
+                    return True
+            else:
+                return True
+
+        if pushed_sha and head_sha:
+            peeled_pushed = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", f"{pushed_sha.strip()}^{{commit}}"],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            target_sha = (
+                peeled_pushed.stdout.strip()
+                if peeled_pushed.returncode == 0 and peeled_pushed.stdout.strip()
+                else pushed_sha.strip()
+            )
+            if target_sha != head_sha:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _format_file_list(files: list[str], limit: int, empty_label: str = "none") -> str:
+    if not files:
+        return empty_label
+    if len(files) <= limit:
+        return ", ".join(files)
+    remaining = len(files) - limit
+    return f"{', '.join(files[:limit])}, ... (+{remaining} more)"
+
+
 def build_review_prompt(
     prompt_template: str,
     agents_md: str,
@@ -988,19 +1473,51 @@ def build_review_prompt(
     ranges: list[str],
     batch_index: int,
     batch_total: int,
+    repo_root: Path | None = None,
+    pushed_ref: str | None = None,
+    pushed_sha: str | None = None,
+    context_skew: bool | None = None,
+    is_skewed: bool | None = None,
 ) -> str:
     fence = _diff_fence(diff_chunk)
     batch_files = _extract_chunk_files(diff_chunk)
-    sections = [
-        prompt_template.strip(),
-        "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
-        agents_md.strip() if agents_md.strip() else "(AGENTS.md not found)",
-        "\n---\n## Review Metadata\n",
-        f"- Commit/PR Scope: {', '.join(ranges) if ranges else 'manual diff'}",
-        f"- Diff Batch: {batch_index} of {batch_total}",
-        f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
-        f"- All Reviewable Changed Files ({len(included_files)}): {', '.join(included_files) or 'none'}",
-    ]
+
+    has_skew = False
+    if context_skew is True or is_skewed is True:
+        has_skew = True
+    elif context_skew is False or is_skewed is False:
+        has_skew = False
+    elif repo_root is not None:
+        has_skew = _detect_context_skew(repo_root, pushed_ref=pushed_ref, pushed_sha=pushed_sha)
+
+    sections = [prompt_template.strip()]
+    if agents_md.strip():
+        sections.extend(
+            [
+                "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
+                agents_md.strip(),
+            ]
+        )
+
+    sections.extend(
+        [
+            "\n---\n## Review Metadata\n",
+            f"- Commit/PR Scope: {', '.join(ranges) if ranges else 'manual diff'}",
+            f"- Diff Batch: {batch_index} of {batch_total}",
+            f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
+        ]
+    )
+    if batch_total > 1:
+        sections.append(
+            f"- All Reviewable Changed Files ({len(included_files)}): "
+            f"{_format_file_list(included_files, MAX_METADATA_INCLUDED_FILES)}"
+        )
+    if has_skew:
+        sections.append(
+            "- ALERT — Local Workspace State Differs from Outgoing Commit: "
+            "Working tree is dirty or HEAD differs from the pushed ref. "
+            "Inspect the Unified Git Diff directly and do not rely on local file contents."
+        )
     if batch_total > 1:
         sections.append(
             "- Multi-Batch Note: Other changed files (including test files) may appear in other batches; "
@@ -1014,7 +1531,8 @@ def build_review_prompt(
         )
     if skipped_files:
         sections.append(
-            f"- Omitted Binary/Generated Files ({len(skipped_files)}): {', '.join(skipped_files)}"
+            f"- Omitted Binary/Generated Files ({len(skipped_files)}): "
+            f"{_format_file_list(skipped_files, MAX_METADATA_SKIPPED_FILES)}"
         )
     sections.extend(
         [
@@ -1094,20 +1612,41 @@ def validate_review_payload(payload: Any) -> dict[str, Any]:
     return {"summary": summary.strip(), "findings": validated_findings}
 
 
+def _unwrap_single_json_envelope(parsed: dict[str, Any]) -> dict[str, Any]:
+    if parsed.get("event") == "result":
+        res = parsed.get("result")
+        if not isinstance(res, dict):
+            raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
+        return res
+    if parsed.get("event") == "error":
+        raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
+    if "event" in parsed:
+        raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
+    return parsed
+
+
 def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
     """Extract the terminal `agy` result envelope from either JSON or stream-json NDJSON output."""
     stripped = raw_stdout.strip()
     try:
         parsed = json.loads(stripped)
         if isinstance(parsed, dict):
-            if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
-                return parsed["result"]
-            if parsed.get("event") == "error":
-                raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
-            return parsed
+            return _unwrap_single_json_envelope(parsed)
         raise ReviewExecutionError("agy JSON envelope must be a JSON object.")
     except json.JSONDecodeError:
         pass
+
+    # If the full stdout didn't parse as a single JSON document (e.g. startup noise preceded '{'),
+    # try locating the first JSON object from the first '{' to last '}' before falling back to NDJSON.
+    start_idx = stripped.find("{")
+    end_idx = stripped.rfind("}")
+    if start_idx != -1 and end_idx > start_idx:
+        try:
+            parsed = json.loads(stripped[start_idx : end_idx + 1])
+            if isinstance(parsed, dict):
+                return _unwrap_single_json_envelope(parsed)
+        except json.JSONDecodeError:
+            pass
 
     result_envelope: dict[str, Any] | None = None
     last_error: str | None = None
@@ -1119,6 +1658,9 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
         try:
             event_obj = json.loads(line)
         except json.JSONDecodeError as exc:
+            if not parsed_any_event:
+                # Tolerate startup banners, compiler messages, or CLI warnings before NDJSON stream starts
+                continue
             raise ReviewExecutionError(
                 f"agy returned malformed JSON/NDJSON output: {exc}. Raw line prefix: {line[:300]!r}"
             ) from exc
@@ -1134,10 +1676,10 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
                 raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
             result_envelope = res
 
+    if last_error:
+        raise ReviewExecutionError(f"agy execution emitted stream error: {last_error[:500]}")
     if result_envelope is not None:
         return result_envelope
-    if last_error:
-        raise ReviewExecutionError(f"agy execution emitted stream error without result: {last_error[:500]}")
     if parsed_any_event:
         raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
     raise ReviewExecutionError(f"agy returned malformed JSON envelope. Raw output prefix: {raw_stdout[:300]!r}")
@@ -1163,6 +1705,25 @@ def _parse_response_json(response_text: str) -> Any:
 def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dict[str, Any]:
     """Parse and validate the `json` or `stream-json` envelope produced by `agy`."""
     if returncode != 0:
+        combined_output = f"{raw_stderr}\n{raw_stdout}".lower()
+        if (
+            "unrecognized" in combined_output
+            or "unknown flag" in combined_output
+            or "unknown option" in combined_output
+            or "flag provided but not defined" in combined_output
+            or "no such option" in combined_output
+            or "invalid option" in combined_output
+        ) and (
+            "--input-format" in combined_output
+            or "--output-format" in combined_output
+            or "input-format" in combined_output
+            or "output-format" in combined_output
+        ):
+            raise ReviewExecutionError(
+                "The installed 'agy' binary does not support required flags (--input-format / --output-format). "
+                "Please upgrade agy by running:\n"
+                "  curl -fsSL https://antigravity.google/cli/install.sh | bash"
+            )
         detail = raw_stderr.strip() or raw_stdout.strip() or f"exit code {returncode}"
         raise ReviewExecutionError(f"agy exited with status {returncode}: {detail[:600]}")
 
@@ -1217,6 +1778,7 @@ def invoke_agy(
     model: str | None,
     timeout_seconds: int,
     env: dict[str, str],
+    ignore_transient: bool = False,
 ) -> dict[str, Any]:
     """Execute `agy` in read-only headless stream-json mode and enforce workspace immutability."""
     resolved_bin = _resolve_agy_binary(agy_bin, env)
@@ -1241,7 +1803,7 @@ def invoke_agy(
 
     stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
 
-    before_snapshot = snapshot_workspace(repo_root)
+    before_snapshot = snapshot_workspace(repo_root, ignore_transient=ignore_transient)
     completed: subprocess.CompletedProcess[str] | None = None
     exec_error: ReviewExecutionError | None = None
     try:
@@ -1269,8 +1831,12 @@ def invoke_agy(
     except OSError as exc:
         exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
         exec_error.__cause__ = exc
+    except Exception as exc:
+        exec_error = ReviewExecutionError(f"Unexpected error executing agy binary {resolved_bin!r}: {exc}")
+        exec_error.__cause__ = exc
+    finally:
+        after_snapshot = snapshot_workspace(repo_root, ignore_transient=ignore_transient)
 
-    after_snapshot = snapshot_workspace(repo_root)
     if before_snapshot != after_snapshot:
         raise ReviewExecutionError(
             "SAFETY VIOLATION: Repository working tree or index changed during AI review execution. "
@@ -1437,6 +2003,12 @@ def _parse_positive_int(raw_value: str | None, name: str, default: int) -> int:
     return parsed
 
 
+_BENIGN_SUMMARY_RE = re.compile(
+    r"\b(?:no\s+(?:blocking\s+)?(?:issues|findings|problems|defects)\b|looks?\s+good\b|clean\s+(?:change|diff|pr)\b)",
+    re.IGNORECASE,
+)
+
+
 def _deduplicate_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[tuple[str, str, str, int, str]] = set()
     deduped: list[dict[str, Any]] = []
@@ -1452,6 +2024,70 @@ def _deduplicate_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]
             seen.add(key)
             deduped.append(item)
     return deduped
+
+
+def _summarize_batches(
+    batch_summaries: list[str],
+    findings: list[dict[str, Any]],
+    verdict: str,
+    counts: dict[str, int],
+) -> str:
+    """Synthesize a coherent summary across multiple diff batches without contradictions."""
+    cleaned = [s.strip() for s in batch_summaries if s and s.strip()]
+    if not cleaned:
+        return f"Reviewed {len(batch_summaries)} batch(es): {verdict}."
+    if len(cleaned) == 1:
+        return cleaned[0]
+    if findings:
+        relevant = [s for s in cleaned if not _BENIGN_SUMMARY_RE.search(s)]
+        selected = relevant or cleaned
+    else:
+        selected = cleaned
+    headline = (
+        f"Reviewed {len(batch_summaries)} batches ({verdict}: "
+        f"CRITICAL={counts['CRITICAL']}, HIGH={counts['HIGH']}, "
+        f"MEDIUM={counts['MEDIUM']}, LOW={counts['LOW']})."
+    )
+    details = " ".join(dict.fromkeys(selected))
+    return f"{headline} {details}".strip()
+
+
+def _parse_bool_flag(cli_flag: bool, env_value: str | None) -> bool:
+    if cli_flag:
+        return True
+    if not env_value:
+        return False
+    return env_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _emit_error_report(
+    *,
+    mode: str,
+    auth_mode: str,
+    summary: str,
+    error_text: str,
+    collected_findings: list[dict[str, Any]],
+    json_out: str | None,
+    markdown_out: str | None,
+) -> int:
+    deduped = _deduplicate_findings(collected_findings)
+    _, _, counts = evaluate_findings(deduped)
+    report = {
+        "verdict": "ERROR",
+        "exit_code": 2,
+        "mode": mode,
+        "auth_mode": auth_mode,
+        "summary": summary,
+        "error": error_text,
+        "counts": counts,
+        "findings": deduped,
+    }
+    try:
+        write_optional_outputs(report, json_out, markdown_out)
+    except OSError as io_exc:
+        print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
+    print(format_terminal_report(report), file=sys.stderr)
+    return 2
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -1500,9 +2136,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Timeout in seconds per agy review invocation.",
     )
     parser.add_argument(
+        "--total-timeout",
+        default=os.environ.get("AGY_TOTAL_TIMEOUT"),
+        help="Global timeout in seconds across all batches in a review run.",
+    )
+    parser.add_argument(
         "--max-diff-chars",
         default=os.environ.get("AGY_MAX_DIFF_CHARS"),
         help="Maximum diff characters per agy batch.",
+    )
+    parser.add_argument(
+        "--max-batches",
+        default=os.environ.get("AGY_MAX_BATCHES"),
+        help="Maximum diff batches allowed before failing closed.",
+    )
+    parser.add_argument(
+        "--embed-agents-md",
+        action="store_true",
+        default=False,
+        help="Inline AGENTS.md contents into each prompt (disabled by default since agy auto-loads it).",
     )
     parser.add_argument("--json-out", help="Optional path to write structured JSON report.")
     parser.add_argument("--markdown-out", help="Optional path to write Markdown PR summary.")
@@ -1523,6 +2175,7 @@ def main(argv: list[str] | None = None) -> int:
     auth_mode = (args.auth_mode or env.get("AGY_AUTH_MODE") or default_auth_mode).strip().lower()
 
     empty_counts = {sev: 0 for sev in ALLOWED_SEVERITIES}
+    all_findings: list[dict[str, Any]] = []
 
     try:
         timeout_seconds = _parse_positive_int(
@@ -1530,11 +2183,22 @@ def main(argv: list[str] | None = None) -> int:
             "AGY_REVIEW_TIMEOUT/--timeout",
             DEFAULT_TIMEOUT_SECONDS,
         )
+        total_timeout_seconds = _parse_positive_int(
+            None if args.total_timeout is None else str(args.total_timeout),
+            "AGY_TOTAL_TIMEOUT/--total-timeout",
+            DEFAULT_TOTAL_TIMEOUT_SECONDS,
+        )
         max_diff_chars = _parse_positive_int(
             None if args.max_diff_chars is None else str(args.max_diff_chars),
             "AGY_MAX_DIFF_CHARS/--max-diff-chars",
             DEFAULT_MAX_DIFF_CHARS,
         )
+        max_batches = _parse_positive_int(
+            None if args.max_batches is None else str(args.max_batches),
+            "AGY_MAX_BATCHES/--max-batches",
+            DEFAULT_MAX_BATCHES,
+        )
+        embed_agents_md = _parse_bool_flag(args.embed_agents_md, env.get("AGY_EMBED_AGENTS_MD"))
 
         if not prompt_path.is_file():
             raise ReviewExecutionError(f"Centralized review prompt missing: {prompt_path}")
@@ -1550,7 +2214,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raw_refs = sys.stdin.read()
             refs = parse_pre_push_stdin(raw_refs)
-            raw_diff, ranges = collect_pre_push_diff(refs, repo_root, remote_name=args.remote_name)
+            remote_name = args.remote_name.strip() if args.remote_name and args.remote_name.strip() else "origin"
+            raw_diff, ranges = collect_pre_push_diff(refs, repo_root, remote_name=remote_name)
         elif args.mode == "pr":
             require_base_checkout = env.get("GITHUB_ACTIONS", "").lower() == "true"
             raw_diff, ranges = collect_pr_diff(
@@ -1591,13 +2256,36 @@ def main(argv: list[str] | None = None) -> int:
             print(format_terminal_report(report))
             return 0
 
+        if len(chunks) > max_batches:
+            raise ReviewExecutionError(
+                f"Diff requires {len(chunks)} review batches, exceeding limit of {max_batches} "
+                "(AGY_MAX_BATCHES/--max-batches). Split the change or raise AGY_MAX_BATCHES / AGY_MAX_DIFF_CHARS."
+            )
+
         prompt_template = prompt_path.read_text(encoding="utf-8")
-        agents_md = agents_md_path.read_text(encoding="utf-8") if agents_md_path.is_file() else ""
+        agents_md = (
+            agents_md_path.read_text(encoding="utf-8")
+            if (embed_agents_md and agents_md_path.is_file())
+            else ""
+        )
 
-        all_findings: list[dict[str, Any]] = []
         batch_summaries: list[str] = []
+        pushed_ref_val: str | None = None
+        pushed_sha_val: str | None = None
+        if args.mode == "pre-push":
+            active_refs = [r for r in refs if not _is_zero_sha(r.local_sha)]
+            if active_refs:
+                pushed_ref_val = active_refs[0].local_ref
+                pushed_sha_val = active_refs[0].local_sha
 
+        deadline = time.monotonic() + total_timeout_seconds
         for idx, chunk in enumerate(chunks, start=1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ReviewExecutionError(
+                    f"Global AI review timeout ({total_timeout_seconds}s) exceeded before batch {idx} of {len(chunks)}."
+                )
+            batch_timeout = min(timeout_seconds, max(1, int(remaining)))
             full_prompt = build_review_prompt(
                 prompt_template=prompt_template,
                 agents_md=agents_md,
@@ -1608,6 +2296,9 @@ def main(argv: list[str] | None = None) -> int:
                 ranges=ranges,
                 batch_index=idx,
                 batch_total=len(chunks),
+                repo_root=repo_root if args.mode == "pre-push" else None,
+                pushed_ref=pushed_ref_val,
+                pushed_sha=pushed_sha_val,
             )
             batch_result = invoke_agy(
                 prompt=full_prompt,
@@ -1616,15 +2307,16 @@ def main(argv: list[str] | None = None) -> int:
                 agy_bin=args.agy_bin,
                 agent_name=args.agent,
                 model=args.model.strip() or None,
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=batch_timeout,
                 env=env,
+                ignore_transient=(args.mode == "pre-push"),
             )
             batch_summaries.append(batch_result["summary"])
             all_findings.extend(batch_result["findings"])
 
         deduped_findings = _deduplicate_findings(all_findings)
         verdict, exit_code, counts = evaluate_findings(deduped_findings)
-        combined_summary = " ".join(batch_summaries)
+        combined_summary = _summarize_batches(batch_summaries, deduped_findings, verdict, counts)
         report = {
             "verdict": verdict,
             "exit_code": exit_code,
@@ -1643,39 +2335,25 @@ def main(argv: list[str] | None = None) -> int:
         return exit_code
 
     except ReviewExecutionError as exc:
-        report = {
-            "verdict": "ERROR",
-            "exit_code": 2,
-            "mode": args.mode,
-            "auth_mode": auth_mode,
-            "summary": "AI code review failed closed due to an execution, authentication, validation, or safety error.",
-            "error": str(exc),
-            "counts": empty_counts,
-            "findings": [],
-        }
-        try:
-            write_optional_outputs(report, args.json_out, args.markdown_out)
-        except OSError as io_exc:
-            print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
-        print(format_terminal_report(report), file=sys.stderr)
-        return 2
+        return _emit_error_report(
+            mode=args.mode,
+            auth_mode=auth_mode,
+            summary="AI code review failed closed due to an execution, authentication, validation, or safety error.",
+            error_text=str(exc),
+            collected_findings=all_findings,
+            json_out=args.json_out,
+            markdown_out=args.markdown_out,
+        )
     except Exception as exc:  # noqa: BLE001 — fail closed on any unexpected runtime error
-        report = {
-            "verdict": "ERROR",
-            "exit_code": 2,
-            "mode": args.mode,
-            "auth_mode": auth_mode,
-            "summary": "AI code review failed closed due to an unexpected internal error.",
-            "error": f"{type(exc).__name__}: {exc}",
-            "counts": empty_counts,
-            "findings": [],
-        }
-        try:
-            write_optional_outputs(report, args.json_out, args.markdown_out)
-        except OSError as io_exc:
-            print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
-        print(format_terminal_report(report), file=sys.stderr)
-        return 2
+        return _emit_error_report(
+            mode=args.mode,
+            auth_mode=auth_mode,
+            summary="AI code review failed closed due to an unexpected internal error.",
+            error_text=f"{type(exc).__name__}: {exc}",
+            collected_findings=all_findings,
+            json_out=args.json_out,
+            markdown_out=args.markdown_out,
+        )
 
 
 if __name__ == "__main__":
