@@ -9,13 +9,19 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
 $hooksPath = ($repoRoot -replace "\\", "/") + "/.githooks"
 
 $worktreeConfigured = $false
-& git -C $repoRoot config extensions.worktreeConfig true 2>$null
-if ($LASTEXITCODE -eq 0) {
-    & git -C $repoRoot config --worktree core.hooksPath $hooksPath 2>$null
+$prevErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & git -C $repoRoot config extensions.worktreeConfig true 2>$null
     if ($LASTEXITCODE -eq 0) {
-        $worktreeConfigured = $true
-        Write-Host "Configured worktree-scoped core.hooksPath=$hooksPath for $repoRoot"
+        & git -C $repoRoot config --worktree core.hooksPath $hooksPath 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $worktreeConfigured = $true
+            Write-Host "Configured worktree-scoped core.hooksPath=$hooksPath for $repoRoot"
+        }
     }
+} finally {
+    $ErrorActionPreference = $prevErrorAction
 }
 
 if (-not $worktreeConfigured) {

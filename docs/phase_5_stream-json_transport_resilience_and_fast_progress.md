@@ -23,7 +23,7 @@ Execution summary:
 }
 ```
 
-All 5 phases have been implemented and verified via [run_review.py](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/.worktrees/plan_to_fix_all_parts_of_issue_3_from/scripts/ai_review/run_review.py) and [review_prompt.md](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/.worktrees/plan_to_fix_all_parts_of_issue_3_from/scripts/ai_review/review_prompt.md). Python and shell syntax checks passed cleanly.
+All 5 phases have been implemented and verified via [`run_review.py`](../scripts/ai_review/run_review.py) and [`review_prompt.md`](../scripts/ai_review/review_prompt.md). Python and shell syntax checks passed cleanly.
 
 ## 2. Design Decisions & Scope
 Objective: Resolve Issue 3.5 by tolerating non-JSON startup noise, requiring terminal result events, providing actionable upgrade errors, and avoiding N-branch subprocess iteration in base resolution.

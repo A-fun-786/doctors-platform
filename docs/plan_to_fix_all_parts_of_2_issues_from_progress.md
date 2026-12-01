@@ -2,7 +2,7 @@
 
 ## 1. Overview & Configuration
 - **Feature Title**: plan to fix all parts of 2 issues from
-- **User Query**: plan to fix all parts of 2 issues from /Users/mdaffanahmed/.gemini/antigravity/brain/277d32ae-2c0d-44ec-814c-9bb58ee8fc8d/ai_reviewer_audit_report.md
+- **User Query**: plan to fix all parts of 2 issues from `ai_reviewer_audit_report.md`
 - **Plan Path**: `plans/plan_plan_to_fix_all_parts_of_2_issues_from.md`
 - **Execution Mode**: `parallel`
 - **Implementation Mode**: `phasewise`

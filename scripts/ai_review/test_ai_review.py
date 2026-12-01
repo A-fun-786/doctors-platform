@@ -1563,6 +1563,24 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
             run_review.parse_agy_envelope("", "error: unrecognized option '--input-format'", 2)
         self.assertIn("upgrade agy", str(flag_err.exception))
 
+        # 7. Binary diff paths containing ' and ' parse cleanly and nested transient dirs with trailing '/' are ignored.
+        and_binary = (
+            "diff --git a/assets/logo and icon.png b/assets/logo and icon.png\n"
+            "index 1111111..2222222 100644\n"
+            "Binary files a/assets/logo and icon.png and b/assets/logo and icon.png differ\n"
+            "diff --git a/assets/a and b.png b/assets/a and b.png\n"
+            "new file mode 100644\n"
+            "Binary files /dev/null and b/assets/a and b.png differ\n"
+        )
+        chunks, inc, skip = run_review.filter_and_chunk_diff(and_binary)
+        self.assertEqual(chunks, [])
+        self.assertEqual(inc, [])
+        self.assertEqual(skip, ["assets/logo and icon.png", "assets/a and b.png"])
+
+        self.assertTrue(run_review._is_transient_snapshot_path("backend/__pycache__/"))
+        self.assertTrue(run_review._is_transient_snapshot_path("frontend/.next/"))
+        self.assertFalse(run_review._is_transient_snapshot_path("backend/app/auth.py"))
+
 
 if __name__ == "__main__":
     unittest.main()

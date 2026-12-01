@@ -583,6 +583,52 @@ def _clean_header_path(raw: str) -> str:
     return _unquote_git_path(cleaned.strip())
 
 
+def _parse_binary_differ_line(middle: str) -> tuple[str | None, str | None]:
+    """Parse `<old> and <new>` from `Binary files ... differ` or `Files ... differ` safely."""
+    if middle.startswith('"'):
+        scanned_a = _scan_c_quoted_token(middle, 0)
+        if scanned_a is not None:
+            a_tok, pos = scanned_a
+            if middle[pos:].startswith(" and "):
+                b_raw = middle[pos + len(" and ") :]
+                raw_new = _clean_header_path(b_raw)
+                old_p = None if a_tok == "/dev/null" else _strip_git_prefix(a_tok, "a/")
+                new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+                return old_p, new_p
+
+    if middle.startswith("/dev/null and "):
+        raw_new = _clean_header_path(middle[len("/dev/null and ") :])
+        return None, (None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/"))
+
+    if middle.endswith(" and /dev/null"):
+        raw_old = _clean_header_path(middle[: -len(" and /dev/null")])
+        return (None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")), None
+
+    if middle.startswith("a/") and " and b/" in middle:
+        idx = 0
+        while True:
+            pos = middle.find(" and b/", idx)
+            if pos == -1:
+                break
+            left = middle[2:pos]
+            right = middle[pos + len(" and b/") :]
+            if left == right:
+                return left, right
+            idx = pos + 1
+        left_raw, right_raw = middle.rsplit(" and b/", 1)
+        return _strip_git_prefix(_clean_header_path(left_raw), "a/"), _clean_header_path(right_raw)
+
+    if " and " in middle:
+        b_old, b_new = middle.rsplit(" and ", 1)
+        raw_old = _clean_header_path(b_old)
+        raw_new = _clean_header_path(b_new)
+        old_p = None if raw_old == "/dev/null" else _strip_git_prefix(raw_old, "a/")
+        new_p = None if raw_new == "/dev/null" else _strip_git_prefix(raw_new, "b/")
+        return old_p, new_p
+
+    return None, None
+
+
 def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
     """Extract (old_path, new_path) from a unified git diff section."""
     lines = _split_lines_lf(section, keepends=False)
@@ -618,14 +664,9 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
         ):
             prefix_len = len("Binary files ") if line_clean.startswith("Binary files ") else len("Files ")
             middle = line_clean[prefix_len : -len(" differ")].strip()
-            if " and " in middle:
-                b_old, b_new = middle.rsplit(" and ", 1)
-                raw_old = _clean_header_path(b_old)
-                raw_new = _clean_header_path(b_new)
-                if raw_old != "/dev/null":
-                    old_path = _strip_git_prefix(raw_old, "a/")
-                if raw_new != "/dev/null":
-                    new_path = _strip_git_prefix(raw_new, "b/")
+            b_old_p, b_new_p = _parse_binary_differ_line(middle)
+            if b_old_p is not None or b_new_p is not None:
+                old_path, new_path = b_old_p, b_new_p
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
@@ -1024,9 +1065,7 @@ def _is_transient_snapshot_path(rel_path: str) -> bool:
         ".next",
         ".worktrees",
     }
-    if any(p in transient_dirs for p in parts[:-1]):
-        return True
-    if parts and parts[0] in transient_dirs:
+    if any(p in transient_dirs for p in parts):
         return True
 
     transient_prefixes = (
