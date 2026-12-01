@@ -1648,27 +1648,26 @@ def _parse_response_json(response_text: str) -> Any:
 
 def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dict[str, Any]:
     """Parse and validate the `json` or `stream-json` envelope produced by `agy`."""
-    combined_output = f"{raw_stderr}\n{raw_stdout}".lower()
-    if (
-        "unrecognized" in combined_output
-        or "unknown flag" in combined_output
-        or "unknown option" in combined_output
-        or "flag provided but not defined" in combined_output
-        or "no such option" in combined_output
-        or "invalid option" in combined_output
-    ) and (
-        "--input-format" in combined_output
-        or "--output-format" in combined_output
-        or "input-format" in combined_output
-        or "output-format" in combined_output
-    ):
-        raise ReviewExecutionError(
-            "The installed 'agy' binary does not support required flags (--input-format / --output-format). "
-            "Please upgrade agy by running:\n"
-            "  curl -fsSL https://antigravity.google/cli/install.sh | bash"
-        )
-
     if returncode != 0:
+        combined_output = f"{raw_stderr}\n{raw_stdout}".lower()
+        if (
+            "unrecognized" in combined_output
+            or "unknown flag" in combined_output
+            or "unknown option" in combined_output
+            or "flag provided but not defined" in combined_output
+            or "no such option" in combined_output
+            or "invalid option" in combined_output
+        ) and (
+            "--input-format" in combined_output
+            or "--output-format" in combined_output
+            or "input-format" in combined_output
+            or "output-format" in combined_output
+        ):
+            raise ReviewExecutionError(
+                "The installed 'agy' binary does not support required flags (--input-format / --output-format). "
+                "Please upgrade agy by running:\n"
+                "  curl -fsSL https://antigravity.google/cli/install.sh | bash"
+            )
         detail = raw_stderr.strip() or raw_stdout.strip() or f"exit code {returncode}"
         raise ReviewExecutionError(f"agy exited with status {returncode}: {detail[:600]}")
 

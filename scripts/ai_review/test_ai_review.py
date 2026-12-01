@@ -1535,6 +1535,34 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         with self.assertRaises(run_review.ReviewExecutionError):
             run_review._extract_envelope_from_stdout(noisy_non_terminal)
 
+        # 6. parse_agy_envelope must not treat finding text mentioning '--input-format' as an unknown-flag error on exit 0.
+        valid_stream = json.dumps(
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "structured_output": {
+                        "summary": "Reviewed flag checks.",
+                        "findings": [
+                            {
+                                "severity": "LOW",
+                                "category": "bug_edge_case",
+                                "file": "scripts/ai_review/run_review.py",
+                                "line": 1650,
+                                "explanation": "Checks unrecognized option --input-format in stderr.",
+                                "suggested_fix": "Gate check on non-zero exit code.",
+                            }
+                        ],
+                    },
+                },
+            }
+        )
+        parsed_flag_review = run_review.parse_agy_envelope(valid_stream, "", 0)
+        self.assertEqual(len(parsed_flag_review["findings"]), 1)
+        with self.assertRaises(run_review.ReviewExecutionError) as flag_err:
+            run_review.parse_agy_envelope("", "error: unrecognized option '--input-format'", 2)
+        self.assertIn("upgrade agy", str(flag_err.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
