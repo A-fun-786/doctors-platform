@@ -59,7 +59,9 @@ jobs:
           AGY_AUTH_MODE: self-hosted
           AGY_MODEL: ${{ vars.AGY_MODEL || '' }}
           AGY_REVIEW_TIMEOUT: ${{ vars.AGY_REVIEW_TIMEOUT || '180' }}
+          AGY_TOTAL_TIMEOUT: ${{ vars.AGY_TOTAL_TIMEOUT || '600' }}
           AGY_MAX_DIFF_CHARS: ${{ vars.AGY_MAX_DIFF_CHARS || '80000' }}
+          AGY_MAX_BATCHES: ${{ vars.AGY_MAX_BATCHES || '12' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |

@@ -18,6 +18,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_review
@@ -1219,6 +1220,158 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
             remote_name="--evil-remote",
         )
         self.assertTrue(base)
+
+    def test_agents_md_not_duplicated_and_metadata_debloated(self) -> None:
+        (self.work_dir / "AGENTS.md").write_text("# UNIQUE_AGENTS_SENTINEL\n", encoding="utf-8")
+        (self.work_dir / "mod.py").write_text("x = 2\n", encoding="utf-8")
+        diff_file = self.temp_dir / "sample.diff"
+        diff_file.write_text(
+            "diff --git a/mod.py b/mod.py\n--- a/mod.py\n+++ b/mod.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n",
+            encoding="utf-8",
+        )
+
+        seen_prompts: list[str] = []
+
+        def fake_invoke(prompt, **_kwargs):
+            seen_prompts.append(prompt)
+            return {"summary": "Clean.", "findings": []}
+
+        with mock.patch.object(run_review, "invoke_agy", side_effect=fake_invoke):
+            rc = run_review.main(
+                ["--mode", "diff", "--diff-file", str(diff_file), "--repo-root", str(self.work_dir)]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_prompts), 1)
+            self.assertNotIn("UNIQUE_AGENTS_SENTINEL", seen_prompts[0])
+            self.assertNotIn("- All Reviewable Changed Files (", seen_prompts[0])
+
+            seen_prompts.clear()
+            rc_embed = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--embed-agents-md",
+                ]
+            )
+            self.assertEqual(rc_embed, 0)
+            self.assertIn("UNIQUE_AGENTS_SENTINEL", seen_prompts[0])
+
+        many_skipped = [f"assets/img_{i}.png" for i in range(40)]
+        prompt_capped = run_review.build_review_prompt(
+            prompt_template="Review.",
+            agents_md="",
+            diff_chunk="+x = 1",
+            included_files=["a.py", "b.py"],
+            skipped_files=many_skipped,
+            protected_files=[],
+            ranges=["main"],
+            batch_index=1,
+            batch_total=2,
+        )
+        self.assertIn("All Reviewable Changed Files (2): a.py, b.py", prompt_capped)
+        self.assertIn("... (+15 more)", prompt_capped)
+        self.assertNotIn("assets/img_39.png", prompt_capped)
+
+    def test_max_batches_total_timeout_partial_findings_and_summary_synthesis(self) -> None:
+        # 1. Test-file affinity packing keeps auth.py and test_auth.py together across batches.
+        auth_sec = (
+            "diff --git a/backend/app/auth.py b/backend/app/auth.py\n"
+            "--- a/backend/app/auth.py\n+++ b/backend/app/auth.py\n@@ -1 +1 @@\n+" + ("a" * 180) + "\n"
+        )
+        other_sec = (
+            "diff --git a/backend/app/other.py b/backend/app/other.py\n"
+            "--- a/backend/app/other.py\n+++ b/backend/app/other.py\n@@ -1 +1 @@\n+" + ("b" * 180) + "\n"
+        )
+        test_auth_sec = (
+            "diff --git a/backend/tests/test_auth.py b/backend/tests/test_auth.py\n"
+            "--- a/backend/tests/test_auth.py\n+++ b/backend/tests/test_auth.py\n@@ -1 +1 @@\n+" + ("t" * 180) + "\n"
+        )
+        chunks, included, _ = run_review.filter_and_chunk_diff(
+            auth_sec + other_sec + test_auth_sec,
+            max_chars=650,
+        )
+        self.assertEqual(len(chunks), 2)
+        self.assertIn("backend/app/auth.py", chunks[0])
+        self.assertIn("backend/tests/test_auth.py", chunks[0])
+        self.assertEqual(included, ["backend/app/auth.py", "backend/app/other.py", "backend/tests/test_auth.py"])
+
+        # 2. Exceeding --max-batches fails closed with exit 2 before invoking agy.
+        diff_file = self.temp_dir / "multi.diff"
+        diff_file.write_text(auth_sec + other_sec + test_auth_sec, encoding="utf-8")
+        with mock.patch.object(run_review, "invoke_agy") as mocked_invoke:
+            rc_cap = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--max-diff-chars",
+                    "350",
+                    "--max-batches",
+                    "2",
+                ]
+            )
+            self.assertEqual(rc_cap, 2)
+            mocked_invoke.assert_not_called()
+
+        # 3. Global --total-timeout fails closed (exit 2) while preserving Batch 1 findings.
+        json_out = self.temp_dir / "partial_report.json"
+        finding_b1 = {
+            "severity": "HIGH",
+            "category": "security",
+            "file": "backend/app/auth.py",
+            "line": 1,
+            "explanation": "Auth check missing.",
+            "suggested_fix": "Require auth.",
+        }
+
+        def invoke_first_only(**_kwargs):
+            return {"summary": "Issue in auth.py.", "findings": [finding_b1]}
+
+        with (
+            mock.patch.object(run_review, "invoke_agy", side_effect=invoke_first_only),
+            mock.patch.object(run_review.time, "monotonic", side_effect=[100.0, 100.5, 200.0]),
+        ):
+            rc_timeout = run_review.main(
+                [
+                    "--mode",
+                    "diff",
+                    "--diff-file",
+                    str(diff_file),
+                    "--repo-root",
+                    str(self.work_dir),
+                    "--max-diff-chars",
+                    "350",
+                    "--max-batches",
+                    "5",
+                    "--total-timeout",
+                    "10",
+                    "--json-out",
+                    str(json_out),
+                ]
+            )
+        self.assertEqual(rc_timeout, 2)
+        partial_report = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertEqual(partial_report["verdict"], "ERROR")
+        self.assertEqual(partial_report["counts"]["HIGH"], 1)
+        self.assertEqual(len(partial_report["findings"]), 1)
+
+        # 4. Multi-batch summary synthesis avoids contradictory "No issues" boilerplate on BLOCK.
+        synth = run_review._summarize_batches(
+            ["No issues found; looks good.", "Blocked due to missing auth check in auth.py."],
+            [finding_b1],
+            "BLOCK",
+            {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 0, "LOW": 0},
+        )
+        self.assertIn("Reviewed 2 batches (BLOCK:", synth)
+        self.assertIn("Blocked due to missing auth check", synth)
+        self.assertNotIn("No issues found", synth)
 
 
 if __name__ == "__main__":

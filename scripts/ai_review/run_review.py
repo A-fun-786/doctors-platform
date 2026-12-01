@@ -23,6 +23,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,7 +99,11 @@ PROTECTED_RULE_BASENAMES = frozenset({"agents.md", "gemini.md"})
 
 DEFAULT_MAX_DIFF_CHARS = 80_000
 DEFAULT_TIMEOUT_SECONDS = 180
+DEFAULT_MAX_BATCHES = 12
+DEFAULT_TOTAL_TIMEOUT_SECONDS = 600
 MAX_MARKDOWN_COMMENT_CHARS = 60_000
+MAX_METADATA_SKIPPED_FILES = 25
+MAX_METADATA_INCLUDED_FILES = 200
 COMMENT_MARKER = "<!-- agy-ai-code-review -->"
 
 
@@ -892,6 +897,46 @@ def split_diff_into_sections(raw_diff: str) -> list[tuple[str, str]]:
     return sections
 
 
+def _canonical_test_stem(file_path: str) -> tuple[str, bool]:
+    """Return `(canonical_stem, is_test_file)` so source and matching test diffs pack together."""
+    norm = _normalize_repo_path(file_path).lower()
+    parts = [p for p in norm.split("/") if p]
+    base = parts[-1] if parts else norm
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    is_test = any(p in ("tests", "__tests__", "test") for p in parts[:-1])
+    if stem.startswith("test_"):
+        stem = stem[len("test_") :]
+        is_test = True
+    elif stem.endswith("_test"):
+        stem = stem[: -len("_test")]
+        is_test = True
+    elif stem.endswith(".test"):
+        stem = stem[: -len(".test")]
+        is_test = True
+    elif stem.endswith(".spec"):
+        stem = stem[: -len(".spec")]
+        is_test = True
+    return stem, is_test
+
+
+def _pair_test_sections(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Order matching test file sections adjacent to their source file while preserving other order."""
+    source_group: dict[str, int] = {}
+    for idx, (fp, _) in enumerate(items):
+        stem, is_test = _canonical_test_stem(fp)
+        if stem and not is_test and stem not in source_group:
+            source_group[stem] = idx
+
+    def _key(entry: tuple[int, tuple[str, str]]) -> tuple[int, int, int]:
+        orig_idx, (fp, _) = entry
+        stem, is_test = _canonical_test_stem(fp)
+        if is_test and stem in source_group:
+            return (source_group[stem], 1, orig_idx)
+        return (orig_idx, 0, orig_idx)
+
+    return [item for _, item in sorted(enumerate(items), key=_key)]
+
+
 def filter_and_chunk_diff(
     raw_diff: str, max_chars: int = DEFAULT_MAX_DIFF_CHARS
 ) -> tuple[list[str], list[str], list[str]]:
@@ -911,7 +956,7 @@ def filter_and_chunk_diff(
 
     included_files: list[str] = []
     skipped_files: list[str] = []
-    reviewable_sections: list[str] = []
+    reviewable_items: list[tuple[str, str]] = []
 
     for file_path, section in sections:
         old_path, new_path = extract_diff_paths(section)
@@ -940,13 +985,16 @@ def filter_and_chunk_diff(
         for candidate_path in (file_path, old_path):
             if candidate_path and candidate_path not in included_files:
                 included_files.append(candidate_path)
-        reviewable_sections.extend(_split_oversized_section(file_path, section, max_chars))
+        for piece in _split_oversized_section(file_path, section, max_chars):
+            reviewable_items.append((file_path, piece))
+
+    ordered_sections = [piece for _, piece in _pair_test_sections(reviewable_items)]
 
     chunks: list[str] = []
     current_chunk: list[str] = []
     current_len = 0
 
-    for section in reviewable_sections:
+    for section in ordered_sections:
         if current_chunk and current_len + len(section) > max_chars:
             chunks.append("".join(current_chunk))
             current_chunk = [section]
@@ -1295,6 +1343,15 @@ def _detect_context_skew(
     return False
 
 
+def _format_file_list(files: list[str], limit: int, empty_label: str = "none") -> str:
+    if not files:
+        return empty_label
+    if len(files) <= limit:
+        return ", ".join(files)
+    remaining = len(files) - limit
+    return f"{', '.join(files[:limit])}, ... (+{remaining} more)"
+
+
 def build_review_prompt(
     prompt_template: str,
     agents_md: str,
@@ -1322,16 +1379,28 @@ def build_review_prompt(
     elif repo_root is not None:
         has_skew = _detect_context_skew(repo_root, pushed_ref=pushed_ref, pushed_sha=pushed_sha)
 
-    sections = [
-        prompt_template.strip(),
-        "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
-        agents_md.strip() if agents_md.strip() else "(AGENTS.md not found)",
-        "\n---\n## Review Metadata\n",
-        f"- Commit/PR Scope: {', '.join(ranges) if ranges else 'manual diff'}",
-        f"- Diff Batch: {batch_index} of {batch_total}",
-        f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
-        f"- All Reviewable Changed Files ({len(included_files)}): {', '.join(included_files) or 'none'}",
-    ]
+    sections = [prompt_template.strip()]
+    if agents_md.strip():
+        sections.extend(
+            [
+                "\n---\n## Repository `AGENTS.md` (Authoritative Rules)\n",
+                agents_md.strip(),
+            ]
+        )
+
+    sections.extend(
+        [
+            "\n---\n## Review Metadata\n",
+            f"- Commit/PR Scope: {', '.join(ranges) if ranges else 'manual diff'}",
+            f"- Diff Batch: {batch_index} of {batch_total}",
+            f"- Files In This Batch ({len(batch_files)}): {', '.join(batch_files) or 'see diff'}",
+        ]
+    )
+    if batch_total > 1:
+        sections.append(
+            f"- All Reviewable Changed Files ({len(included_files)}): "
+            f"{_format_file_list(included_files, MAX_METADATA_INCLUDED_FILES)}"
+        )
     if has_skew:
         sections.append(
             "- ALERT — Local Workspace State Differs from Outgoing Commit: "
@@ -1351,7 +1420,8 @@ def build_review_prompt(
         )
     if skipped_files:
         sections.append(
-            f"- Omitted Binary/Generated Files ({len(skipped_files)}): {', '.join(skipped_files)}"
+            f"- Omitted Binary/Generated Files ({len(skipped_files)}): "
+            f"{_format_file_list(skipped_files, MAX_METADATA_SKIPPED_FILES)}"
         )
     sections.extend(
         [
@@ -1822,6 +1892,12 @@ def _parse_positive_int(raw_value: str | None, name: str, default: int) -> int:
     return parsed
 
 
+_BENIGN_SUMMARY_RE = re.compile(
+    r"\b(?:no\s+(?:blocking\s+)?(?:issues|findings|problems|defects)\b|looks?\s+good\b|clean\s+(?:change|diff|pr)\b)",
+    re.IGNORECASE,
+)
+
+
 def _deduplicate_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[tuple[str, str, str, int, str]] = set()
     deduped: list[dict[str, Any]] = []
@@ -1837,6 +1913,70 @@ def _deduplicate_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]
             seen.add(key)
             deduped.append(item)
     return deduped
+
+
+def _summarize_batches(
+    batch_summaries: list[str],
+    findings: list[dict[str, Any]],
+    verdict: str,
+    counts: dict[str, int],
+) -> str:
+    """Synthesize a coherent summary across multiple diff batches without contradictions."""
+    cleaned = [s.strip() for s in batch_summaries if s and s.strip()]
+    if not cleaned:
+        return f"Reviewed {len(batch_summaries)} batch(es): {verdict}."
+    if len(cleaned) == 1:
+        return cleaned[0]
+    if findings:
+        relevant = [s for s in cleaned if not _BENIGN_SUMMARY_RE.search(s)]
+        selected = relevant or cleaned
+    else:
+        selected = cleaned
+    headline = (
+        f"Reviewed {len(batch_summaries)} batches ({verdict}: "
+        f"CRITICAL={counts['CRITICAL']}, HIGH={counts['HIGH']}, "
+        f"MEDIUM={counts['MEDIUM']}, LOW={counts['LOW']})."
+    )
+    details = " ".join(dict.fromkeys(selected))
+    return f"{headline} {details}".strip()
+
+
+def _parse_bool_flag(cli_flag: bool, env_value: str | None) -> bool:
+    if cli_flag:
+        return True
+    if not env_value:
+        return False
+    return env_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _emit_error_report(
+    *,
+    mode: str,
+    auth_mode: str,
+    summary: str,
+    error_text: str,
+    collected_findings: list[dict[str, Any]],
+    json_out: str | None,
+    markdown_out: str | None,
+) -> int:
+    deduped = _deduplicate_findings(collected_findings)
+    _, _, counts = evaluate_findings(deduped)
+    report = {
+        "verdict": "ERROR",
+        "exit_code": 2,
+        "mode": mode,
+        "auth_mode": auth_mode,
+        "summary": summary,
+        "error": error_text,
+        "counts": counts,
+        "findings": deduped,
+    }
+    try:
+        write_optional_outputs(report, json_out, markdown_out)
+    except OSError as io_exc:
+        print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
+    print(format_terminal_report(report), file=sys.stderr)
+    return 2
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -1885,9 +2025,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Timeout in seconds per agy review invocation.",
     )
     parser.add_argument(
+        "--total-timeout",
+        default=os.environ.get("AGY_TOTAL_TIMEOUT"),
+        help="Global timeout in seconds across all batches in a review run.",
+    )
+    parser.add_argument(
         "--max-diff-chars",
         default=os.environ.get("AGY_MAX_DIFF_CHARS"),
         help="Maximum diff characters per agy batch.",
+    )
+    parser.add_argument(
+        "--max-batches",
+        default=os.environ.get("AGY_MAX_BATCHES"),
+        help="Maximum diff batches allowed before failing closed.",
+    )
+    parser.add_argument(
+        "--embed-agents-md",
+        action="store_true",
+        default=False,
+        help="Inline AGENTS.md contents into each prompt (disabled by default since agy auto-loads it).",
     )
     parser.add_argument("--json-out", help="Optional path to write structured JSON report.")
     parser.add_argument("--markdown-out", help="Optional path to write Markdown PR summary.")
@@ -1908,6 +2064,7 @@ def main(argv: list[str] | None = None) -> int:
     auth_mode = (args.auth_mode or env.get("AGY_AUTH_MODE") or default_auth_mode).strip().lower()
 
     empty_counts = {sev: 0 for sev in ALLOWED_SEVERITIES}
+    all_findings: list[dict[str, Any]] = []
 
     try:
         timeout_seconds = _parse_positive_int(
@@ -1915,11 +2072,22 @@ def main(argv: list[str] | None = None) -> int:
             "AGY_REVIEW_TIMEOUT/--timeout",
             DEFAULT_TIMEOUT_SECONDS,
         )
+        total_timeout_seconds = _parse_positive_int(
+            None if args.total_timeout is None else str(args.total_timeout),
+            "AGY_TOTAL_TIMEOUT/--total-timeout",
+            DEFAULT_TOTAL_TIMEOUT_SECONDS,
+        )
         max_diff_chars = _parse_positive_int(
             None if args.max_diff_chars is None else str(args.max_diff_chars),
             "AGY_MAX_DIFF_CHARS/--max-diff-chars",
             DEFAULT_MAX_DIFF_CHARS,
         )
+        max_batches = _parse_positive_int(
+            None if args.max_batches is None else str(args.max_batches),
+            "AGY_MAX_BATCHES/--max-batches",
+            DEFAULT_MAX_BATCHES,
+        )
+        embed_agents_md = _parse_bool_flag(args.embed_agents_md, env.get("AGY_EMBED_AGENTS_MD"))
 
         if not prompt_path.is_file():
             raise ReviewExecutionError(f"Centralized review prompt missing: {prompt_path}")
@@ -1977,10 +2145,19 @@ def main(argv: list[str] | None = None) -> int:
             print(format_terminal_report(report))
             return 0
 
-        prompt_template = prompt_path.read_text(encoding="utf-8")
-        agents_md = agents_md_path.read_text(encoding="utf-8") if agents_md_path.is_file() else ""
+        if len(chunks) > max_batches:
+            raise ReviewExecutionError(
+                f"Diff requires {len(chunks)} review batches, exceeding limit of {max_batches} "
+                "(AGY_MAX_BATCHES/--max-batches). Split the change or raise AGY_MAX_BATCHES / AGY_MAX_DIFF_CHARS."
+            )
 
-        all_findings: list[dict[str, Any]] = []
+        prompt_template = prompt_path.read_text(encoding="utf-8")
+        agents_md = (
+            agents_md_path.read_text(encoding="utf-8")
+            if (embed_agents_md and agents_md_path.is_file())
+            else ""
+        )
+
         batch_summaries: list[str] = []
         pushed_ref_val: str | None = None
         pushed_sha_val: str | None = None
@@ -1990,7 +2167,14 @@ def main(argv: list[str] | None = None) -> int:
                 pushed_ref_val = active_refs[0].local_ref
                 pushed_sha_val = active_refs[0].local_sha
 
+        deadline = time.monotonic() + total_timeout_seconds
         for idx, chunk in enumerate(chunks, start=1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ReviewExecutionError(
+                    f"Global AI review timeout ({total_timeout_seconds}s) exceeded before batch {idx} of {len(chunks)}."
+                )
+            batch_timeout = min(timeout_seconds, max(1, int(remaining)))
             full_prompt = build_review_prompt(
                 prompt_template=prompt_template,
                 agents_md=agents_md,
@@ -2012,7 +2196,7 @@ def main(argv: list[str] | None = None) -> int:
                 agy_bin=args.agy_bin,
                 agent_name=args.agent,
                 model=args.model.strip() or None,
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=batch_timeout,
                 env=env,
             )
             batch_summaries.append(batch_result["summary"])
@@ -2020,7 +2204,7 @@ def main(argv: list[str] | None = None) -> int:
 
         deduped_findings = _deduplicate_findings(all_findings)
         verdict, exit_code, counts = evaluate_findings(deduped_findings)
-        combined_summary = " ".join(batch_summaries)
+        combined_summary = _summarize_batches(batch_summaries, deduped_findings, verdict, counts)
         report = {
             "verdict": verdict,
             "exit_code": exit_code,
@@ -2039,39 +2223,25 @@ def main(argv: list[str] | None = None) -> int:
         return exit_code
 
     except ReviewExecutionError as exc:
-        report = {
-            "verdict": "ERROR",
-            "exit_code": 2,
-            "mode": args.mode,
-            "auth_mode": auth_mode,
-            "summary": "AI code review failed closed due to an execution, authentication, validation, or safety error.",
-            "error": str(exc),
-            "counts": empty_counts,
-            "findings": [],
-        }
-        try:
-            write_optional_outputs(report, args.json_out, args.markdown_out)
-        except OSError as io_exc:
-            print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
-        print(format_terminal_report(report), file=sys.stderr)
-        return 2
+        return _emit_error_report(
+            mode=args.mode,
+            auth_mode=auth_mode,
+            summary="AI code review failed closed due to an execution, authentication, validation, or safety error.",
+            error_text=str(exc),
+            collected_findings=all_findings,
+            json_out=args.json_out,
+            markdown_out=args.markdown_out,
+        )
     except Exception as exc:  # noqa: BLE001 — fail closed on any unexpected runtime error
-        report = {
-            "verdict": "ERROR",
-            "exit_code": 2,
-            "mode": args.mode,
-            "auth_mode": auth_mode,
-            "summary": "AI code review failed closed due to an unexpected internal error.",
-            "error": f"{type(exc).__name__}: {exc}",
-            "counts": empty_counts,
-            "findings": [],
-        }
-        try:
-            write_optional_outputs(report, args.json_out, args.markdown_out)
-        except OSError as io_exc:
-            print(f"[ai-review] WARNING: unable to write report outputs: {io_exc}", file=sys.stderr)
-        print(format_terminal_report(report), file=sys.stderr)
-        return 2
+        return _emit_error_report(
+            mode=args.mode,
+            auth_mode=auth_mode,
+            summary="AI code review failed closed due to an unexpected internal error.",
+            error_text=f"{type(exc).__name__}: {exc}",
+            collected_findings=all_findings,
+            json_out=args.json_out,
+            markdown_out=args.markdown_out,
+        )
 
 
 if __name__ == "__main__":
