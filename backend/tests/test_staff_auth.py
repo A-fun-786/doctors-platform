@@ -357,6 +357,11 @@ def test_staff_cannot_perform_admin_mutations(client, doctor_fixture):
     )
     assert profile_res.status_code == 403
 
+    # Staff reading clinic profile gets shared clinic info with owner's email masked
+    get_profile_res = client.get("/api/v1/doctor/profile", headers=staff_headers)
+    assert get_profile_res.status_code == 200
+    assert get_profile_res.json()["email"] == ""
+
     # Staff CANNOT trigger Android app compilation (forbidden 403)
     build_res = client.post("/api/v1/doctor/app/build", headers=staff_headers)
     assert build_res.status_code == 403

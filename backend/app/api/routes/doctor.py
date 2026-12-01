@@ -18,6 +18,7 @@ router = APIRouter(prefix="/doctor", tags=["doctor"])
 
 def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
     tenant = doctor.tenant
+    is_staff = bool(getattr(doctor, "_is_staff", False))
     services = ServicesConfig(
         appointment=tenant.service_appointment if tenant else True,
         video_consultation=tenant.service_video_consultation if tenant else True,
@@ -27,7 +28,8 @@ def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
 
     return DoctorProfileResponse(
         id=doctor.id,
-        email=doctor.email,
+        # Mask clinic owner's personal login email when accessed by a staff session
+        email="" if is_staff else doctor.email,
         full_name=doctor.full_name,
         phone=doctor.phone,
         avatar_url=doctor.avatar_url,

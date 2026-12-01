@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
+const ALLOWED_ICON_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
 export interface ClinicEditFormProps {
   clinicName: string;
   location: string;
@@ -56,9 +58,12 @@ export default function ClinicEditForm({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
+    if (!ALLOWED_ICON_TYPES.has(file.type)) {
       onIconError("Please select a valid image file (PNG, JPG, or WebP).");
       return;
     }
@@ -69,9 +74,6 @@ export default function ClinicEditForm({
     }
 
     onSelectIconFile(file);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
   };
 
   return (

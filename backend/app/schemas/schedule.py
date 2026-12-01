@@ -1,3 +1,4 @@
+import copy
 import json
 import uuid
 from datetime import date, time, datetime
@@ -137,7 +138,7 @@ def resolve_doctor_working_hours(raw_working_hours: Optional[Union[dict, str]]) 
             raw_working_hours = {}
 
     if isinstance(raw_working_hours, dict) and "shifts" in raw_working_hours:
-        return raw_working_hours
-    return DEFAULT_DOCTOR_WORKING_HOURS
+        return copy.deepcopy(raw_working_hours)
+    return copy.deepcopy(DEFAULT_DOCTOR_WORKING_HOURS)
 
 

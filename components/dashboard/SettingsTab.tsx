@@ -119,6 +119,11 @@ export default function SettingsTab({
       setSaveError("Clinic profile is still loading. Please wait and try again.");
       return;
     }
+    const trimmedClinicName = clinicName.trim();
+    if (!trimmedClinicName) {
+      setSaveError("Clinic name is required.");
+      return;
+    }
     try {
       setSaving(true);
       setSaveError(null);
@@ -138,7 +143,7 @@ export default function SettingsTab({
       }
 
       const updated = await updateDoctorProfile({
-        clinic_name: clinicName.trim(),
+        clinic_name: trimmedClinicName,
         location: location.trim(),
         phone: phone.trim(),
         bio: bio.trim(),

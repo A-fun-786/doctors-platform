@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Clock, ChevronRight, Sun, Sunset, Calendar } from "lucide-react";
 import {
   WorkingHoursConfig,
@@ -19,10 +19,26 @@ export default function MobileClinicStatusCapsule({
   onOpenHoursSheet,
 }: MobileClinicStatusCapsuleProps) {
   const shifts = config.shifts || DEFAULT_WORKING_HOURS.shifts;
+  const [minuteTick, setMinuteTick] = useState(() => Math.floor(Date.now() / 60000));
+
+  useEffect(() => {
+    const refreshTick = () => setMinuteTick(Math.floor(Date.now() / 60000));
+    const intervalId = window.setInterval(refreshTick, 30000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        refreshTick();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
 
   // Determine current active shift / status based on current time
   const statusInfo = useMemo(() => {
-    const now = new Date();
+    const now = new Date(minuteTick * 60000);
     const currentMins = now.getHours() * 60 + now.getMinutes();
 
     const enabledShifts = shifts.filter((s) => s.enabled);
@@ -89,7 +105,7 @@ export default function MobileClinicStatusCapsule({
       pulse: false,
       icon: Clock,
     };
-  }, [shifts, config.closed_days]);
+  }, [shifts, config.closed_days, minuteTick]);
 
   const StatusIcon = statusInfo.icon;
 

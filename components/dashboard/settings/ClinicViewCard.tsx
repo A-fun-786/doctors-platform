@@ -104,7 +104,11 @@ export default function ClinicViewCard({
         </div>
 
         {/* Contact & Location Details Grid */}
-        <div className="mt-8 pt-6 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+        <div
+          className={`mt-8 pt-6 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 ${
+            isStaff ? "" : "md:grid-cols-3"
+          } gap-4`}
+        >
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
               <MapPin className="w-3 h-3 text-slate-400" />
@@ -125,15 +129,17 @@ export default function ClinicViewCard({
             </p>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Mail className="w-3 h-3 text-slate-400" />
-              <span>Registered Email</span>
-            </span>
-            <p className="text-xs font-semibold text-slate-800 truncate">
-              {email || <span className="text-slate-400 font-normal italic">Not specified</span>}
-            </p>
-          </div>
+          {!isStaff && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <Mail className="w-3 h-3 text-slate-400" />
+                <span>Registered Email</span>
+              </span>
+              <p className="text-xs font-semibold text-slate-800 truncate">
+                {email || <span className="text-slate-400 font-normal italic">Not specified</span>}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* About Clinic */}
@@ -142,7 +148,7 @@ export default function ClinicViewCard({
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               About Clinic
             </span>
-            {!bio && !isStaff && (
+            {!bio && allowEdit && (
               <button
                 type="button"
                 onClick={onEditClick}
@@ -158,7 +164,13 @@ export default function ClinicViewCard({
             </p>
           ) : (
             <p className="text-xs text-slate-400 italic bg-slate-50 p-4 rounded-xl border border-slate-100">
-              No clinic description added yet. Click &ldquo;Edit Profile&rdquo; to add your clinic overview and care philosophy.
+              {isStaff
+                ? "No clinic description added yet."
+                : (
+                  <>
+                    No clinic description added yet. Click &ldquo;Edit Profile&rdquo; to add your clinic overview and care philosophy.
+                  </>
+                )}
             </p>
           )}
         </div>

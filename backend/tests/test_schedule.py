@@ -604,3 +604,37 @@ def test_public_available_slots_validates_staff_id(client, doctor_a, db_session)
     assert res_nurse.status_code == 400
     assert "is not a clinical doctor" in res_nurse.json()["detail"]
 
+
+def test_resolve_doctor_working_hours_returns_deep_copy():
+    """Mutating resolved default working hours must not mutate DEFAULT_DOCTOR_WORKING_HOURS."""
+    from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS, resolve_doctor_working_hours
+
+    resolved = resolve_doctor_working_hours(None)
+    resolved["closed_days"].append(6)
+    resolved["shifts"][0]["enabled"] = False
+
+    assert DEFAULT_DOCTOR_WORKING_HOURS["closed_days"] == []
+    assert DEFAULT_DOCTOR_WORKING_HOURS["shifts"][0]["enabled"] is True
+
+
+def test_get_working_hours_handles_stringified_json(client, doctor_a, headers_a, db_session):
+    """GET /doctor/working-hours must parse stringified JSON working_hours via resolve_doctor_working_hours."""
+    import json
+
+    custom_wh = {
+        "shifts": [
+            {"id": "morning", "label": "Morning Shift", "start": "09:00", "end": "12:00", "enabled": True}
+        ],
+        "closed_days": [5],
+    }
+    doctor_a.working_hours = json.dumps(custom_wh)
+    db_session.commit()
+
+    res = client.get("/api/v1/doctor/working-hours", headers=headers_a)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["closed_days"] == [5]
+    assert len(data["shifts"]) == 1
+    assert data["shifts"][0]["start"] == "09:00"
+
+
