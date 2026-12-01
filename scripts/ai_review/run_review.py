@@ -1095,9 +1095,23 @@ def _hash_path_bytes(hasher: "hashlib._Hash", target: Path) -> None:
             hasher.update(f"locked:{st.st_size}\0".encode("utf-8"))
 
 
-def snapshot_workspace(repo_root: Path) -> str:
+def _hash_extra_path(hasher: "hashlib._Hash", repo_root: Path, rel: str) -> None:
+    target = repo_root / rel
+    if target.exists() or target.is_symlink():
+        hasher.update(rel.encode("utf-8"))
+        try:
+            _hash_path_bytes(hasher, target)
+        except OSError as exc:
+            raise ReviewExecutionError(
+                f"Unable to hash workspace path {rel!r} during safety snapshot: {exc}"
+            ) from exc
+        hasher.update(b"\0")
+
+
+def snapshot_workspace(repo_root: Path, ignore_transient: bool = False) -> str:
     """
-    Create a cryptographic fingerprint of HEAD, git index, working tree, and Git internal configs/hooks.
+    Create a cryptographic fingerprint of HEAD, refs, git index, working tree,
+    non-transient ignored files (e.g. .env), and Git internal configs/hooks.
     Used before and after invoking `agy` to guarantee the reviewer never mutates code.
     """
     is_git = run_git(["rev-parse", "--is-inside-work-tree"], cwd=repo_root, check=False)
@@ -1107,6 +1121,10 @@ def snapshot_workspace(repo_root: Path) -> str:
     hasher = hashlib.sha256()
     head_sha = run_git(["rev-parse", "--verify", "--quiet", "HEAD"], cwd=repo_root, check=False)
     hasher.update(head_sha.stdout.strip().encode("utf-8"))
+    hasher.update(b"\0")
+
+    refs_res = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], cwd=repo_root, check=False)
+    hasher.update(refs_res.stdout.encode("utf-8"))
     hasher.update(b"\0")
 
     status_raw = subprocess.run(
@@ -1135,7 +1153,7 @@ def snapshot_workspace(repo_root: Path) -> str:
         rel = decoded[3:] if len(decoded) > 3 else ""
         if status_code[0] in ("R", "C") and idx < len(entries):
             idx += 1  # consume secondary rename/copy source path
-        if _is_transient_snapshot_path(rel):
+        if ignore_transient and _is_transient_snapshot_path(rel):
             continue
         hasher.update(decoded.encode("utf-8"))
         hasher.update(b"\0")
@@ -1154,18 +1172,46 @@ def snapshot_workspace(repo_root: Path) -> str:
         hasher.update(diff_res.stdout.encode("utf-8"))
         hasher.update(b"\0")
 
+    hashed_paths: set[str] = set()
     # Hash untracked and dirty tracked file bytes incrementally so binary edits are also detected.
     for rel in sorted(set(untracked_files + dirty_tracked_files)):
-        target = repo_root / rel
-        if target.exists() or target.is_symlink():
-            hasher.update(rel.encode("utf-8"))
-            try:
-                _hash_path_bytes(hasher, target)
-            except OSError as exc:
-                raise ReviewExecutionError(
-                    f"Unable to hash workspace path {rel!r} during safety snapshot: {exc}"
-                ) from exc
+        hashed_paths.add(rel)
+        _hash_extra_path(hasher, repo_root, rel)
+
+    # Hash non-transient gitignored files (e.g. .env) without walking node_modules/.next.
+    ignored_raw = subprocess.run(
+        ["git", "status", "--porcelain=v1", "--ignored=matching", "-z"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=False,
+        check=False,
+    )
+    if ignored_raw.returncode == 0:
+        for entry in ignored_raw.stdout.split(b"\0"):
+            if not entry:
+                continue
+            decoded = entry.decode("utf-8", errors="replace")
+            if not decoded.startswith("!! "):
+                continue
+            rel = decoded[3:]
+            if ignore_transient and _is_transient_snapshot_path(rel):
+                continue
+            hasher.update(decoded.encode("utf-8"))
             hasher.update(b"\0")
+            if not rel.endswith("/") and rel not in hashed_paths:
+                hashed_paths.add(rel)
+                _hash_extra_path(hasher, repo_root, rel)
+
+    # Also hash any files under agy auto-discovered config roots even if their parent directory is gitignored.
+    for cfg_root in (".agent", ".agents", "_agent", "_agents"):
+        cfg_dir = repo_root / cfg_root
+        if cfg_dir.is_dir():
+            for child in sorted(cfg_dir.rglob("*")):
+                if child.is_file() or child.is_symlink():
+                    rel_child = child.relative_to(repo_root).as_posix()
+                    if rel_child not in hashed_paths:
+                        hashed_paths.add(rel_child)
+                        _hash_extra_path(hasher, repo_root, rel_child)
 
     # Include .git/config and the contents of .git/hooks/ in the snapshot hash to detect stealth hook and configuration tampering.
     dot_git = repo_root / ".git"
@@ -1668,6 +1714,7 @@ def invoke_agy(
     model: str | None,
     timeout_seconds: int,
     env: dict[str, str],
+    ignore_transient: bool = False,
 ) -> dict[str, Any]:
     """Execute `agy` in read-only headless stream-json mode and enforce workspace immutability."""
     resolved_bin = _resolve_agy_binary(agy_bin, env)
@@ -1692,7 +1739,7 @@ def invoke_agy(
 
     stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
 
-    before_snapshot = snapshot_workspace(repo_root)
+    before_snapshot = snapshot_workspace(repo_root, ignore_transient=ignore_transient)
     completed: subprocess.CompletedProcess[str] | None = None
     exec_error: ReviewExecutionError | None = None
     try:
@@ -1724,7 +1771,7 @@ def invoke_agy(
         exec_error = ReviewExecutionError(f"Unexpected error executing agy binary {resolved_bin!r}: {exc}")
         exec_error.__cause__ = exc
     finally:
-        after_snapshot = snapshot_workspace(repo_root)
+        after_snapshot = snapshot_workspace(repo_root, ignore_transient=ignore_transient)
 
     if before_snapshot != after_snapshot:
         raise ReviewExecutionError(
@@ -2198,6 +2245,7 @@ def main(argv: list[str] | None = None) -> int:
                 model=args.model.strip() or None,
                 timeout_seconds=batch_timeout,
                 env=env,
+                ignore_transient=(args.mode == "pre-push"),
             )
             batch_summaries.append(batch_result["summary"])
             all_findings.extend(batch_result["findings"])

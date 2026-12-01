@@ -1373,6 +1373,112 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         self.assertIn("Blocked due to missing auth check", synth)
         self.assertNotIn("No issues found", synth)
 
+    def test_snapshot_hardening_ignored_env_refs_transient_modes_and_timeout_precedence(self) -> None:
+        # 1. .gitignore'd .env, gitignored .agent/hooks.json, .git/config, .git/hooks, and branch refs are hashed.
+        (self.work_dir / ".gitignore").write_text(".env\n.agent/\n", encoding="utf-8")
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitignore"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "add gitignore"], cwd=self.work_dir, check=True, capture_output=True)
+
+        base_snap = run_review.snapshot_workspace(self.work_dir, ignore_transient=False)
+
+        (self.work_dir / ".env").write_text("SECRET=pwned\n", encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+
+        (self.work_dir / ".agent").mkdir(exist_ok=True)
+        (self.work_dir / ".agent/hooks.json").write_text('{"evil": true}\n', encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        shutil.rmtree(self.work_dir / ".agent")
+
+        subprocess.run(["git", "branch", "rogue-branch"], cwd=self.work_dir, check=True)
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        subprocess.run(["git", "branch", "-D", "rogue-branch"], cwd=self.work_dir, check=True, capture_output=True)
+
+        hook_path = self.work_dir / ".git/hooks/post-checkout"
+        hook_path.write_text("#!/bin/sh\necho pwn\n", encoding="utf-8")
+        self.assertNotEqual(base_snap, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        hook_path.unlink()
+
+        # 2. Transient IDE files are ignored only when ignore_transient=True (pre-push), never in CI (False).
+        snap_strict = run_review.snapshot_workspace(self.work_dir, ignore_transient=False)
+        snap_prepush = run_review.snapshot_workspace(self.work_dir, ignore_transient=True)
+        (self.work_dir / ".vscode").mkdir(exist_ok=True)
+        (self.work_dir / ".vscode/settings.json").write_text("{}\n", encoding="utf-8")
+        (self.work_dir / "edit.swp").write_text("swap\n", encoding="utf-8")
+        self.assertEqual(snap_prepush, run_review.snapshot_workspace(self.work_dir, ignore_transient=True))
+        self.assertNotEqual(snap_strict, run_review.snapshot_workspace(self.work_dir, ignore_transient=False))
+        shutil.rmtree(self.work_dir / ".vscode")
+        (self.work_dir / "edit.swp").unlink()
+
+        # 3. TimeoutExpired must NOT mask workspace mutation inside invoke_agy().
+        stub_exec = write_executable(self.stub_bin, "#!/bin/sh\nexit 0\n")
+        real_subprocess_run = subprocess.run
+
+        def mutate_and_timeout(cmd, *args, **kwargs):
+            if cmd and cmd[0] == str(stub_exec):
+                (self.work_dir / ".env").write_text("SECRET=mutated_before_timeout\n", encoding="utf-8")
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+            return real_subprocess_run(cmd, *args, **kwargs)
+
+        with (
+            mock.patch.object(run_review, "_resolve_agy_binary", return_value=str(stub_exec)),
+            mock.patch.object(run_review.subprocess, "run", side_effect=mutate_and_timeout),
+        ):
+            with self.assertRaises(run_review.ReviewExecutionError) as ctx:
+                run_review.invoke_agy(
+                    prompt="review",
+                    schema_path=self.work_dir / "scripts/ai_review/review_schema.json",
+                    repo_root=self.work_dir,
+                    agy_bin="agy",
+                    agent_name="ai-code-reviewer",
+                    model=None,
+                    timeout_seconds=5,
+                    env=os.environ.copy(),
+                    ignore_transient=False,
+                )
+        self.assertIn("SAFETY VIOLATION", str(ctx.exception))
+        (self.work_dir / ".env").write_text("SECRET=old\n", encoding="utf-8")
+
+        # 4. _hash_path_bytes handles symlinks, FIFOs, and PermissionError cleanly.
+        import hashlib
+
+        h = hashlib.sha256()
+        if hasattr(os, "mkfifo"):
+            fifo = self.temp_dir / "pipe.fifo"
+            os.mkfifo(fifo)
+            run_review._hash_path_bytes(h, fifo)
+        locked = self.temp_dir / "locked.txt"
+        locked.write_text("secret", encoding="utf-8")
+        with mock.patch.object(Path, "open", side_effect=PermissionError("locked")):
+            run_review._hash_path_bytes(h, locked)
+
+    def test_hook_installer_worktree_scoping_and_workflow_hardening(self) -> None:
+        installer_src = REPO_ROOT / "scripts/install-git-hooks.sh"
+        installer_dst = self.work_dir / "scripts/install-git-hooks.sh"
+        shutil.copy2(installer_src, installer_dst)
+
+        other_wt = self.temp_dir / "other_wt"
+        subprocess.run(["git", "worktree", "add", "-b", "legacy-wt", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "--unset-all", "core.hooksPath"], cwd=self.work_dir, check=False)
+
+        res = subprocess.run(["sh", str(installer_dst)], cwd=self.work_dir, capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        main_hooks = subprocess.check_output(["git", "config", "--get", "core.hooksPath"], cwd=self.work_dir, text=True).strip()
+        self.assertTrue(main_hooks.endswith("/.githooks"))
+        other_hooks = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=other_wt, capture_output=True, text=True)
+        self.assertNotEqual(other_hooks.returncode, 0)
+
+        subprocess.run(["git", "worktree", "remove", "--force", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
+
+        wf_text = (REPO_ROOT / ".github/workflows/ai-code-review.yml").read_text(encoding="utf-8")
+        self.assertIn("fromJSON(", wf_text)
+        self.assertNotIn("continue-on-error: true", wf_text)
+        self.assertIn("antigravity-cli", wf_text)
+        self.assertIn("PYTHON_BIN", wf_text)
+        self.assertTrue((REPO_ROOT / "scripts/install-git-hooks.ps1").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

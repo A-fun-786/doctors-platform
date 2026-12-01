@@ -44,9 +44,14 @@ Do **not** rely on GitHub-hosted `ubuntu-latest` cached OAuth credentials (there
 
 1. Ensure `agy` is installed and signed in interactively once (`agy`).
 2. Activate the versioned pre-push hook:
-   ```bash
-   ./scripts/install-git-hooks.sh
-   ```
+   - macOS / Linux / Git Bash:
+     ```bash
+     ./scripts/install-git-hooks.sh
+     ```
+   - Windows PowerShell:
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File scripts/install-git-hooks.ps1
+     ```
 3. Optional environment variables:
    - `AGY_MODEL` — override `agy`'s configured default model.
    - `AGY_REVIEW_TIMEOUT` — per-batch timeout in seconds (default: `180`).
