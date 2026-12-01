@@ -132,7 +132,7 @@ flowchart TD
 
 ## 6. Isolated Testing & Live Verification
 
-- **Automated unit & git-hook suite** (runs inside disposable `/tmp` git repositories):
+- **Automated unit & git-hook suite** (runs inside disposable `/tmp` git repositories and in CI via [`.github/workflows/ai-review-tests.yml`](../.github/workflows/ai-review-tests.yml) on Ubuntu and Windows):
   ```bash
   python3 -m unittest discover -s scripts/ai_review -p "test_*.py" -v
   ```

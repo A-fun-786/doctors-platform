@@ -32,7 +32,7 @@ def write_executable(path: Path, content: str) -> Path:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     if os.name == "nt":
         cmd_path = path.with_suffix(".cmd")
-        cmd_path.write_text(f'@"{sys.executable}" "{path}" %*\n', encoding="utf-8")
+        cmd_path.write_text(f'@echo off\r\n"{sys.executable}" "{path}" %*\r\n', encoding="utf-8")
         return cmd_path
     return path
 
@@ -1412,7 +1412,7 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         (self.work_dir / "edit.swp").unlink()
 
         # 3. TimeoutExpired must NOT mask workspace mutation inside invoke_agy().
-        stub_exec = write_executable(self.stub_bin, "#!/bin/sh\nexit 0\n")
+        stub_exec = write_executable(self.stub_bin, f"#!{sys.executable}\nimport sys\nsys.exit(0)\n")
         real_subprocess_run = subprocess.run
 
         def mutate_and_timeout(cmd, *args, **kwargs):
@@ -1462,13 +1462,14 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         subprocess.run(["git", "worktree", "add", "-b", "legacy-wt", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
         subprocess.run(["git", "config", "--unset-all", "core.hooksPath"], cwd=self.work_dir, check=False)
 
-        res = subprocess.run(["sh", str(installer_dst)], cwd=self.work_dir, capture_output=True, text=True, check=False)
-        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        res = subprocess.run(["sh", str(installer_dst)], cwd=self.work_dir, capture_output=True, text=True, check=False) if shutil.which("sh") else None
+        if res is not None:
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
-        main_hooks = subprocess.check_output(["git", "config", "--get", "core.hooksPath"], cwd=self.work_dir, text=True).strip()
-        self.assertTrue(main_hooks.endswith("/.githooks"))
-        other_hooks = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=other_wt, capture_output=True, text=True)
-        self.assertNotEqual(other_hooks.returncode, 0)
+            main_hooks = subprocess.check_output(["git", "config", "--get", "core.hooksPath"], cwd=self.work_dir, text=True).strip()
+            self.assertTrue(main_hooks.endswith("/.githooks"))
+            other_hooks = subprocess.run(["git", "config", "--get", "core.hooksPath"], cwd=other_wt, capture_output=True, text=True)
+            self.assertNotEqual(other_hooks.returncode, 0)
 
         subprocess.run(["git", "worktree", "remove", "--force", str(other_wt)], cwd=self.work_dir, check=True, capture_output=True)
 
@@ -1478,6 +1479,61 @@ class TestExpandedSecurityAndEdgeCases(unittest.TestCase):
         self.assertIn("antigravity-cli", wf_text)
         self.assertIn("PYTHON_BIN", wf_text)
         self.assertTrue((REPO_ROOT / "scripts/install-git-hooks.ps1").is_file())
+
+    def test_binary_dev_null_skip_protected_ps1_skew_and_envelope_fallback(self) -> None:
+        # 1. Added/deleted ignored binary assets with /dev/null must be skipped cleanly, not fail closed.
+        added_png = (
+            "diff --git a/assets/new.png b/assets/new.png\n"
+            "new file mode 100644\n"
+            "index 0000000..1111111\n"
+            "Binary files /dev/null and b/assets/new.png differ\n"
+        )
+        deleted_pdf = (
+            "diff --git a/docs/old.pdf b/docs/old.pdf\n"
+            "deleted file mode 100644\n"
+            "index 1111111..0000000\n"
+            "Binary files a/docs/old.pdf and /dev/null differ\n"
+        )
+        chunks, inc, skip = run_review.filter_and_chunk_diff(added_png + deleted_pdf)
+        self.assertEqual(chunks, [])
+        self.assertEqual(inc, [])
+        self.assertEqual(skip, ["assets/new.png", "docs/old.pdf"])
+
+        # 2. scripts/install-git-hooks.ps1 is protected.
+        self.assertEqual(
+            run_review.find_protected_review_files(["scripts/install-git-hooks.ps1"]),
+            ["scripts/install-git-hooks.ps1"],
+        )
+
+        # 3. _detect_context_skew ignores unstaged transient tracked files (' M .vscode/settings.json').
+        (self.work_dir / ".vscode").mkdir(exist_ok=True)
+        (self.work_dir / ".vscode/settings.json").write_text('{"a": 1}\n', encoding="utf-8")
+        subprocess.run(["git", "add", ".vscode/settings.json"], cwd=self.work_dir, check=True)
+        subprocess.run(["git", "commit", "-m", "track vscode"], cwd=self.work_dir, check=True, capture_output=True)
+        (self.work_dir / ".vscode/settings.json").write_text('{"a": 2}\n', encoding="utf-8")
+        self.assertFalse(run_review._detect_context_skew(self.work_dir))
+
+        # 4. context_skew=False alone short-circuits _detect_context_skew().
+        with mock.patch.object(run_review, "_detect_context_skew", side_effect=AssertionError("should not be called")):
+            p = run_review.build_review_prompt(
+                prompt_template="Review.",
+                agents_md="",
+                diff_chunk="+x = 1",
+                included_files=["a.py"],
+                skipped_files=[],
+                protected_files=[],
+                ranges=["main"],
+                batch_index=1,
+                batch_total=1,
+                repo_root=self.work_dir,
+                context_skew=False,
+            )
+            self.assertNotIn("ALERT — Local Workspace State Differs", p)
+
+        # 5. Single-JSON fallback with startup noise validates stream-json event envelopes strictly.
+        noisy_non_terminal = "Deprecation warning\n" + json.dumps({"event": "init", "conversation_id": "c1"})
+        with self.assertRaises(run_review.ReviewExecutionError):
+            run_review._extract_envelope_from_stdout(noisy_non_terminal)
 
 
 if __name__ == "__main__":

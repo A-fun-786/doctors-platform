@@ -93,6 +93,7 @@ PROTECTED_REVIEW_PREFIXES = (
     "_agent/",
     ".githooks/",
     "scripts/install-git-hooks.sh",
+    "scripts/install-git-hooks.ps1",
     ".gitattributes",
 )
 PROTECTED_RULE_BASENAMES = frozenset({"agents.md", "gemini.md"})
@@ -612,18 +613,19 @@ def extract_diff_paths(section: str) -> tuple[str | None, str | None]:
             old_path = _unquote_git_path(line_clean[len("copy from ") :].strip())
         elif line_clean.startswith("copy to "):
             new_path = _unquote_git_path(line_clean[len("copy to ") :].strip())
-        elif line_clean.startswith("Binary files ") and line_clean.endswith(" differ"):
-            middle = line_clean[len("Binary files ") : -len(" differ")].strip()
+        elif (line_clean.startswith("Binary files ") or line_clean.startswith("Files ")) and line_clean.endswith(
+            " differ"
+        ):
+            prefix_len = len("Binary files ") if line_clean.startswith("Binary files ") else len("Files ")
+            middle = line_clean[prefix_len : -len(" differ")].strip()
             if " and " in middle:
                 b_old, b_new = middle.rsplit(" and ", 1)
-                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
-                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
-        elif line_clean.startswith("Files ") and line_clean.endswith(" differ"):
-            middle = line_clean[len("Files ") : -len(" differ")].strip()
-            if " and " in middle:
-                b_old, b_new = middle.rsplit(" and ", 1)
-                old_path = _strip_git_prefix(_clean_header_path(b_old), "a/")
-                new_path = _strip_git_prefix(_clean_header_path(b_new), "b/")
+                raw_old = _clean_header_path(b_old)
+                raw_new = _clean_header_path(b_new)
+                if raw_old != "/dev/null":
+                    old_path = _strip_git_prefix(raw_old, "a/")
+                if raw_new != "/dev/null":
+                    new_path = _strip_git_prefix(raw_new, "b/")
 
     if old_path is not None or new_path is not None:
         return old_path, new_path
@@ -1325,19 +1327,26 @@ def _detect_context_skew(
     try:
         # 1. Check if repo_root has uncommitted modifications (working tree or index)
         status_res = subprocess.run(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            ["git", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
             cwd=str(repo_root),
             capture_output=True,
-            text=True,
+            text=False,
             check=False,
         )
         if status_res.returncode == 0:
-            for line in status_res.stdout.splitlines():
-                entry = line.strip()
-                if not entry:
+            entries = status_res.stdout.split(b"\0")
+            idx = 0
+            while idx < len(entries):
+                raw_entry = entries[idx]
+                idx += 1
+                if not raw_entry:
                     continue
-                path = entry[3:].strip()
-                if not _is_transient_snapshot_path(path):
+                decoded = raw_entry.decode("utf-8", errors="replace")
+                status_code = decoded[:2]
+                path = decoded[3:] if len(decoded) > 3 else ""
+                if status_code[0] in ("R", "C") and idx < len(entries):
+                    idx += 1
+                if path and not _is_transient_snapshot_path(path):
                     return True
 
         # 2. Check if current checked-out HEAD differs from the ref being pushed
@@ -1420,7 +1429,7 @@ def build_review_prompt(
     has_skew = False
     if context_skew is True or is_skewed is True:
         has_skew = True
-    elif context_skew is False and is_skewed is False:
+    elif context_skew is False or is_skewed is False:
         has_skew = False
     elif repo_root is not None:
         has_skew = _detect_context_skew(repo_root, pushed_ref=pushed_ref, pushed_sha=pushed_sha)
@@ -1547,22 +1556,26 @@ def validate_review_payload(payload: Any) -> dict[str, Any]:
     return {"summary": summary.strip(), "findings": validated_findings}
 
 
+def _unwrap_single_json_envelope(parsed: dict[str, Any]) -> dict[str, Any]:
+    if parsed.get("event") == "result":
+        res = parsed.get("result")
+        if not isinstance(res, dict):
+            raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
+        return res
+    if parsed.get("event") == "error":
+        raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
+    if "event" in parsed:
+        raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
+    return parsed
+
+
 def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
     """Extract the terminal `agy` result envelope from either JSON or stream-json NDJSON output."""
     stripped = raw_stdout.strip()
     try:
         parsed = json.loads(stripped)
         if isinstance(parsed, dict):
-            if parsed.get("event") == "result":
-                res = parsed.get("result")
-                if not isinstance(res, dict):
-                    raise ReviewExecutionError("agy stream-json 'result' event missing 'result' object.")
-                return res
-            if parsed.get("event") == "error":
-                raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
-            if "event" in parsed:
-                raise ReviewExecutionError("agy stream-json output ended without a terminal 'result' event.")
-            return parsed
+            return _unwrap_single_json_envelope(parsed)
         raise ReviewExecutionError("agy JSON envelope must be a JSON object.")
     except json.JSONDecodeError:
         pass
@@ -1575,11 +1588,7 @@ def _extract_envelope_from_stdout(raw_stdout: str) -> dict[str, Any]:
         try:
             parsed = json.loads(stripped[start_idx : end_idx + 1])
             if isinstance(parsed, dict):
-                if parsed.get("event") == "result" and isinstance(parsed.get("result"), dict):
-                    return parsed["result"]
-                if parsed.get("event") == "error":
-                    raise ReviewExecutionError(f"agy stream error: {parsed.get('error') or parsed}")
-                return parsed
+                return _unwrap_single_json_envelope(parsed)
         except json.JSONDecodeError:
             pass
 
