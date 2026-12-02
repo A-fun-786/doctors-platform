@@ -1,7 +1,7 @@
-"""016_add_clinic_settings_to_tenants
+"""017_add_clinic_settings_to_tenants
 
-Revision ID: 016_add_clinic_settings_to_tenants
-Revises: 015_staff_case_insensitive_unique_indexes
+Revision ID: 017_add_clinic_settings_to_tenants
+Revises: 016_align_doctor_working_hours_closed_days
 Create Date: 2026-11-30 19:16:00.000000
 
 """
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "016_add_clinic_settings_to_tenants"
-down_revision: Union[str, None] = "015_staff_case_insensitive_unique_indexes"
+revision: str = "017_add_clinic_settings_to_tenants"
+down_revision: Union[str, None] = "016_align_doctor_working_hours_closed_days"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
