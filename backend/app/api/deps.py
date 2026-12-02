@@ -38,6 +38,8 @@ def get_current_doctor(
             raise credentials_exception
         user_id = uuid.UUID(sub_str)
         user_type: str = payload.get("user_type", "doctor")
+        if user_type not in ("doctor", "staff"):
+            raise credentials_exception
     except (jwt.PyJWTError, ValueError):
         raise credentials_exception
 
@@ -63,7 +65,12 @@ def get_current_doctor(
             )
 
         jwt_token_version = payload.get("token_version")
-        if jwt_token_version is None or staff.token_version != jwt_token_version:
+        if (
+            jwt_token_version is None
+            or isinstance(jwt_token_version, bool)
+            or not isinstance(jwt_token_version, int)
+            or staff.token_version != jwt_token_version
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Credentials have changed. Please log in again.",

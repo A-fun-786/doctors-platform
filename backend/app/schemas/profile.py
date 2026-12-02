@@ -97,8 +97,8 @@ class ClinicSettingsUpdateRequest(BaseModel):
         cleaned = v.strip()
         if not cleaned:
             return ""
-        if not CLINIC_PHONE_REGEX.match(cleaned):
-            raise ValueError("Clinic phone contains invalid characters.")
+        if not CLINIC_PHONE_REGEX.match(cleaned) or not any(ch.isdigit() for ch in cleaned):
+            raise ValueError("Clinic phone must contain digits and valid phone characters only.")
         return cleaned
 
     @field_validator("clinic_email")
@@ -119,14 +119,15 @@ class ClinicSettingsUpdateRequest(BaseModel):
         cleaned = v.strip()
         if not cleaned:
             return ""
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
         decoded = unquote(cleaned)
         if "\\" in decoded or ".." in decoded.split("/"):
             raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
-        lowered = cleaned.lower()
-        if lowered.startswith("/uploads/") or lowered.startswith("clinic_logos/"):
+        if cleaned.startswith("/uploads/clinic_logos/") and len(cleaned) > len("/uploads/clinic_logos/"):
             return cleaned
-        if any(ch.isspace() for ch in cleaned):
-            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        if cleaned.startswith("clinic_logos/") and len(cleaned) > len("clinic_logos/"):
+            return cleaned
         parsed = urlparse(cleaned)
         if parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc):
             return cleaned

@@ -38,7 +38,7 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation`, `002_add_auth_providers`, `003_add_doctor_onboarding_and_services`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `017_add_clinic_settings_to_tenants`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
 
@@ -920,15 +920,9 @@ const steps = [
 
 #### [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py)
 
-**Purpose:** SQLAlchemy 2.x database connectivity layer. Configures engine with `pool_pre_ping=True`, `SessionLocal` factory, and the `get_db()` dependency generator for FastAPI endpoints.
-
----
-
-#### [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py)
-
-**Purpose:** SQLAlchemy 2.x database connectivity layer and transparent SQLite migration helper.
-- Configures engine with `pool_pre_ping=True`, `SessionLocal` factory, and `get_db()` dependency generator.
-- Includes `_run_sqlite_auto_migrations()` which automatically checks SQLite PRAGMA table info on startup and adds missing columns (`speciality`, `bio`, `onboarding_completed`, `clinic_name`, `location`, `service_*`), ensuring zero-friction local development even if local SQLite db files are used without running Alembic commands.
+**Purpose:** SQLAlchemy 2.x database connectivity layer.
+- Configures `create_engine` with `pool_pre_ping=True`, `pool_size=3`, `max_overflow=5`, and `pool_recycle=300` (plus `check_same_thread=False` for SQLite) so stale connections are recycled without per-request `SELECT 1` overhead.
+- Provides `create_session_with_retry()` (retried up to 3 times with exponential backoff on `OperationalError` via `tenacity`), `get_db()` dependency generator with automatic rollback on exception and `finally` closure, and `init_db()` for local table creation.
 
 ---
 
@@ -1009,13 +1003,11 @@ const steps = [
 
 #### [`backend/alembic/versions/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/versions/)
 
-**Purpose:** Database migration manifests.
-- `001_initial_foundation.py`: Creates `doctors` and `tenants` tables with explicit indexes and foreign key constraints.
-- `002_add_auth_providers.py`: Adds `avatar_url`, `auth_provider`, `provider_id`, and `hashed_password` columns to `doctors` table.
-- `003_add_doctor_onboarding_and_services.py`:
-  - Upgrades `doctors.avatar_url` from `String(255)` to `Text` to support data URLs.
-  - Adds `speciality`, `bio`, and `onboarding_completed` columns to `doctors`.
-  - Adds `clinic_name`, `location`, and 4 service toggle columns (`service_appointment`, `service_video_consultation`, `service_medicine_inventory`, `service_lab_reports`) to `tenants`.
+**Purpose:** Database migration manifests (`001` through `017`).
+- `001_initial_foundation.py` – `005_alter_avatar_url_to_text.py`: Core `doctors` and `tenants` tables, auth providers, onboarding/services, `app_icon_url`, and `Text` `avatar_url`.
+- `006_appointment_system_foundation.py` – `009_add_working_hours_to_doctor.py`: Appointment & schedule models, active-slot unique indexes, patient details, and doctor working hours.
+- `010_staff_management.py` – `015_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
+- `016_align_doctor_working_hours_closed_days.py` – `017_add_clinic_settings_to_tenants.py`: Working-hours closed-day alignment and clinic-centric settings (`clinic_phone`, `clinic_email`, `clinic_bio`, `clinic_logo_url`) on `tenants`.
 
 ---
 

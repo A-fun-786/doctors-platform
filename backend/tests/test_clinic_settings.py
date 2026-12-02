@@ -409,3 +409,50 @@ def test_clinic_settings_clear_vs_reset_phone_and_email(client, db_session):
         json={"clinic_phone": "call-me-now!"},
     )
     assert bad_phone_res.status_code == 422
+
+    # Punctuation-only phone without digits rejected
+    no_digit_phone_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_phone": "---()"},
+    )
+    assert no_digit_phone_res.status_code == 422
+
+
+def test_clinic_settings_rejects_null_clinic_name_and_malformed_logo_paths(client, db_session):
+    from app.core.storage import normalize_storage_key
+
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    null_name_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_name": None},
+    )
+    assert null_name_res.status_code == 422
+
+    for bad_logo in [
+        "/uploads/clinic_logos/my logo.png",
+        "clinic_logos/",
+        "/uploads/clinic_logos/",
+        "CLINIC_LOGOS/logo.png",
+        "/uploads/avatars/other.png",
+    ]:
+        res = client.put(
+            "/api/v1/doctor/clinic-settings",
+            headers=headers,
+            json={"clinic_logo_url": bad_logo},
+        )
+        assert res.status_code == 422, f"Expected 422 for {bad_logo}"
+
+    assert (
+        normalize_storage_key(
+            "https://bucket.s3.amazonaws.com/clinic_logos/logo_1.png?X-Amz-Signature=abc"
+        )
+        == "clinic_logos/logo_1.png"
+    )
+    assert (
+        normalize_storage_key("https://example.com/assets/logo.png")
+        == "https://example.com/assets/logo.png"
+    )

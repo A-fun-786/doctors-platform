@@ -3,6 +3,8 @@ import uuid
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from app.core.storage import resolve_storage_url
+
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
@@ -53,9 +55,6 @@ class EmailLoginRequest(BaseModel):
             validate_email_id(cleaned)
         self.email = cleaned
         return self
-
-
-from app.core.storage import resolve_storage_url
 
 
 class TenantResponse(BaseModel):

@@ -23,6 +23,7 @@ The objective of productionizing the Doctors Platform is to transform the applic
 | **Phase 7** | Live OAuth Provisioning & Production Sync | ✅ Completed | Google Cloud, Railway, Vercel |
 | **Phase 8** | Post-Deployment Bug Fixes & Operational Hardening | ✅ Completed | CSP, OAuth GSI, Rewrites, Avatar API |
 | **Phase 9** | Clinic-Centric Settings, Storage Hardening & Media CSP | ✅ Completed | Migration 017, Clinic Logo API, Buffered Upload |
+| **Phase 10** | Database Pooling, Auth/Staff Hardening & Edge-Case Validation | ✅ Completed | `database.py`, `deps.py`, `staff_service.py`, `test_edge_cases.py` |
 
 
 ---
@@ -399,10 +400,26 @@ The objective of productionizing the Doctors Platform is to transform the applic
   - Expanded `img-src` in `next.config.mjs` CSP to include `blob:`, `https://*.amazonaws.com`, `https://*.r2.cloudflarestorage.com`, and dynamic `mediaOrigin` derived from `NEXT_PUBLIC_S3_PUBLIC_DOMAIN` / `S3_PUBLIC_CUSTOM_DOMAIN`.
 - **Verification:** Added [`backend/tests/test_clinic_settings.py`](file:///d:/doctors-platform/backend/tests/test_clinic_settings.py) covering owner/staff RBAC, logo validation, storage key normalization, old-logo cleanup, and contact override semantics.
 
+---
 
+### Phase 10: Database Pooling, Auth/Staff Hardening & Edge-Case Validation
 
+#### 1. Connection Pooling & Resilient Session Lifecycle
+- **File:** [`backend/app/core/database.py`](file:///d:/doctors-platform/backend/app/core/database.py)
+- **Detail:**
+  - Configured SQLAlchemy `create_engine` with `pool_pre_ping=True`, `pool_size=3`, `max_overflow=5`, and `pool_recycle=300` so stale connections are transparently recycled without issuing an extra `SELECT 1` per request.
+  - Added `create_session_with_retry()` decorated with `tenacity` (`stop_after_attempt(3)`, exponential backoff on `OperationalError`), and ensured `get_db()` rolls back on exceptions and always closes the session in `finally`.
 
+#### 2. Strict JWT Claims & Mandatory Password Change Enforcement
+- **File:** [`backend/app/api/deps.py`](file:///d:/doctors-platform/backend/app/api/deps.py)
+- **Detail:**
+  - Restricted `user_type` strictly to `"doctor"` or `"staff"` and rejected missing, boolean, or non-integer `token_version` claims on staff JWTs (`401 Unauthorized`).
+  - Enforced `must_change_password` in `get_current_doctor`: staff with pending password changes are blocked with `403 Forbidden` on all routes except `/api/v1/auth/change-password` and `/api/v1/auth/me`.
 
-
-
-
+#### 3. Input Validation & SQL Wildcard Escaping
+- **Files:** [`backend/app/schemas/staff.py`](file:///d:/doctors-platform/backend/app/schemas/staff.py), [`backend/app/services/staff_service.py`](file:///d:/doctors-platform/backend/app/services/staff_service.py), [`backend/app/schemas/appointment.py`](file:///d:/doctors-platform/backend/app/schemas/appointment.py)
+- **Detail:**
+  - Added `validate_non_blank_text` on `StaffMemberCreate` / `StaffMemberUpdate` (`full_name`, `role`, `department`) and strict `validate_staff_username` rejecting `@` and invalid characters.
+  - Added `_escape_like()` with `escape="\\"` in `StaffService.list_staff` to prevent `%`, `_`, and `\` from acting as unintended SQL `ILIKE` wildcards in `department`, `role`, and `search` filters.
+  - Hardened `AppointmentCreateRequest` and `AppointmentRescheduleRequest` to reject whitespace-only `patient_name`, enforce `patient_age` (`0..130`), `patient_gender` (`Male`/`Female`/`Other`), `reason` (`<=1000`), `notes` (`<=5000`), and `end_time > start_time`.
+- **Verification:** Added edge-case tests in [`backend/tests/test_edge_cases.py`](file:///d:/doctors-platform/backend/tests/test_edge_cases.py), [`backend/tests/test_appointment_overlap.py`](file:///d:/doctors-platform/backend/tests/test_appointment_overlap.py), and [`backend/tests/test_clinic_settings.py`](file:///d:/doctors-platform/backend/tests/test_clinic_settings.py).

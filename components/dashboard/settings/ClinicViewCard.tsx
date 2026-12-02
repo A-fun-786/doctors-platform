@@ -8,8 +8,7 @@ import {
   Mail,
   Edit3,
 } from "lucide-react";
-
-const DEFAULT_CLINIC_ICON = "/gosmartclinic-icon.png";
+import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
 export interface ClinicViewCardProps {
   isStaff: boolean;
@@ -46,7 +45,7 @@ export default function ClinicViewCard({
   }, [clinicLogoUrl]);
 
   const resolvedLogoSrc =
-    !imgFailed && clinicLogoUrl ? clinicLogoUrl : DEFAULT_CLINIC_ICON;
+    !imgFailed && clinicLogoUrl ? clinicLogoUrl : DEFAULT_CLINIC_LOGO;
 
   const logoContent = (
     <>

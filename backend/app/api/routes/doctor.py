@@ -207,7 +207,12 @@ def update_clinic_settings(
 
     previous_logo = tenant.clinic_logo_url
     fields_set = payload.model_fields_set
-    if "clinic_name" in fields_set and payload.clinic_name is not None:
+    if "clinic_name" in fields_set:
+        if payload.clinic_name is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Clinic name cannot be null.",
+            )
         tenant.clinic_name = payload.clinic_name.strip()
     if "location" in fields_set:
         tenant.location = payload.location.strip() if payload.location is not None else None

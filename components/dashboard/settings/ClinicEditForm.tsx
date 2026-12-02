@@ -11,8 +11,7 @@ import {
   Edit3,
 } from "lucide-react";
 import ImageUploader from "@/components/ui/ImageUploader";
-
-const DEFAULT_CLINIC_ICON = "/gosmartclinic-icon.png";
+import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
 export interface ClinicEditFormProps {
   clinicName: string;
@@ -112,8 +111,8 @@ export default function ClinicEditForm({
       {/* Clinic Logo / Icon Uploader */}
       <ImageUploader
         label="Clinic Logo / Icon"
-        displaySrc={displayLogoUrl || DEFAULT_CLINIC_ICON}
-        fallbackSrc={DEFAULT_CLINIC_ICON}
+        displaySrc={displayLogoUrl || DEFAULT_CLINIC_LOGO}
+        fallbackSrc={DEFAULT_CLINIC_LOGO}
         alt="Clinic Logo Preview"
         uploadLabel={displayLogoUrl ? "Change Logo" : "Upload Logo"}
         resetLabel="Use Default Icon"

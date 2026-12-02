@@ -49,6 +49,16 @@ def validate_staff_phone(val: Optional[str]) -> Optional[str]:
     return cleaned
 
 
+def validate_non_blank_text(val: Optional[str], field_name: str) -> Optional[str]:
+    """Strip text and reject empty or whitespace-only values."""
+    if val is None:
+        return None
+    cleaned = str(val).strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} cannot be empty or whitespace only.")
+    return cleaned
+
+
 def validate_staff_email(val: Optional[str]) -> Optional[str]:
     """Validate email ensuring proper RFC format when provided."""
     if val is None:
@@ -82,6 +92,11 @@ class StaffMemberCreate(BaseModel):
     username: Optional[str] = Field(None, min_length=3, max_length=60, description="Optional custom User ID (alphanumeric with dots). If omitted, automatically generated from staff name.")
     can_login: bool = False
     password: Optional[str] = Field(None, min_length=6, max_length=100)
+
+    @field_validator("full_name", "role", "department", mode="before")
+    @classmethod
+    def check_non_blank_fields(cls, v, info):
+        return validate_non_blank_text(v, info.field_name)
 
     @field_validator("username", mode="before")
     @classmethod
@@ -135,6 +150,11 @@ class StaffMemberUpdate(BaseModel):
     can_login: Optional[bool] = None
     password: Optional[str] = Field(None, min_length=6, max_length=100)
     must_change_password: Optional[bool] = None
+
+    @field_validator("full_name", "role", "department", mode="before")
+    @classmethod
+    def check_non_blank_fields(cls, v, info):
+        return validate_non_blank_text(v, info.field_name)
 
     @field_validator("username", mode="before")
     @classmethod
