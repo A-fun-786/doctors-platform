@@ -455,6 +455,16 @@ def test_clinic_settings_rejects_null_clinic_name_and_malformed_logo_paths(clien
         == "clinic_logos/logo_1.png"
     )
     assert (
+        normalize_storage_key(
+            "https://minio.example.com/my-bucket/clinic_logos/logo_1.png?X-Amz-Signature=abc"
+        )
+        == "clinic_logos/logo_1.png"
+    )
+    assert (
+        normalize_storage_key("https://api.example.com/uploads/clinic_logos/logo_1.png")
+        == "clinic_logos/logo_1.png"
+    )
+    assert (
         normalize_storage_key("https://example.com/assets/logo.png")
         == "https://example.com/assets/logo.png"
     )
@@ -543,4 +553,21 @@ def test_clinic_settings_rejects_cross_tenant_logo_reference(client, db_session,
     assert hijack_res.status_code == 403
     data, _ = isolated_storage.get_file(storage_path_a)
     assert data.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_staff_clinic_settings_does_not_leak_owner_personal_contact_when_unset(client, db_session):
+    _, tenant, _, _, staff_token = _seed_clinic(db_session)
+    tenant.clinic_phone = None
+    tenant.clinic_email = None
+    db_session.commit()
+
+    res = client.get(
+        "/api/v1/doctor/clinic-settings",
+        headers={"Authorization": f"Bearer {staff_token}"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["clinic_phone"] is None
+    assert data["clinic_email"] is None
+
 

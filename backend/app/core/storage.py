@@ -245,6 +245,12 @@ def normalize_storage_key(value: Optional[str], prefix: str = "clinic_logos/") -
         path = parsed.path.lstrip("/")
         if path.startswith(prefix):
             return path
+        if path.startswith(f"uploads/{prefix}"):
+            return path[len("uploads/"):]
+        marker = f"/{prefix}"
+        if marker in parsed.path:
+            _, suffix = parsed.path.split(marker, 1)
+            return f"{prefix}{suffix}"
     return cleaned
 
 

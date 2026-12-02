@@ -164,6 +164,7 @@ def upload_doctor_avatar(
 
 def _build_clinic_settings_response(doctor: Doctor) -> ClinicSettingsResponse:
     tenant = doctor.tenant
+    is_staff = bool(getattr(doctor, "_is_staff", False))
     services = _build_services_config(tenant)
     resolved_logo = (
         resolve_storage_url(tenant.clinic_logo_url, storage=get_storage())
@@ -175,8 +176,16 @@ def _build_clinic_settings_response(doctor: Doctor) -> ClinicSettingsResponse:
         tenant_slug=tenant.slug if tenant else None,
         clinic_name=tenant.clinic_name if tenant else None,
         location=tenant.location if tenant else None,
-        clinic_phone=(tenant.clinic_phone if tenant and tenant.clinic_phone is not None else doctor.phone),
-        clinic_email=(tenant.clinic_email if tenant and tenant.clinic_email is not None else doctor.email),
+        clinic_phone=(
+            tenant.clinic_phone
+            if tenant and tenant.clinic_phone is not None
+            else (None if is_staff else doctor.phone)
+        ),
+        clinic_email=(
+            tenant.clinic_email
+            if tenant and tenant.clinic_email is not None
+            else (None if is_staff else doctor.email)
+        ),
         clinic_bio=tenant.clinic_bio if tenant else None,
         clinic_logo_url=resolved_logo,
         services=services,
