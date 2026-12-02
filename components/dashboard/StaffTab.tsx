@@ -140,7 +140,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       role: isPresetRole ? staff.role : "Other",
       speciality: isDoc ? (staff.speciality || "General Physician") : (staff.speciality || ""),
     });
-    setEditCustomRole(isPresetRole || staff.role === "Other" ? "" : staff.role);
+    setEditCustomRole(isPresetRole ? "" : (staff.role || ""));
     setEditPasswordInput("");
     setSelectedStaff(null);
     setEditModeEnteredAt(Date.now());
