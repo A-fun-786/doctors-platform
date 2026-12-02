@@ -254,17 +254,12 @@ def resolve_storage_url(
     storage: Optional[BaseStorage] = None,
 ) -> Optional[str]:
     """Resolve a canonical storage key (or legacy /uploads/ key) to a displayable URL."""
-    if not value:
+    normalized = normalize_storage_key(value, prefix=prefix)
+    if not normalized:
         return None
-    cleaned = value.strip()
-    if not cleaned:
-        return None
-    active_storage = storage or get_storage()
-    if cleaned.startswith(prefix):
-        return active_storage.get_url(cleaned)
-    uploads_prefix = f"/uploads/{prefix}"
-    if cleaned.startswith(uploads_prefix):
-        return active_storage.get_url(cleaned[len("/uploads/"):])
-    return cleaned
+    if normalized.startswith(prefix):
+        active_storage = storage or get_storage()
+        return active_storage.get_url(normalized)
+    return normalized
 
 

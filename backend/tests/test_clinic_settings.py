@@ -27,6 +27,7 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_
 def isolated_storage(tmp_path, monkeypatch):
     storage = LocalStorage(base_dir=str(tmp_path))
     monkeypatch.setattr("app.api.routes.doctor.get_storage", lambda: storage)
+    monkeypatch.setattr("app.core.storage.get_storage", lambda: storage)
     return storage
 
 
@@ -456,3 +457,43 @@ def test_clinic_settings_rejects_null_clinic_name_and_malformed_logo_paths(clien
         normalize_storage_key("https://example.com/assets/logo.png")
         == "https://example.com/assets/logo.png"
     )
+
+
+def test_normalizing_legacy_logo_path_does_not_delete_active_file_and_resolves_auth_me(
+    client, db_session, isolated_storage
+):
+    _, tenant, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    upload_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+    )
+    assert upload_res.status_code == 200
+    storage_path = upload_res.json()["storage_path"]
+    legacy_url = upload_res.json()["clinic_logo_url"]
+    assert legacy_url == f"/uploads/{storage_path}"
+
+    # Simulate legacy DB row storing /uploads/clinic_logos/... directly
+    tenant.clinic_logo_url = legacy_url
+    db_session.commit()
+
+    # Re-saving via canonical storage_path must normalize DB value without deleting the active logo
+    save_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_logo_url": storage_path},
+    )
+    assert save_res.status_code == 200
+    assert save_res.json()["clinic_logo_url"] == legacy_url
+
+    db_session.refresh(tenant)
+    assert tenant.clinic_logo_url == storage_path
+    data, _ = isolated_storage.get_file(storage_path)
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+
+    # /api/v1/auth/me must also resolve tenant.clinic_logo_url via resolve_storage_url
+    me_res = client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["tenant"]["clinic_logo_url"] == legacy_url

@@ -66,10 +66,9 @@ def get_current_doctor(
 
         jwt_token_version = payload.get("token_version")
         if (
-            jwt_token_version is None
-            or isinstance(jwt_token_version, bool)
+            isinstance(jwt_token_version, bool)
             or not isinstance(jwt_token_version, int)
-            or staff.token_version != jwt_token_version
+            or jwt_token_version is None or staff.token_version != jwt_token_version
         ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

@@ -54,7 +54,7 @@ export default function ClinicViewCard({
         src={resolvedLogoSrc}
         alt={clinicName || "Clinic logo"}
         onError={() => setImgFailed(true)}
-        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+        className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
       />
       {!isStaff && (
         <div className="absolute inset-0 bg-slate-900/40 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
@@ -100,19 +100,22 @@ export default function ClinicViewCard({
               onClick={onEditClick}
               aria-label="Edit clinic logo"
               title="Click to upload or edit clinic logo"
-              className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-brand-50 flex items-center justify-center cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-white p-1 flex items-center justify-center cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               {logoContent}
             </button>
           ) : (
-            <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-brand-50 flex items-center justify-center">
+            <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-white p-1 flex items-center justify-center">
               {logoContent}
             </div>
           )}
 
           {/* Clinic Name */}
           <div className="flex-1 min-w-0">
-            <h3 className="text-xl sm:text-2xl font-bold text-slate-900 truncate">
+            <h3
+              className="text-xl sm:text-2xl font-bold text-slate-900 truncate"
+              title={clinicName || undefined}
+            >
               {clinicName || "Clinic Name"}
             </h3>
           </div>
@@ -149,7 +152,10 @@ export default function ClinicViewCard({
               <Mail className="w-3 h-3 text-slate-400" />
               <span>Clinic Email</span>
             </span>
-            <p className="text-xs font-semibold text-slate-800 truncate">
+            <p
+              className="text-xs font-semibold text-slate-800 truncate"
+              title={email || undefined}
+            >
               {email || (
                 <span className="text-slate-400 font-normal italic">Not specified</span>
               )}

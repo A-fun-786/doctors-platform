@@ -205,7 +205,11 @@ def update_clinic_settings(
             detail="Clinic workspace not found for this account.",
         )
 
-    previous_logo = tenant.clinic_logo_url
+    previous_logo_key = (
+        normalize_storage_key(tenant.clinic_logo_url)
+        if tenant.clinic_logo_url
+        else None
+    )
     fields_set = payload.model_fields_set
     if "clinic_name" in fields_set:
         if payload.clinic_name is None:
@@ -232,12 +236,11 @@ def update_clinic_settings(
 
     if (
         "clinic_logo_url" in fields_set
-        and previous_logo
-        and previous_logo != tenant.clinic_logo_url
+        and previous_logo_key
+        and previous_logo_key != tenant.clinic_logo_url
+        and previous_logo_key.startswith("clinic_logos/")
     ):
-        prev_key = normalize_storage_key(previous_logo)
-        if prev_key and prev_key.startswith("clinic_logos/"):
-            get_storage().delete_file(prev_key)
+        get_storage().delete_file(previous_logo_key)
 
     return _build_clinic_settings_response(current_doctor)
 

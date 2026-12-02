@@ -119,6 +119,7 @@ export default function ClinicEditForm({
         showReset={Boolean(displayLogoUrl)}
         helperText="Uses the default clinic icon unless a custom logo is uploaded. Square PNG, JPG, or WebP under 2MB."
         disabled={saving}
+        imageFit="contain"
         onFileSelect={onSelectLogoFile}
         onReset={onResetLogo}
         onError={onLogoError}

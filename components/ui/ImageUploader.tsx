@@ -22,6 +22,7 @@ export interface ImageUploaderProps {
   helperText: string;
   disabled?: boolean;
   maxSizeBytes?: number;
+  imageFit?: "cover" | "contain";
   onFileSelect: (file: File) => void;
   onReset: () => void;
   onError: (msg: string) => void;
@@ -43,6 +44,7 @@ export default function ImageUploader({
   helperText,
   disabled = false,
   maxSizeBytes = DEFAULT_MAX_BYTES,
+  imageFit = "cover",
   onFileSelect,
   onReset,
   onError,
@@ -102,13 +104,19 @@ export default function ImageUploader({
       </label>
 
       <div className="flex flex-col sm:flex-row items-center gap-4">
-        <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-brand-200 shadow-xs shrink-0 bg-brand-50 flex items-center justify-center">
+        <div
+          className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-brand-200 shadow-xs shrink-0 flex items-center justify-center ${
+            imageFit === "contain" ? "bg-white p-1" : "bg-brand-50"
+          }`}
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imgFailed ? fallbackSrc : displaySrc}
             alt={alt}
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover"
+            className={`w-full h-full ${
+              imageFit === "contain" ? "object-contain" : "object-cover"
+            }`}
           />
         </div>
 
