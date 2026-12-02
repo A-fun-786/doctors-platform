@@ -1,4 +1,5 @@
 import io
+import uuid
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -497,3 +498,49 @@ def test_normalizing_legacy_logo_path_does_not_delete_active_file_and_resolves_a
     me_res = client.get("/api/v1/auth/me", headers=headers)
     assert me_res.status_code == 200
     assert me_res.json()["tenant"]["clinic_logo_url"] == legacy_url
+
+
+def test_clinic_settings_rejects_cross_tenant_logo_reference(client, db_session, isolated_storage):
+    _, tenant_a, _, owner_a_token, _ = _seed_clinic(db_session)
+    headers_a = {"Authorization": f"Bearer {owner_a_token}"}
+
+    # Tenant A uploads and saves a logo
+    upload_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers_a,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+    )
+    assert upload_res.status_code == 200
+    storage_path_a = upload_res.json()["storage_path"]
+    save_a = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers_a,
+        json={"clinic_logo_url": storage_path_a},
+    )
+    assert save_a.status_code == 200
+
+    # Create Tenant B
+    doc_b = Doctor(
+        email=f"owner-b-{uuid.uuid4().hex[:6]}@clinic.com",
+        full_name="Dr. Bob",
+        auth_provider="email",
+        hashed_password="x",
+    )
+    db_session.add(doc_b)
+    db_session.flush()
+    tenant_b = Tenant(doctor_id=doc_b.id, slug=f"clinic-b-{uuid.uuid4().hex[:6]}", clinic_name="Clinic B")
+    db_session.add(tenant_b)
+    db_session.commit()
+    token_b = create_access_token(subject=str(doc_b.id))
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # Tenant B must be rejected with 403 when attempting to reference Tenant A's logo path
+    hijack_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers_b,
+        json={"clinic_logo_url": storage_path_a},
+    )
+    assert hijack_res.status_code == 403
+    data, _ = isolated_storage.get_file(storage_path_a)
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+

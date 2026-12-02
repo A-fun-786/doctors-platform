@@ -210,6 +210,7 @@ def update_clinic_settings(
         if tenant.clinic_logo_url
         else None
     )
+    tenant_logo_prefix = f"clinic_logos/clinic_logo_{tenant.id}_"
     fields_set = payload.model_fields_set
     if "clinic_name" in fields_set:
         if payload.clinic_name is None:
@@ -228,7 +229,17 @@ def update_clinic_settings(
         tenant.clinic_bio = payload.clinic_bio.strip() if payload.clinic_bio is not None else None
     if "clinic_logo_url" in fields_set:
         cleaned_logo = payload.clinic_logo_url.strip() if payload.clinic_logo_url else ""
-        tenant.clinic_logo_url = normalize_storage_key(cleaned_logo) if cleaned_logo else None
+        normalized_logo = normalize_storage_key(cleaned_logo) if cleaned_logo else None
+        if (
+            normalized_logo
+            and normalized_logo.startswith("clinic_logos/")
+            and not normalized_logo.startswith(tenant_logo_prefix)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Clinic logo path does not belong to this clinic.",
+            )
+        tenant.clinic_logo_url = normalized_logo
 
     db.add(tenant)
     db.commit()
@@ -238,7 +249,7 @@ def update_clinic_settings(
         "clinic_logo_url" in fields_set
         and previous_logo_key
         and previous_logo_key != tenant.clinic_logo_url
-        and previous_logo_key.startswith("clinic_logos/")
+        and previous_logo_key.startswith(tenant_logo_prefix)
     ):
         get_storage().delete_file(previous_logo_key)
 
