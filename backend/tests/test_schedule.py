@@ -638,3 +638,14 @@ def test_get_working_hours_handles_stringified_json(client, doctor_a, headers_a,
     assert data["shifts"][0]["start"] == "09:00"
 
 
+def test_resolve_doctor_working_hours_handles_null_or_invalid_shifts():
+    """Malformed working_hours with shifts=None or non-list shifts must fall back to defaults."""
+    from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS, resolve_doctor_working_hours
+
+    for bad_payload in [{"shifts": None}, {"shifts": "invalid"}, '{"shifts": null}']:
+        resolved = resolve_doctor_working_hours(bad_payload)
+        assert resolved == DEFAULT_DOCTOR_WORKING_HOURS
+        assert isinstance(resolved["shifts"], list)
+
+
+

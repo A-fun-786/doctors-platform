@@ -72,9 +72,9 @@ def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
 
 @router.get("/profile", response_model=DoctorProfileResponse)
 def get_doctor_profile(
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
 ) -> DoctorProfileResponse:
-    """Retrieve full practice profile and services configuration for authenticated doctor."""
+    """Retrieve full practice profile and services configuration for authenticated doctor owner."""
     return _build_profile_response(current_doctor)
 
 

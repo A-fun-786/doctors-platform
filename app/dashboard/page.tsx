@@ -65,12 +65,14 @@ export default function DashboardPage() {
         return;
       }
 
-      // Load clinic profile for all authenticated users (non-blocking so OverviewTab mounts immediately)
-      getDoctorProfile()
-        .then((profileData) => {
-          if (profileData) setProfile(profileData);
-        })
-        .catch(() => null);
+      // Only load clinic doctor profile for non-staff doctor owners (non-blocking so OverviewTab mounts immediately)
+      if (meData.user_type !== "staff") {
+        getDoctorProfile()
+          .then((profileData) => {
+            if (profileData) setProfile(profileData);
+          })
+          .catch(() => null);
+      }
 
       logger.info("Dashboard", "Doctor portal initialized successfully", {
         doctorId: meData.id,
@@ -93,6 +95,9 @@ export default function DashboardPage() {
   }, [loadDoctor]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
+    if (newTab === "settings" && doctor?.user_type === "staff") {
+      return;
+    }
     if (newTab !== activeTab) {
       logger.action("Dashboard", `Tab changed to "${newTab}"`, {
         from: activeTab,
@@ -277,7 +282,7 @@ export default function DashboardPage() {
             <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
-          {activeTab === "settings" && (
+          {activeTab === "settings" && doctor.user_type !== "staff" && (
             <SettingsTab
               doctor={doctor}
               profile={profile}

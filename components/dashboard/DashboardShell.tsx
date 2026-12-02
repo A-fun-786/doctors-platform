@@ -228,7 +228,9 @@ export default function DashboardShell({
     desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
   }
 
-  desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  if (!isStaff) {
+    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  }
 
   // Mobile navigation: Preserves Android App if enabled
   const navItems: {

@@ -329,7 +329,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
             miniCalDays={miniCalDays}
             onSelectDate={setSelectedDate}
             workingHoursConfig={workingHoursConfig}
-            onEditWorkingHours={openEditWorkingHours}
+            onEditWorkingHours={isStaff ? undefined : openEditWorkingHours}
           />
         </div>
       </div>
@@ -366,12 +366,14 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       />
 
       {/* MODAL: Edit Working Hours */}
-      <EditWorkingHoursModal
-        isOpen={showEditWorkingHoursModal}
-        onClose={() => setShowEditWorkingHoursModal(false)}
-        config={workingHoursConfig}
-        onSave={(newCfg) => handleSaveWorkingHours(newCfg, showToast)}
-      />
+      {!isStaff && (
+        <EditWorkingHoursModal
+          isOpen={showEditWorkingHoursModal}
+          onClose={() => setShowEditWorkingHoursModal(false)}
+          config={workingHoursConfig}
+          onSave={(newCfg) => handleSaveWorkingHours(newCfg, showToast)}
+        />
+      )}
 
       {/* MODAL: Add Appointment */}
       <AddAppointmentModal
@@ -520,10 +522,14 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         <div className="max-w-md mx-auto">
           <WorkingHoursCard
             config={workingHoursConfig}
-            onEditHours={() => {
-              setShowMobileWorkingHours(false);
-              openEditWorkingHours();
-            }}
+            onEditHours={
+              isStaff
+                ? undefined
+                : () => {
+                    setShowMobileWorkingHours(false);
+                    openEditWorkingHours();
+                  }
+            }
           />
         </div>
       </MobileBottomSheet>
