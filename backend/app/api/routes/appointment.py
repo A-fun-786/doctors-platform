@@ -104,6 +104,12 @@ def list_appointments(
     """
     List appointments for the authenticated doctor with pagination and optional filters.
     """
+    if from_date is not None and to_date is not None and from_date > to_date:
+        raise HTTPException(
+            status_code=400,
+            detail="from date cannot be after to date.",
+        )
+
     # Staff Doctor restriction: can only view their own bookings
     if is_staff_doctor(current_doctor):
         staff_id = current_doctor._current_staff.id

@@ -571,3 +571,16 @@ def test_staff_clinic_settings_does_not_leak_owner_personal_contact_when_unset(c
     assert data["clinic_email"] is None
 
 
+def test_clinic_settings_rejects_foreign_tenant_logo_key(
+    client, db_session, isolated_storage
+):
+    _, tenant_a, _, token_a, _ = _seed_clinic(db_session)
+    foreign_key = "clinic_logos/clinic_logo_00000000-0000-0000-0000-000000000000_abcdef.png"
+    res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"clinic_logo_url": foreign_key},
+    )
+    assert res.status_code == 403
+    db_session.refresh(tenant_a)
+    assert tenant_a.clinic_logo_url is None

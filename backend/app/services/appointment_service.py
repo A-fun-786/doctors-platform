@@ -10,6 +10,7 @@ from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
+from app.repositories.appointment_repository import AppointmentRepository
 from app.schemas.appointment import (
     AppointmentCreateRequest,
     AppointmentRescheduleRequest,
@@ -603,12 +604,8 @@ def get_appointment(
     """
     Retrieve single appointment verifying doctor ownership.
     """
-    appointment = (
-        db.query(Appointment)
-        .filter(Appointment.id == appointment_id)
-        .first()
-    )
-    if not appointment or appointment.doctor_id != doctor_id:
+    appointment = AppointmentRepository(db).get_for_doctor(doctor_id, appointment_id)
+    if not appointment:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Appointment not found",
@@ -630,26 +627,16 @@ def list_appointments(
     """
     Retrieve paginated appointments for doctor with optional status, date, and staff filters.
     """
-    query = db.query(Appointment).filter(Appointment.doctor_id == doctor_id)
-
-    if primary_only:
-        query = query.filter(Appointment.staff_id.is_(None))
-    elif staff_id is not None:
-        query = query.filter(Appointment.staff_id == staff_id)
-    if status_filter is not None:
-        query = query.filter(Appointment.status == status_filter)
-    if from_date is not None:
-        query = query.filter(Appointment.date >= from_date)
-    if to_date is not None:
-        query = query.filter(Appointment.date <= to_date)
-
-    query = query.order_by(Appointment.date.asc(), Appointment.start_time.asc())
-    total = query.count()
-
-    offset = (page - 1) * page_size
-    items = query.offset(offset).limit(page_size).all()
-
-    return items, total
+    return AppointmentRepository(db).list_for_doctor(
+        doctor_id=doctor_id,
+        status_filter=status_filter,
+        staff_id=staff_id,
+        primary_only=primary_only,
+        from_date=from_date,
+        to_date=to_date,
+        page=page,
+        page_size=page_size,
+    )
 
 
 def list_practitioners(

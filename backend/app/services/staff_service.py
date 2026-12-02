@@ -11,6 +11,7 @@ from app.core.security import hash_password
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.appointment import Appointment
+from app.repositories.staff_repository import StaffRepository
 from app.schemas.staff import (
     StaffMemberCreate,
     StaffMemberUpdate,
@@ -112,8 +113,9 @@ def _escape_like(value: str) -> str:
 
 
 class StaffService:
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, repo: Optional[StaffRepository] = None):
         self.db = db
+        self.repo = repo or StaffRepository(db)
 
     def list_staff(
         self,
@@ -122,45 +124,44 @@ class StaffService:
         role: Optional[str] = None,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
     ) -> List[StaffMember]:
-        query = select(StaffMember).where(StaffMember.doctor_id == doctor_id)
+        items, _ = self.repo.list_for_doctor(
+            doctor_id=doctor_id,
+            department=department,
+            role=role,
+            status=status,
+            search=search,
+            page=page,
+            page_size=page_size,
+        )
+        return items
 
-        if department and department.strip():
-            query = query.where(
-                StaffMember.department.ilike(f"%{_escape_like(department.strip())}%", escape="\\")
-            )
-        if role and role.strip():
-            query = query.where(
-                StaffMember.role.ilike(f"%{_escape_like(role.strip())}%", escape="\\")
-            )
-        if status:
-            query = query.where(StaffMember.status == status)
-        if search and search.strip():
-            search_term = f"%{_escape_like(search.strip())}%"
-            query = query.where(
-                or_(
-                    StaffMember.full_name.ilike(search_term, escape="\\"),
-                    StaffMember.username.ilike(search_term, escape="\\"),
-                    StaffMember.email.ilike(search_term, escape="\\"),
-                    StaffMember.phone.ilike(search_term, escape="\\"),
-                    StaffMember.role.ilike(search_term, escape="\\"),
-                )
-            )
-
-        query = query.order_by(StaffMember.full_name.asc())
-        return list(self.db.scalars(query).all())
+    def list_staff_with_total(
+        self,
+        doctor_id: uuid.UUID,
+        department: Optional[str] = None,
+        role: Optional[str] = None,
+        status: Optional[str] = None,
+        search: Optional[str] = None,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
+    ) -> tuple[List[StaffMember], int]:
+        return self.repo.list_for_doctor(
+            doctor_id=doctor_id,
+            department=department,
+            role=role,
+            status=status,
+            search=search,
+            page=page,
+            page_size=page_size,
+        )
 
     def get_staff_by_id(
         self, doctor_id: uuid.UUID, staff_id: uuid.UUID
     ) -> Optional[StaffMember]:
-        return self.db.scalar(
-            select(StaffMember).where(
-                and_(
-                    StaffMember.id == staff_id,
-                    StaffMember.doctor_id == doctor_id,
-                )
-            )
-        )
+        return self.repo.get_for_doctor(doctor_id, staff_id)
 
     def create_staff(
         self, doctor_id: uuid.UUID, data: StaffMemberCreate

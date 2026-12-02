@@ -253,14 +253,13 @@ def test_appointments_pagination_out_of_range_and_inverted_dates(client, db_sess
     assert body_oob["total"] == 1
     assert body_oob["page"] == 99
 
-    # Inverted date range (from > to) returns empty result cleanly
+    # Inverted date range (from > to) is explicitly rejected with 400 Bad Request
     res_inv = client.get(
         f"/api/v1/doctor/appointments?from={(future + timedelta(days=2)).isoformat()}&to={future.isoformat()}",
         headers=clinic_env["owner_headers"],
     )
-    assert res_inv.status_code == 200
-    assert res_inv.json()["items"] == []
-    assert res_inv.json()["total"] == 0
+    assert res_inv.status_code == 400
+    assert "from date cannot be after to date" in res_inv.json()["detail"]
 
 
 # ---------------------------------------------------------------------------

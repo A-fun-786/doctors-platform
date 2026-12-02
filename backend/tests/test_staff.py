@@ -431,13 +431,36 @@ def test_staff_phone_and_email_validation(client, test_doctor_and_auth):
     )
     assert res_bad_phone1.status_code == 422
 
-    # 2. Reject phone with too few digits (< 7)
+    # 2. Reject phone with too few digits (< 10)
     res_bad_phone2 = client.post(
         "/api/v1/staff",
         json={"full_name": "Test User", "phone": "12345", "role": "Receptionist"},
         headers=headers,
     )
     assert res_bad_phone2.status_code == 422
+
+    # 2b. Reject Indian mobile numbers that are not strictly 10 valid digits starting with 6-9
+    #     (including +91 bypasses via whitespace/parentheses after '+' and international repeated-digit numbers)
+    for bad_in_phone in [
+        "+91 987654321",
+        "+91 98765432101",
+        "+91 5876543210",
+        "0123456789",
+        "+91 9999999999",
+        "+ 91 12345",
+        "+(91) 12345",
+        "+ 91 5876543210",
+        "+44 9999999999",
+        "+1 5555555555",
+        "+971 555555555",
+        "+1809 2222222",
+    ]:
+        res_bad_in = client.post(
+            "/api/v1/staff",
+            json={"full_name": "Test User", "phone": bad_in_phone, "role": "Receptionist"},
+            headers=headers,
+        )
+        assert res_bad_in.status_code == 422, f"Expected 422 for invalid phone {bad_in_phone}"
 
     # 3. Reject invalid email format
     res_bad_email = client.post(
@@ -481,6 +504,19 @@ def test_staff_phone_and_email_validation(client, test_doctor_and_auth):
         headers=headers,
     )
     assert res_bad_update_email.status_code == 422
+
+    # 7. Accept valid international mobile numbers (e.g. UK +44, and numbers ending in repeated digits)
+    for idx, valid_intl in enumerate(["+44 7911123456", "+1 202 5555555", "+44 20 88888888"]):
+        res_intl = client.post(
+            "/api/v1/staff",
+            json={
+                "full_name": f"Intl Member {idx}",
+                "phone": valid_intl,
+                "role": "Receptionist",
+            },
+            headers=headers,
+        )
+        assert res_intl.status_code == 201, f"Expected 201 for valid phone {valid_intl}"
 
 
 def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):

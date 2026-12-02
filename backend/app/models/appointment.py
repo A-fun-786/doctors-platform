@@ -121,6 +121,7 @@ class Appointment(Base, TimestampMixin):
         Index("ix_appointments_doctor_date", "doctor_id", "date"),
         Index("ix_appointments_doctor_status", "doctor_id", "status"),
         Index("ix_appointments_doctor_staff", "doctor_id", "staff_id"),
+        Index("ix_appointments_doctor_date_status", "doctor_id", "date", "status"),
     )
 
     doctor: Mapped["Doctor"] = relationship(

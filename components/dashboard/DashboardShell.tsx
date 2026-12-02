@@ -76,12 +76,12 @@ function ProfileDropdownMenu({
     <div
       className={`absolute right-0 bg-white/95 backdrop-blur-xl rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right space-y-1.5 ${className}`}
     >
-      {/* 1. Clickable Profile Identity Card (navigates to Admin Profile) */}
+      {/* 1. Clickable Profile Identity Card (navigates to Profile) */}
       <button
         type="button"
         onClick={onNavigateProfile}
         aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
-        title={isStaff ? "View & edit My Profile" : "View & edit Admin Profile"}
+        title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
         className="w-full p-2.5 bg-slate-50/90 hover:bg-brand-50/80 rounded-xl border border-slate-100 hover:border-brand-200/80 text-left transition-all duration-150 group cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
         <div className="flex items-center justify-between gap-2">
