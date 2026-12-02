@@ -21,10 +21,10 @@ export default function AvatarUploader({
 }: AvatarUploaderProps) {
   return (
     <ImageUploader
-      label="Doctor Profile Photo"
+      label="Profile Photo"
       displaySrc={displayAvatar}
       fallbackSrc={DEFAULT_DOCTOR_AVATAR}
-      alt="Doctor Profile Preview"
+      alt="Profile Preview"
       uploadLabel="Choose Photo"
       resetLabel="Reset"
       showReset={displayAvatar !== DEFAULT_DOCTOR_AVATAR}
