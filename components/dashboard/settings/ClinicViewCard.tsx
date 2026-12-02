@@ -13,6 +13,7 @@ const DEFAULT_CLINIC_ICON = "/gosmartclinic-icon.png";
 
 export interface ClinicViewCardProps {
   isStaff: boolean;
+  loading?: boolean;
   clinicName: string;
   location: string;
   phone: string;
@@ -29,6 +30,7 @@ export interface ClinicViewCardProps {
  */
 export default function ClinicViewCard({
   isStaff,
+  loading = false,
   clinicName,
   location,
   phone,
@@ -72,18 +74,19 @@ export default function ClinicViewCard({
             Clinic Profile
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Your active clinic information visible to patients.
+            Manage your clinic identity, contact details, and shared branding.
           </p>
         </div>
 
         {!isStaff && (
           <button
             type="button"
+            disabled={loading}
             onClick={onEditClick}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow transition-all cursor-pointer min-h-[42px] shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[42px] shrink-0"
           >
             <Edit3 className="w-4 h-4" />
-            <span>Edit Clinic Profile</span>
+            <span>{loading ? "Loading..." : "Edit Clinic Profile"}</span>
           </button>
         )}
       </div>
@@ -94,10 +97,11 @@ export default function ClinicViewCard({
           {!isStaff ? (
             <button
               type="button"
+              disabled={loading}
               onClick={onEditClick}
               aria-label="Edit clinic logo"
               title="Click to upload or edit clinic logo"
-              className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-brand-50 flex items-center justify-center cursor-pointer group focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 shadow-sm shrink-0 bg-brand-50 flex items-center justify-center cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500"
             >
               {logoContent}
             </button>

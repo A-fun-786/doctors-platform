@@ -290,9 +290,122 @@ def test_clinic_settings_rejects_path_traversal_logo_url(client, db_session):
     _, _, _, owner_token, _ = _seed_clinic(db_session)
     headers = {"Authorization": f"Bearer {owner_token}"}
 
-    res = client.put(
+    for bad_url in [
+        "/uploads/../etc/passwd",
+        "/uploads/%2e%2e/etc/passwd",
+        "https://",
+        "http://foo bar",
+    ]:
+        res = client.put(
+            "/api/v1/doctor/clinic-settings",
+            headers=headers,
+            json={"clinic_logo_url": bad_url},
+        )
+        assert res.status_code == 422, f"Expected 422 for {bad_url}"
+
+
+def test_clinic_logo_rejects_oversized_file_and_accepts_parameterized_content_type(client, db_session, isolated_storage):
+    _, tenant, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    # > 2MB rejected with 400
+    oversized = b"\x89PNG\r\n\x1a\n" + b"\x00" * (2 * 1024 * 1024 + 1)
+    big_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("big.png", io.BytesIO(oversized), "image/png")},
+    )
+    assert big_res.status_code == 400
+
+    # Parameterized Content-Type accepted
+    param_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png; charset=binary")},
+    )
+    assert param_res.status_code == 200
+    storage_path = param_res.json()["storage_path"]
+    assert storage_path.startswith("clinic_logos/")
+
+    # Save via storage_path, then replace and verify old file is deleted
+    save1 = client.put(
         "/api/v1/doctor/clinic-settings",
         headers=headers,
-        json={"clinic_logo_url": "/uploads/../etc/passwd"},
+        json={"clinic_logo_url": storage_path},
     )
-    assert res.status_code == 422
+    assert save1.status_code == 200
+    db_session.refresh(tenant)
+    assert tenant.clinic_logo_url == storage_path
+
+    # Clear logo and verify previous file was deleted from storage
+    clear_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_logo_url": ""},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["clinic_logo_url"] is None
+    with pytest.raises(FileNotFoundError):
+        isolated_storage.get_file(storage_path)
+
+
+def test_clinic_settings_missing_tenant_returns_404(client, db_session):
+    orphan_doc = Doctor(
+        email="orphan@clinic.com",
+        full_name="Dr. Orphan",
+        auth_provider="email",
+        is_active=True,
+    )
+    db_session.add(orphan_doc)
+    db_session.commit()
+    db_session.refresh(orphan_doc)
+
+    token = create_access_token(str(orphan_doc.id))
+    headers = {"Authorization": f"Bearer {token}"}
+
+    put_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_name": "No Tenant"},
+    )
+    assert put_res.status_code == 404
+
+    logo_res = client.post(
+        "/api/v1/doctor/clinic-logo",
+        headers=headers,
+        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+    )
+    assert logo_res.status_code == 404
+
+
+def test_clinic_settings_clear_vs_reset_phone_and_email(client, db_session):
+    doctor, _, _, owner_token, _ = _seed_clinic(db_session)
+    headers = {"Authorization": f"Bearer {owner_token}"}
+
+    # Explicit empty string clears override without falling back to doctor.phone/email
+    clear_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_phone": "", "clinic_email": ""},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["clinic_phone"] == ""
+    assert clear_res.json()["clinic_email"] == ""
+
+    # Null restores fallback to doctor.phone / doctor.email
+    reset_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_phone": None, "clinic_email": None},
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["clinic_phone"] == doctor.phone
+    assert reset_res.json()["clinic_email"] == doctor.email
+
+    # Invalid phone characters rejected
+    bad_phone_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_phone": "call-me-now!"},
+    )
+    assert bad_phone_res.status_code == 422

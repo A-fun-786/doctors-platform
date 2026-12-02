@@ -65,7 +65,7 @@ export default function ImageUploader({
 
     if (
       !ALLOWED_IMAGE_MIME_TYPES.includes(
-        file.type as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
+        file.type.toLowerCase() as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
       )
     ) {
       onError("Please select a valid image file (PNG, JPG, or WebP).");
@@ -88,6 +88,8 @@ export default function ImageUploader({
         ref={fileInputRef}
         type="file"
         accept={ALLOWED_IMAGE_MIME_TYPES.join(", ")}
+        disabled={disabled}
+        aria-disabled={disabled}
         className="hidden"
         onChange={handleFileChange}
       />

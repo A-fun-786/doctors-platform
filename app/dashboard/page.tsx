@@ -164,6 +164,12 @@ export default function DashboardPage() {
                     ...prev.tenant,
                     clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
                     location: updated.location ?? prev.tenant.location,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
                   }
                 : prev.tenant,
             }

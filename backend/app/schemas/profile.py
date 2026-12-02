@@ -1,7 +1,11 @@
+import re
 import uuid
+from urllib.parse import unquote, urlparse
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.auth import validate_email_id
+
+CLINIC_PHONE_REGEX = re.compile(r"^[0-9+()\s-]*$")
 
 
 class ServicesConfig(BaseModel):
@@ -64,7 +68,13 @@ class ClinicSettingsResponse(BaseModel):
 
 
 class ClinicSettingsUpdateRequest(BaseModel):
-    """Partial update payload for clinic-centric settings (owner only)."""
+    """
+    Partial update payload for clinic-centric settings (owner only).
+
+    Note: Sending an empty string ("") for clinic_phone or clinic_email
+    explicitly clears the clinic override without falling back to the owner
+    doctor's personal phone/email, whereas null restores fallback behavior.
+    """
     clinic_name: Optional[str] = Field(default=None, max_length=255)
     location: Optional[str] = Field(default=None, max_length=500)
     clinic_phone: Optional[str] = Field(default=None, max_length=50)
@@ -78,6 +88,18 @@ class ClinicSettingsUpdateRequest(BaseModel):
         if v is not None and not v.strip():
             raise ValueError("Clinic name cannot be empty or whitespace.")
         return v.strip() if v is not None else None
+
+    @field_validator("clinic_phone")
+    @classmethod
+    def validate_clinic_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        if not CLINIC_PHONE_REGEX.match(cleaned):
+            raise ValueError("Clinic phone contains invalid characters.")
+        return cleaned
 
     @field_validator("clinic_email")
     @classmethod
@@ -97,14 +119,18 @@ class ClinicSettingsUpdateRequest(BaseModel):
         cleaned = v.strip()
         if not cleaned:
             return ""
-        lowered = cleaned.lower()
-        if lowered.startswith("/uploads/"):
-            if "\\" in cleaned or ".." in cleaned.split("/"):
-                raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
-            return cleaned
-        if not (lowered.startswith("https://") or lowered.startswith("http://")):
+        decoded = unquote(cleaned)
+        if "\\" in decoded or ".." in decoded.split("/"):
             raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
-        return cleaned
+        lowered = cleaned.lower()
+        if lowered.startswith("/uploads/") or lowered.startswith("clinic_logos/"):
+            return cleaned
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc):
+            return cleaned
+        raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
 
 
 class PublicDoctorProfileResponse(BaseModel):

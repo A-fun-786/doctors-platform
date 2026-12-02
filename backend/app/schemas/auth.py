@@ -55,6 +55,9 @@ class EmailLoginRequest(BaseModel):
         return self
 
 
+from app.core.storage import resolve_storage_url
+
+
 class TenantResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -70,6 +73,11 @@ class TenantResponse(BaseModel):
     service_video_consultation: bool = True
     service_medicine_inventory: bool = False
     service_lab_reports: bool = False
+
+    @field_validator("clinic_logo_url", mode="after")
+    @classmethod
+    def resolve_clinic_logo(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v)
 
 
 COMMON_EASY_PASSWORDS = {

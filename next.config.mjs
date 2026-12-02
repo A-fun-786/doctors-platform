@@ -1,4 +1,13 @@
 const apiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.API_URL || "http://127.0.0.1:8000";
+const mediaOrigin = (() => {
+  const raw = process.env.NEXT_PUBLIC_S3_PUBLIC_DOMAIN || process.env.S3_PUBLIC_CUSTOM_DOMAIN || "";
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+})();
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -65,7 +74,15 @@ const nextConfig = {
               "default-src 'self'",
               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://apis.google.com",
               "style-src 'self' 'unsafe-inline' https://accounts.google.com",
-              "img-src 'self' data: blob: https://lh3.googleusercontent.com https://images.unsplash.com https://*.googleusercontent.com",
+              [
+                "img-src 'self' data: blob:",
+                "https://lh3.googleusercontent.com",
+                "https://images.unsplash.com",
+                "https://*.googleusercontent.com",
+                "https://*.amazonaws.com",
+                "https://*.r2.cloudflarestorage.com",
+                mediaOrigin,
+              ].filter(Boolean).join(" "),
               "font-src 'self' data:",
               "connect-src 'self' https://gosmartclinic.com https://www.gosmartclinic.com https://api.gosmartclinic.com https://accounts.google.com https://*.sentry.io https://backend-production-b26c.up.railway.app https://*.railway.app http://127.0.0.1:8000 http://localhost:8000",
               "frame-src 'self' https://accounts.google.com",

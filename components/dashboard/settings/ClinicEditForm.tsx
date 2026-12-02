@@ -76,7 +76,7 @@ export default function ClinicEditForm({
             <span>Edit Clinic Profile</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Update your clinic branding and contact details visible to patients.
+            Update your clinic branding, contact details, and clinic overview.
           </p>
         </div>
 

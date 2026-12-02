@@ -226,3 +226,39 @@ def reset_storage():
     global _storage_instance
     _storage_instance = None
 
+
+def normalize_storage_key(value: Optional[str], prefix: str = "clinic_logos/") -> Optional[str]:
+    """Normalize an internal upload path/URL to its canonical storage key."""
+    if not value:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith(prefix):
+        return cleaned
+    uploads_prefix = f"/uploads/{prefix}"
+    if cleaned.startswith(uploads_prefix):
+        return cleaned[len("/uploads/"):]
+    return cleaned
+
+
+def resolve_storage_url(
+    value: Optional[str],
+    prefix: str = "clinic_logos/",
+    storage: Optional[BaseStorage] = None,
+) -> Optional[str]:
+    """Resolve a canonical storage key (or legacy /uploads/ key) to a displayable URL."""
+    if not value:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    active_storage = storage or get_storage()
+    if cleaned.startswith(prefix):
+        return active_storage.get_url(cleaned)
+    uploads_prefix = f"/uploads/{prefix}"
+    if cleaned.startswith(uploads_prefix):
+        return active_storage.get_url(cleaned[len("/uploads/"):])
+    return cleaned
+
+

@@ -654,11 +654,11 @@ export async function updateClinicSettings(
  */
 export async function uploadClinicLogo(
   file: File
-): Promise<{ message: string; clinic_logo_url: string }> {
+): Promise<{ message: string; clinic_logo_url: string; storage_path?: string }> {
   const formData = new FormData();
   formData.append("file", file);
 
-  return apiFetch<{ message: string; clinic_logo_url: string }>("/api/v1/doctor/clinic-logo", {
+  return apiFetch<{ message: string; clinic_logo_url: string; storage_path?: string }>("/api/v1/doctor/clinic-logo", {
     method: "POST",
     requireAuth: true,
     body: formData,

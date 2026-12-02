@@ -52,6 +52,7 @@ export default function SettingsTab({
   const isStaff = doctor.user_type === "staff";
   const [activeSection, setActiveSection] = useState<SettingsSectionId>("clinic");
   const [isEditing, setIsEditing] = useState(false);
+  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
 
   const [clinicSettings, setClinicSettings] =
     useState<ClinicSettingsResponse | null>(null);
@@ -95,6 +96,18 @@ export default function SettingsTab({
   const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(
     initialLogoUrl
   );
+  const [uploadedLogoStoragePath, setUploadedLogoStoragePath] = useState<
+    string | null
+  >(null);
+
+  const editBaselineRef = useRef<{
+    clinicName: string;
+    location: string;
+    phone: string;
+    email: string;
+    bio: string;
+    clinicLogoUrl: string | null;
+  } | null>(null);
 
   const {
     pendingFile: pendingLogoFile,
@@ -111,6 +124,7 @@ export default function SettingsTab({
   // Fetch canonical clinic settings for both clinic owners and staff
   useEffect(() => {
     let active = true;
+    setIsLoadingSettings(true);
     getClinicSettings()
       .then((data) => {
         if (active) setClinicSettings(data);
@@ -122,6 +136,9 @@ export default function SettingsTab({
         if (active) {
           setSaveError("Could not refresh clinic settings. Showing cached values.");
         }
+      })
+      .finally(() => {
+        if (active) setIsLoadingSettings(false);
       });
     return () => {
       active = false;
@@ -172,22 +189,42 @@ export default function SettingsTab({
 
   const handleSelectLogoFile = (file: File) => {
     selectLogoFile(file);
+    setUploadedLogoStoragePath(null);
     setSaveError(null);
   };
 
   const handleResetLogo = () => {
     clearPendingLogo();
+    setUploadedLogoStoragePath(null);
     setClinicLogoUrl(null);
+  };
+
+  const handleEnterEditMode = () => {
+    if (isLoadingSettings || isStaff) return;
+    editBaselineRef.current = {
+      clinicName: initialClinicName,
+      location: initialLocation,
+      phone: initialPhone,
+      email: initialEmail,
+      bio: initialBio,
+      clinicLogoUrl: initialLogoUrl,
+    };
+    setUploadedLogoStoragePath(null);
+    setSaveError(null);
+    setIsEditing(true);
   };
 
   const handleCancelEdit = () => {
     clearPendingLogo();
-    setClinicName(initialClinicName);
-    setLocation(initialLocation);
-    setPhone(initialPhone);
-    setEmail(initialEmail);
-    setBio(initialBio);
-    setClinicLogoUrl(initialLogoUrl);
+    setUploadedLogoStoragePath(null);
+    const baseline = editBaselineRef.current;
+    setClinicName(baseline ? baseline.clinicName : initialClinicName);
+    setLocation(baseline ? baseline.location : initialLocation);
+    setPhone(baseline ? baseline.phone : initialPhone);
+    setEmail(baseline ? baseline.email : initialEmail);
+    setBio(baseline ? baseline.bio : initialBio);
+    setClinicLogoUrl(baseline ? baseline.clinicLogoUrl : initialLogoUrl);
+    editBaselineRef.current = null;
     setSaveError(null);
     setIsEditing(false);
   };
@@ -201,39 +238,63 @@ export default function SettingsTab({
       return;
     }
 
+    const trimmedEmail = email.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setSaveError("Please enter a valid clinic email address.");
+      return;
+    }
+
+    if (!doctor.tenant) {
+      setSaveError("Clinic workspace not found for this account.");
+      return;
+    }
+
+    const baseline = editBaselineRef.current ?? {
+      clinicName: initialClinicName,
+      location: initialLocation,
+      phone: initialPhone,
+      email: initialEmail,
+      bio: initialBio,
+      clinicLogoUrl: initialLogoUrl,
+    };
+
     try {
       setSaving(true);
       setSaveError(null);
       setSaveSuccess(null);
 
       let finalLogoUrl = clinicLogoUrl;
+      let finalLogoPayloadValue = uploadedLogoStoragePath || clinicLogoUrl;
       if (pendingLogoFile) {
         const uploadRes = await uploadClinicLogo(pendingLogoFile);
         finalLogoUrl = uploadRes.clinic_logo_url;
+        finalLogoPayloadValue =
+          uploadRes.storage_path || uploadRes.clinic_logo_url;
         // Commit uploaded URL locally and clear pending file so retries do not re-upload
         setClinicLogoUrl(finalLogoUrl);
+        setUploadedLogoStoragePath(finalLogoPayloadValue);
         clearPendingLogo();
       }
 
-      // Send only dirty fields so concurrent edits to other fields are preserved
+      // Send only dirty fields against the snapshot baseline so concurrent edits are preserved
       const payload: ClinicSettingsUpdateRequest = {};
-      if (trimmedName !== initialClinicName) {
+      if (trimmedName !== baseline.clinicName) {
         payload.clinic_name = trimmedName;
       }
-      if (location.trim() !== initialLocation) {
+      if (location.trim() !== baseline.location) {
         payload.location = location.trim();
       }
-      if (phone.trim() !== initialPhone) {
+      if (phone.trim() !== baseline.phone) {
         payload.clinic_phone = phone.trim();
       }
-      if (email.trim() !== initialEmail) {
-        payload.clinic_email = email.trim();
+      if (trimmedEmail !== baseline.email) {
+        payload.clinic_email = trimmedEmail;
       }
-      if (bio.trim() !== initialBio) {
+      if (bio.trim() !== baseline.bio) {
         payload.clinic_bio = bio.trim();
       }
-      if ((finalLogoUrl || "") !== (initialLogoUrl || "")) {
-        payload.clinic_logo_url = finalLogoUrl || "";
+      if ((finalLogoUrl || "") !== (baseline.clinicLogoUrl || "")) {
+        payload.clinic_logo_url = finalLogoPayloadValue || "";
       }
 
       if (Object.keys(payload).length === 0) {
@@ -242,6 +303,7 @@ export default function SettingsTab({
           setClinicSettings(refreshed);
           onClinicSettingsUpdated?.(refreshed);
         }
+        editBaselineRef.current = null;
         setIsEditing(false);
         return;
       }
@@ -249,6 +311,8 @@ export default function SettingsTab({
       const updated = await updateClinicSettings(payload);
       setClinicSettings(updated);
       setClinicLogoUrl(updated.clinic_logo_url?.trim() || null);
+      setUploadedLogoStoragePath(null);
+      editBaselineRef.current = null;
       onClinicSettingsUpdated?.(updated);
 
       setSaveSuccess("Clinic settings updated successfully!");
@@ -348,13 +412,14 @@ export default function SettingsTab({
         ) : (
           <ClinicViewCard
             isStaff={isStaff}
+            loading={isLoadingSettings}
             clinicName={clinicName}
             location={location}
             phone={phone}
             email={email}
             bio={bio}
             clinicLogoUrl={clinicLogoUrl}
-            onEditClick={() => setIsEditing(true)}
+            onEditClick={handleEnterEditMode}
           />
         ))}
     </div>

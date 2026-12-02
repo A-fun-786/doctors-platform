@@ -22,6 +22,7 @@ The objective of productionizing the Doctors Platform is to transform the applic
 | **Phase 6** | Password Hashing Migration & CI/CD Pipeline | ✅ Completed | Items 12, 15 |
 | **Phase 7** | Live OAuth Provisioning & Production Sync | ✅ Completed | Google Cloud, Railway, Vercel |
 | **Phase 8** | Post-Deployment Bug Fixes & Operational Hardening | ✅ Completed | CSP, OAuth GSI, Rewrites, Avatar API |
+| **Phase 9** | Clinic-Centric Settings, Storage Hardening & Media CSP | ✅ Completed | Migration 017, Clinic Logo API, Buffered Upload |
 
 
 ---
@@ -372,6 +373,31 @@ The objective of productionizing the Doctors Platform is to transform the applic
   - Added `uploadDoctorAvatar(file: File)` client helper to multipart-upload avatar images.
   - Updated `dashboard/page.tsx` and `onboarding/page.tsx` to upload image files to storage upon selection and persist only clean storage URLs (`/uploads/avatars/...`).
 - **Verification:** Executed live multipart upload to Railway origin returning clean `/uploads/avatars/...` URL, and verified retrieval through Vercel edge proxy.
+
+---
+
+### Phase 9: Clinic-Centric Settings, Storage Hardening & Media CSP
+
+#### 1. Tenant-Level Clinic Settings Schema & Migration
+- **Files:** [`backend/alembic/versions/017_add_clinic_settings_to_tenants.py`](file:///d:/doctors-platform/backend/alembic/versions/017_add_clinic_settings_to_tenants.py), [`backend/app/models/tenant.py`](file:///d:/doctors-platform/backend/app/models/tenant.py), [`backend/app/schemas/profile.py`](file:///d:/doctors-platform/backend/app/schemas/profile.py), [`backend/app/schemas/auth.py`](file:///d:/doctors-platform/backend/app/schemas/auth.py)
+- **Detail:**
+  - Added `clinic_phone`, `clinic_email`, `clinic_bio`, and `clinic_logo_url` columns to `tenants` via Alembic migration `017_add_clinic_settings_to_tenants`.
+  - Added `ClinicSettingsResponse` and `ClinicSettingsUpdateRequest` with explicit-clear (`""`) vs. owner-fallback (`None`) semantics for `clinic_phone` and `clinic_email`, plus URL/key validation for `clinic_logo_url`.
+  - Updated `TenantSummary` in `auth.py` to resolve `clinic_logo_url` through `resolve_storage_url`.
+
+#### 2. Hardened Clinic Logo Upload & Storage Key Lifecycle
+- **Files:** [`backend/app/api/routes/doctor.py`](file:///d:/doctors-platform/backend/app/api/routes/doctor.py), [`backend/app/core/storage.py`](file:///d:/doctors-platform/backend/app/core/storage.py)
+- **Detail:**
+  - Added `GET /api/v1/doctor/clinic-settings` (accessible to clinic owners and staff) and owner-only `PUT /api/v1/doctor/clinic-settings` + `POST /api/v1/doctor/clinic-logo` (`require_doctor_owner`).
+  - Enforced 2MB max file size, empty-file rejection, strict raster MIME whitelist (`image/png`, `image/jpeg`, `image/webp`), magic-byte header verification (`_has_valid_image_signature`), and MIME-derived file extensions.
+  - Added `normalize_storage_key` and `resolve_storage_url` in `storage.py` so `tenants.clinic_logo_url` stores normalized storage keys and deletes superseded `clinic_logos/` files on replacement or removal.
+
+#### 3. Buffered Frontend Upload & Media CSP Configuration
+- **Files:** [`hooks/useBufferedImageUpload.ts`](file:///d:/doctors-platform/hooks/useBufferedImageUpload.ts), [`components/ui/ImageUploader.tsx`](file:///d:/doctors-platform/components/ui/ImageUploader.tsx), [`components/dashboard/SettingsTab.tsx`](file:///d:/doctors-platform/components/dashboard/SettingsTab.tsx), [`next.config.mjs`](file:///d:/doctors-platform/next.config.mjs)
+- **Detail:**
+  - Created `useBufferedImageUpload` and `ImageUploader` to preview selected logos locally via `URL.createObjectURL` and defer `POST /api/v1/doctor/clinic-logo` until explicit form submission, preventing orphaned uploads on cancel.
+  - Expanded `img-src` in `next.config.mjs` CSP to include `blob:`, `https://*.amazonaws.com`, `https://*.r2.cloudflarestorage.com`, and dynamic `mediaOrigin` derived from `NEXT_PUBLIC_S3_PUBLIC_DOMAIN` / `S3_PUBLIC_CUSTOM_DOMAIN`.
+- **Verification:** Added [`backend/tests/test_clinic_settings.py`](file:///d:/doctors-platform/backend/tests/test_clinic_settings.py) covering owner/staff RBAC, logo validation, storage key normalization, old-logo cleanup, and contact override semantics.
 
 
 
