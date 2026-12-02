@@ -226,9 +226,19 @@ def update_clinic_settings(
         tenant.clinic_email = payload.clinic_email.strip() if payload.clinic_email is not None else None
     if "clinic_bio" in fields_set:
         tenant.clinic_bio = payload.clinic_bio.strip() if payload.clinic_bio is not None else None
+    expected_logo_prefix = f"clinic_logos/clinic_logo_{tenant.id}_"
     if "clinic_logo_url" in fields_set:
         cleaned_logo = payload.clinic_logo_url.strip() if payload.clinic_logo_url else ""
-        tenant.clinic_logo_url = normalize_storage_key(cleaned_logo) if cleaned_logo else None
+        if cleaned_logo:
+            normalized_logo = normalize_storage_key(cleaned_logo)
+            if normalized_logo.startswith("clinic_logos/") and not normalized_logo.startswith(expected_logo_prefix):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Clinic logo storage key does not belong to this workspace.",
+                )
+            tenant.clinic_logo_url = normalized_logo
+        else:
+            tenant.clinic_logo_url = None
 
     db.add(tenant)
     db.commit()
@@ -238,7 +248,7 @@ def update_clinic_settings(
         "clinic_logo_url" in fields_set
         and previous_logo_key
         and previous_logo_key != tenant.clinic_logo_url
-        and previous_logo_key.startswith("clinic_logos/")
+        and previous_logo_key.startswith(expected_logo_prefix)
     ):
         get_storage().delete_file(previous_logo_key)
 

@@ -33,7 +33,7 @@ export default function ProfileTab({
     initialProfile?.full_name || doctor.full_name || ""
   );
   const [clinicName, setClinicName] = useState(initialProfile?.clinic_name || "");
-  const [location, setLocation] = useState(initialProfile?.location || "");
+  const [location, setLocation] = useState(initialProfile?.location || "India");
   const [speciality, setSpeciality] = useState(initialProfile?.speciality || "");
   const [bio, setBio] = useState(initialProfile?.bio || "");
   const [phone, setPhone] = useState(initialProfile?.phone || doctor.phone || "");
@@ -111,7 +111,7 @@ export default function ProfileTab({
 
     setFullName(initialProfile?.full_name || doctor.full_name || "");
     setClinicName(initialProfile?.clinic_name || "");
-    setLocation(initialProfile?.location || "");
+    setLocation(initialProfile?.location || "India");
     setSpeciality(initialProfile?.speciality || "");
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");

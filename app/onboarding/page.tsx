@@ -60,7 +60,7 @@ export default function OnboardingPage() {
   // Form states
   const [fullName, setFullName] = useState("");
   const [clinicName, setClinicName] = useState("");
-  const [location, setLocation] = useState("");
+  const [location, setLocation] = useState("India");
   const [speciality, setSpeciality] = useState("");
   const [bio, setBio] = useState("");
   const [phone, setPhone] = useState("");
@@ -81,7 +81,7 @@ export default function OnboardingPage() {
         const profile = await getDoctorProfile();
         setFullName(profile.full_name || "");
         setClinicName(profile.clinic_name || "");
-        setLocation(profile.location || "");
+        setLocation(profile.location || "India");
         setSpeciality(profile.speciality || "");
         setBio(profile.bio || "");
         setPhone(profile.phone || "");
@@ -414,7 +414,7 @@ export default function OnboardingPage() {
                     type="text"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
-                    placeholder="e.g. 402 Medical Arts Tower, 5th Avenue, New York, NY"
+                    placeholder="e.g. Indiranagar, Bangalore, India"
                     className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-600 transition-all"
                   />
                 </div>
@@ -433,7 +433,7 @@ export default function OnboardingPage() {
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. +1 (555) 234-5678"
+                    placeholder="e.g. +91 98765 43210"
                     className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-600 transition-all"
                   />
                 </div>

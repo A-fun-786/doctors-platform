@@ -202,3 +202,169 @@ def test_disabled_service_rejected(client, db_session):
     )
     assert res.status_code == 400
     assert "not active" in res.json()["detail"].lower()
+
+
+def _seed_clinic(
+    db_session,
+    *,
+    email: str = "owner@clinic.test",
+    slug: str = "clinic-test",
+    tenant_status: str = "active",
+    service_lab_reports: bool = False,
+):
+    doctor = Doctor(
+        email=email,
+        full_name="Dr. Clinic Owner",
+        auth_provider="email",
+        is_active=True,
+    )
+    db_session.add(doctor)
+    db_session.commit()
+    db_session.refresh(doctor)
+
+    tenant = Tenant(
+        doctor_id=doctor.id,
+        slug=slug,
+        status=tenant_status,
+        clinic_name="Test Clinic",
+        service_appointment=True,
+        service_video_consultation=True,
+        service_medicine_inventory=False,
+        service_lab_reports=service_lab_reports,
+    )
+    db_session.add(tenant)
+    db_session.commit()
+    db_session.refresh(tenant)
+    return doctor, tenant
+
+
+def _staff_headers(db_session, doctor_id, *, role: str = "Receptionist", status: str = "active", username: str = "rec.user"):
+    from app.models.staff import StaffMember
+
+    staff = StaffMember(
+        doctor_id=doctor_id,
+        full_name=f"Staff {username}",
+        phone="+91-9876543210",
+        role=role,
+        department="Clinical" if role == "Doctor" else "Front Desk",
+        status=status,
+        username=username,
+        can_login=True,
+        token_version=1,
+        must_change_password=False,
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+
+    token = create_access_token(
+        subject=str(staff.id),
+        claims={
+            "user_type": "staff",
+            "doctor_id": str(doctor_id),
+            "role": staff.role,
+            "token_version": staff.token_version,
+        },
+    )
+    return staff, {"Authorization": f"Bearer {token}"}
+
+
+def test_profile_mutations_require_clinic_owner_and_auth(client, db_session):
+    doctor, _ = _seed_clinic(db_session)
+    _, staff_hdrs = _staff_headers(db_session, doctor.id, role="Receptionist", username="rec.ownercheck")
+
+    # Unauthenticated requests must be rejected
+    assert client.get("/api/v1/doctor/profile").status_code == 401
+    assert client.put("/api/v1/doctor/profile", json={"full_name": "Anon"}).status_code == 401
+
+    # Staff member can read workspace profile, but cannot mutate profile or avatar
+    get_res = client.get("/api/v1/doctor/profile", headers=staff_hdrs)
+    assert get_res.status_code == 200
+
+    put_res = client.put("/api/v1/doctor/profile", headers=staff_hdrs, json={"clinic_name": "Hijacked Clinic"})
+    assert put_res.status_code == 403
+
+    avatar_res = client.post(
+        "/api/v1/doctor/avatar",
+        headers=staff_hdrs,
+        files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    )
+    assert avatar_res.status_code == 403
+
+
+def test_profile_update_trims_whitespace_and_validates_avatar_mime(client, db_session):
+    doctor, _ = _seed_clinic(db_session)
+    owner_hdrs = {"Authorization": f"Bearer {create_access_token(str(doctor.id))}"}
+
+    # Omitting onboarding_completed auto-completes onboarding and trims whitespace
+    put_res = client.put(
+        "/api/v1/doctor/profile",
+        headers=owner_hdrs,
+        json={
+            "full_name": "  Dr. Trimmed Name  ",
+            "clinic_name": "  Trimmed Clinic  ",
+            "location": "  Mumbai, India  ",
+        },
+    )
+    assert put_res.status_code == 200
+    body = put_res.json()
+    assert body["full_name"] == "Dr. Trimmed Name"
+    assert body["clinic_name"] == "Trimmed Clinic"
+    assert body["location"] == "Mumbai, India"
+    assert body["onboarding_completed"] is True
+
+    # Non-image file upload must be rejected with 400
+    bad_upload = client.post(
+        "/api/v1/doctor/avatar",
+        headers=owner_hdrs,
+        files={"file": ("malicious.txt", b"not an image", "text/plain")},
+    )
+    assert bad_upload.status_code == 400
+    assert "image" in bad_upload.json()["detail"].lower()
+
+
+def test_inactive_tenant_and_disabled_reports_rejected_on_public_routes(client, db_session):
+    _seed_clinic(db_session, email="inactive@clinic.test", slug="inactive-clinic", tenant_status="suspended")
+    _seed_clinic(db_session, email="nolab@clinic.test", slug="nolab-clinic", tenant_status="active", service_lab_reports=False)
+
+    # Suspended/inactive tenant must return 404 across all public endpoints
+    assert client.get("/api/v1/public/tenants/inactive-clinic").status_code == 404
+    assert client.get("/api/v1/public/tenants/inactive-clinic/practitioners").status_code == 404
+    assert client.post(
+        "/api/v1/public/tenants/inactive-clinic/reports",
+        json={"patient_name": "Alice", "patient_phone": "9876543210", "report_type": "CBC", "file_name": "cbc.pdf"},
+    ).status_code == 404
+
+    # Case-insensitive slug lookup works for active tenant
+    assert client.get("/api/v1/public/tenants/NOLAB-CLINIC").status_code == 200
+
+    # Disabled lab reports service returns 400
+    rep_res = client.post(
+        "/api/v1/public/tenants/nolab-clinic/reports",
+        json={"patient_name": "Alice", "patient_phone": "9876543210", "report_type": "CBC", "file_name": "cbc.pdf"},
+    )
+    assert rep_res.status_code == 400
+    assert "not active" in rep_res.json()["detail"].lower()
+
+
+def test_public_practitioners_filters_non_doctors_and_inactive_staff(client, db_session):
+    doctor, _ = _seed_clinic(db_session, email="prac@clinic.test", slug="prac-clinic")
+    _staff_headers(db_session, doctor.id, role="Doctor", status="active", username="doc.active")
+    _staff_headers(db_session, doctor.id, role="Doctor", status="on_leave", username="doc.leave")
+    _staff_headers(db_session, doctor.id, role="Receptionist", status="active", username="rec.active")
+
+    res = client.get("/api/v1/public/tenants/prac-clinic/practitioners")
+    assert res.status_code == 200
+    practitioners = res.json()
+    names = [p["name"] for p in practitioners]
+
+    assert "Dr. Clinic Owner" in names
+    assert "Staff doc.active" in names
+    assert "Staff doc.leave" not in names
+    assert "Staff rec.active" not in names
+
+    # Ensure no sensitive fields are exposed in public response
+    for p in practitioners:
+        assert "email" not in p
+        assert "phone" not in p
+        assert "base_salary_paise" not in p

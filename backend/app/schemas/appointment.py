@@ -30,7 +30,7 @@ class AppointmentCreateRequest(BaseModel):
             return v
         cleaned = str(v).strip()
         if not cleaned:
-            raise ValueError("patient_name cannot be empty or whitespace only")
+            raise ValueError("patient_name must not be blank")
         return cleaned
 
     @model_validator(mode="after")

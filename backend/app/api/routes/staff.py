@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_db
@@ -46,24 +46,32 @@ def get_staff_summary(
 @router.get(
     "",
     response_model=List[StaffMemberResponse],
-    summary="List all staff members with optional filtering",
+    summary="List all staff members with optional filtering and pagination",
 )
 def list_staff(
+    response: Response,
     department: Optional[str] = Query(None, description="Filter by department"),
     role: Optional[str] = Query(None, description="Filter by role"),
     status: Optional[str] = Query(None, description="Filter by status (active, on_leave, inactive)"),
     search: Optional[str] = Query(None, description="Search by name, email, phone, or role"),
+    page: Optional[int] = Query(None, ge=1, description="Optional 1-based page number"),
+    page_size: Optional[int] = Query(None, ge=1, le=100, description="Optional page size (max 100)"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
     service = StaffService(db)
-    items = service.list_staff(
+    effective_page = 1 if (page is None and page_size is not None) else page
+    effective_page_size = page_size if effective_page is None else (page_size or 20)
+    items, total = service.list_staff_with_total(
         doctor_id=current_doctor.id,
         department=department,
         role=role,
         status=status,
         search=search,
+        page=effective_page,
+        page_size=effective_page_size,
     )
+    response.headers["X-Total-Count"] = str(total)
     is_owner = not getattr(current_doctor, "_is_staff", False)
     return [_serialize_staff_member(item, is_owner=is_owner) for item in items]
 
