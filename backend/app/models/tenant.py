@@ -42,6 +42,7 @@ class Tenant(Base, TimestampMixin):
     )
     location: Mapped[Optional[str]] = mapped_column(
         String(500),
+        default="India",
         nullable=True,
     )
 

@@ -66,8 +66,9 @@ The project is structured as a modular frontend + backend workspace.
 │                            BACKEND: FASTAPI API SERVICE (backend/)                      │
 │                                                                                         │
 │  backend/app/main.py ───────────────── Root health check, CORS middleware, OpenAPI docs │
-│  ├── backend/app/core/ ─────────────── Settings (config.py), DB Session & auto-migrate  │
-│  │                                     (database.py), Security & JWT (security.py)      │
+│  ├── backend/app/core/ ─────────────── Settings (config.py), DB Session & transactional │
+│  │                                     (database.py), Exceptions (exceptions.py),       │
+│  │                                     Security & JWT (security.py)                     │
 │  ├── backend/app/api/ ──────────────── API Routers:                                     │
 │  │   ├── routes/auth.py ────────────── /api/v1/auth (register, login, google, me)       │
 │  │   ├── routes/doctor.py ──────────── /api/v1/doctor/profile (GET, PUT) [Protected]    │
@@ -75,9 +76,11 @@ The project is structured as a modular frontend + backend workspace.
 │  │   ├── routes/public.py ──────────── /api/v1/public/tenants/{slug}/* [Unauthenticated]│
 │  │   │                                 (GET tenant, POST appointments, reports, orders)│
 │  │   └── routes/health.py ──────────── /api/v1/health, /api/v1/health/database          │
+│  ├── backend/app/repositories/ ─────── base.py (BaseRepository, escape_ilike),          │
+│  │                                     staff_repository.py, appointment_repository.py   │
 │  ├── backend/app/services/ ─────────── auth_service.py (provisioning & slug generation) │
-│  │                                     app_build_service.py (Gradle workspace manager)  │
-│  └── backend/app/models/ ───────────── SQLAlchemy models (Base, Doctor, Tenant)         │
+│  │                                     staff_service.py, app_build_service.py           │
+│  └── backend/app/models/ ───────────── SQLAlchemy models (Base, Doctor, Tenant, Staff)  │
 │  (Port 8000)                                                                            │
 └────────────────────┬──────────────────────────────┬────────────────────────────────────┘
                      │ SQLAlchemy 2.x / PostgreSQL   │ Build-time injection

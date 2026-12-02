@@ -41,22 +41,21 @@ export function CountryPhoneInput({
   const [countrySearch, setCountrySearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const lastEmittedValueRef = useRef<string | null>(null);
 
-  // Sync country ISO when external value changes (e.g., opening Edit modal for another staff member)
+  // Sync country ISO only on external value changes (e.g., opening Edit modal, form reset, or unprefixed external value)
   useEffect(() => {
-    if (value && value.trim().startsWith("+")) {
-      const parsed = parsePhoneWithCountry(value, selectedIso);
-      if (parsed.country.iso !== selectedIso) {
-        setSelectedIso(parsed.country.iso);
-      }
-    } else if (!value) {
-      // Keep user-chosen country when input is empty; only reset if needed externally
+    if (value === lastEmittedValueRef.current) {
+      return;
     }
-  }, [value, selectedIso]);
+    lastEmittedValueRef.current = null;
+    const parsed = parsePhoneWithCountry(value, DEFAULT_COUNTRY_ISO);
+    setSelectedIso(parsed.country.iso);
+  }, [value]);
 
   const selectedCountry = useMemo(() => getCountryByIso(selectedIso), [selectedIso]);
   const localDigits = useMemo(() => {
-    const parsed = parsePhoneWithCountry(value, selectedIso);
+    const parsed = parsePhoneWithCountry(value, selectedIso, { preserveCountryPrefix: true });
     return parsed.localDigits;
   }, [value, selectedIso]);
 
@@ -99,12 +98,16 @@ export function CountryPhoneInput({
     setDropdownOpen(false);
     setCountrySearch("");
     const clampedDigits = localDigits.slice(0, country.maxDigits);
-    onChange(formatPhoneWithCountry(country, clampedDigits));
+    const nextValue = formatPhoneWithCountry(country, clampedDigits);
+    lastEmittedValueRef.current = nextValue;
+    onChange(nextValue);
   };
 
   const handleDigitsChange = (raw: string) => {
     const digitsOnly = raw.replace(/\D/g, "").slice(0, selectedCountry.maxDigits);
-    onChange(formatPhoneWithCountry(selectedCountry, digitsOnly));
+    const nextValue = formatPhoneWithCountry(selectedCountry, digitsOnly);
+    lastEmittedValueRef.current = nextValue;
+    onChange(nextValue);
   };
 
   return (

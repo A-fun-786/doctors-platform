@@ -133,11 +133,11 @@ it("3.1 deps.py enforces must_change_password blocking non-auth endpoints", () =
 });
 
 const authRoutePath = path.join(projectRoot, "backend", "app", "api", "routes", "auth.py");
-const authRouteSource = fs.readFileSync(authRoutePath, "utf-8");
+const authRouteSource = fs.readFileSync(authRoutePath, "utf-8").replace(/\r\n/g, "\n");
 
 it("3.2 auth.py exposes POST /change-password endpoint", () => {
   assert.ok(
-    authRouteSource.includes('@router.post(\n    "/change-password"') || authRouteSource.includes('@router.post("/change-password"'),
+    /@router\.post\(\s*["']\/change-password["']/.test(authRouteSource),
     "auth.py must declare POST /change-password route"
   );
   assert.ok(

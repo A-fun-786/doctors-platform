@@ -390,6 +390,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         can_login: false,
         password: "",
       });
+      setStaffFormTouched({});
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to add staff member.");
@@ -2248,7 +2249,10 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 {/* Add Staff Button */}
                 <button
                   type="button"
-                  onClick={() => setIsAddStaffOpen(true)}
+                  onClick={() => {
+                    setStaffFormTouched({});
+                    setIsAddStaffOpen(true);
+                  }}
                   className="h-9 inline-flex items-center gap-1.5 px-3.5 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />

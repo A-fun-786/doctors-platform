@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, time, datetime
 from typing import Optional, List, Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 AppointmentStatus = Literal["BOOKED", "COMPLETED", "CANCELLED"]
 
@@ -22,6 +22,14 @@ class AppointmentCreateRequest(BaseModel):
     end_time: time
     reason: Optional[str] = Field(None, max_length=1000)
     notes: Optional[str] = Field(None, max_length=5000)
+
+    @field_validator("patient_name")
+    @classmethod
+    def validate_patient_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("patient_name must not be blank")
+        return cleaned
 
     @model_validator(mode="after")
     def validate_time_range(self) -> "AppointmentCreateRequest":

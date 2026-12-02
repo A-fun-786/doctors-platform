@@ -1,9 +1,9 @@
 # Staff Management & Authentication Architecture
 
-**Document Version:** 2.6.0  
+**Document Version:** 2.7.0  
 **Status:** Production Ready  
 **Target Platform:** GoSmartClinic Practice Management System  
-**Last Updated:** November 24, 2026  
+**Last Updated:** December 2, 2026  
 
 ---
 
@@ -27,13 +27,16 @@ The **Staff Management & Authentication** system provides a multi-tenant, role-i
 | :--- | :--- |
 | [`backend/app/models/staff.py`](file:///Users/emanur/doctors-platform/backend/app/models/staff.py) | Defines `StaffMember` entity with `username`, `token_version`, canonical `is_doctor_role` classifier, and `@property is_doctor`. |
 | [`backend/app/schemas/staff.py`](file:///Users/emanur/doctors-platform/backend/app/schemas/staff.py) | Pydantic v2 schemas (`StaffMemberCreate`, `StaffMemberUpdate`) with `@field_validator` for User ID & phone. |
-| [`backend/app/services/staff_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/staff_service.py) | Candidate User ID generation, collision handling, credential rotation, and CRUD operations. |
+| [`backend/app/services/staff_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/staff_service.py) | Candidate User ID generation, collision handling, credential rotation, and CRUD operations (delegating queries to `StaffRepository`). |
+| [`backend/app/repositories/staff_repository.py`](file:///Users/emanur/doctors-platform/backend/app/repositories/staff_repository.py) | Tenant-isolated `StaffMember` queries, `escape_ilike` wildcard escaping, filtering, and optional pagination. |
 | [`backend/app/services/auth_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/auth_service.py) | Authenticates staff User IDs, verifies passwords, issues JWTs, and enforces portal boundaries. |
 | [`backend/app/api/deps.py`](file:///Users/emanur/doctors-platform/backend/app/api/deps.py) | Injects tenant context, checks JWT `token_version`, and enforces `is_staff_doctor` restrictions. |
-| [`backend/app/api/routes/staff.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/staff.py) | Endpoints for listing, creating, updating, resetting passwords, and removing staff members. |
+| [`backend/app/api/routes/staff.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/staff.py) | Endpoints for listing (with optional `page`/`page_size` and `X-Total-Count` header), creating, updating, resetting passwords, and removing staff members. |
 | [`backend/app/api/routes/schedule.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/schedule.py) | Enforces `require_doctor_owner` on schedule entry creation, deletion, and working hours updates (returns 403 for staff). |
 | [`components/auth/EmailAuthForm.tsx`](file:///Users/emanur/doctors-platform/components/auth/EmailAuthForm.tsx) | Dual-tab login UI with 1-click tab switching when accounts attempt the wrong portal. |
 | [`components/dashboard/StaffTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/StaffTab.tsx) | Executive minimalist roster UI, interactive KPI filter bar, 3-card forms, and beside-box password generator. |
+| [`components/ui/CountryPhoneInput.tsx`](file:///Users/emanur/doctors-platform/components/ui/CountryPhoneInput.tsx) | Country-aware phone input tracking `lastEmittedValueRef` to preserve selected dial codes without re-parse flicker. |
+| [`lib/phone.ts`](file:///Users/emanur/doctors-platform/lib/phone.ts) | Country dial-code registry and `parsePhoneWithCountry` with whitespace-boundary and `preserveCountryPrefix` support. |
 | [`lib/api.ts`](file:///Users/emanur/doctors-platform/lib/api.ts) | Frontend client SDK types and methods for staff operations. |
 
 ### Entry Points & Authentication Flow
@@ -130,6 +133,8 @@ When creating staff, `generate_username_candidates` tests candidates in batches 
 - **Strict User ID Matching without '@' (Issue #35, Issue #69):** Staff User IDs and login-enabled emails are strictly case-insensitive unique, backed by functional unique indexes (`uq_staff_username_lower` and `uq_staff_login_email_lower`). User IDs must be exact alphanumeric strings as assigned by the clinic administrator without any leading or internal '@'. The login parser does not strip or guess '@'; any input containing '@' is strictly rejected, ensuring staff authenticate strictly with their assigned credentials.
 - **Cross-Account Email Shadowing Prevention (Issue #36):** To prevent account hijacking or shadowing between clinic owners and staff, `register_email` and Google sign-in reject registrations if the email belongs to an existing login-enabled staff member. Conversely, staff provisioning rejects emails already registered to clinic doctors. Staff members authenticate strictly via clinic-assigned User IDs (e.g. `john.doe`), ensuring full account isolation across roles.
 - **Mandatory Password Change Enforcement (Issue #37):** Staff provisioned with login access or whose passwords are reset have `must_change_password = True`. In `get_current_doctor` ([`backend/app/api/deps.py`](file:///Users/emanur/doctors-platform/backend/app/api/deps.py)), access to all non-auth endpoints is blocked with `403 Forbidden` (`detail="Password change required..."`) until updated. The self-service route `POST /api/v1/auth/change-password` verifies current credentials, enforces enterprise strong password criteria ($\ge 8$ chars, uppercase, lowercase, number, special character, rejection of common dictionary passwords, and disallowing temporary password reuse), clears `must_change_password = False`, increments `token_version`, and issues an unlocked session token. The frontend completely unmounts the `<DashboardShell>` DOM to prevent patient data exposure and presents a focused `<MandatoryChangePasswordModal />` with real-time requirements checklist before granting portal access.
+- **Staff Phone Validation & Country Input Parsing (Issue #75):** `validate_staff_phone` in [`backend/app/schemas/staff.py`](file:///Users/emanur/doctors-platform/backend/app/schemas/staff.py) enforces strict 10-digit Indian mobile validation (`^[6-9]\d{9}$`) for `+91`, `91...`, or unprefixed numbers, and 7–15 digits for international numbers while rejecting repeated local digits across 1–4 digit country codes (`has_repeated_local`). On the frontend, `parsePhoneWithCountry` in [`lib/phone.ts`](file:///Users/emanur/doctors-platform/lib/phone.ts) respects explicit whitespace boundaries after dial codes (e.g. `+1 8092345678` vs `+1809 2345678`) and supports `preserveCountryPrefix`, [`CountryPhoneInput.tsx`](file:///Users/emanur/doctors-platform/components/ui/CountryPhoneInput.tsx) tracks `lastEmittedValueRef` to avoid re-parsing its own emitted values, and [`StaffTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/StaffTab.tsx) resets `staffFormTouched` when opening the Add Staff modal or after submission.
+- **Repository Delegation, Safe Search & Pagination:** `StaffService` delegates persistence and listing to `StaffRepository` ([`backend/app/repositories/staff_repository.py`](file:///Users/emanur/doctors-platform/backend/app/repositories/staff_repository.py)), which escapes SQL `LIKE`/`ILIKE` wildcards (`%`, `_`, `\`) via `escape_ilike` and supports optional `page` / `page_size` pagination on `GET /api/v1/staff` with an `X-Total-Count` response header.
 
 ### Zero Plain-Text Storage & Ephemeral Session Cache
 - Passwords are one-way hashed with `bcrypt` (12 rounds) and never stored in plain text.

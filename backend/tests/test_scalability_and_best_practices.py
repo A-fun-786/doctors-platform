@@ -1,0 +1,236 @@
+"""
+Scalability, query-bound, caching, and maintainability best-practice tests.
+"""
+from datetime import date, datetime, time, timedelta
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core import time as clinic_time
+from app.core.cache import clear_all_caches, get_cached_slots
+from app.core.database import get_db
+from app.core.rate_limit import limiter
+from app.core.security import create_access_token
+from app.main import app
+from app.models.appointment import Appointment
+from app.models.base import Base
+from app.models.doctor import Doctor
+from app.models.schedule import Schedule
+from app.models.staff import StaffMember
+from app.models.tenant import Tenant
+
+TEST_DATABASE_URL = "sqlite:///:memory:"
+test_engine = create_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+@pytest.fixture(autouse=True)
+def reset_runtime_state(monkeypatch):
+    clear_all_caches()
+    limiter.reset()
+    monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 10, 1, 8, 0))
+    yield
+    clear_all_caches()
+    limiter.reset()
+
+
+@pytest.fixture(scope="function")
+def db_session():
+    Base.metadata.create_all(bind=test_engine)
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture(scope="function")
+def client(db_session):
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def _seed_practice_with_appointments(
+    db_session,
+    *,
+    booked_count: int = 15,
+    completed_count: int = 5,
+    staff_count: int = 3,
+):
+    doctor = Doctor(
+        email="scale.owner@clinic.test",
+        full_name="Dr. Scale Owner",
+        auth_provider="email",
+        is_active=True,
+    )
+    db_session.add(doctor)
+    db_session.commit()
+    db_session.refresh(doctor)
+
+    tenant = Tenant(
+        doctor_id=doctor.id,
+        slug="scale-clinic",
+        status="active",
+        clinic_name="Scale Clinic",
+    )
+    db_session.add(tenant)
+
+    staff_doctors = []
+    for idx in range(staff_count):
+        sd = StaffMember(
+            doctor_id=doctor.id,
+            full_name=f"Dr. Staff {idx}",
+            phone=f"+91-987654321{idx}",
+            role="Doctor",
+            department="Clinical",
+            status="active",
+            username=f"dr.staff.{idx}",
+            can_login=False,
+        )
+        db_session.add(sd)
+        staff_doctors.append(sd)
+
+    db_session.commit()
+    for sd in staff_doctors:
+        db_session.refresh(sd)
+
+    base_date = date(2026, 10, 5)
+    total_appts = booked_count + completed_count
+    for i in range(total_appts):
+        status_val = "BOOKED" if i < booked_count else "COMPLETED"
+        assigned_staff = staff_doctors[i % len(staff_doctors)]
+        appt_date = base_date + timedelta(days=i // 6)
+        slot_hour = 9 + (i % 6)
+        db_session.add(
+            Appointment(
+                doctor_id=doctor.id,
+                staff_id=assigned_staff.id,
+                patient_name=f"Patient {i}",
+                patient_contact=f"+91-90000000{i:02d}",
+                date=appt_date,
+                start_time=time(slot_hour, 0),
+                end_time=time(slot_hour, 30),
+                status=status_val,
+            )
+        )
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {create_access_token(str(doctor.id))}"}
+    return doctor, tenant, staff_doctors, headers
+
+
+def test_o1_kpi_pagination_and_date_bounds(client, db_session):
+    """Verify page_size=1 KPI queries return exact totals and invalid bounds are rejected."""
+    _, _, _, headers = _seed_practice_with_appointments(db_session, booked_count=15, completed_count=5)
+
+    # O(1) KPI count pattern: fetch only 1 row while reading server-side total
+    booked_res = client.get("/api/v1/doctor/appointments?status=BOOKED&page=1&page_size=1", headers=headers)
+    assert booked_res.status_code == 200
+    booked_body = booked_res.json()
+    assert len(booked_body["items"]) == 1
+    assert booked_body["total"] == 15
+
+    completed_res = client.get("/api/v1/doctor/appointments?status=COMPLETED&page=1&page_size=1", headers=headers)
+    assert completed_res.status_code == 200
+    assert len(completed_res.json()["items"]) == 1
+    assert completed_res.json()["total"] == 5
+
+    # Out-of-range page returns empty items with accurate total
+    oob_res = client.get("/api/v1/doctor/appointments?page=99&page_size=20", headers=headers)
+    assert oob_res.status_code == 200
+    assert oob_res.json()["items"] == []
+    assert oob_res.json()["total"] == 20
+
+    # Inverted date range returns 400 Bad Request
+    bad_range = client.get("/api/v1/doctor/appointments?from=2026-10-10&to=2026-10-05", headers=headers)
+    assert bad_range.status_code == 400
+
+
+def test_appointments_list_avoids_n_plus_one_queries(client, db_session):
+    """Ensure listing appointments eager-loads doctor/staff without N+1 queries."""
+    _, _, _, headers = _seed_practice_with_appointments(db_session, booked_count=18, completed_count=2)
+
+    query_count = 0
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_queries)
+    try:
+        res = client.get("/api/v1/doctor/appointments?page=1&page_size=20", headers=headers)
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_queries)
+
+    assert res.status_code == 200
+    assert len(res.json()["items"]) == 20
+    # Auth lookup + count + eager-loaded list must stay well below N (20)
+    assert query_count <= 8, f"Expected bounded query count (<= 8), got {query_count} (possible N+1)"
+
+
+def test_public_slot_cache_populates_and_invalidates_on_booking(client, db_session):
+    """Verify public slot availability caches reads and invalidates immediately on mutation."""
+    doctor, tenant, _, headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=0,
+    )
+    target_date = date(2026, 10, 12)  # Monday
+
+    db_session.add(
+        Schedule(
+            doctor_id=doctor.id,
+            type="AVAILABLE",
+            date=target_date,
+            start_time=time(9, 0),
+            end_time=time(11, 0),
+        )
+    )
+    db_session.commit()
+
+    # Cache is empty before first request
+    assert get_cached_slots(doctor.id, target_date) is None
+
+    res1 = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert res1.status_code == 200
+    slots_before = res1.json()
+    assert len(slots_before) == 4  # 09:00, 09:30, 10:00, 10:30
+    assert get_cached_slots(doctor.id, target_date) is not None
+
+    # Book 09:00 slot -> must invalidate public slot cache
+    book_res = client.post(
+        "/api/v1/doctor/appointments",
+        headers=headers,
+        json={
+            "patient_name": "Cache Test Patient",
+            "patient_contact": "+91-9876543210",
+            "date": target_date.isoformat(),
+            "start_time": "09:00",
+            "end_time": "09:30",
+        },
+    )
+    assert book_res.status_code == 201
+    assert get_cached_slots(doctor.id, target_date) is None
+
+    # Subsequent public slot read reflects the booked slot removal
+    res2 = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert res2.status_code == 200
+    slots_after = res2.json()
+    assert len(slots_after) == 3
+    assert all(s["start"] != "09:00" for s in slots_after)

@@ -18,6 +18,7 @@ except ImportError:
 
 from app.api.router import api_router
 from app.core.config import get_settings
+from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging, get_logger
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler, get_client_ip
 from app.core.sentry import init_sentry
@@ -61,9 +62,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Attach SlowAPI Limiter state and error handler
+# Attach SlowAPI Limiter state, centralized exception handlers, and middleware
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+register_exception_handlers(app)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 

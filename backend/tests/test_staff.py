@@ -440,7 +440,21 @@ def test_staff_phone_and_email_validation(client, test_doctor_and_auth):
     assert res_bad_phone2.status_code == 422
 
     # 2b. Reject Indian mobile numbers that are not strictly 10 valid digits starting with 6-9
-    for bad_in_phone in ["+91 987654321", "+91 98765432101", "+91 5876543210", "0123456789", "+91 9999999999"]:
+    #     (including +91 bypasses via whitespace/parentheses after '+' and international repeated-digit numbers)
+    for bad_in_phone in [
+        "+91 987654321",
+        "+91 98765432101",
+        "+91 5876543210",
+        "0123456789",
+        "+91 9999999999",
+        "+ 91 12345",
+        "+(91) 12345",
+        "+ 91 5876543210",
+        "+44 9999999999",
+        "+1 5555555555",
+        "+971 555555555",
+        "+1809 2222222",
+    ]:
         res_bad_in = client.post(
             "/api/v1/staff",
             json={"full_name": "Test User", "phone": bad_in_phone, "role": "Receptionist"},

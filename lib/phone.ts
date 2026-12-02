@@ -244,7 +244,8 @@ export function getCountryByIso(iso: string): CountryDialCode {
 
 export function parsePhoneWithCountry(
   rawPhone: string | null | undefined,
-  fallbackIso: string = DEFAULT_COUNTRY_ISO
+  fallbackIso: string = DEFAULT_COUNTRY_ISO,
+  options?: { preserveCountryPrefix?: boolean }
 ): { country: CountryDialCode; localDigits: string } {
   const trimmed = (rawPhone || "").trim();
   if (!trimmed) {
@@ -254,6 +255,31 @@ export function parsePhoneWithCountry(
   const compact = trimmed.replace(/[\s\-().]/g, "");
   if (compact.startsWith("+")) {
     const preferred = getCountryByIso(fallbackIso);
+
+    if (options?.preserveCountryPrefix && compact.startsWith(preferred.dialCode)) {
+      return {
+        country: preferred,
+        localDigits: compact.slice(preferred.dialCode.length).replace(/\D/g, ""),
+      };
+    }
+
+    // Respect explicit whitespace boundary after dial code (e.g. "+1 8092345678" vs "+1809 2345678")
+    if (trimmed.startsWith(`${preferred.dialCode} `)) {
+      return {
+        country: preferred,
+        localDigits: compact.slice(preferred.dialCode.length).replace(/\D/g, ""),
+      };
+    }
+    const spaceDelimitedMatch = COUNTRIES_BY_DIAL_LENGTH.find((c) =>
+      trimmed.startsWith(`${c.dialCode} `)
+    );
+    if (spaceDelimitedMatch) {
+      return {
+        country: spaceDelimitedMatch,
+        localDigits: compact.slice(spaceDelimitedMatch.dialCode.length).replace(/\D/g, ""),
+      };
+    }
+
     if (compact.startsWith(preferred.dialCode)) {
       const hasLongerMatch = COUNTRIES_BY_DIAL_LENGTH.some(
         (c) => c.dialCode.length > preferred.dialCode.length && compact.startsWith(c.dialCode)

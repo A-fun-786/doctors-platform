@@ -51,8 +51,8 @@ def validate_staff_phone(val: Optional[str]) -> Optional[str]:
         raise ValueError("Phone number contains invalid characters. Use digits, +, -, and spaces.")
     digits = "".join(c for c in cleaned if c.isdigit())
 
-    if cleaned.startswith("+91") or not cleaned.startswith("+"):
-        local_digits = digits[2:] if cleaned.startswith("+91") else digits
+    if not cleaned.startswith("+") or digits.startswith("91"):
+        local_digits = digits[2:] if cleaned.startswith("+") else digits
         if len(local_digits) != 10:
             raise ValueError("Mobile number must be exactly 10 digits (e.g., +91 9876543210).")
         if not INDIAN_MOBILE_REGEX.match(local_digits):
@@ -64,7 +64,11 @@ def validate_staff_phone(val: Optional[str]) -> Optional[str]:
             raise ValueError("Invalid international country code.")
         if len(digits) < 7 or len(digits) > 15:
             raise ValueError("International phone number must contain between 7 and 15 digits.")
-        if len(set(digits)) == 1:
+        has_repeated_local = any(
+            len(digits) - cc_len >= 5 and len(set(digits[cc_len:])) == 1
+            for cc_len in (1, 2, 3, 4)
+        )
+        if len(set(digits)) == 1 or has_repeated_local:
             raise ValueError("Phone number cannot consist of all identical digits.")
     return cleaned
 
