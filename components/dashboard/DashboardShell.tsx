@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Activity,
   Users,
+  Settings,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -27,6 +28,7 @@ export type DashboardTabId =
   | "overview"
   | "appointment"
   | "staff"
+  | "settings"
   | "profile"
   | "android";
 
@@ -226,6 +228,8 @@ export default function DashboardShell({
     desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
   }
 
+  desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+
   // Mobile navigation: Preserves Android App if enabled
   const navItems: {
     id: DashboardTabId;
@@ -237,12 +241,15 @@ export default function DashboardShell({
     navItems.push({ id: "android", label: "Android App", icon: Smartphone });
   }
 
-  // Resolve clinic logo: prioritize custom uploaded clinic icon, fallback directly to DEFAULT_CLINIC_LOGO (fixes #51, ref #49)
+  // Resolve clinic logo: prioritize clinic logo saved in Settings, then app_icon_url, fallback to DEFAULT_CLINIC_LOGO (fixes #51, ref #49)
+  const trimmedTenantLogo = doctor.tenant?.clinic_logo_url?.trim();
   const trimmedAppIcon = profile?.app_icon_url?.trim();
   const clinicLogo =
-    trimmedAppIcon && trimmedAppIcon !== DEFAULT_DOCTOR_AVATAR
-      ? trimmedAppIcon
-      : DEFAULT_CLINIC_LOGO;
+    trimmedTenantLogo && trimmedTenantLogo !== DEFAULT_DOCTOR_AVATAR
+      ? trimmedTenantLogo
+      : trimmedAppIcon && trimmedAppIcon !== DEFAULT_DOCTOR_AVATAR
+        ? trimmedAppIcon
+        : DEFAULT_CLINIC_LOGO;
 
   // Resolve clinic name: prioritize clinic_name from profile or tenant, fallback to doctor's clinic or generic
   const clinicName =
@@ -652,8 +659,8 @@ export default function DashboardShell({
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
       >
-        <div className="flex items-center justify-around h-15 px-2">
-          {navItems.map((item) => {
+        <div className="flex items-center justify-around h-15 px-1.5">
+          {desktopNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -661,7 +668,7 @@ export default function DashboardShell({
                 key={item.id}
                 type="button"
                 onClick={() => onTabChange(item.id)}
-                className={`flex-1 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all relative focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition-all relative focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
                   isActive
                     ? "text-brand-600 font-semibold"
                     : "text-slate-500 hover:text-slate-800"
@@ -675,7 +682,7 @@ export default function DashboardShell({
                     isActive ? "scale-110 text-brand-600" : "text-slate-400"
                   }`}
                 />
-                <span className="text-[11px] mt-1 tracking-tight truncate max-w-full">
+                <span className="text-[10px] sm:text-[11px] mt-1 tracking-tight truncate max-w-full">
                   {item.label}
                 </span>
               </button>

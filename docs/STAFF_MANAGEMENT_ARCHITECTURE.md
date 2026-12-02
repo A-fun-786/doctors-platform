@@ -1,9 +1,9 @@
 # Staff Management & Authentication Architecture
 
-**Document Version:** 2.6.0  
+**Document Version:** 2.7.0  
 **Status:** Production Ready  
 **Target Platform:** GoSmartClinic Practice Management System  
-**Last Updated:** November 24, 2026  
+**Last Updated:** December 2, 2026  
 
 ---
 
@@ -26,10 +26,10 @@ The **Staff Management & Authentication** system provides a multi-tenant, role-i
 | File / Component | Responsibility |
 | :--- | :--- |
 | [`backend/app/models/staff.py`](file:///Users/emanur/doctors-platform/backend/app/models/staff.py) | Defines `StaffMember` entity with `username`, `token_version`, canonical `is_doctor_role` classifier, and `@property is_doctor`. |
-| [`backend/app/schemas/staff.py`](file:///Users/emanur/doctors-platform/backend/app/schemas/staff.py) | Pydantic v2 schemas (`StaffMemberCreate`, `StaffMemberUpdate`) with `@field_validator` for User ID & phone. |
-| [`backend/app/services/staff_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/staff_service.py) | Candidate User ID generation, collision handling, credential rotation, and CRUD operations. |
+| [`backend/app/schemas/staff.py`](file:///Users/emanur/doctors-platform/backend/app/schemas/staff.py) | Pydantic v2 schemas (`StaffMemberCreate`, `StaffMemberUpdate`) with validators for User ID (rejecting `@`), non-blank text (`full_name`, `role`, `department`), email, and phone. |
+| [`backend/app/services/staff_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/staff_service.py) | Candidate User ID generation, collision handling, SQL `LIKE`/`ILIKE` wildcard escaping (`_escape_like`), credential rotation, and CRUD operations. |
 | [`backend/app/services/auth_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/auth_service.py) | Authenticates staff User IDs, verifies passwords, issues JWTs, and enforces portal boundaries. |
-| [`backend/app/api/deps.py`](file:///Users/emanur/doctors-platform/backend/app/api/deps.py) | Injects tenant context, checks JWT `token_version`, and enforces `is_staff_doctor` restrictions. |
+| [`backend/app/api/deps.py`](file:///Users/emanur/doctors-platform/backend/app/api/deps.py) | Injects tenant context, validates non-boolean integer JWT `token_version`, blocks `must_change_password` accounts on non-auth routes (`403`), and enforces `is_staff_doctor` restrictions. |
 | [`backend/app/api/routes/staff.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/staff.py) | Endpoints for listing, creating, updating, resetting passwords, and removing staff members. |
 | [`backend/app/api/routes/schedule.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/schedule.py) | Enforces `require_doctor_owner` on schedule entry creation, deletion, and working hours updates (returns 403 for staff). |
 | [`components/auth/EmailAuthForm.tsx`](file:///Users/emanur/doctors-platform/components/auth/EmailAuthForm.tsx) | Dual-tab login UI with 1-click tab switching when accounts attempt the wrong portal. |
@@ -193,6 +193,12 @@ curl -X POST http://localhost:8000/api/v1/staff \
   - `delete_staff` checks for active (`BOOKED`) and completed (`COMPLETED`) appointments and rejects deletion with `400 Bad Request`. Personnel with medical history must be deactivated (`status = 'inactive'`) to preserve audit trails.
 - **Do NOT allow staff members to mutate schedules or working hours:**
   - Schedule creations, deletions, and working-hours updates on `/doctor/schedule` and `/doctor/working-hours` require `require_doctor_owner` and return `403 Forbidden` for all staff members (receptionists and staff doctors).
+- **Enforce `token_version` & `must_change_password` in `get_current_doctor`:**
+  - Reject missing, boolean, or non-integer `token_version` claims on staff JWTs with `401 Unauthorized`.
+  - Block staff with `must_change_password = True` with `403 Forbidden` on all routes except `/api/v1/auth/change-password` and `/api/v1/auth/me`.
+- **Strict User ID & Non-Blank Input Validation:**
+  - Reject `@` in staff User IDs (`validate_staff_username`) and reject whitespace-only `full_name`, `role`, and `department` (`validate_non_blank_text`).
+  - Escape `%`, `_`, and `\` via `_escape_like()` in `StaffService.list_staff` before `ILIKE` filtering.
 - **Do NOT require email for staff logins:**
   - Staff authenticate via User ID (`username`) + password.
 - **Keep Agenda Table strictly locked in width:**

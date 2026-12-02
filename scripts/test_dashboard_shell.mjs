@@ -116,6 +116,33 @@ describe("Navigation & Mobile/Tablet Shell Architecture", () => {
   test("Interface backward compatibility is maintained for onOpenDiagnostics", () => {
     assert.ok(source.includes("onOpenDiagnostics?: () => void;"), "onOpenDiagnostics must remain an optional prop in DashboardShellProps");
   });
+
+  test("Settings menu item is registered in DashboardTabId and desktopNavItems", () => {
+    assert.ok(source.includes('| "settings"'), "DashboardTabId must include 'settings'");
+    assert.ok(
+      source.includes('{ id: "settings", label: "Settings", icon: Settings }'),
+      "desktopNavItems must include Settings menu item"
+    );
+  });
+
+  test("SettingsTab, ClinicViewCard, ClinicEditForm, and shared UI primitives meet quality & a11y contracts", () => {
+    const settingsSource = fs.readFileSync(path.join(projectRoot, "components", "dashboard", "SettingsTab.tsx"), "utf-8");
+    const viewCardSource = fs.readFileSync(path.join(projectRoot, "components", "dashboard", "settings", "ClinicViewCard.tsx"), "utf-8");
+    const editFormSource = fs.readFileSync(path.join(projectRoot, "components", "dashboard", "settings", "ClinicEditForm.tsx"), "utf-8");
+    const uploaderSource = fs.readFileSync(path.join(projectRoot, "components", "ui", "ImageUploader.tsx"), "utf-8");
+    const bannerSource = fs.readFileSync(path.join(projectRoot, "components", "ui", "StatusBanner.tsx"), "utf-8");
+
+    assert.ok(settingsSource.includes("getClinicSettings"), "SettingsTab must fetch clinic settings for both owners and staff");
+    assert.ok(settingsSource.includes("SETTINGS_SECTIONS"), "SettingsTab must define extensible SETTINGS_SECTIONS registry");
+    assert.ok(!settingsSource.includes("Admin & Doctor Profile"), "SettingsTab must not render removed Admin & Doctor Profile quick link");
+    assert.ok(viewCardSource.includes("aria-label=\"Edit clinic logo\""), "ClinicViewCard logo trigger must be an accessible button");
+    assert.ok(!viewCardSource.includes("aria-label=\"Copy clinic ID\""), "ClinicViewCard must not render removed clinic slug copy button");
+    assert.ok(viewCardSource.includes("onError="), "ClinicViewCard must handle broken image fallback");
+    assert.ok(editFormSource.includes("htmlFor="), "ClinicEditForm labels must link via htmlFor");
+    assert.ok(!editFormSource.includes("and services visible to patients"), "ClinicEditForm subtitle must not mention services");
+    assert.ok(uploaderSource.includes("ALLOWED_IMAGE_MIME_TYPES"), "ImageUploader must enforce strict MIME allowlist");
+    assert.ok(bannerSource.includes("aria-label=\"Dismiss notification\""), "StatusBanner dismiss button must have aria-label");
+  });
 });
 
 // ============================================================================
@@ -125,13 +152,14 @@ describe("Navigation & Tab State Logic Simulation", () => {
   const baseTabs = [
     { id: "overview", label: "Overview" },
     { id: "appointment", label: "Appointments" },
-    { id: "profile", label: "Profile" },
+    { id: "staff", label: "Manage Staff" },
+    { id: "settings", label: "Settings" },
   ];
 
-  test("Base navigation contains 3 core doctor tabs", () => {
-    assert.strictEqual(baseTabs.length, 3);
+  test("Base navigation contains 4 core tabs", () => {
+    assert.strictEqual(baseTabs.length, 4);
     const ids = baseTabs.map((t) => t.id);
-    assert.deepStrictEqual(ids, ["overview", "appointment", "profile"]);
+    assert.deepStrictEqual(ids, ["overview", "appointment", "staff", "settings"]);
   });
 
   test("Enable Android build flag dynamically appends Android tab", () => {
@@ -144,13 +172,13 @@ describe("Navigation & Tab State Logic Simulation", () => {
     };
 
     const withoutAndroid = getNavItems(false);
-    assert.strictEqual(withoutAndroid.length, 3);
+    assert.strictEqual(withoutAndroid.length, 4);
     assert.strictEqual(withoutAndroid.some((i) => i.id === "android"), false);
 
     const withAndroid = getNavItems(true);
-    assert.strictEqual(withAndroid.length, 4);
-    assert.strictEqual(withAndroid[3].id, "android");
-    assert.strictEqual(withAndroid[3].label, "Android App");
+    assert.strictEqual(withAndroid.length, 5);
+    assert.strictEqual(withAndroid[4].id, "android");
+    assert.strictEqual(withAndroid[4].label, "Android App");
   });
 
   test("Avatar resolution fallback order: profile -> doctor -> DEFAULT_AVATAR", () => {

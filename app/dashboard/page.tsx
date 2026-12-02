@@ -9,6 +9,7 @@ import {
   getCurrentDoctor,
   getDoctorProfile,
   removeAuthToken,
+  ClinicSettingsResponse,
   DoctorMeResponse,
   DoctorProfileResponse,
 } from "@/lib/api";
@@ -26,6 +27,7 @@ const TabLoader = () => (
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
+const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
 const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
 const MandatoryChangePasswordModal = dynamic(
@@ -101,6 +103,81 @@ export default function DashboardPage() {
       setActiveTab(newTab);
     }
   };
+
+  const handleClinicSettingsUpdated = React.useCallback(
+    (updated: ClinicSettingsResponse) => {
+      logger.action("Dashboard", "Clinic settings updated in UI state", {
+        clinicName: updated.clinic_name,
+      });
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              clinic_name: updated.clinic_name ?? prev.clinic_name,
+              location: updated.location ?? prev.location,
+            }
+          : prev
+      );
+      setDoctor((prev) =>
+        prev
+          ? {
+              ...prev,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
+                    location: updated.location ?? prev.tenant.location,
+                    clinic_phone: updated.clinic_phone,
+                    clinic_email: updated.clinic_email,
+                    clinic_bio: updated.clinic_bio,
+                    clinic_logo_url: updated.clinic_logo_url,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleProfileUpdated = React.useCallback(
+    (updated: DoctorProfileResponse) => {
+      logger.action("Dashboard", "Doctor profile updated in UI state", {
+        fullName: updated.full_name,
+      });
+      setProfile(updated);
+      setDoctor((prev) =>
+        prev
+          ? {
+              ...prev,
+              full_name: updated.full_name,
+              phone: updated.phone,
+              avatar_url: updated.avatar_url,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
+                    location: updated.location ?? prev.tenant.location,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
+          : prev
+      );
+    },
+    []
+  );
 
   const handleLogout = () => {
     logger.action("Dashboard", "Doctor initiated logout", {
@@ -202,26 +279,19 @@ export default function DashboardPage() {
             <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
+          {activeTab === "settings" && (
+            <SettingsTab
+              doctor={doctor}
+              profile={profile}
+              onClinicSettingsUpdated={handleClinicSettingsUpdated}
+            />
+          )}
+
           {activeTab === "profile" && (
             <ProfileTab
               doctor={doctor}
               initialProfile={profile}
-              onProfileUpdated={(updated) => {
-                logger.action("Dashboard", "Doctor profile updated in UI state", {
-                  fullName: updated.full_name,
-                });
-                setProfile(updated);
-                setDoctor((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        full_name: updated.full_name,
-                        phone: updated.phone,
-                        avatar_url: updated.avatar_url,
-                      }
-                    : prev
-                );
-              }}
+              onProfileUpdated={handleProfileUpdated}
             />
           )}
 
