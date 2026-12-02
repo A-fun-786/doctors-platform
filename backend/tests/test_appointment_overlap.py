@@ -18,8 +18,6 @@ from app.models.staff import StaffMember
 from app.models.appointment import Appointment
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
-FUTURE_DATE_OBJ = date.today() + timedelta(days=7)
-FUTURE_DATE = FUTURE_DATE_OBJ.isoformat()
 test_engine = create_engine(
     TEST_DATABASE_URL,
     connect_args={"check_same_thread": False},
@@ -112,7 +110,7 @@ def clinic_setup(db_session):
 def test_adjacent_slots_no_collision(client, clinic_setup):
     """Adjacent intervals [10:00, 10:30) and [10:30, 11:00) must both succeed."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     # Appointment 1: 10:00 - 10:30
     res1 = client.post(
@@ -144,7 +142,7 @@ def test_adjacent_slots_no_collision(client, clinic_setup):
 def test_tail_overlap_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 10:30-11:30 (Tail overlap). Must return 409."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
@@ -175,7 +173,7 @@ def test_tail_overlap_rejected_with_409(client, clinic_setup):
 def test_head_overlap_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 09:30-10:30 (Head overlap). Must return 409."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
@@ -206,7 +204,7 @@ def test_head_overlap_rejected_with_409(client, clinic_setup):
 def test_enclosed_interval_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 10:15-10:45 (Enclosed sub-interval). Must return 409."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
@@ -237,7 +235,7 @@ def test_enclosed_interval_rejected_with_409(client, clinic_setup):
 def test_enclosing_interval_rejected_with_409(client, clinic_setup):
     """Existing: 10:15-10:45. Attempt: 10:00-11:00 (Enclosing super-interval). Must return 409."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
@@ -269,7 +267,7 @@ def test_same_time_different_practitioners_allowed(client, clinic_setup):
     """Primary doctor and Staff doctor can both be booked at overlapping times."""
     headers = clinic_setup["headers"]
     staff_id = clinic_setup["staff"].id
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     # Primary Doctor: 10:00 - 11:00
     res1 = client.post(
@@ -303,7 +301,7 @@ def test_same_time_different_practitioners_allowed(client, clinic_setup):
 def test_cancelled_appointment_does_not_block_overlapping_slot(client, clinic_setup):
     """A cancelled appointment frees the time window for overlapping bookings."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
@@ -344,7 +342,7 @@ def test_completed_appointment_blocks_overlapping_slot(client, clinic_setup, db_
     """Completed appointments occupied practitioner time and must block overlapping slots."""
     headers = clinic_setup["headers"]
     doctor = clinic_setup["doctor"]
-    target_date = FUTURE_DATE_OBJ
+    target_date = date.today() + timedelta(days=7)
 
     completed_appt = Appointment(
         doctor_id=doctor.id,
@@ -376,7 +374,7 @@ def test_completed_appointment_blocks_overlapping_slot(client, clinic_setup, db_
 def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
     """Rescheduling to an overlapping slot occupied by another appointment must return 409."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     # Appointment 1: 09:00 - 10:00
     res1 = client.post(
@@ -422,7 +420,7 @@ def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
 def test_reschedule_to_own_slot_succeeds(client, clinic_setup):
     """Rescheduling an appointment to its own slot (or sub-slot) ignores itself."""
     headers = clinic_setup["headers"]
-    target_date = FUTURE_DATE
+    target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res = client.post(
         "/api/v1/doctor/appointments",

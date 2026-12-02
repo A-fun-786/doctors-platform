@@ -3,6 +3,8 @@ import uuid
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from app.core.storage import resolve_storage_url
+
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
@@ -62,6 +64,19 @@ class TenantResponse(BaseModel):
     slug: str
     clinic_name: Optional[str] = None
     location: Optional[str] = None
+    clinic_phone: Optional[str] = None
+    clinic_email: Optional[str] = None
+    clinic_bio: Optional[str] = None
+    clinic_logo_url: Optional[str] = None
+    service_appointment: bool = True
+    service_video_consultation: bool = True
+    service_medicine_inventory: bool = False
+    service_lab_reports: bool = False
+
+    @field_validator("clinic_logo_url", mode="after")
+    @classmethod
+    def resolve_clinic_logo(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v)
 
 
 COMMON_EASY_PASSWORDS = {

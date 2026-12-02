@@ -1,6 +1,6 @@
 import uuid
 from typing import Optional, TYPE_CHECKING
-from sqlalchemy import Boolean, ForeignKey, String, Uuid
+from sqlalchemy import Boolean, ForeignKey, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin
 
@@ -42,6 +42,22 @@ class Tenant(Base, TimestampMixin):
     )
     location: Mapped[Optional[str]] = mapped_column(
         String(500),
+        nullable=True,
+    )
+    clinic_phone: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    clinic_email: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    clinic_bio: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    clinic_logo_url: Mapped[Optional[str]] = mapped_column(
+        Text,
         nullable=True,
     )
 

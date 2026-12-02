@@ -6,20 +6,26 @@ This document summarizes the dashboard navigation menu and Settings tab UI struc
 ## Navigation Menu (`components/dashboard/DashboardShell.tsx`)
 The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
 
-- **Desktop Sidebar (`desktopNavItems`):**
+- **Desktop Sidebar & Mobile Bottom Bar (`desktopNavItems`):**
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
   - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
   - `Settings` (`settings`)
-- **Mobile Navigation (`navItems`):**
-  - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`.
+- **Mobile Slide-Out Drawer (`navItems`):**
+  - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
   - Displays user avatar, formatted name, email, and speciality/role.
   - Actions: **Admin Profile** / **My Profile** (navigates to `profile`) and **Sign Out**.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"`.
-- Renders a header card (`Settings`), a **Clinic Profile** card, and a settings section card:
-  - **Clinic Profile:** Displays an identity header (clinic logo/icon, clinic name, clinic ID/slug with copy action, and an **Edit Clinic Profile** button for clinic owners), a 2×2 contact & address grid (**Clinic Name**, **Mobile Number**, **Email Address**, **Clinic Address** with full text wrapping), and active clinic service badges (sourced from `profile` with fallback to `doctor.tenant`).
-  - **Admin & Clinic Profile** (for clinic owners) / **My Profile** (for staff members): displays populated profile summary details (`full_name`, `email`, `speciality`/`role`) and navigates to the `profile` tab on click.
-- **Recent Change:** Removed **Working Hours & Schedule**, **Staff & Access Control**, and **Account Security** cards from `SettingsTab.tsx`, and added the **Clinic Information** card.
+- Fetches clinic-centric settings via `GET /api/v1/doctor/clinic-settings` for both clinic owners and staff members, and saves owner updates via `POST /api/v1/doctor/clinic-logo` and `PUT /api/v1/doctor/clinic-settings` without mutating doctor personal bio, Android app icon, or onboarding status.
+- **Buffered Logo Upload (`hooks/useBufferedImageUpload.ts` & `components/ui/ImageUploader.tsx`):**
+  - Selecting a logo previews it locally via `URL.createObjectURL` (with automatic revocation on change/unmount) and defers the `POST /api/v1/doctor/clinic-logo` upload until the user clicks **Save Clinic Profile**; canceling discards the pending file without uploading.
+  - Enforces raster image MIME validation (`image/png`, `image/jpeg`, `image/webp`) and a 2MB size limit on both client (`ImageUploader`) and server (magic-byte signature verification in `upload_clinic_logo`).
+  - Replacing or resetting a logo triggers cleanup of the superseded `clinic_logos/` object in storage on `PUT /api/v1/doctor/clinic-settings`.
+- **Contact Override Semantics:**
+  - Sending `""` for `clinic_phone` or `clinic_email` explicitly clears the clinic override without falling back to the owner doctor's personal phone/email; `null` restores owner fallback behavior.
+- Renders:
+  - **Settings Header & Section Navigation (`SETTINGS_SECTIONS`):** Extensible section registry starting with **Clinic Profile** (`clinic`).
+  - **Clinic Profile (`components/dashboard/settings/ClinicViewCard.tsx` / `ClinicEditForm.tsx`):** Displays the clinic logo (with `/gosmartclinic-icon.png` fallback on missing or failed image loads), clinic name, an **Edit Clinic Profile** button for clinic owners (`!isStaff`), a 3-column contact & location grid (**Clinic Location**, **Contact Phone**, **Clinic Email**), and **About Clinic**.

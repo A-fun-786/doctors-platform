@@ -106,6 +106,11 @@ def generate_unique_staff_username(db: Session, full_name: str) -> str:
     return f"staff.{uuid.uuid4().hex[:6]}"
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE/ILIKE wildcard characters (\\, %, _) for literal substring matching."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class StaffService:
     def __init__(self, db: Session):
         self.db = db
@@ -120,21 +125,25 @@ class StaffService:
     ) -> List[StaffMember]:
         query = select(StaffMember).where(StaffMember.doctor_id == doctor_id)
 
-        if department:
-            query = query.where(StaffMember.department.ilike(f"%{department}%"))
-        if role:
-            query = query.where(StaffMember.role.ilike(f"%{role}%"))
+        if department and department.strip():
+            query = query.where(
+                StaffMember.department.ilike(f"%{_escape_like(department.strip())}%", escape="\\")
+            )
+        if role and role.strip():
+            query = query.where(
+                StaffMember.role.ilike(f"%{_escape_like(role.strip())}%", escape="\\")
+            )
         if status:
             query = query.where(StaffMember.status == status)
-        if search:
-            search_term = f"%{search.strip()}%"
+        if search and search.strip():
+            search_term = f"%{_escape_like(search.strip())}%"
             query = query.where(
                 or_(
-                    StaffMember.full_name.ilike(search_term),
-                    StaffMember.username.ilike(search_term),
-                    StaffMember.email.ilike(search_term),
-                    StaffMember.phone.ilike(search_term),
-                    StaffMember.role.ilike(search_term),
+                    StaffMember.full_name.ilike(search_term, escape="\\"),
+                    StaffMember.username.ilike(search_term, escape="\\"),
+                    StaffMember.email.ilike(search_term, escape="\\"),
+                    StaffMember.phone.ilike(search_term, escape="\\"),
+                    StaffMember.role.ilike(search_term, escape="\\"),
                 )
             )
 

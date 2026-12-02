@@ -38,7 +38,7 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation`, `002_add_auth_providers`, `003_add_doctor_onboarding_and_services`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `017_add_clinic_settings_to_tenants`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
 
@@ -920,15 +920,9 @@ const steps = [
 
 #### [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py)
 
-**Purpose:** SQLAlchemy 2.x database connectivity layer. Configures engine with `pool_pre_ping=True`, `SessionLocal` factory, and the `get_db()` dependency generator for FastAPI endpoints.
-
----
-
-#### [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py)
-
-**Purpose:** SQLAlchemy 2.x database connectivity layer and transparent SQLite migration helper.
-- Configures engine with `pool_pre_ping=True`, `SessionLocal` factory, and `get_db()` dependency generator.
-- Includes `_run_sqlite_auto_migrations()` which automatically checks SQLite PRAGMA table info on startup and adds missing columns (`speciality`, `bio`, `onboarding_completed`, `clinic_name`, `location`, `service_*`), ensuring zero-friction local development even if local SQLite db files are used without running Alembic commands.
+**Purpose:** SQLAlchemy 2.x database connectivity layer.
+- Configures `create_engine` with `pool_pre_ping=True`, `pool_size=3`, `max_overflow=5`, and `pool_recycle=300` (plus `check_same_thread=False` for SQLite) so stale connections are recycled without per-request `SELECT 1` overhead.
+- Provides `create_session_with_retry()` (retried up to 3 times with exponential backoff on `OperationalError` via `tenacity`), `get_db()` dependency generator with automatic rollback on exception and `finally` closure, and `init_db()` for local table creation.
 
 ---
 
@@ -1009,13 +1003,11 @@ const steps = [
 
 #### [`backend/alembic/versions/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/versions/)
 
-**Purpose:** Database migration manifests.
-- `001_initial_foundation.py`: Creates `doctors` and `tenants` tables with explicit indexes and foreign key constraints.
-- `002_add_auth_providers.py`: Adds `avatar_url`, `auth_provider`, `provider_id`, and `hashed_password` columns to `doctors` table.
-- `003_add_doctor_onboarding_and_services.py`:
-  - Upgrades `doctors.avatar_url` from `String(255)` to `Text` to support data URLs.
-  - Adds `speciality`, `bio`, and `onboarding_completed` columns to `doctors`.
-  - Adds `clinic_name`, `location`, and 4 service toggle columns (`service_appointment`, `service_video_consultation`, `service_medicine_inventory`, `service_lab_reports`) to `tenants`.
+**Purpose:** Database migration manifests (`001` through `017`).
+- `001_initial_foundation.py` – `005_alter_avatar_url_to_text.py`: Core `doctors` and `tenants` tables, auth providers, onboarding/services, `app_icon_url`, and `Text` `avatar_url`.
+- `006_appointment_system_foundation.py` – `009_add_working_hours_to_doctor.py`: Appointment & schedule models, active-slot unique indexes, patient details, and doctor working hours.
+- `010_staff_management.py` – `015_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
+- `016_align_doctor_working_hours_closed_days.py` – `017_add_clinic_settings_to_tenants.py`: Working-hours closed-day alignment and clinic-centric settings (`clinic_phone`, `clinic_email`, `clinic_bio`, `clinic_logo_url`) on `tenants`.
 
 ---
 
@@ -1285,6 +1277,8 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Patient Route Alias (`/dr/[slug]`)** | [`app/dr/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dr/%5Bslug%5D/page.tsx) | Re-exports `app/[slug]/page.tsx` |
 | **Frontend API client & type interfaces** | [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) | Types (`ServicesConfig`, `PublicDoctorProfileResponse`, `AppBuildStatusResponse`), API request helpers |
 | **Dashboard APK Builder UI** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | Build trigger button, progress bar, terminal log console, download section |
+| **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Shared clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`), owner-only mutations |
+| **Buffered Image Upload & Picker** | [`components/ui/ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database
 | I want to change... | Open this file | What to edit |
@@ -1292,8 +1286,9 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Database connection string** | [`backend/.env`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/.env) | `DATABASE_URL` variable |
 | **Doctor database columns** | [`backend/app/models/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/doctor.py) | `Doctor` class mapped columns + Alembic migration |
 | **Tenant database columns & services** | [`backend/app/models/tenant.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/tenant.py) | `Tenant` class mapped columns + service toggles |
-| **Profile validation schemas** | [`backend/app/schemas/profile.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/schemas/profile.py) | `DoctorProfileUpdateRequest`, `ServicesConfig`, patient action schemas |
-| **Doctor profile API endpoints** | [`backend/app/api/routes/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/doctor.py) | `get_doctor_profile`, `update_doctor_profile` route handlers |
+| **Profile validation schemas** | [`backend/app/schemas/profile.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/schemas/profile.py) | `DoctorProfileUpdateRequest`, `ClinicSettingsResponse`, `ClinicSettingsUpdateRequest`, `ServicesConfig` |
+| **Doctor profile & clinic settings API** | [`backend/app/api/routes/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/doctor.py) | `get_doctor_profile`, `update_doctor_profile`, `get_clinic_settings`, `update_clinic_settings`, `upload_clinic_logo` |
+| **Media & file storage abstraction** | [`backend/app/core/storage.py`](../backend/app/core/storage.py) | `LocalStorage`, `S3Storage`, `normalize_storage_key`, `resolve_storage_url` |
 | **Android APK build API endpoints** | [`backend/app/api/routes/app_build.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/app_build.py) | Preview, icon upload, build trigger, status poll, log fetch, download routes |
 | **APK compilation & template injection logic** | [`backend/app/services/app_build_service.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/services/app_build_service.py) | `prepare_project_workspace`, `run_gradle_build`, `trigger_app_build` |
 | **Public tenant & patient API endpoints** | [`backend/app/api/routes/public.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/public.py) | `get_public_tenant`, `book_appointment`, `upload_report`, `order_medicine` |
@@ -1397,4 +1392,6 @@ For deep-dive technical specifications and design systems, refer to the followin
 - **[Staff Management Architecture](file:///Users/emanur/doctors-platform/docs/STAFF_MANAGEMENT_ARCHITECTURE.md)**: Comprehensive architectural specification for the workforce roster directory, dual-portal authentication (`portal_type: "admin" | "staff"`), case-insensitive identity uniqueness (`uq_staff_username_lower`, `uq_staff_login_email_lower`), token version session invalidation (`token_version`), role-isolated access control, admin credential provisioning with 1-click copy delivery, session password caching, and Alembic migrations (`010_staff_management`, `011_staff_authentication`, `015_staff_case_insensitive_unique_indexes`).
 - **[DashboardShell Refactoring Guide](file:///Users/emanur/doctors-platform/docs/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
 - **[Appointment System Specification](file:///Users/emanur/doctors-platform/docs/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
+- **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and clinic-centric Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, buffered logo upload).
+- **[Productionization Progress & Architecture Log](./productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
 

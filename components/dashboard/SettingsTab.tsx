@@ -1,237 +1,432 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { CheckCircle2, AlertCircle, X } from "lucide-react";
+import React, { useState, useEffect, useRef } from "react";
+import { Building2 } from "lucide-react";
 import {
+  ClinicSettingsResponse,
+  ClinicSettingsUpdateRequest,
   DoctorMeResponse,
   DoctorProfileResponse,
-  updateDoctorProfile,
-  uploadAppIcon,
+  getClinicSettings,
+  updateClinicSettings,
+  uploadClinicLogo,
 } from "@/lib/api";
-import { DashboardTabId } from "./DashboardShell";
+import { logger } from "@/lib/logger";
+import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
+import StatusBanner from "@/components/ui/StatusBanner";
 import ClinicViewCard from "./settings/ClinicViewCard";
 import ClinicEditForm from "./settings/ClinicEditForm";
+
+export type SettingsSectionId = "clinic";
+
+export interface SettingsSectionDefinition {
+  id: SettingsSectionId;
+  label: string;
+  description: string;
+}
+
+export const SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
+  {
+    id: "clinic",
+    label: "Clinic Profile",
+    description: "Clinic identity, contact details, and public overview.",
+  },
+];
 
 interface SettingsTabProps {
   doctor: DoctorMeResponse;
   profile: DoctorProfileResponse | null;
-  onNavigateTab: (tab: DashboardTabId) => void;
-  onProfileUpdated?: (updated: DoctorProfileResponse) => void;
+  onClinicSettingsUpdated?: (updated: ClinicSettingsResponse) => void;
 }
 
 /**
- * Clinic-centric Settings tab rendered from the dashboard sidebar.
- * Mirrors the Profile UI structure for the clinic rather than the individual doctor,
- * showing the default clinic icon unless a custom clinic logo is uploaded.
+ * Extensible clinic-centric Settings tab rendered from the dashboard sidebar.
+ * Fetches shared clinic settings for both clinic owners and staff members,
+ * and commits owner updates atomically without mutating doctor personal fields.
  */
 export default function SettingsTab({
   doctor,
   profile,
-  onProfileUpdated,
+  onClinicSettingsUpdated,
 }: SettingsTabProps) {
   const isStaff = doctor.user_type === "staff";
-  const canEditClinic = !isStaff && profile !== null;
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>("clinic");
   const [isEditing, setIsEditing] = useState(false);
+  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
 
-  const initialClinicName = (profile?.clinic_name ?? doctor.tenant?.clinic_name)?.trim() || "";
-  const initialLocation = (profile?.location ?? doctor.tenant?.location)?.trim() || "";
-  const initialPhone = (profile?.phone ?? (!isStaff ? doctor.phone : null))?.trim() || "";
-  const initialEmail = (profile?.email ?? (!isStaff ? doctor.email : null))?.trim() || "";
-  const initialBio = profile?.bio?.trim() || "";
-  const initialIconUrl = profile?.app_icon_url?.trim() || null;
+  const [clinicSettings, setClinicSettings] =
+    useState<ClinicSettingsResponse | null>(null);
+
+  const initialClinicName =
+    (
+      clinicSettings?.clinic_name ??
+      doctor.tenant?.clinic_name ??
+      profile?.clinic_name
+    )?.trim() || "";
+  const initialLocation =
+    (
+      clinicSettings?.location ??
+      doctor.tenant?.location ??
+      profile?.location
+    )?.trim() || "";
+  const initialPhone =
+    (
+      clinicSettings?.clinic_phone ??
+      doctor.tenant?.clinic_phone ??
+      (!isStaff ? profile?.phone ?? doctor.phone : null)
+    )?.trim() || "";
+  const initialEmail =
+    (
+      clinicSettings?.clinic_email ??
+      doctor.tenant?.clinic_email ??
+      (!isStaff ? profile?.email ?? doctor.email : null)
+    )?.trim() || "";
+  const initialBio =
+    (clinicSettings?.clinic_bio ?? doctor.tenant?.clinic_bio)?.trim() || "";
+  const initialLogoUrl =
+    (
+      clinicSettings?.clinic_logo_url ?? doctor.tenant?.clinic_logo_url
+    )?.trim() || null;
 
   const [clinicName, setClinicName] = useState(initialClinicName);
   const [location, setLocation] = useState(initialLocation);
   const [phone, setPhone] = useState(initialPhone);
+  const [email, setEmail] = useState(initialEmail);
   const [bio, setBio] = useState(initialBio);
-  const [appIconUrl, setAppIconUrl] = useState<string | null>(initialIconUrl);
+  const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(
+    initialLogoUrl
+  );
+  const [uploadedLogoStoragePath, setUploadedLogoStoragePath] = useState<
+    string | null
+  >(null);
 
-  // Buffered icon file to avoid orphaned uploads if editing is cancelled
-  const [pendingIconFile, setPendingIconFile] = useState<File | null>(null);
-  const [previewIconUrl, setPreviewIconUrl] = useState<string | null>(null);
+  const editBaselineRef = useRef<{
+    clinicName: string;
+    location: string;
+    phone: string;
+    email: string;
+    bio: string;
+    clinicLogoUrl: string | null;
+  } | null>(null);
+
+  const {
+    pendingFile: pendingLogoFile,
+    previewUrl: previewLogoUrl,
+    selectFile: selectLogoFile,
+    clearPending: clearPendingLogo,
+  } = useBufferedImageUpload();
 
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const successTimerRef = useRef<number | null>(null);
 
-  // Sync local state with props when not actively editing
+  // Fetch canonical clinic settings for both clinic owners and staff
+  useEffect(() => {
+    let active = true;
+    setIsLoadingSettings(true);
+    getClinicSettings()
+      .then((data) => {
+        if (active) setClinicSettings(data);
+      })
+      .catch((err: unknown) => {
+        logger.warn("SettingsTab", "Failed to load clinic settings", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (active) {
+          setSaveError("Could not refresh clinic settings. Showing cached values.");
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingSettings(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Keep cached clinicSettings aligned if clinic_name or location is updated from ProfileTab
+  useEffect(() => {
+    if (isEditing) return;
+    setClinicSettings((prev) => {
+      if (!prev) return prev;
+      const nextName = doctor.tenant?.clinic_name ?? prev.clinic_name;
+      const nextLocation = doctor.tenant?.location ?? prev.location;
+      if (nextName === prev.clinic_name && nextLocation === prev.location) {
+        return prev;
+      }
+      return { ...prev, clinic_name: nextName, location: nextLocation };
+    });
+  }, [isEditing, doctor.tenant?.clinic_name, doctor.tenant?.location]);
+
+  // Sync local form state with props when not actively editing
   useEffect(() => {
     if (isEditing) return;
     setClinicName(initialClinicName);
     setLocation(initialLocation);
     setPhone(initialPhone);
+    setEmail(initialEmail);
     setBio(initialBio);
-    setAppIconUrl(initialIconUrl);
+    setClinicLogoUrl(initialLogoUrl);
   }, [
     isEditing,
     initialClinicName,
     initialLocation,
     initialPhone,
+    initialEmail,
     initialBio,
-    initialIconUrl,
+    initialLogoUrl,
   ]);
 
-  // Revoke preview object URL on unmount or when preview changes
+  // Clear pending success timer on unmount
   useEffect(() => {
     return () => {
-      if (previewIconUrl) {
-        URL.revokeObjectURL(previewIconUrl);
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
       }
     };
-  }, [previewIconUrl]);
+  }, []);
 
-  const handleSelectIconFile = (file: File) => {
-    if (previewIconUrl) {
-      URL.revokeObjectURL(previewIconUrl);
-    }
-    setPendingIconFile(file);
-    setPreviewIconUrl(URL.createObjectURL(file));
+  const handleSelectLogoFile = (file: File) => {
+    selectLogoFile(file);
+    setUploadedLogoStoragePath(null);
     setSaveError(null);
   };
 
-  const handleResetIcon = () => {
-    if (previewIconUrl) {
-      URL.revokeObjectURL(previewIconUrl);
-    }
-    setPendingIconFile(null);
-    setPreviewIconUrl(null);
-    setAppIconUrl(null);
+  const handleResetLogo = () => {
+    clearPendingLogo();
+    setUploadedLogoStoragePath(null);
+    setClinicLogoUrl(null);
+  };
+
+  const handleEnterEditMode = () => {
+    if (isLoadingSettings || isStaff) return;
+    editBaselineRef.current = {
+      clinicName: initialClinicName,
+      location: initialLocation,
+      phone: initialPhone,
+      email: initialEmail,
+      bio: initialBio,
+      clinicLogoUrl: initialLogoUrl,
+    };
+    setUploadedLogoStoragePath(null);
+    setSaveError(null);
+    setIsEditing(true);
   };
 
   const handleCancelEdit = () => {
-    if (previewIconUrl) {
-      URL.revokeObjectURL(previewIconUrl);
-    }
-    setPendingIconFile(null);
-    setPreviewIconUrl(null);
-    setClinicName(initialClinicName);
-    setLocation(initialLocation);
-    setPhone(initialPhone);
-    setBio(initialBio);
-    setAppIconUrl(initialIconUrl);
+    clearPendingLogo();
+    setUploadedLogoStoragePath(null);
+    const baseline = editBaselineRef.current;
+    setClinicName(baseline ? baseline.clinicName : initialClinicName);
+    setLocation(baseline ? baseline.location : initialLocation);
+    setPhone(baseline ? baseline.phone : initialPhone);
+    setEmail(baseline ? baseline.email : initialEmail);
+    setBio(baseline ? baseline.bio : initialBio);
+    setClinicLogoUrl(baseline ? baseline.clinicLogoUrl : initialLogoUrl);
+    editBaselineRef.current = null;
     setSaveError(null);
     setIsEditing(false);
   };
 
   const handleSaveClinic = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEditClinic) {
-      setSaveError("Clinic profile is still loading. Please wait and try again.");
+
+    const trimmedName = clinicName.trim();
+    if (!trimmedName) {
+      setSaveError("Clinic / Hospital Name cannot be empty.");
       return;
     }
-    const trimmedClinicName = clinicName.trim();
-    if (!trimmedClinicName) {
-      setSaveError("Clinic name is required.");
+
+    const trimmedEmail = email.trim();
+    if (
+      trimmedEmail &&
+      !/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/.test(
+        trimmedEmail
+      )
+    ) {
+      setSaveError("Please enter a valid clinic email address.");
       return;
     }
+
+    if (!doctor.tenant) {
+      setSaveError("Clinic workspace not found for this account.");
+      return;
+    }
+
+    const baseline = editBaselineRef.current ?? {
+      clinicName: initialClinicName,
+      location: initialLocation,
+      phone: initialPhone,
+      email: initialEmail,
+      bio: initialBio,
+      clinicLogoUrl: initialLogoUrl,
+    };
+
     try {
       setSaving(true);
       setSaveError(null);
       setSaveSuccess(null);
 
-      let finalIconUrl = appIconUrl;
-
-      if (pendingIconFile) {
-        const uploadRes = await uploadAppIcon(pendingIconFile);
-        finalIconUrl = uploadRes.app_icon_url;
-        setAppIconUrl(finalIconUrl);
-        setPendingIconFile(null);
-        if (previewIconUrl) {
-          URL.revokeObjectURL(previewIconUrl);
-          setPreviewIconUrl(null);
-        }
+      let finalLogoUrl = clinicLogoUrl;
+      let finalLogoPayloadValue = uploadedLogoStoragePath || clinicLogoUrl;
+      if (pendingLogoFile) {
+        const uploadRes = await uploadClinicLogo(pendingLogoFile);
+        finalLogoUrl = uploadRes.clinic_logo_url;
+        finalLogoPayloadValue =
+          uploadRes.storage_path || uploadRes.clinic_logo_url;
+        // Commit uploaded URL locally and clear pending file so retries do not re-upload
+        setClinicLogoUrl(finalLogoUrl);
+        setUploadedLogoStoragePath(finalLogoPayloadValue);
+        clearPendingLogo();
       }
 
-      const updated = await updateDoctorProfile({
-        clinic_name: trimmedClinicName,
-        location: location.trim(),
-        phone: phone.trim(),
-        bio: bio.trim(),
-        app_icon_url: finalIconUrl || "",
-      });
+      // Send only dirty fields against the snapshot baseline so concurrent edits are preserved
+      const payload: ClinicSettingsUpdateRequest = {};
+      if (trimmedName !== baseline.clinicName) {
+        payload.clinic_name = trimmedName;
+      }
+      if (location.trim() !== baseline.location) {
+        payload.location = location.trim();
+      }
+      if (phone.trim() !== baseline.phone) {
+        payload.clinic_phone = phone.trim();
+      }
+      if (trimmedEmail !== baseline.email) {
+        payload.clinic_email = trimmedEmail;
+      }
+      if (bio.trim() !== baseline.bio) {
+        payload.clinic_bio = bio.trim();
+      }
+      if ((finalLogoUrl || "") !== (baseline.clinicLogoUrl || "")) {
+        payload.clinic_logo_url = finalLogoPayloadValue || "";
+      }
 
-      onProfileUpdated?.(updated);
+      if (Object.keys(payload).length === 0) {
+        if (!clinicSettings) {
+          const refreshed = await getClinicSettings();
+          setClinicSettings(refreshed);
+          onClinicSettingsUpdated?.(refreshed);
+        }
+        editBaselineRef.current = null;
+        setIsEditing(false);
+        return;
+      }
+
+      const updated = await updateClinicSettings(payload);
+      setClinicSettings(updated);
+      setClinicLogoUrl(updated.clinic_logo_url?.trim() || null);
+      setUploadedLogoStoragePath(null);
+      editBaselineRef.current = null;
+      onClinicSettingsUpdated?.(updated);
+
       setSaveSuccess("Clinic settings updated successfully!");
       setIsEditing(false);
-      window.setTimeout(() => setSaveSuccess(null), 4000);
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = window.setTimeout(
+        () => setSaveSuccess(null),
+        4000
+      );
     } catch (err: unknown) {
       setSaveError(
-        err instanceof Error ? err.message : "Failed to update clinic settings."
+        err instanceof Error
+          ? err.message
+          : "Failed to update clinic settings."
       );
     } finally {
       setSaving(false);
     }
   };
 
-  const displayIconUrl = previewIconUrl || appIconUrl;
+  const displayLogoUrl = previewLogoUrl || clinicLogoUrl;
 
   return (
     <div className="space-y-6">
-      {saveSuccess && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-800 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{saveSuccess}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSaveSuccess(null)}
-            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+      {/* Settings Header & Section Registry Navigation */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+            Settings
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Manage clinic-wide configuration and account preferences.
+          </p>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {SETTINGS_SECTIONS.map((section) => {
+            const isActive = activeSection === section.id;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => setActiveSection(section.id)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  isActive
+                    ? "bg-brand-50 text-brand-700 border border-brand-200"
+                    : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200"
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{section.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {saveSuccess && (
+        <StatusBanner
+          variant="success"
+          message={saveSuccess}
+          onDismiss={() => setSaveSuccess(null)}
+        />
       )}
 
       {saveError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm font-semibold text-red-700 flex items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-            <span>{saveError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSaveError(null)}
-            className="text-red-700 hover:text-red-900 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <StatusBanner
+          variant="error"
+          message={saveError}
+          onDismiss={() => setSaveError(null)}
+        />
       )}
 
-      {isEditing && canEditClinic ? (
-        <ClinicEditForm
-          clinicName={clinicName}
-          location={location}
-          phone={phone}
-          bio={bio}
-          displayIconUrl={displayIconUrl}
-          saving={saving}
-          onClinicNameChange={setClinicName}
-          onLocationChange={setLocation}
-          onPhoneChange={setPhone}
-          onBioChange={setBio}
-          onSelectIconFile={handleSelectIconFile}
-          onResetIcon={handleResetIcon}
-          onCancel={handleCancelEdit}
-          onSubmit={handleSaveClinic}
-          onIconError={setSaveError}
-        />
-      ) : (
-        <ClinicViewCard
-          isStaff={isStaff}
-          canEdit={canEditClinic}
-          clinicName={clinicName}
-          location={location}
-          phone={phone}
-          email={initialEmail}
-          bio={bio}
-          appIconUrl={appIconUrl}
-          onEditClick={() => {
-            if (canEditClinic) setIsEditing(true);
-          }}
-        />
-      )}
+      {activeSection === "clinic" &&
+        (isEditing && !isStaff ? (
+          <ClinicEditForm
+            clinicName={clinicName}
+            location={location}
+            phone={phone}
+            email={email}
+            bio={bio}
+            displayLogoUrl={displayLogoUrl}
+            saving={saving}
+            onClinicNameChange={setClinicName}
+            onLocationChange={setLocation}
+            onPhoneChange={setPhone}
+            onEmailChange={setEmail}
+            onBioChange={setBio}
+            onSelectLogoFile={handleSelectLogoFile}
+            onResetLogo={handleResetLogo}
+            onCancel={handleCancelEdit}
+            onSubmit={handleSaveClinic}
+            onLogoError={setSaveError}
+          />
+        ) : (
+          <ClinicViewCard
+            isStaff={isStaff}
+            loading={isLoadingSettings}
+            clinicName={clinicName}
+            location={location}
+            phone={phone}
+            email={email}
+            bio={bio}
+            clinicLogoUrl={clinicLogoUrl}
+            onEditClick={handleEnterEditMode}
+          />
+        ))}
     </div>
   );
 }

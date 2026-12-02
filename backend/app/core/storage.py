@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Tuple, BinaryIO, Union
+from urllib.parse import urlparse
 
 import structlog
 from app.core.config import get_settings
@@ -225,4 +226,40 @@ def reset_storage():
     """Reset storage instance (used for testing)."""
     global _storage_instance
     _storage_instance = None
+
+
+def normalize_storage_key(value: Optional[str], prefix: str = "clinic_logos/") -> Optional[str]:
+    """Normalize an internal upload path or storage URL to its canonical storage key."""
+    if not value:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith(prefix):
+        return cleaned
+    uploads_prefix = f"/uploads/{prefix}"
+    if cleaned.startswith(uploads_prefix):
+        return cleaned[len("/uploads/"):]
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
+        path = parsed.path.lstrip("/")
+        if path.startswith(prefix):
+            return path
+    return cleaned
+
+
+def resolve_storage_url(
+    value: Optional[str],
+    prefix: str = "clinic_logos/",
+    storage: Optional[BaseStorage] = None,
+) -> Optional[str]:
+    """Resolve a canonical storage key (or legacy /uploads/ key) to a displayable URL."""
+    normalized = normalize_storage_key(value, prefix=prefix)
+    if not normalized:
+        return None
+    if normalized.startswith(prefix):
+        active_storage = storage or get_storage()
+        return active_storage.get_url(normalized)
+    return normalized
+
 
