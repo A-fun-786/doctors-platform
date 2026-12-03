@@ -7,7 +7,6 @@ from sqlalchemy import select, func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import hash_password
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.appointment import Appointment
@@ -211,16 +210,6 @@ class StaffService:
                     detail="An account with this email already exists as a clinic administrator",
                 )
 
-        # Portal login access validation
-        hashed_pw = None
-        if data.can_login:
-            if not data.password or len(data.password) < 6:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Password must be at least 6 characters long",
-                )
-            hashed_pw = hash_password(data.password)
-
         staff = StaffMember(
             doctor_id=doctor_id,
             full_name=data.full_name.strip(),
@@ -237,8 +226,8 @@ class StaffService:
             emergency_contact=data.emergency_contact.strip() if data.emergency_contact else None,
             notes=data.notes.strip() if data.notes else None,
             can_login=data.can_login,
-            hashed_password=hashed_pw,
-            must_change_password=True if data.can_login else False,
+            hashed_password=None,
+            must_change_password=False,
             token_version=1,
         )
         self.db.add(staff)
@@ -287,28 +276,13 @@ class StaffService:
                     )
                 staff.username = new_username
 
-        # Handle password update
-        if "password" in update_dict:
-            pwd = update_dict.pop("password")
-            if pwd:
-                if len(pwd) < 6:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Password must be at least 6 characters long",
-                    )
-                staff.hashed_password = hash_password(pwd)
-                staff.must_change_password = True
-                staff.token_version = (staff.token_version or 1) + 1
-
         # Handle can_login toggle
+        was_can_login = bool(staff.can_login)
         if "can_login" in update_dict and update_dict["can_login"] is True:
             if not staff.username:
                 staff.username = generate_unique_staff_username(self.db, staff.full_name)
-            if not staff.hashed_password and "password" not in data.model_dump(exclude_unset=True):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="A password must be set when granting portal login access",
-                )
+        elif was_can_login and "can_login" in update_dict and update_dict["can_login"] is False:
+            staff.token_version = (staff.token_version or 1) + 1
 
         # Enforce email uniqueness across portal login-enabled accounts
         target_email = update_dict.get("email", staff.email)
@@ -365,33 +339,6 @@ class StaffService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A database conflict occurred while updating the staff record.",
             )
-        return staff
-
-    def reset_staff_password(
-        self, doctor_id: uuid.UUID, staff_id: uuid.UUID, new_password: str
-    ) -> StaffMember:
-        staff = self.get_staff_by_id(doctor_id, staff_id)
-        if not staff:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Staff member not found",
-            )
-        if not staff.can_login:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Portal login is not enabled for this staff member",
-            )
-        if not new_password or len(new_password) < 6:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Password must be at least 6 characters long",
-            )
-
-        staff.hashed_password = hash_password(new_password)
-        staff.must_change_password = True
-        staff.token_version = (staff.token_version or 1) + 1
-        self.db.commit()
-        self.db.refresh(staff)
         return staff
 
     def delete_staff(

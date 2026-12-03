@@ -459,7 +459,6 @@ def test_doctor_registration_rejects_existing_staff_email(client, db_session):
             "phone": "+91 98765 43210",
             "role": "Nurse",
             "can_login": True,
-            "password": "SunitaPassword123!",
         },
         headers=host_headers,
     )
@@ -497,7 +496,6 @@ def test_doctor_google_auth_rejects_existing_staff_email(client, db_session):
             "phone": "+91 98765 88888",
             "role": "Doctor",
             "can_login": True,
-            "password": "AlicePassword123!",
         },
         headers=host_headers,
     )

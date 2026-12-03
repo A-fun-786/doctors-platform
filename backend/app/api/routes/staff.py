@@ -10,7 +10,6 @@ from app.schemas.staff import (
     StaffMemberUpdate,
     StaffMemberResponse,
     StaffSummaryMetricsResponse,
-    StaffPasswordResetRequest,
 )
 from app.services.staff_service import StaffService
 
@@ -125,21 +124,6 @@ def update_staff_member(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     return updated
-
-
-@router.post(
-    "/{staff_id}/reset-password",
-    response_model=StaffMemberResponse,
-    summary="Admin reset of staff member portal password",
-)
-def reset_staff_password(
-    staff_id: uuid.UUID,
-    payload: StaffPasswordResetRequest,
-    current_doctor: Doctor = Depends(require_doctor_owner),
-    db: Session = Depends(get_db),
-):
-    service = StaffService(db)
-    return service.reset_staff_password(current_doctor.id, staff_id, payload.new_password)
 
 
 @router.delete(
