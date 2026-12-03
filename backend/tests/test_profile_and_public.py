@@ -358,7 +358,7 @@ def test_public_practitioners_filters_non_doctors_and_inactive_staff(client, db_
     practitioners = res.json()
     names = [p["name"] for p in practitioners]
 
-    assert "Dr. Clinic Owner" in names
+    assert "Dr. Clinic Owner" not in names
     assert "Staff doc.active" in names
     assert "Staff doc.leave" not in names
     assert "Staff rec.active" not in names

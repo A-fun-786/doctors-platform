@@ -21,6 +21,7 @@ import {
   DoctorProfileResponse,
   DEFAULT_DOCTOR_AVATAR,
   DEFAULT_CLINIC_LOGO,
+  isDoctorRole,
 } from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
 
@@ -259,15 +260,16 @@ export default function DashboardShell({
     doctor.tenant?.clinic_name?.trim() ||
     (!isStaff && doctor.full_name?.trim() ? `${doctor.full_name.trim()}'s Clinic` : "My Clinic");
 
-  const doctorDisplayName = doctor.full_name?.trim() || (isStaff ? "User" : "Doctor");
-  const formattedDoctorName = isStaff
-    ? doctorDisplayName
-    : doctorDisplayName.toLowerCase().startsWith("dr.")
-    ? doctorDisplayName
-    : `Dr. ${doctorDisplayName}`;
+  const isStaffDoctor = isStaff && isDoctorRole(doctor.role);
+  const doctorDisplayName = doctor.full_name?.trim() || (isStaff ? "User" : "Admin");
+  const formattedDoctorName = isStaffDoctor
+    ? doctorDisplayName.toLowerCase().startsWith("dr.")
+      ? doctorDisplayName
+      : `Dr. ${doctorDisplayName}`
+    : doctorDisplayName;
   const userSpeciality = isStaff
     ? `${doctor.role || "Staff Member"} • Clinic Team`
-    : profile?.speciality || doctor.speciality || "Healthcare Practice";
+    : "Clinic Admin";
 
   // Close mobile drawer on Escape key
   useEffect(() => {

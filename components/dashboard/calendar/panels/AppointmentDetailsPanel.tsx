@@ -432,7 +432,7 @@ export default function AppointmentDetailsPanel({
               <span>Attending Doctor</span>
             </span>
             <span className="font-semibold text-slate-800 bg-slate-50 px-2.5 py-0.5 rounded-lg border border-slate-200">
-              {currentEvent.doctor_name || currentEvent.staff_name || "Primary Doctor"}
+              {currentEvent.doctor_name || currentEvent.staff_name || "Assigned Doctor"}
             </span>
           </div>
 

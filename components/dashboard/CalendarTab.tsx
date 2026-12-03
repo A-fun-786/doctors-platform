@@ -53,7 +53,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
 
   const isStaff = doctor.user_type === "staff";
   const isStaffDoctor = isStaff && isDoctorRole(doctor.role);
-  const canCompleteAppointment = !isStaff || isStaffDoctor;
+  const canCompleteAppointment = isStaffDoctor;
 
   useEffect(() => {
     if (isStaffDoctor && doctor.staff_id) {
@@ -154,7 +154,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
 
   // Canonical staff ID for modals when an empty slot or new appointment is triggered
   const effectiveStaffId = useMemo(() => {
-    if (!practitionerFilter || practitionerFilter === "ALL" || practitionerFilter === "PRIMARY") {
+    if (!practitionerFilter || practitionerFilter === "ALL") {
       return "";
     }
     return practitionerFilter;

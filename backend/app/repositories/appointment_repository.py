@@ -28,7 +28,6 @@ class AppointmentRepository(BaseRepository[Appointment]):
         doctor_id: uuid.UUID,
         status_filter: Optional[str] = None,
         staff_id: Optional[uuid.UUID] = None,
-        primary_only: Optional[bool] = None,
         from_date: Optional[date] = None,
         to_date: Optional[date] = None,
         page: int = 1,
@@ -38,9 +37,7 @@ class AppointmentRepository(BaseRepository[Appointment]):
         conditions = [Appointment.doctor_id == doctor_id]
         if status_filter:
             conditions.append(Appointment.status == status_filter)
-        if primary_only:
-            conditions.append(Appointment.staff_id.is_(None))
-        elif staff_id is not None:
+        if staff_id is not None:
             conditions.append(Appointment.staff_id == staff_id)
         if from_date is not None:
             conditions.append(Appointment.date >= from_date)

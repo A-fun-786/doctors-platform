@@ -163,60 +163,54 @@ def generate_available_slots(
     3. Past-Slot Guard: Return [] if query_date is in the past; if query_date == clinic today,
        filter out candidate intervals where end_time <= clinic_now.time().
     4. Multi-Doctor Capacity & Exclusions:
-       - If specific doctor requested (primary or staff):
-         - Subtract holiday and specific doctor's leaves/blocks and occupied appointments.
+       - Subtract clinic-wide HOLIDAY, LEAVE, and BLOCKED schedules.
+       - If specific staff doctor requested: subtract their occupied appointments.
        - If clinic-wide query (staff_id is None):
-         - Total clinic capacity = 1 (primary doctor) + active staff doctors.
-         - Subtract clinic holiday (blocks all capacity).
-         - At each slot, count unavailable doctors (on leave/block or booked).
-         - If unavailable < total capacity, slot is available!
+         - Total clinic capacity = active staff doctors (returns [] if 0).
+         - At each slot, count booked staff doctors; if booked < total capacity, slot is available.
     5. Return deduplicated, sorted available slots.
     """
-    # Step 0: Practitioner validation (Issue #29)
-    is_primary_only = False
+    # Step 0: Practitioner validation
     target_staff: Optional[StaffMember] = None
 
     if staff_id is not None and str(staff_id).strip() != "":
         clean_staff = str(staff_id).strip()
-        if clean_staff.lower() == "primary":
-            is_primary_only = True
-        else:
-            try:
-                target_staff_uuid = uuid.UUID(clean_staff) if isinstance(clean_staff, str) else clean_staff
-            except (ValueError, AttributeError):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Invalid practitioner staff ID format: '{clean_staff}'. Expected a valid UUID or 'primary'.",
-                )
-
-            target_staff = (
-                db.query(StaffMember)
-                .filter(
-                    StaffMember.id == target_staff_uuid,
-                    StaffMember.doctor_id == doctor_id,
-                )
-                .first()
+        try:
+            target_staff_uuid = uuid.UUID(clean_staff) if isinstance(clean_staff, str) else clean_staff
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid practitioner staff ID format: '{clean_staff}'. Expected a valid UUID.",
             )
-            if not target_staff:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Selected staff doctor was not found in this practice.",
-                )
 
-            if not is_doctor_role(target_staff.role):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Staff member {target_staff.full_name} ({target_staff.role}) is not a clinical doctor.",
-                )
+        target_staff = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.id == target_staff_uuid,
+                StaffMember.doctor_id == doctor_id,
+            )
+            .first()
+        )
+        if not target_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected staff doctor was not found in this practice.",
+            )
 
-            if target_staff.status == "on_leave":
-                return []
+        if not is_doctor_role(target_staff.role):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Staff member {target_staff.full_name} ({target_staff.role}) is not a clinical doctor.",
+            )
 
-            if target_staff.status != "active":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Staff doctor {target_staff.full_name} is {target_staff.status} and cannot accept appointments.",
-                )
+        if target_staff.status == "on_leave":
+            return []
+
+        if target_staff.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Staff doctor {target_staff.full_name} is {target_staff.status} and cannot accept appointments.",
+            )
 
     current_dt = clinic_time.get_clinic_now(now)
     if query_date < current_dt.date():
@@ -312,29 +306,22 @@ def generate_available_slots(
         .all()
     )
 
+    # Clinic-wide leave/block intervals (apply to all practitioners)
+    clinic_exclusions: List[Tuple[int, int]] = []
+    for s in all_schedules:
+        if s.type in ("LEAVE", "BLOCKED"):
+            s_st = _time_to_minutes(s.start_time)
+            s_en = 24 * 60 if s.end_time >= time(23, 59) else _time_to_minutes(s.end_time)
+            clinic_exclusions.append((s_st, s_en))
+
     # Handle specific practitioner slot generation
-    if is_primary_only or target_staff is not None:
-        blocked_intervals: List[Tuple[int, int]] = []
-        if is_primary_only:
-            # Primary doctor leaves and blocked times
-            for s in all_schedules:
-                if s.type in ("LEAVE", "BLOCKED"):
-                    s_st = _time_to_minutes(s.start_time)
-                    s_en = 24 * 60 if s.end_time >= time(23, 59) else _time_to_minutes(s.end_time)
-                    blocked_intervals.append((s_st, s_en))
-            # Primary doctor appointments (staff_id is None)
-            for apt in appointments:
-                if apt.staff_id is None:
-                    a_st = _time_to_minutes(apt.start_time)
-                    a_en = 24 * 60 if apt.end_time >= time(23, 59) else _time_to_minutes(apt.end_time)
-                    blocked_intervals.append((a_st, a_en))
-        else:
-            # Staff doctor appointments (on_leave already handled in Step 0)
-            for apt in appointments:
-                if apt.staff_id == target_staff.id:
-                    a_st = _time_to_minutes(apt.start_time)
-                    a_en = 24 * 60 if apt.end_time >= time(23, 59) else _time_to_minutes(apt.end_time)
-                    blocked_intervals.append((a_st, a_en))
+    if target_staff is not None:
+        blocked_intervals: List[Tuple[int, int]] = list(clinic_exclusions)
+        for apt in appointments:
+            if apt.staff_id == target_staff.id:
+                a_st = _time_to_minutes(apt.start_time)
+                a_en = 24 * 60 if apt.end_time >= time(23, 59) else _time_to_minutes(apt.end_time)
+                blocked_intervals.append((a_st, a_en))
 
         valid_slots: List[Dict[str, str]] = []
         seen_slots = set()
@@ -353,29 +340,19 @@ def generate_available_slots(
         return valid_slots
 
     # Multi-Doctor Capacity (staff_id is None):
-    # Total active doctor capacity = 1 (primary) + active staff doctors
+    # Total active doctor capacity = active staff doctors (no implicit primary doctor)
     staff_members = (
         db.query(StaffMember)
         .filter(
             StaffMember.doctor_id == doctor_id,
-            StaffMember.status.in_(["active", "on_leave"]),
+            StaffMember.status == "active",
         )
         .all()
     )
-    staff_doctors = [
-        s for s in staff_members
-        if is_doctor_role(s.role)
-    ]
-    active_staff_docs = [s for s in staff_doctors if s.status == "active"]
-    total_capacity = 1 + len(active_staff_docs)
-
-    # Primary doctor leave/block intervals
-    primary_leaves: List[Tuple[int, int]] = []
-    for s in all_schedules:
-        if s.type in ("LEAVE", "BLOCKED"):
-            s_st = _time_to_minutes(s.start_time)
-            s_en = 24 * 60 if s.end_time >= time(23, 59) else _time_to_minutes(s.end_time)
-            primary_leaves.append((s_st, s_en))
+    active_staff_docs = [s for s in staff_members if is_doctor_role(s.role)]
+    total_capacity = len(active_staff_docs)
+    if total_capacity == 0:
+        return []
 
     valid_slots = []
     seen_slots = set()
@@ -384,22 +361,12 @@ def generate_available_slots(
             continue
         seen_slots.add((s_start, s_end))
 
-        # Count unavailable doctors during this interval
+        # Clinic-wide LEAVE/BLOCKED blocks all capacity
+        if any(s_start < l_en and s_end > l_st for l_st, l_en in clinic_exclusions):
+            continue
+
+        # Count unavailable staff doctors during this interval
         unavailable_count = 0
-
-        # Check primary doctor availability
-        primary_unavailable = any(s_start < l_en and s_end > l_st for l_st, l_en in primary_leaves)
-        if not primary_unavailable:
-            primary_unavailable = any(
-                apt.staff_id is None
-                and s_start < (_time_to_minutes(apt.end_time) if apt.end_time < time(23, 59) else 1440)
-                and s_end > _time_to_minutes(apt.start_time)
-                for apt in appointments
-            )
-        if primary_unavailable:
-            unavailable_count += 1
-
-        # Check each staff doctor availability
         for s in active_staff_docs:
             staff_booked = any(
                 apt.staff_id == s.id

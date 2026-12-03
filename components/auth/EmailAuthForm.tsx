@@ -331,7 +331,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
               <div className="flex items-center justify-between px-1 text-[11px] text-slate-500">
                 <span>
                   {authRole === "admin"
-                    ? "Practice Owner / Lead Doctor"
+                    ? "Clinic Administrator"
                     : "Employed Doctors & Care Team"}
                 </span>
                 <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/50">

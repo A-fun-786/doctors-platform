@@ -73,7 +73,7 @@ def list_practitioners(
     db: Session = Depends(get_db),
 ):
     """
-    List all active doctors/practitioners for the clinic (Primary Doctor + Staff Doctors).
+    List all active staff doctors/practitioners for the clinic.
     Used by booking modals to select which doctor the appointment is booked under.
     """
     practitioners = appointment_service.list_practitioners(
@@ -93,7 +93,6 @@ def list_appointments(
     request: Request,
     status: Optional[str] = Query(None, description="Filter by status (BOOKED, COMPLETED, CANCELLED)"),
     staff_id: Optional[uuid.UUID] = Query(None, description="Filter by staff doctor UUID"),
-    primary_only: Optional[bool] = Query(None, description="Filter by primary doctor only"),
     from_date: Optional[date] = Query(None, alias="from", description="Filter from date"),
     to_date: Optional[date] = Query(None, alias="to", description="Filter to date"),
     page: int = Query(1, ge=1, description="Page number"),
@@ -113,13 +112,11 @@ def list_appointments(
     # Staff Doctor restriction: can only view their own bookings
     if is_staff_doctor(current_doctor):
         staff_id = current_doctor._current_staff.id
-        primary_only = False
 
     items, total = appointment_service.list_appointments(
         doctor_id=current_doctor.id,
         status_filter=status,
         staff_id=staff_id,
-        primary_only=primary_only,
         from_date=from_date,
         to_date=to_date,
         page=page,
@@ -213,24 +210,29 @@ def complete_appointment(
     Complete an existing BOOKED appointment.
     """
     # Enforce practitioner RBAC:
-    # 1. Staff members who are NOT doctors (receptionists, nurses, etc.) cannot complete appointments
-    if getattr(current_doctor, "_is_staff", False):
-        if not is_staff_doctor(current_doctor):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Non-doctor staff members are not permitted to complete appointments.",
-            )
-        # 2. Staff doctors can only complete their own appointments
-        appt = appointment_service.get_appointment(
-            doctor_id=current_doctor.id,
-            appointment_id=id,
-            db=db,
+    # 1. Clinic Admin (owner account) cannot complete clinical appointments
+    if not getattr(current_doctor, "_is_staff", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Clinic administrators are not permitted to complete appointments. Only the assigned doctor can mark an appointment completed.",
         )
-        if appt.staff_id != current_doctor._current_staff.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access restricted: You can only complete your own appointments.",
-            )
+    # 2. Staff members who are NOT doctors (receptionists, nurses, etc.) cannot complete appointments
+    if not is_staff_doctor(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Non-doctor staff members are not permitted to complete appointments.",
+        )
+    # 3. Staff doctors can only complete their own appointments
+    appt = appointment_service.get_appointment(
+        doctor_id=current_doctor.id,
+        appointment_id=id,
+        db=db,
+    )
+    if appt.staff_id != current_doctor._current_staff.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted: You can only complete your own appointments.",
+        )
 
     appointment = appointment_service.complete_appointment(
         doctor_id=current_doctor.id,

@@ -453,7 +453,7 @@ class AuthService:
             subject=str(doctor.id),
             claims={
                 "doctor_id": str(doctor.id),
-                "role": "Doctor",
+                "role": "Clinic Admin",
                 "user_type": "doctor",
             },
         )
@@ -468,7 +468,7 @@ class AuthService:
                 avatar_url=doctor.avatar_url,
                 auth_provider=doctor.auth_provider,
                 onboarding_completed=doctor.onboarding_completed,
-                role="Doctor",
+                role="Clinic Admin",
                 user_type="doctor",
             ),
             tenant=TenantResponse.model_validate(tenant),
@@ -596,7 +596,7 @@ class AuthService:
                 subject=str(current_doctor.id),
                 claims={
                     "doctor_id": str(current_doctor.id),
-                    "role": "Doctor",
+                    "role": "Clinic Admin",
                     "user_type": "doctor",
                 },
             )
@@ -611,7 +611,7 @@ class AuthService:
                     avatar_url=current_doctor.avatar_url,
                     auth_provider=current_doctor.auth_provider,
                     onboarding_completed=current_doctor.onboarding_completed,
-                    role="Doctor",
+                    role="Clinic Admin",
                     user_type="doctor",
                     must_change_password=False,
                 ),

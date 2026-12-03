@@ -24,7 +24,6 @@ def get_doctor_calendar(
     from_date: date = Query(..., alias="from", description="Start date (YYYY-MM-DD)"),
     to_date: date = Query(..., alias="to", description="End date (YYYY-MM-DD)"),
     staff_id: Optional[uuid.UUID] = Query(None, description="Filter calendar by staff member UUID"),
-    primary_only: Optional[bool] = Query(None, description="Filter calendar by primary doctor only"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -48,7 +47,6 @@ def get_doctor_calendar(
     # Staff Doctor restriction: can only see their own bookings
     if is_staff_doctor(current_doctor):
         staff_id = current_doctor._current_staff.id
-        primary_only = False
 
     return calendar_service.get_doctor_calendar(
         doctor_id=current_doctor.id,
@@ -56,5 +54,4 @@ def get_doctor_calendar(
         to_date=to_date,
         db=db,
         staff_id=staff_id,
-        primary_only=primary_only,
     )

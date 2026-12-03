@@ -131,7 +131,7 @@ def get_me(
         onboarding_completed=current_doctor.onboarding_completed,
         auth_provider=current_doctor.auth_provider,
         tenant=TenantResponse.model_validate(current_doctor.tenant) if current_doctor.tenant else None,
-        role="Doctor",
+        role="Clinic Admin",
         user_type="doctor",
         staff_id=None,
         can_manage_staff=True,

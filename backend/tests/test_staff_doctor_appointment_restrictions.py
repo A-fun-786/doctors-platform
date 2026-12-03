@@ -155,11 +155,23 @@ def test_staff_doctor_can_only_see_own_appointments(
 ):
     """Test 1: Staff doctor only receives their own appointments in list and calendar."""
     q_date = date(2026, 11, 20)
-    # 1 appointment for owner
-    appt_owner = Appointment(
+    other_doctor = StaffMember(
         doctor_id=clinic_owner.id,
-        staff_id=None,
-        patient_name="Owner Patient",
+        full_name="Dr. Other Specialist",
+        phone="+919876543288",
+        role="Doctor",
+        speciality="Cardiology",
+        status="active",
+    )
+    db_session.add(other_doctor)
+    db_session.commit()
+    db_session.refresh(other_doctor)
+
+    # 1 appointment for another staff doctor
+    appt_other = Appointment(
+        doctor_id=clinic_owner.id,
+        staff_id=other_doctor.id,
+        patient_name="Other Doctor Patient",
         date=q_date,
         start_time=time(10, 0),
         end_time=time(10, 30),
@@ -175,7 +187,7 @@ def test_staff_doctor_can_only_see_own_appointments(
         end_time=time(11, 30),
         status="BOOKED",
     )
-    db_session.add_all([appt_owner, appt_staff])
+    db_session.add_all([appt_other, appt_staff])
     db_session.commit()
 
     # Owner sees both (or clinic-wide total)
@@ -219,6 +231,7 @@ def test_staff_doctor_cannot_book_appointment(
     db_session.commit()
 
     booking_payload = {
+        "staff_id": str(staff_doctor.id),
         "patient_name": "Walkin Patient",
         "patient_contact": "+919876500000",
         "date": "2026-11-20",
@@ -313,10 +326,22 @@ def test_staff_doctor_cannot_access_or_complete_other_doctor_appointment(
 ):
     """Test 6: Staff doctor gets 403 when trying to access or complete another doctor's appointment."""
     q_date = date(2026, 11, 20)
+    other_doctor = StaffMember(
+        doctor_id=clinic_owner.id,
+        full_name="Dr. Another Doctor",
+        phone="+919876543289",
+        role="Doctor",
+        speciality="Neurology",
+        status="active",
+    )
+    db_session.add(other_doctor)
+    db_session.commit()
+    db_session.refresh(other_doctor)
+
     appt_owner = Appointment(
         doctor_id=clinic_owner.id,
-        staff_id=None,
-        patient_name="Owner Patient",
+        staff_id=other_doctor.id,
+        patient_name="Other Doctor Patient",
         date=q_date,
         start_time=time(10, 0),
         end_time=time(10, 30),
@@ -335,7 +360,7 @@ def test_staff_doctor_cannot_access_or_complete_other_doctor_appointment(
 
 
 def test_receptionist_can_book_and_cancel_appointments(
-    client, db_session, clinic_owner, receptionist_headers
+    client, db_session, clinic_owner, staff_doctor, receptionist_headers
 ):
     """Test 7: Receptionists are NOT restricted from booking or cancelling appointments."""
     q_date = date(2026, 11, 20)
@@ -351,6 +376,7 @@ def test_receptionist_can_book_and_cancel_appointments(
     db_session.commit()
 
     booking_payload = {
+        "staff_id": str(staff_doctor.id),
         "patient_name": "Receptionist Booked Patient",
         "patient_contact": "+919876511111",
         "date": "2026-11-20",
@@ -441,6 +467,7 @@ def test_specialist_staff_doctor_classification_and_nurse_exclusion(
 
     # Cardiologist is guarded by is_staff_doctor and blocked from booking
     booking_payload = {
+        "staff_id": str(uuid.uuid4()),
         "patient_name": "Test Patient",
         "patient_contact": "+919876500000",
         "date": "2026-11-20",
@@ -486,17 +513,7 @@ def test_non_doctor_staff_cannot_complete_any_appointment(
     """Test 9 (#25): Non-doctor staff (e.g. Receptionist) cannot complete any appointment."""
     q_date = date(2026, 11, 20)
 
-    # 1. Primary doctor appointment
-    appt_owner = Appointment(
-        doctor_id=clinic_owner.id,
-        staff_id=None,
-        patient_name="Owner Patient",
-        date=q_date,
-        start_time=time(10, 0),
-        end_time=time(10, 30),
-        status="BOOKED",
-    )
-    # 2. Staff doctor appointment
+    # 1. Staff doctor appointment
     appt_staff = Appointment(
         doctor_id=clinic_owner.id,
         staff_id=staff_doctor.id,
@@ -506,16 +523,8 @@ def test_non_doctor_staff_cannot_complete_any_appointment(
         end_time=time(11, 30),
         status="BOOKED",
     )
-    db_session.add_all([appt_owner, appt_staff])
+    db_session.add(appt_staff)
     db_session.commit()
-
-    # Receptionist attempts to complete owner appointment -> 403
-    res_comp_owner = client.post(
-        f"/api/v1/doctor/appointments/{appt_owner.id}/complete",
-        headers=receptionist_headers,
-    )
-    assert res_comp_owner.status_code == 403
-    assert "Non-doctor staff members are not permitted to complete appointments" in res_comp_owner.json()["detail"]
 
     # Receptionist attempts to complete staff doctor appointment -> 403
     res_comp_staff = client.post(
@@ -556,9 +565,21 @@ def test_nurse_cannot_complete_appointments(
     )
     nurse_headers = {"Authorization": f"Bearer {token}"}
 
+    staff_doc = StaffMember(
+        doctor_id=clinic_owner.id,
+        full_name="Dr. Clinic Physician",
+        phone="+919876543298",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff_doc)
+    db_session.commit()
+    db_session.refresh(staff_doc)
+
     appt = Appointment(
         doctor_id=clinic_owner.id,
-        staff_id=None,
+        staff_id=staff_doc.id,
         patient_name="Clinic Patient",
         date=q_date,
         start_time=time(15, 0),

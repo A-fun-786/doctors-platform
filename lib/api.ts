@@ -242,12 +242,11 @@ export interface DoctorWorkingHoursUpdatePayload {
 
 // Practitioner types
 export interface Practitioner {
-  id: string | null; // null for primary practice doctor
+  id: string;
   name: string;
   role: string;
   speciality?: string | null;
   department?: string | null;
-  is_primary: boolean;
 }
 
 // Appointment types
@@ -280,7 +279,7 @@ export interface AppointmentEntry {
 }
 
 export interface AppointmentCreatePayload {
-  staff_id?: string | null;
+  staff_id: string;
   patient_name: string;
   patient_contact?: string;
   patient_gender?: string;
@@ -848,7 +847,7 @@ export async function getPublicAvailableSlots(
 }
 
 /**
- * Retrieve clinic practitioners (Primary Doctor + Staff Doctors/Specialists) for the authenticated clinic.
+ * Retrieve clinic practitioners (active Staff Doctors/Specialists) for the authenticated clinic.
  */
 export async function getClinicPractitioners(): Promise<Practitioner[]> {
   return apiFetch<Practitioner[]>("/api/v1/doctor/practitioners", {
@@ -991,9 +990,7 @@ export async function getDoctorCalendar(
     from,
     to,
   });
-  if (staffId === "PRIMARY") {
-    params.set("primary_only", "true");
-  } else if (staffId) {
+  if (staffId && staffId !== "ALL") {
     params.set("staff_id", staffId);
   }
 

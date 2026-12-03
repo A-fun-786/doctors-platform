@@ -134,7 +134,7 @@ class DoctorResponse(BaseModel):
     avatar_url: Optional[str] = None
     auth_provider: str = "google"
     onboarding_completed: bool = False
-    role: Optional[str] = "Doctor"
+    role: Optional[str] = "Clinic Admin"
     user_type: Optional[str] = "doctor"  # "doctor" | "staff"
     staff_id: Optional[uuid.UUID] = None
     must_change_password: Optional[bool] = False
@@ -163,7 +163,7 @@ class DoctorMeResponse(BaseModel):
     onboarding_completed: bool = False
     auth_provider: str = "google"
     tenant: Optional[TenantResponse] = None
-    role: Optional[str] = "Doctor"
+    role: Optional[str] = "Clinic Admin"
     user_type: Optional[str] = "doctor"  # "doctor" | "staff"
     staff_id: Optional[uuid.UUID] = None
     can_manage_staff: Optional[bool] = True

@@ -138,7 +138,7 @@ def delete_doctor_schedule(
 )
 def get_doctor_available_slots(
     date: date = Query(..., description="Query date for available slots"),
-    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID or 'primary')"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -166,7 +166,7 @@ def get_public_available_slots(
     request: Request,
     slug: str,
     date: date = Query(..., description="Query date for available slots"),
-    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID or 'primary')"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     db: Session = Depends(get_db),
 ):
     """

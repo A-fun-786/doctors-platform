@@ -207,7 +207,7 @@ export default function DayView({
                         {apptEvents.map((event, aIdx) => {
                           const patientName = event.patient_name || "Patient";
                           const reason = event.reason || "General Visit";
-                          const docName = event.doctor_name || event.staff_name || "Primary Doctor";
+                          const docName = event.doctor_name || event.staff_name || "Assigned Doctor";
 
                           return (
                             <div

@@ -41,7 +41,8 @@ def db():
 
 
 def test_models_and_relationships(db):
-    """Verify Schedule and Appointment models, relationships with Doctor, and TimestampMixin."""
+    """Verify Schedule and Appointment models, relationships with Doctor/StaffMember, and TimestampMixin."""
+    from app.models.staff import StaffMember
     doctor = Doctor(
         email=f"doc-{uuid.uuid4().hex[:6]}@example.com",
         full_name="Dr. Gregory House",
@@ -49,6 +50,18 @@ def test_models_and_relationships(db):
     db.add(doctor)
     db.commit()
     db.refresh(doctor)
+
+    staff_doc = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Dr. Eric Foreman",
+        phone="+919000000011",
+        role="Doctor",
+        speciality="Neurologist",
+        status="active",
+    )
+    db.add(staff_doc)
+    db.commit()
+    db.refresh(staff_doc)
 
     # Add schedule entry
     schedule = Schedule(
@@ -61,6 +74,7 @@ def test_models_and_relationships(db):
     # Add appointment
     appointment = Appointment(
         doctor_id=doctor.id,
+        staff_id=staff_doc.id,
         patient_name="John Doe",
         patient_contact="john@example.com",
         date=date(2026, 10, 12),
@@ -82,7 +96,8 @@ def test_models_and_relationships(db):
 
 
 def test_appointment_unique_slot_constraint(db):
-    """Verify uq_doctor_appointment_slot prevents double booking the same slot."""
+    """Verify uq_staff_doctor_active_slot prevents double booking the same slot."""
+    from app.models.staff import StaffMember
     doctor = Doctor(
         email=f"doc-{uuid.uuid4().hex[:6]}@example.com",
         full_name="Dr. James Wilson",
@@ -91,8 +106,21 @@ def test_appointment_unique_slot_constraint(db):
     db.commit()
     db.refresh(doctor)
 
+    staff_doc = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Dr. Allison Cameron",
+        phone="+919000000012",
+        role="Doctor",
+        speciality="Immunologist",
+        status="active",
+    )
+    db.add(staff_doc)
+    db.commit()
+    db.refresh(staff_doc)
+
     app1 = Appointment(
         doctor_id=doctor.id,
+        staff_id=staff_doc.id,
         patient_name="Patient 1",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -101,9 +129,10 @@ def test_appointment_unique_slot_constraint(db):
     db.add(app1)
     db.commit()
 
-    # Attempt second appointment for same doctor, date, start_time
+    # Attempt second appointment for same staff doctor, date, start_time
     app2 = Appointment(
         doctor_id=doctor.id,
+        staff_id=staff_doc.id,
         patient_name="Patient 2",
         date=date(2026, 10, 12),
         start_time=time(10, 0),

@@ -63,12 +63,8 @@ export default function AgendaView({
   const filteredEvents = useMemo(() => {
     return relevantEvents.filter(({ event }) => {
       // Practitioner filter
-      if (selectedPractitionerId) {
-        if (selectedPractitionerId === "PRIMARY") {
-          if (event.staff_id !== null && event.staff_id !== undefined) return false;
-        } else {
-          if (event.staff_id !== selectedPractitionerId) return false;
-        }
+      if (selectedPractitionerId && selectedPractitionerId !== "ALL") {
+        if (event.staff_id !== selectedPractitionerId) return false;
       }
 
       // Status filter
@@ -218,7 +214,7 @@ export default function AgendaView({
             <tbody className="divide-y divide-slate-100">
               {sortedEvents.map(({ date, event }, idx) => {
                 const patientName = event.patient_name || "Patient";
-                const docName = event.doctor_name || event.staff_name || "Primary Doctor";
+                const docName = event.doctor_name || event.staff_name || "Assigned Doctor";
                 const isCompleted = (event.status || "").toUpperCase() === "COMPLETED";
 
                 return (

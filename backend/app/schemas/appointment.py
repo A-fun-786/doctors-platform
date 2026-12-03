@@ -8,7 +8,7 @@ AppointmentStatus = Literal["BOOKED", "COMPLETED", "CANCELLED"]
 
 class AppointmentCreateRequest(BaseModel):
     """Payload to create an appointment."""
-    staff_id: Optional[uuid.UUID] = None
+    staff_id: uuid.UUID
     patient_name: str = Field(..., min_length=1)
     patient_contact: Optional[str] = None
     patient_gender: Optional[str] = None
@@ -64,7 +64,7 @@ class AppointmentResponse(BaseModel):
 
     id: uuid.UUID
     doctor_id: uuid.UUID
-    staff_id: Optional[uuid.UUID] = None
+    staff_id: uuid.UUID
     staff_name: Optional[str] = None
     doctor_name: Optional[str] = None
     patient_id: Optional[uuid.UUID] = None
@@ -88,13 +88,12 @@ class AppointmentResponse(BaseModel):
 
 
 class PractitionerResponse(BaseModel):
-    """Clinic practitioner (Primary practice owner or associate doctor/staff)."""
-    id: Optional[uuid.UUID] = None  # None for primary doctor
+    """Clinic practitioner (employed/staff doctor or clinical specialist)."""
+    id: uuid.UUID
     name: str
     role: str
     speciality: Optional[str] = None
     department: Optional[str] = None
-    is_primary: bool = False
 
 
 class AppointmentListResponse(BaseModel):

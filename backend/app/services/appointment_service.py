@@ -133,9 +133,8 @@ def _validate_slot_against_schedule(
                 detail="Slot does not fall within doctor's working hours",
             )
 
-    # 2. Check exclusions: LEAVE, HOLIDAY, BLOCKED
-    # If staff_id is set, only clinic-wide HOLIDAY blocks; LEAVE/BLOCKED belong to primary doctor
-    exclusion_types = ["HOLIDAY"] if staff_id is not None else ["LEAVE", "HOLIDAY", "BLOCKED"]
+    # 2. Check exclusions: LEAVE, HOLIDAY, BLOCKED (all apply clinic-wide)
+    exclusion_types = ["LEAVE", "HOLIDAY", "BLOCKED"]
     exclusions = (
         db.query(Schedule)
         .filter(
@@ -181,36 +180,34 @@ def _stage_appointment(
     Validate appointment constraints and stage a new Appointment on the session
     without committing.
     """
-    staff = None
-    if payload.staff_id is not None:
-        staff = (
-            db.query(StaffMember)
-            .filter(
-                StaffMember.id == payload.staff_id,
-                StaffMember.doctor_id == doctor_id,
-            )
-            .first()
+    staff = (
+        db.query(StaffMember)
+        .filter(
+            StaffMember.id == payload.staff_id,
+            StaffMember.doctor_id == doctor_id,
         )
-        if not staff:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Selected staff doctor was not found",
-            )
-        if staff.status == "on_leave":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Dr. {staff.full_name} is currently on leave",
-            )
-        if staff.status != "active":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Staff member is {staff.status} and cannot accept appointments",
-            )
-        if not is_doctor_role(staff.role):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Staff member {staff.full_name} is not a clinical practitioner",
-            )
+        .first()
+    )
+    if not staff:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected staff doctor was not found",
+        )
+    if staff.status == "on_leave":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Dr. {staff.full_name} is currently on leave",
+        )
+    if staff.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff member is {staff.status} and cannot accept appointments",
+        )
+    if not is_doctor_role(staff.role):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff member {staff.full_name} is not a clinical practitioner",
+        )
 
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
@@ -224,27 +221,22 @@ def _stage_appointment(
     )
 
     # Check existing active appointment overlapping with requested interval for THIS doctor
-    conflict_query = (
+    existing = (
         db.query(Appointment)
         .filter(
             Appointment.doctor_id == doctor_id,
+            Appointment.staff_id == payload.staff_id,
             Appointment.date == payload.date,
             Appointment.status != "CANCELLED",
             Appointment.start_time < payload.end_time,
             Appointment.end_time > payload.start_time,
         )
+        .first()
     )
-    if payload.staff_id is not None:
-        conflict_query = conflict_query.filter(Appointment.staff_id == payload.staff_id)
-    else:
-        conflict_query = conflict_query.filter(Appointment.staff_id.is_(None))
-
-    existing = conflict_query.first()
     if existing:
-        doc_label = staff.full_name if staff else "Primary Doctor"
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Slot already booked for {doc_label}",
+            detail=f"Slot already booked for {staff.full_name}",
         )
 
     appointment = Appointment(
@@ -552,23 +544,19 @@ def reschedule_appointment(
         now=now,
     )
 
-    conflict_query = (
+    conflict = (
         db.query(Appointment)
         .filter(
             Appointment.doctor_id == doctor_id,
+            Appointment.staff_id == target_staff_id,
             Appointment.date == payload.date,
             Appointment.status != "CANCELLED",
             Appointment.start_time < payload.end_time,
             Appointment.end_time > payload.start_time,
             Appointment.id != appointment_id,
         )
+        .first()
     )
-    if target_staff_id is not None:
-        conflict_query = conflict_query.filter(Appointment.staff_id == target_staff_id)
-    else:
-        conflict_query = conflict_query.filter(Appointment.staff_id.is_(None))
-
-    conflict = conflict_query.first()
     if conflict:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -622,7 +610,6 @@ def list_appointments(
     page_size: int,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
-    primary_only: Optional[bool] = None,
 ) -> Tuple[List[Appointment], int]:
     """
     Retrieve paginated appointments for doctor with optional status, date, and staff filters.
@@ -631,7 +618,6 @@ def list_appointments(
         doctor_id=doctor_id,
         status_filter=status_filter,
         staff_id=staff_id,
-        primary_only=primary_only,
         from_date=from_date,
         to_date=to_date,
         page=page,
@@ -644,25 +630,9 @@ def list_practitioners(
     db: Session,
 ) -> List[dict]:
     """
-    List all practitioners available for appointments in the clinic:
-    - Primary doctor (practice owner)
-    - Active staff members who are doctors, consultants, physicians, or clinical personnel
+    List all active staff doctors/practitioners available for appointments in the clinic.
+    Clinic Admin accounts are not listed as practitioners.
     """
-    doctor = db.query(Doctor).filter(Doctor.id == doctor_id).first()
-    if not doctor:
-        return []
-
-    practitioners = [
-        {
-            "id": None,
-            "name": doctor.full_name,
-            "role": "Primary Doctor (Owner)",
-            "speciality": doctor.speciality or "General Practice",
-            "department": "Clinical",
-            "is_primary": True,
-        }
-    ]
-
     staff_members = (
         db.query(StaffMember)
         .filter(
@@ -673,6 +643,7 @@ def list_practitioners(
         .all()
     )
 
+    practitioners: List[dict] = []
     for s in staff_members:
         if s.is_doctor:
             practitioners.append({
@@ -681,7 +652,6 @@ def list_practitioners(
                 "role": s.role,
                 "speciality": s.speciality or s.role,
                 "department": s.department,
-                "is_primary": False,
             })
 
     return practitioners

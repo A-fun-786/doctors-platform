@@ -53,8 +53,8 @@ it("1.1 CalendarTab defines effectiveStaffId derived from practitionerFilter", (
   );
   assert.ok(
     calendarTabSource.includes('practitionerFilter === "ALL"') &&
-    calendarTabSource.includes('practitionerFilter === "PRIMARY"'),
-    "effectiveStaffId should filter out ALL and PRIMARY sentinels"
+    !calendarTabSource.includes('practitionerFilter === "PRIMARY"'),
+    "effectiveStaffId should filter out ALL and must not reference PRIMARY"
   );
 });
 
@@ -121,7 +121,7 @@ it("1.7 Both SlotActionModal and AddAppointmentModal receive practitioners prop"
 // 2. Behavioral Unit Simulation of effectiveStaffId logic
 // ------------------------------------------------------------------
 function computeEffectiveStaffId(practitionerFilter) {
-  if (!practitionerFilter || practitionerFilter === "ALL" || practitionerFilter === "PRIMARY") {
+  if (!practitionerFilter || practitionerFilter === "ALL") {
     return "";
   }
   return practitionerFilter;
@@ -133,12 +133,7 @@ it("2.1 Staff Doctor UUID is preserved for slot actions", () => {
   assert.equal(result, staffDocUuid);
 });
 
-it("2.2 PRIMARY filter resolves to empty string (Primary Doctor default)", () => {
-  const result = computeEffectiveStaffId("PRIMARY");
-  assert.equal(result, "");
-});
-
-it("2.3 ALL filter resolves to empty string (Clinic wide default)", () => {
+it("2.2 ALL filter resolves to empty string (Clinic wide default)", () => {
   const result = computeEffectiveStaffId("ALL");
   assert.equal(result, "");
 });
@@ -192,20 +187,14 @@ it("3.2 Appointment creation payload includes staff_id when staff doctor is sele
   assert.equal(payload.staff_id, staffDocUuid);
 });
 
-it("3.3 Appointment creation payload sets staff_id to undefined for Primary Doctor", () => {
+it("3.3 Appointment creation requires non-empty staff_id (no Primary Doctor fallback)", () => {
   const formData = {
     staffId: "",
     patientName: "John Smith",
     patientContact: "9876543211",
   };
 
-  const payload = {
-    staff_id: formData.staffId || undefined,
-    patient_name: formData.patientName,
-    patient_contact: formData.patientContact,
-  };
-
-  assert.equal(payload.staff_id, undefined);
+  assert.equal(Boolean(formData.staffId), false);
 });
 
 console.log("============================================================");

@@ -93,7 +93,18 @@ def clinic_setup(db_session):
         status="active",
         can_login=True,
     )
+    staff_doctor2 = StaffMember(
+        id=uuid.uuid4(),
+        doctor_id=primary_doc.id,
+        full_name="Dr. John Connor",
+        phone="+1 555-0200",
+        role="Doctor",
+        department="General",
+        status="active",
+        can_login=False,
+    )
     db_session.add(staff_doctor)
+    db_session.add(staff_doctor2)
     db_session.commit()
 
     token = create_access_token(str(primary_doc.id))
@@ -103,6 +114,7 @@ def clinic_setup(db_session):
         "doctor": primary_doc,
         "tenant": tenant,
         "staff": staff_doctor,
+        "staff2": staff_doctor2,
         "headers": headers,
     }
 
@@ -110,6 +122,7 @@ def clinic_setup(db_session):
 def test_adjacent_slots_no_collision(client, clinic_setup):
     """Adjacent intervals [10:00, 10:30) and [10:30, 11:00) must both succeed."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     # Appointment 1: 10:00 - 10:30
@@ -117,6 +130,7 @@ def test_adjacent_slots_no_collision(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Alpha",
             "date": target_date,
             "start_time": "10:00:00",
@@ -130,6 +144,7 @@ def test_adjacent_slots_no_collision(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Beta",
             "date": target_date,
             "start_time": "10:30:00",
@@ -142,12 +157,14 @@ def test_adjacent_slots_no_collision(client, clinic_setup):
 def test_tail_overlap_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 10:30-11:30 (Tail overlap). Must return 409."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Alpha",
             "date": target_date,
             "start_time": "10:00:00",
@@ -160,6 +177,7 @@ def test_tail_overlap_rejected_with_409(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Beta",
             "date": target_date,
             "start_time": "10:30:00",
@@ -173,12 +191,14 @@ def test_tail_overlap_rejected_with_409(client, clinic_setup):
 def test_head_overlap_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 09:30-10:30 (Head overlap). Must return 409."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Alpha",
             "date": target_date,
             "start_time": "10:00:00",
@@ -191,6 +211,7 @@ def test_head_overlap_rejected_with_409(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Beta",
             "date": target_date,
             "start_time": "09:30:00",
@@ -204,12 +225,14 @@ def test_head_overlap_rejected_with_409(client, clinic_setup):
 def test_enclosed_interval_rejected_with_409(client, clinic_setup):
     """Existing: 10:00-11:00. Attempt: 10:15-10:45 (Enclosed sub-interval). Must return 409."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Alpha",
             "date": target_date,
             "start_time": "10:00:00",
@@ -222,6 +245,7 @@ def test_enclosed_interval_rejected_with_409(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Beta",
             "date": target_date,
             "start_time": "10:15:00",
@@ -235,12 +259,14 @@ def test_enclosed_interval_rejected_with_409(client, clinic_setup):
 def test_enclosing_interval_rejected_with_409(client, clinic_setup):
     """Existing: 10:15-10:45. Attempt: 10:00-11:00 (Enclosing super-interval). Must return 409."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Alpha",
             "date": target_date,
             "start_time": "10:15:00",
@@ -253,6 +279,7 @@ def test_enclosing_interval_rejected_with_409(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Beta",
             "date": target_date,
             "start_time": "10:00:00",
@@ -264,21 +291,22 @@ def test_enclosing_interval_rejected_with_409(client, clinic_setup):
 
 
 def test_same_time_different_practitioners_allowed(client, clinic_setup):
-    """Primary doctor and Staff doctor can both be booked at overlapping times."""
+    """Two different staff doctors can both be booked at overlapping times."""
     headers = clinic_setup["headers"]
     staff_id = clinic_setup["staff"].id
+    staff2_id = clinic_setup["staff2"].id
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
-    # Primary Doctor: 10:00 - 11:00
+    # Staff Doctor 2: 10:00 - 11:00
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
-            "patient_name": "Patient for Primary",
+            "patient_name": "Patient for Staff 2",
             "date": target_date,
             "start_time": "10:00:00",
             "end_time": "11:00:00",
-            "staff_id": None,
+            "staff_id": str(staff2_id),
         },
     )
     assert res1.status_code == 201
@@ -301,12 +329,14 @@ def test_same_time_different_practitioners_allowed(client, clinic_setup):
 def test_cancelled_appointment_does_not_block_overlapping_slot(client, clinic_setup):
     """A cancelled appointment frees the time window for overlapping bookings."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient to Cancel",
             "date": target_date,
             "start_time": "10:00:00",
@@ -329,6 +359,7 @@ def test_cancelled_appointment_does_not_block_overlapping_slot(client, clinic_se
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "New Patient",
             "date": target_date,
             "start_time": "10:30:00",
@@ -342,11 +373,12 @@ def test_completed_appointment_blocks_overlapping_slot(client, clinic_setup, db_
     """Completed appointments occupied practitioner time and must block overlapping slots."""
     headers = clinic_setup["headers"]
     doctor = clinic_setup["doctor"]
+    staff = clinic_setup["staff"]
     target_date = date.today() + timedelta(days=7)
 
     completed_appt = Appointment(
         doctor_id=doctor.id,
-        staff_id=None,
+        staff_id=staff.id,
         patient_name="Completed Patient",
         date=target_date,
         start_time=time(10, 0),
@@ -361,6 +393,7 @@ def test_completed_appointment_blocks_overlapping_slot(client, clinic_setup, db_
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(staff.id),
             "patient_name": "New Patient",
             "date": str(target_date),
             "start_time": "10:30:00",
@@ -374,6 +407,7 @@ def test_completed_appointment_blocks_overlapping_slot(client, clinic_setup, db_
 def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
     """Rescheduling to an overlapping slot occupied by another appointment must return 409."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     # Appointment 1: 09:00 - 10:00
@@ -381,6 +415,7 @@ def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient 1",
             "date": target_date,
             "start_time": "09:00:00",
@@ -395,6 +430,7 @@ def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient 2",
             "date": target_date,
             "start_time": "10:00:00",
@@ -420,12 +456,14 @@ def test_reschedule_overlapping_slot_rejected(client, clinic_setup):
 def test_reschedule_to_own_slot_succeeds(client, clinic_setup):
     """Rescheduling an appointment to its own slot (or sub-slot) ignores itself."""
     headers = clinic_setup["headers"]
+    staff_id = str(clinic_setup["staff"].id)
     target_date = (date.today() + timedelta(days=7)).isoformat()
 
     res = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": staff_id,
             "patient_name": "Patient Self",
             "date": target_date,
             "start_time": "10:00:00",
@@ -451,11 +489,12 @@ def test_reschedule_to_own_slot_succeeds(client, clinic_setup):
 def test_database_trigger_blocks_raw_overlapping_insert(db_session, clinic_setup):
     """Raw insert directly into DB bypassing application layer triggers SQLite IntegrityError."""
     doctor = clinic_setup["doctor"]
+    staff = clinic_setup["staff"]
     q_date = date(2026, 12, 1)
 
     a1 = Appointment(
         doctor_id=doctor.id,
-        staff_id=None,
+        staff_id=staff.id,
         date=q_date,
         start_time=time(10, 0),
         end_time=time(11, 0),
@@ -467,7 +506,7 @@ def test_database_trigger_blocks_raw_overlapping_insert(db_session, clinic_setup
 
     a2 = Appointment(
         doctor_id=doctor.id,
-        staff_id=None,
+        staff_id=staff.id,
         date=q_date,
         start_time=time(10, 30),
         end_time=time(11, 30),
@@ -485,11 +524,12 @@ def test_database_trigger_blocks_raw_overlapping_insert(db_session, clinic_setup
 def test_database_trigger_blocks_raw_overlapping_update(db_session, clinic_setup):
     """Raw update directly into DB to overlap an existing appointment triggers SQLite IntegrityError."""
     doctor = clinic_setup["doctor"]
+    staff = clinic_setup["staff"]
     q_date = date(2026, 12, 1)
 
     a1 = Appointment(
         doctor_id=doctor.id,
-        staff_id=None,
+        staff_id=staff.id,
         date=q_date,
         start_time=time(10, 0),
         end_time=time(11, 0),
@@ -498,7 +538,7 @@ def test_database_trigger_blocks_raw_overlapping_update(db_session, clinic_setup
     )
     a2 = Appointment(
         doctor_id=doctor.id,
-        staff_id=None,
+        staff_id=staff.id,
         date=q_date,
         start_time=time(11, 0),
         end_time=time(12, 0),

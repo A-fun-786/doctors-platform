@@ -396,6 +396,13 @@ class StaffService:
                 ),
             )
 
+        # Clean up any CANCELLED historical rows before deleting so staff_id NOT NULL + RESTRICT succeeds
+        self.db.query(Appointment).filter(
+            Appointment.doctor_id == doctor_id,
+            Appointment.staff_id == staff_id,
+            Appointment.status == "CANCELLED",
+        ).delete(synchronize_session=False)
+
         self.db.delete(staff)
         self.db.commit()
         return True

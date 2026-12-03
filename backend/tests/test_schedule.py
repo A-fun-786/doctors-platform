@@ -564,15 +564,14 @@ def test_available_slots_accepts_valid_staff_doctor(client, doctor_a, headers_a,
 
 
 def test_available_slots_accepts_primary_doctor_flag(client, doctor_a, headers_a):
-    """GET /doctor/available-slots accepts staff_id=primary (case-insensitive)."""
+    """GET /doctor/available-slots rejects legacy staff_id=primary sentinel with 400 Bad Request."""
     client.post("/api/v1/doctor/schedule", json={
         "date": "2026-12-07", "start_time": "10:00:00", "end_time": "11:00:00", "type": "AVAILABLE"
     }, headers=headers_a)
 
     for sentinel in ["primary", "PRIMARY", "Primary"]:
         res = client.get(f"/api/v1/doctor/available-slots?date=2026-12-07&staff_id={sentinel}", headers=headers_a)
-        assert res.status_code == 200
-        assert len(res.json()) == 2
+        assert res.status_code == 400
 
 
 def test_public_available_slots_validates_staff_id(client, doctor_a, db_session):
