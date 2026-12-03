@@ -12,6 +12,8 @@ from app.schemas.auth import (
     EmailRegisterRequest,
     EmailLoginRequest,
     ChangePasswordRequest,
+    StaffCodeResetRequest,
+    StaffCodeResetResponse,
     AuthResponse,
     DoctorMeResponse,
     TenantResponse,
@@ -157,4 +159,26 @@ def change_password(
         current_doctor=current_doctor,
         new_password=payload.new_password,
         current_password=payload.current_password,
+    )
+
+
+@router.post(
+    "/staff/reset-password",
+    response_model=StaffCodeResetResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Set or Reset Staff Password via One-Time Code",
+    description="Public endpoint for staff members to set their initial password or reset a forgotten password using a clinic-issued 6-digit code.",
+)
+@limiter.limit(settings.RATE_LIMIT_STAFF_RESET)
+def staff_reset_password_with_code(
+    request: Request,
+    payload: StaffCodeResetRequest,
+    db: Session = Depends(get_db),
+) -> StaffCodeResetResponse:
+    """Verify a 6-digit clinic reset code and update the staff member's password."""
+    return auth_service.reset_staff_password_with_code(
+        db=db,
+        username=payload.username,
+        code=payload.code,
+        new_password=payload.new_password,
     )

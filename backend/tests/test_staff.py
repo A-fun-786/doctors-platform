@@ -371,7 +371,8 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
     )
     assert disable_res.status_code == 200
     assert disable_res.json()["can_login"] is False
-    assert disable_res.json()["token_version"] == 2
+    # Status transition active -> on_leave bumped token_version to 2; disabling can_login bumped it to 3
+    assert disable_res.json()["token_version"] == 3
 
     # Attempt login after disabling -> must be rejected (401 unauthorized)
     disabled_login_res = client.post(

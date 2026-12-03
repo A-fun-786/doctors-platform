@@ -1,11 +1,11 @@
-# Feature Execution Progress: Issue #97 Staff Self-Service Reset Code (Phases 0–2)
+# Feature Execution Progress: Issue #97 Staff Self-Service Reset Code (Phases 0–3)
 
 ## 1. Summary
-Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HMAC-SHA256 6-digit reset code generator), and Phase 2 (removal of owner-set staff passwords) from the Issue #97 implementation plan. In Phase 2, removed `password` and `must_change_password` inputs from `StaffMemberCreate` and `StaffMemberUpdate` with `extra="forbid"`, deleted `StaffPasswordResetRequest`, `StaffService.reset_staff_password`, and `POST /api/v1/staff/{staff_id}/reset-password`, initialized new login-enabled staff with `hashed_password=None` and `must_change_password=False`, incremented `token_version` when `can_login` transitions from on to off, and exposed `has_password: bool` on `StaffMemberResponse`. Updated affected backend tests and verified all automated checks plus a live HTTP server check.
+Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HMAC-SHA256 6-digit reset code generator), Phase 2 (removal of owner-set staff passwords), and Phase 3 (reset code generation and self-service code-reset endpoints) from the Issue #97 implementation plan. In Phase 3, added `GET /api/v1/staff/{staff_id}/reset-code` (clinic-owner-only via `require_doctor_owner`, tenant-isolated, eligibility-checked, `Cache-Control: no-store`) and the public rate-limited `POST /api/v1/auth/staff/reset-password` endpoint (`@limiter.limit(RATE_LIMIT_STAFF_RESET)`). Implemented `AuthService.reset_staff_password_with_code` with strict `@` rejection, per-User-ID failure lockout (`staff-reset-fail:{lower(username)}` via `STAFF_RESET_MAX_FAILS`), uniform constant-time HMAC verification using a dummy staff stub for missing/ineligible accounts, generic `400 "Invalid User ID or code"` errors, strong password validation (`400`), password-reuse prevention, `token_version` increment with timestamp update, and structured logging without codes or passwords. Added `backend/tests/test_staff_reset_code.py` and verified all automated checks and a live HTTP server check.
 
 ## 2. Plan Reference
-- **Plan path:** `/Users/mdaffanahmed/.gemini/antigravity/brain/a8e8f37f-156d-4ee6-beb4-02d0534b9a7f/implementation_plan.md` (Phases 0, 1, and 2 executed; Phases 3–6 pending)
-- **Base commit SHA:** `139055a0eec29f98a7a85be951509225b8a59093` (`feat/staff-management`); Phase 2 base HEAD: `096108d9a5ec6df62a68a1047472ffd3464d214a`
+- **Plan path:** `/Users/mdaffanahmed/.gemini/antigravity/brain/a8e8f37f-156d-4ee6-beb4-02d0534b9a7f/implementation_plan.md` (Phases 0–3 executed; Phases 4–6 pending)
+- **Base commit SHA:** `139055a0eec29f98a7a85be951509225b8a59093` (`feat/staff-management`); Phase 2 base HEAD: `096108d9a5ec6df62a68a1047472ffd3464d214a`; Phase 3 base HEAD: `49674525608f75dec4c956314aaefdab3eee2fd6`
 - **Working branch:** `fix/issue-97-staff-reset-code`
 
 ## 3. Changes
@@ -20,7 +20,13 @@ Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HM
 | `backend/tests/test_auth.py` | Modified (Phase 2) | Removed obsolete `"password"` field from staff creation payloads in Issue #36 email-shadowing tests. |
 | `backend/tests/test_staff.py` | Modified (Phase 2) | Updated staff fixtures/tests for passwordless creation, `has_password`, `extra="forbid"`, and `can_login=False` `token_version` bump using a temporary DB password helper. |
 | `backend/tests/test_staff_auth.py` | Modified (Phase 2) | Updated staff auth tests for Phase 2 behavior, verified legacy `must_change_password=True` compatibility, verified legacy reset endpoint removal, and added `test_can_login_toggle_without_password_and_code_invalidation`. |
-| `docs/features/staff_reset_code_progress.md` | Modified | Updated execution record through Phase 2. |
+| `backend/app/schemas/staff.py` | Modified (Phase 3) | Added `StaffResetCodeResponse` (`code`, `expires_at`, `step_seconds`). |
+| `backend/app/schemas/auth.py` | Modified (Phase 3) | Added `StaffCodeResetRequest` and `StaffCodeResetResponse`. |
+| `backend/app/api/routes/staff.py` | Modified (Phase 3) | Added `GET /api/v1/staff/{staff_id}/reset-code` with `require_doctor_owner`, tenant isolation, eligibility checks, and `Cache-Control: no-store`. |
+| `backend/app/services/auth_service.py` | Modified (Phase 3) | Added `AuthService.reset_staff_password_with_code` with `@` rejection, per-User-ID failure lockout, constant-time dummy verification, password strength & reuse checks, `token_version` increment, and safe logging. |
+| `backend/app/api/routes/auth.py` | Modified (Phase 3) | Added public rate-limited `POST /api/v1/auth/staff/reset-password` route (`@limiter.limit(settings.RATE_LIMIT_STAFF_RESET)`). |
+| `backend/tests/test_staff_reset_code.py` | Added (Phase 3) | Added 8 automated tests covering per-person codes, cross-clinic 404, role 403, eligibility 400, happy path, session/code revocation, time-window expiry, generic 400 errors, weak password 400, per-IP & per-User-ID 429 limits, and log redaction. |
+| `docs/features/staff_reset_code_progress.md` | Modified | Updated execution record through Phase 3. |
 
 ## 4. Decisions
 1. **Use `time.time()` returning `float` in `_now()`:**
@@ -59,41 +65,58 @@ Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HM
    - *Reasoning:* `must_change_password` remains in `StaffMember` and `deps.py` for legacy data, and `scripts/test_issue37_must_change_password.mjs` checks that this test function and its assertions remain in `test_staff_auth.py`.
    - *Alternatives:* Deleting the test. Rejected because it would drop legacy Issue #37 regression coverage and break frontend verification scripts.
    - *Consequences:* Both new-staff provisioning (`must_change_password=False`, `has_password=False`) and legacy forced-password-change enforcement remain verified.
+10. **Validate `@`, `^\d{6}$`, and `validate_strong_password` inside `AuthService.reset_staff_password_with_code` rather than Pydantic field validators (Phase 3):**
+    - *Reasoning:* FastAPI's `RequestValidationError` handler converts Pydantic `ValueError`s into HTTP 422 `VALIDATION_ERROR` responses, whereas the plan requires User IDs with `@`, non-matching codes, unknown IDs, and weak passwords to return HTTP 400 (and identical `400 "Invalid User ID or code"` for identifier/code failures).
+    - *Alternatives:* Pydantic `@field_validator` on `StaffCodeResetRequest`. Rejected because it would return 422 and break generic error parity.
+    - *Consequences:* `StaffCodeResetRequest` validates field types while `AuthService` returns uniform `400` responses.
+11. **Track per-User-ID failures via `limiter._limiter` (`test` / `hit` / `clear`) with `limits.parse(settings.STAFF_RESET_MAX_FAILS)` (Phase 3):**
+    - *Reasoning:* Reuses SlowAPI's configured `MemoryStorage`/Redis backend and `STAFF_RESET_MAX_FAILS` expiry semantics (`5/15 minutes`), automatically resets when tests call `limiter.reset()`, and clears cleanly on successful reset. After 5 failed attempts (`test()` returns `False`), the next attempt returns `429`.
+    - *Alternatives:* Hand-rolling a separate in-memory dict or bypassing `limits` expiry parsing. Rejected to avoid storage divergence and memory leaks in production.
+    - *Consequences:* Per-User-ID lockouts enforce across rotated `X-Forwarded-For` IPs and integrate with existing test fixtures.
+12. **Verify `staff.hashed_password` reuse only after reset code verification succeeds, and use `_DUMMY_STAFF` for ineligible/missing accounts (Phase 3):**
+    - *Reasoning:* Checking password reuse before verifying the 6-digit code would allow an unauthenticated password-oracle attack; calling `verify_staff_reset_code(_DUMMY_STAFF, code)` keeps missing/disabled/inactive user paths timing-consistent with wrong-code paths.
+    - *Alternatives:* Short-circuiting on `staff is None` or checking reuse before code verification. Rejected for timing and password-oracle security reasons.
+    - *Consequences:* Response timing and error payloads remain uniform across invalid identifiers, disabled login, inactive accounts, and wrong codes.
+13. **Place `StaffResetCodeResponse` in `backend/app/schemas/staff.py` (Phase 3):**
+    - *Reasoning:* Keeps all `/api/v1/staff/*` response models together alongside `StaffMemberResponse` and `StaffSummaryMetricsResponse`.
+    - *Alternatives:* Defining it in `schemas/auth.py`. Rejected to maintain module cohesion.
+    - *Consequences:* Minor addition to `schemas/staff.py`.
 
 ## 5. Deviations from Plan
-- **Test helper mechanism in Phase 2 (`backend/tests/test_staff.py`, `backend/tests/test_staff_auth.py`):** The Phase 2 watch-out note mentions updating test fixtures to set up passwords with the new code flow. Because the code-reset endpoints are in Phase 3 (not yet executed), Phase 2 tests temporarily provision `hashed_password` via `_set_staff_password_in_db` in `db_session`; Phase 3/6 will swap this helper to the HTTP code flow.
-- **Model property in `backend/app/models/staff.py`:** Added `@property def has_password` on `StaffMember` (in addition to the three files listed in Phase 2) so FastAPI ORM serialization populates `StaffMemberResponse.has_password` uniformly without DB changes.
+- **Test helper mechanism in Phase 2 (`backend/tests/test_staff.py`, `backend/tests/test_staff_auth.py`):** The Phase 2 watch-out note mentions updating test fixtures to set up passwords with the new code flow. Because the code-reset endpoints were implemented in Phase 3, Phase 2 tests temporarily provision `hashed_password` via `_set_staff_password_in_db`; Phase 6 will swap those helpers to the HTTP code flow.
+- **Model property in `backend/app/models/staff.py` (Phase 2):** Added `@property def has_password` on `StaffMember` so FastAPI ORM serialization populates `StaffMemberResponse.has_password` uniformly without DB changes.
+- **Schema placement & early test file in Phase 3 (`backend/app/schemas/staff.py`, `backend/tests/test_staff_reset_code.py`):** Added `StaffResetCodeResponse` in `schemas/staff.py` (instead of `schemas/auth.py`) and created `backend/tests/test_staff_reset_code.py` during Phase 3 (instead of waiting until Phase 6) so all Phase 3 endpoint behaviors are verified by `pytest` immediately.
 
 ## 6. Assumptions
 - `JWT_SECRET_KEY` on `app.core.security.settings` remains the single secret source for both JWT signing and staff reset HMAC derivation, matching existing `create_access_token` / `decode_access_token` behavior.
-- Dedicated code-endpoint tests in `backend/tests/test_staff_reset_code.py` and frontend UI updates (`lib/api.ts`, `StaffTab.tsx`) remain scoped to Phases 3–6.
+- No global public-route allowlist exists in FastAPI middleware (`backend/app/api/deps.py` `allowed_paths` applies only to authenticated staff with legacy `must_change_password=True`); making `POST /api/v1/auth/staff/reset-password` omit `get_current_doctor` makes it public.
 - `StaffSelfPasswordChangeRequest` in `backend/app/schemas/staff.py` was left intact since only `StaffPasswordResetRequest` was specified for deletion.
+- Frontend API helpers, login link, `/staff/reset-password` page, `StaffTab.tsx` redesign, docs updates (`AGENTS.md`, `STAFF_MANAGEMENT_ARCHITECTURE.md`), and swapping `_set_staff_password_in_db` in older test files remain scoped to Phases 4–6.
 
 ## 7. Verification Results
-### Baseline (unmodified `fix/issue-97-staff-reset-code` @ `096108d` before Phase 2 edits)
+### Baseline (unmodified `fix/issue-97-staff-reset-code` @ `4967452` before Phase 3 edits)
 | Step | Type | Command | Result | Evidence |
 |---|---|---|---|---|
-| Backend tests | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | PASS | Exit 0; `294 passed, 30 warnings in 85.93s` |
-| Frontend tests, typecheck & lint | Automated | `npm test && npx tsc --noEmit && npm run lint` | PASS | Exit 0; all suites passed, no TS/ESLint errors |
+| Backend tests | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | PASS | Exit 0; `295 passed, 32 warnings in 72.97s` |
 
-### Post-Edit (Phase 2 on `fix/issue-97-staff-reset-code`)
+### Post-Edit (Phase 3 on `fix/issue-97-staff-reset-code`)
 | Step | Type | Command | Result | Evidence |
 |---|---|---|---|---|
-| Backend tests | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | PASS | Exit 0; `295 passed, 32 warnings in 82.52s`; 0 regressions vs baseline (+1 new Phase 2 test) |
+| Phase 3 reset-code tests | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests/test_staff_reset_code.py -v` | PASS | Exit 0; `7 passed` (initial suite before adding log-redaction test) |
+| Full backend tests | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | PASS | Exit 0; `303 passed, 32 warnings in 88.78s`; 0 regressions vs baseline (+8 new Phase 3 tests) |
 | Frontend tests, typecheck & lint | Automated | `npm test && npx tsc --noEmit && npm run lint` | PASS | Exit 0; all 20 script suites passed, `tsc` clean, `No ESLint warnings or errors` |
 | Production build | Automated | `npm run build` | PASS | Exit 0; `Compiled successfully`, 8 static/dynamic routes built |
-| Live HTTP API flow | AGENT_EXECUTABLE | Temp `uvicorn` on `127.0.0.1:18997` + `/tmp/issue97_phase2_check.db` | PASS | Exit 0; `LIVE_HTTP_PHASE2_CHECKS_PASSED` (verified `POST /staff` with `password` -> 422, without `password` -> 201 `has_password=false`/`must_change_password=false`, unset login -> 401 generic error, `PUT /staff/{id}` with `password` -> 422, legacy `POST /staff/{id}/reset-password` -> 404, `can_login=false` -> `token_version=2`) |
+| Live HTTP API flow | AGENT_EXECUTABLE | Temp `uvicorn` on `127.0.0.1:18998` + `/tmp/issue97_phase3_check.db` | PASS | Exit 0; `LIVE_HTTP_PHASE3_CHECKS_PASSED` (verified `GET /staff/{id}/reset-code` 200 + `Cache-Control: no-store`, 400 on `can_login=False`, 403 for staff caller, `POST /auth/staff/reset-password` 400 on `@`/weak password/code reuse, 200 setup + reset without token, old JWT 401 on `/auth/me`, and 429 after 5 failed attempts across rotated `X-Forwarded-For` IPs) |
 
 ## 8. Manual Steps Pending
-None for Phases 0–2 (end-to-end UI/API manual walkthrough applies after Phases 3–6 are implemented).
+None for Phases 0–3 (end-to-end UI/API manual walkthrough applies after Phases 4–6 are implemented).
 
 ## 9. Known Issues and Follow-ups
 - Frontend `StaffTab.tsx` and `lib/api.ts` still reference owner-set password inputs and `POST /staff/{id}/reset-password` until Phases 4–5 are executed.
-- Phases 3–6 of `implementation_plan.md` remain to be executed:
-  - Phase 3: Add `GET /api/v1/staff/{staff_id}/reset-code` and `POST /api/v1/auth/staff/reset-password` with per-IP and per-User-ID failure rate limiting.
+- Phases 4–6 of `implementation_plan.md` remain to be executed:
   - Phase 4: Frontend API helpers, login link, and `/staff/reset-password` page.
   - Phase 5: `StaffTab.tsx` redesign (owner code card, remove password inputs/drawers).
-  - Phase 6: Dedicated `backend/tests/test_staff_reset_code.py`, switch `_set_staff_password_in_db` helpers to code flow, frontend tests, docs updates, and final checks.
+  - Phase 6: Switch `_set_staff_password_in_db` helpers in `test_staff.py`/`test_staff_auth.py` to code flow, frontend tests, docs updates (`AGENTS.md`, `STAFF_MANAGEMENT_ARCHITECTURE.md`), and final checks.
 - Untracked `.worktrees/` directory exists in workspace and must remain excluded from staging.
 
 ## 10. Rollback

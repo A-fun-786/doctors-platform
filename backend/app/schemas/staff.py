@@ -256,3 +256,9 @@ class StaffSummaryMetricsResponse(BaseModel):
     active_staff: int
     doctors_count: int
     departments_count: int
+
+
+class StaffResetCodeResponse(BaseModel):
+    code: str
+    expires_at: int
+    step_seconds: int

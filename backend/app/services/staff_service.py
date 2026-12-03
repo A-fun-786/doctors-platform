@@ -276,12 +276,25 @@ class StaffService:
                     )
                 staff.username = new_username
 
-        # Handle can_login toggle
+        # Handle can_login toggle & status deactivation (revoke active JWTs/codes immediately)
         was_can_login = bool(staff.can_login)
+        was_active = staff.status == "active"
+        should_bump_token_version = False
         if "can_login" in update_dict and update_dict["can_login"] is True:
             if not staff.username:
                 staff.username = generate_unique_staff_username(self.db, staff.full_name)
         elif was_can_login and "can_login" in update_dict and update_dict["can_login"] is False:
+            should_bump_token_version = True
+
+        if (
+            was_active
+            and "status" in update_dict
+            and isinstance(update_dict["status"], str)
+            and update_dict["status"].strip() != "active"
+        ):
+            should_bump_token_version = True
+
+        if should_bump_token_version:
             staff.token_version = (staff.token_version or 1) + 1
 
         # Enforce email uniqueness across portal login-enabled accounts

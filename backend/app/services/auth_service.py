@@ -1,16 +1,23 @@
 import re
+import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Optional
 from fastapi import HTTPException, status
+from limits import parse as parse_rate_limit
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.core.rate_limit import limiter
 from app.core.security import (
     verify_google_token,
     create_access_token,
     hash_password,
     verify_password,
     needs_rehash,
+    verify_staff_reset_code,
 )
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember
@@ -18,11 +25,17 @@ from app.models.tenant import Tenant
 from app.schemas.auth import (
     AuthResponse,
     DoctorResponse,
+    StaffCodeResetResponse,
     TenantResponse,
+    USERNAME_REGEX,
     validate_email_id,
     validate_strong_password,
 )
 from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS
+
+logger = get_logger("auth")
+_SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
+_DUMMY_STAFF = SimpleNamespace(id=uuid.UUID(int=0), token_version=0)
 
 
 def slugify(text: str) -> str:
@@ -603,6 +616,153 @@ class AuthService:
                 ),
                 tenant=TenantResponse.model_validate(tenant),
             )
+
+    @staticmethod
+    def reset_staff_password_with_code(
+        db: Session,
+        username: str,
+        code: str,
+        new_password: str,
+    ) -> StaffCodeResetResponse:
+        """
+        Verify a 6-digit clinic-issued reset code and set or reset a staff member's password.
+        Enforces per-User-ID failure lockout, uniform timing across missing/ineligible accounts,
+        strong password validation, and immediate session/code revocation via token_version.
+        """
+        cleaned_username = (username or "").strip()
+        norm_username = cleaned_username.lower()
+        raw_code = code if isinstance(code, str) else ""
+
+        # Issue #69: strictly reject '@' and invalid User ID characters with uniform generic 400
+        if "@" in cleaned_username or not (3 <= len(norm_username) <= 60 and USERNAME_REGEX.match(norm_username)):
+            verify_staff_reset_code(_DUMMY_STAFF, raw_code)
+            logger.warning("staff_reset_password_failed", staff_id=None, success=False)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid User ID or code",
+            )
+
+        settings = get_settings()
+        fail_limit_item = parse_rate_limit(settings.STAFF_RESET_MAX_FAILS)
+        fail_key = f"staff-reset-fail:{norm_username}"
+        if not limiter._limiter.test(fail_limit_item, fail_key):
+            logger.warning("staff_reset_password_locked", success=False)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed attempts. Ask your clinic administrator for a fresh code and try again later.",
+            )
+
+        if not new_password or not new_password.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="New password is required",
+            )
+
+        try:
+            validate_strong_password(new_password)
+        except ValueError as err:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(err),
+            )
+
+        if len(new_password.encode("utf-8")) > 72:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Password must be at most 72 bytes",
+            )
+
+        if not _SIX_DIGIT_CODE_RE.fullmatch(raw_code):
+            limiter._limiter.hit(fail_limit_item, fail_key)
+            logger.warning("staff_reset_password_failed", staff_id=None, success=False)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid User ID or code",
+            )
+
+        staff = (
+            db.query(StaffMember)
+            .options(joinedload(StaffMember.doctor))
+            .filter(func.lower(StaffMember.username) == norm_username)
+            .first()
+        )
+        is_eligible = (
+            staff is not None
+            and bool(staff.can_login)
+            and staff.status == "active"
+            and staff.doctor is not None
+            and bool(staff.doctor.is_active)
+        )
+        # Always perform constant-time HMAC verification against a dummy stub when ineligible
+        # to keep response timing uniform across unknown and active User IDs.
+        code_matches = verify_staff_reset_code(staff if is_eligible else _DUMMY_STAFF, raw_code)
+
+        if not is_eligible or not code_matches:
+            limiter._limiter.hit(fail_limit_item, fail_key)
+            logger.warning(
+                "staff_reset_password_failed",
+                staff_id=str(staff.id) if staff else None,
+                success=False,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid User ID or code",
+            )
+
+        if staff.hashed_password and verify_password(new_password, staff.hashed_password):
+            logger.warning(
+                "staff_reset_password_rejected_reuse",
+                staff_id=str(staff.id),
+                success=False,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="New password cannot be the same as the current password",
+            )
+
+        expected_version = staff.token_version or 1
+        now = datetime.now(timezone.utc)
+        new_hash = hash_password(new_password)
+        updated_rows = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.id == staff.id,
+                StaffMember.token_version == expected_version,
+                StaffMember.can_login.is_(True),
+                StaffMember.status == "active",
+            )
+            .update(
+                {
+                    StaffMember.hashed_password: new_hash,
+                    StaffMember.must_change_password: False,
+                    StaffMember.token_version: expected_version + 1,
+                    StaffMember.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if updated_rows != 1:
+            db.rollback()
+            limiter._limiter.hit(fail_limit_item, fail_key)
+            logger.warning(
+                "staff_reset_password_failed",
+                staff_id=str(staff.id),
+                success=False,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid User ID or code",
+            )
+        db.commit()
+        db.expire(staff)
+
+        limiter._limiter.clear(fail_limit_item, fail_key)
+        logger.info(
+            "staff_reset_password_succeeded",
+            staff_id=str(staff.id),
+            success=True,
+        )
+        return StaffCodeResetResponse(detail="Password set. Please log in.")
 
 
 auth_service = AuthService()
