@@ -277,6 +277,7 @@ export default function WorkingHoursForm({
       if (closedDays.includes(dayMeta.index)) continue;
       const shiftsForDay = daySchedules[String(dayMeta.index)] ?? [];
       for (const shift of shiftsForDay) {
+        if (!shift.enabled) continue;
         const startM = timeToMinutes(shift.start);
         const endM = timeToMinutes(shift.end);
         if (endM <= startM) {
