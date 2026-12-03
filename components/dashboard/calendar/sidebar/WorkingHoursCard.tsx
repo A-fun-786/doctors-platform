@@ -7,6 +7,7 @@ import {
   DEFAULT_WORKING_HOURS,
   format12Hour,
   calculateShiftSlotCount,
+  getShiftsForDay,
   timeToMinutes,
 } from "../calendarUtils";
 
@@ -21,7 +22,7 @@ export default function WorkingHoursCard({
   config = DEFAULT_WORKING_HOURS,
   onEditHours,
 }: WorkingHoursCardProps) {
-  const shifts = config.shifts || DEFAULT_WORKING_HOURS.shifts;
+  const shifts = getShiftsForDay(config, new Date().getDay());
   const enabledShifts = shifts.filter((s) => s.enabled);
   const closedDays = config.closed_days ?? DEFAULT_WORKING_HOURS.closed_days ?? [];
   const closedDaysText =

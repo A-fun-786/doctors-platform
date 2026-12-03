@@ -174,13 +174,14 @@ export default function EditWorkingHoursModal({
     let err: string | null = null;
 
     for (const shift of shifts) {
-      if (shift.enabled) {
-        const startM = timeToMinutes(shift.start);
-        const endM = timeToMinutes(shift.end);
+      const startM = timeToMinutes(shift.start);
+      const endM = timeToMinutes(shift.end);
 
-        if (endM <= startM) {
-          err = `${shift.label || "Schedule"}: End time must be after start time`;
-        }
+      if (endM <= startM) {
+        err = `${shift.label || "Schedule"}: End time must be after start time`;
+      }
+
+      if (shift.enabled) {
         const count = calculateShiftSlotCount(shift.start, shift.end);
         counts[shift.id] = count;
         total += count;

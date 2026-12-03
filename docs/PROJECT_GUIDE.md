@@ -1282,6 +1282,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Dashboard APK Builder UI** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | Build trigger button, progress bar, terminal log console, download section |
 | **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
+| **Calendar Views & Working Hours UI** | [`components/dashboard/CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `DayView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, and `calendarUtils` per-day shift helpers |
 | **Buffered Image Upload & Picker** | [`components/ui/ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database
