@@ -1,11 +1,11 @@
-# Feature Execution Progress: Issue #97 Staff Self-Service Reset Code (Phases 0–4)
+# Feature Execution Progress: Issue #97 Staff Self-Service Reset Code (Phases 0–5)
 
 ## 1. Summary
-Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HMAC-SHA256 6-digit reset code generator), Phase 2 (removal of owner-set staff passwords), Phase 3 (reset code generation and self-service code-reset endpoints), and Phase 4 (frontend API helpers, Staff login reset link/banner, shared password strength checklist, and `/staff/reset-password` page) from the Issue #97 implementation plan. In Phase 4, added `ApiError` status tracking, `getStaffResetCode`, `resetStaffPasswordWithCode` (public), and `StaffMember.has_password` in `lib/api.ts`; added the `"Forgot / set up password?"` link (forwarding `?u=<User ID>`) and `/login?reset=1` confirmation banner in `components/auth/EmailAuthForm.tsx`; extracted `PasswordStrengthChecklist` / `PasswordStrengthMeter` / `evaluatePasswordStrength` into `components/auth/PasswordStrengthChecklist.tsx` and wired it into `MandatoryChangePasswordModal.tsx`; and built the dedicated `/staff/reset-password` route (`app/staff/reset-password/page.tsx` + `components/auth/StaffResetPasswordForm.tsx`) with User ID validation (`^[a-zA-Z0-9._-]{3,}$`, `@` rejection), 6 separate numeric digit boxes (paste, backspace, `autocomplete="one-time-code"`), live password checklist, 429 friendly message, and safe logging.
+Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HMAC-SHA256 6-digit reset code generator), Phase 2 (removal of owner-set staff passwords), Phase 3 (reset code generation and self-service code-reset endpoints), Phase 4 (frontend API helpers, Staff login reset link/banner, shared password strength checklist, and `/staff/reset-password` page), and Phase 5 (`StaffTab` owner-side redesign). In Phase 5, removed all owner-set password inputs, Generate buttons, `recentPasswords` cache/drawer, `resetPasswordStaff` modal, and `@deprecated` `resetStaffPassword` / `password` payload fields in `lib/api.ts`; converted `credentialsModal` into a `"Login enabled"` confirmation with a `"Show setup code"` action; added the `"Set up pending"` badge on staff rows where `can_login && !has_password`; and added `components/dashboard/StaffResetCodeCard.tsx` (`data-testid="staff-reset-code-card"`) for clinic owners (`doctor.user_type !== "staff"`) showing `"Password set"` / `"Not set up yet"`, large mono digits (`123 456`), SVG countdown ring with auto-refresh at 0 while open, copy/share actions, and full state/timer cleanup on close or staff switch.
 
 ## 2. Plan Reference
-- **Plan path:** `/Users/mdaffanahmed/.gemini/antigravity/brain/a8e8f37f-156d-4ee6-beb4-02d0534b9a7f/implementation_plan.md` (Phases 0–4 executed; Phases 5–6 pending)
-- **Base commit SHA:** `139055a0eec29f98a7a85be951509225b8a59093` (`feat/staff-management`); Phase 2 base HEAD: `096108d9a5ec6df62a68a1047472ffd3464d214a`; Phase 3 base HEAD: `49674525608f75dec4c956314aaefdab3eee2fd6`; Phase 4 base HEAD: `a9db7a741cc07e9ce9def53b141d4621785ed4d1`
+- **Plan path:** `/Users/mdaffanahmed/.gemini/antigravity/brain/a8e8f37f-156d-4ee6-beb4-02d0534b9a7f/implementation_plan.md` (Phases 0–5 executed; Phase 6 pending)
+- **Base commit SHA:** `139055a0eec29f98a7a85be951509225b8a59093` (`feat/staff-management`); Phase 2 base HEAD: `096108d9a5ec6df62a68a1047472ffd3464d214a`; Phase 3 base HEAD: `49674525608f75dec4c956314aaefdab3eee2fd6`; Phase 4 base HEAD: `a9db7a741cc07e9ce9def53b141d4621785ed4d1`; Phase 5 base HEAD: `8f7d54038169d74344ff1d8cc2e820ba229545cb`
 - **Working branch:** `fix/issue-97-staff-reset-code`
 
 ## 3. Changes
@@ -32,7 +32,10 @@ Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HM
 | `components/auth/EmailAuthForm.tsx` | Modified (Phase 4) | Added Staff-only `"Forgot / set up password?"` link forwarding `?u=<User ID>` and `Suspense`-wrapped `?reset=1` observer showing `"Password set. Log in with your new password."` and defaulting to the Staff tab. |
 | `components/auth/StaffResetPasswordForm.tsx` | Added (Phase 4) | Implemented 3-step self-service password reset form (User ID with `?u=` prefill & `@` rejection, 6 numeric digit boxes with paste/backspace/`one-time-code`, strong password & confirm with live checklist, 429 friendly error, and safe logging). |
 | `app/staff/reset-password/page.tsx` | Added (Phase 4) | Dedicated static route wrapping `StaffResetPasswordForm` in `Suspense` (isolated from dashboard bundle). |
-| `docs/features/staff_reset_code_progress.md` | Modified | Updated execution record through Phase 4. |
+| `components/dashboard/StaffResetCodeCard.tsx` | Added (Phase 5) | Owner-only setup/reset code card (`data-testid="staff-reset-code-card"`) with `"Password set"` / `"Not set up yet"` status, `123 456` mono display, SVG countdown ring, auto-refresh at 0 while open, copy/share actions, and cleanup on close or staff switch. |
+| `components/dashboard/StaffTab.tsx` | Modified (Phase 5) | Removed password inputs/Generate buttons in create & edit forms, removed `resetPasswordStaff` modal and `recentPasswords` drawer, updated `credentialsModal` to `"Login enabled"` confirmation with `"Show setup code"`, added `"Set up pending"` row badge, and mounted `StaffResetCodeCard` for clinic owners. |
+| `lib/api.ts` | Modified (Phase 5) | Removed `@deprecated` `resetStaffPassword` function and `password?: string` from `StaffMemberCreatePayload` and `StaffMemberUpdatePayload`. |
+| `docs/features/staff_reset_code_progress.md` | Modified | Updated execution record through Phase 5. |
 
 ## 4. Decisions
 1. **Use `time.time()` returning `float` in `_now()`:**
@@ -103,6 +106,18 @@ Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HM
     - *Reasoning:* `components/auth/PasswordStrengthChecklist.tsx` was already present untracked in the workspace matching the Phase 4 extraction from `MandatoryChangePasswordModal.tsx` and aligned with `backend/app/schemas/auth.py` `validate_strong_password`.
     - *Alternatives:* Rewriting it from scratch. Rejected because it already implements `evaluatePasswordStrength`, `PasswordStrengthMeter`, and `PasswordStrengthChecklist` cleanly.
     - *Consequences:* Shared component included in Phase 4 commit and wired into both `MandatoryChangePasswordModal.tsx` and `StaffResetPasswordForm.tsx`.
+18. **Extract `StaffResetCodeCard` into `components/dashboard/StaffResetCodeCard.tsx` (Phase 5):**
+    - *Reasoning:* `StaffTab.tsx` is ~2,565 lines; extracting a dedicated `StaffResetCodeCard` component keyed by `selectedStaff.id` with explicit `useEffect` cleanup ensures timers stop and ephemeral code state clears when switching staff or closing the card, and makes Phase 6 unit testing straightforward.
+    - *Alternatives:* Inlining all code-card state and SVG countdown ring inside `StaffTab.tsx`. Rejected to avoid bloating `StaffTab.tsx` and risking stale state leaks across staff selections.
+    - *Consequences:* Clean separation of concerns; `StaffTab.tsx` renders `<StaffResetCodeCard key={selectedStaff.id} ... />` only when `doctor.user_type !== "staff"`.
+19. **Delete `@deprecated` `resetStaffPassword` and `password?: string` payload fields in `lib/api.ts` (Phase 5):**
+    - *Reasoning:* `StaffTab.tsx` was the sole remaining caller; removing them in Phase 5 completes the Phase 4 API cleanup and prevents any future caller from sending `password` to the strict `extra="forbid"` backend schemas.
+    - *Alternatives:* Leaving `@deprecated` fields in `lib/api.ts` until Phase 6. Rejected to keep `tsc --noEmit` strict immediately after updating `StaffTab.tsx`.
+    - *Consequences:* Zero remaining frontend references to owner-set staff passwords.
+20. **Show `"Login enabled"` confirmation modal on both create and edit `can_login` enablement (Phase 5):**
+    - *Reasoning:* Replacing `credentialsModal` with `{ staff: StaffMember }` lets owners immediately click `"Show setup code"` after creating a login-enabled staff member or turning `can_login` on for an existing staff member.
+    - *Alternatives:* Showing `"Login enabled"` only on create. Rejected for inconsistent UX when enabling login via Edit.
+    - *Consequences:* Owners have a one-click path to the setup code in both workflows.
 
 ## 5. Deviations from Plan
 - **Test helper mechanism in Phase 2 (`backend/tests/test_staff.py`, `backend/tests/test_staff_auth.py`):** The Phase 2 watch-out note mentions updating test fixtures to set up passwords with the new code flow. Because the code-reset endpoints were implemented in Phase 3, Phase 2 tests temporarily provision `hashed_password` via `_set_staff_password_in_db`; Phase 6 will swap those helpers to the HTTP code flow.
@@ -136,14 +151,24 @@ Executed Phase 0 (branch setup and baseline verification), Phase 1 (stateless HM
 | Production build | Automated | `npm run build` | PASS | Exit 0; `Compiled successfully`, 9 routes (`/staff/reset-password` 4.95 kB / 115 kB; `/dashboard` unchanged at 13.8 kB / 127 kB) |
 | Live browser E2E flow | AGENT_EXECUTABLE | Temp `uvicorn` (`127.0.0.1:18999`) + `/tmp/issue97_phase4_check.db` + temp `next dev` (`127.0.0.1:3097`) + headless Chrome CDP (`verify_phase4_e2e.py`) | PASS | Exit 0; `PART_2_HAPPY_PATH_LOGIN_PASSED`, `PART_1_UI_AND_429_PASSED`, `ALL_PHASE4_BROWSER_E2E_PASSED` (verified Admin vs Staff link visibility, `?u=` prefill, `autocomplete="one-time-code"`, digits-only input, paste `"123 456"`, Backspace navigation/clearing, `@` client rejection, backend 400 `"Invalid User ID or code"`, 429 friendly lockout message, happy-path code setup -> `/login?reset=1` banner -> staff login -> `/dashboard`) |
 
+### Post-Edit (Phase 5 on `fix/issue-97-staff-reset-code`)
+| Step | Type | Command | Result | Evidence |
+|---|---|---|---|---|
+| Type check | Automated | `npx tsc --noEmit` | PASS | Exit 0 |
+| Linting | Automated | `npm run lint` | PASS | Exit 0; `No ESLint warnings or errors` |
+| Frontend tests | Automated | `npm test` | PASS | Exit 0; all 21 script suites passed; 0 regressions vs baseline |
+| Production build | Automated | `npm run build` | PASS | Exit 0; `Compiled successfully`, 9 routes (`/dashboard` 13.8 kB / 126 kB) |
+| Backend tests (baseline) | Automated | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | PASS | Exit 0; `305 passed, 33 warnings in 113.45s` (no backend files modified in Phase 5) |
+
 ## 8. Manual Steps Pending
-None for Phase 4 (all UI/API flows were executed in real headless Chrome; full Phase 5 owner-side `StaffTab` + Phase 6 manual walkthrough remains after Phases 5–6).
+- Phase 6 end-to-end manual walkthrough (create staff, show code, set password, log in, show code again, reset) and Phase 6 automated tests for `StaffResetCodeCard` countdown/switching.
 
 ## 9. Known Issues and Follow-ups
-- `lib/api.ts` temporarily keeps `@deprecated` `resetStaffPassword` and `password?: string` on `StaffMemberCreatePayload`/`StaffMemberUpdatePayload`, and `StaffTab.tsx` still renders owner-set password inputs until Phase 5 is executed.
-- Phases 5–6 of `implementation_plan.md` remain to be executed:
-  - Phase 5: `StaffTab.tsx` redesign (owner code card, remove password inputs/drawers and delete `@deprecated` helpers in `lib/api.ts`).
-  - Phase 6: Switch `_set_staff_password_in_db` helpers in `test_staff.py`/`test_staff_auth.py` to code flow, frontend tests for digit boxes & code card, docs updates (`AGENTS.md`, `STAFF_MANAGEMENT_ARCHITECTURE.md`), and final checks.
+- Phase 6 of `implementation_plan.md` remains to be executed:
+  - Backend: switch `_set_staff_password_in_db` helpers in `test_staff.py`/`test_staff_auth.py` to code flow.
+  - Frontend: add unit tests for digit boxes (paste, backspace) and `StaffResetCodeCard` (countdown, clears when switching staff).
+  - Docs: add Do/Don't to `AGENTS.md` and update `docs/STAFF_MANAGEMENT_ARCHITECTURE.md`.
+  - Final checks: run all 5 commands from `AGENTS.md` and perform manual walkthrough.
 - Untracked `.worktrees/` directory exists in workspace and must remain excluded from staging.
 
 ## 10. Rollback

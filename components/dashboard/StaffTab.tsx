@@ -24,8 +24,6 @@ import {
   Lock,
   Copy,
   Check,
-  Eye,
-  EyeOff,
   ArrowLeft,
   User,
   Save,
@@ -33,7 +31,6 @@ import {
   CreditCard,
   FileText,
   UserPlus,
-  Sparkles,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -41,10 +38,10 @@ import {
   listStaff,
   createStaffMember,
   updateStaffMember,
-  resetStaffPassword,
   deleteStaffMember,
   isDoctorRole,
 } from "@/lib/api";
+import StaffResetCodeCard from "./StaffResetCodeCard";
 import { DashboardTabId } from "./DashboardShell";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
 import { validateStaffPhoneValue } from "@/lib/phone";
@@ -97,6 +94,7 @@ function formatINR(paise: number): string {
 }
 
 export default function StaffTab({ doctor }: StaffTabProps) {
+  const isOwner = doctor.user_type !== "staff";
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -112,22 +110,12 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [isAddStaffOpen, setIsAddStaffOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
-  const [resetPasswordStaff, setResetPasswordStaff] = useState<StaffMember | null>(null);
-  const [newPasswordInput, setNewPasswordInput] = useState("");
-  const [editPasswordInput, setEditPasswordInput] = useState("");
+  const [autoOpenCodeCardForStaffId, setAutoOpenCodeCardForStaffId] = useState<string | null>(null);
 
-  // Credentials presentation modal & session memory
+  // Login enabled confirmation modal
   const [credentialsModal, setCredentialsModal] = useState<{
-    staffName: string;
-    role: string;
-    username: string;
-    email: string;
-    password: string;
+    staff: StaffMember;
   } | null>(null);
-  const [copiedCredentials, setCopiedCredentials] = useState(false);
-  const [recentPasswords, setRecentPasswords] = useState<{ [staffId: string]: string }>({});
-  const [showRecentPassword, setShowRecentPassword] = useState(false);
-  const [showAddPassword, setShowAddPassword] = useState(false);
   const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null);
   const [editModeEnteredAt, setEditModeEnteredAt] = useState<number>(0);
   const [editCustomRole, setEditCustomRole] = useState("");
@@ -143,8 +131,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       speciality: isDoc ? (staff.speciality || "General Physician") : (staff.speciality || ""),
     });
     setEditCustomRole(isPresetRole ? "" : (staff.role || ""));
-    setEditPasswordInput("");
     setSelectedStaff(null);
+    setAutoOpenCodeCardForStaffId(null);
     setEditModeEnteredAt(Date.now());
   };
 
@@ -155,7 +143,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
     const effectiveRole = editing.role === "Other" ? editCustomRole.trim() : editing.role;
 
-    if (editPasswordInput.trim().length > 0) return true;
     if (editing.full_name.trim() !== original.full_name.trim()) return true;
     if (effectiveRole !== original.role) return true;
     if ((editing.speciality || "").trim() !== (original.speciality || "").trim()) return true;
@@ -179,7 +166,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
     setEditingStaff(null);
     setEditCustomRole("");
-    setEditPasswordInput("");
   };
 
   const copyToClipboard = (text: string, idKey: string) => {
@@ -239,7 +225,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     emergency_contact: "",
     notes: "",
     can_login: false,
-    password: "",
   });
 
   // Auto-dismiss alerts
@@ -310,11 +295,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (staffForm.can_login && (!staffForm.password || staffForm.password.length < 6)) {
-      setErrorMsg("Password must be at least 6 characters long.");
-      return;
-    }
-
     const validationErr = validatePhoneAndEmail(staffForm.phone, staffForm.email);
     if (validationErr) {
       setErrorMsg(validationErr);
@@ -340,7 +320,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: staffForm.emergency_contact || undefined,
         notes: staffForm.notes || undefined,
         can_login: staffForm.can_login,
-        password: staffForm.can_login ? staffForm.password : undefined,
       });
 
       setStaffList((prev) => [created, ...prev]);
@@ -351,16 +330,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       );
       setIsAddStaffOpen(false);
 
-      // Present credentials modal & retain in session cache
-      if (created.can_login && staffForm.password) {
-        setRecentPasswords((prev) => ({ ...prev, [created.id]: staffForm.password }));
-        setCredentialsModal({
-          staffName: created.full_name,
-          role: created.role,
-          username: created.username || "",
-          email: created.email || "",
-          password: staffForm.password,
-        });
+      if (created.can_login) {
+        setCredentialsModal({ staff: created });
       }
 
       setStaffForm({
@@ -376,42 +347,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: "",
         notes: "",
         can_login: false,
-        password: "",
       });
       setStaffFormTouched({});
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to add staff member.");
-    }
-  };
-
-  // Handle Admin Reset Staff Password
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetPasswordStaff) return;
-    if (!newPasswordInput || newPasswordInput.length < 6) {
-      setErrorMsg("New password must be at least 6 characters long.");
-      return;
-    }
-    try {
-      await resetStaffPassword(resetPasswordStaff.id, newPasswordInput);
-      setSuccessMsg(`Password successfully reset for ${resetPasswordStaff.full_name}.`);
-
-      // Store in session cache & show credentials modal
-      setRecentPasswords((prev) => ({ ...prev, [resetPasswordStaff.id]: newPasswordInput }));
-      setCredentialsModal({
-        staffName: resetPasswordStaff.full_name,
-        role: resetPasswordStaff.role,
-        username: resetPasswordStaff.username || "",
-        email: resetPasswordStaff.email || "",
-        password: newPasswordInput,
-      });
-
-      setResetPasswordStaff(null);
-      setNewPasswordInput("");
-      loadData();
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to reset password.");
     }
   };
 
@@ -425,7 +365,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     const originalStaff = staffList.find((s) => s.id === editingStaff.id);
-    const hasExistingLogin = Boolean(originalStaff?.can_login && originalStaff?.username);
 
     const hasChanges = isStaffFormDirty(editingStaff);
     if (!hasChanges) {
@@ -452,16 +391,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (editingStaff.can_login && !hasExistingLogin && !editPasswordInput) {
-      setErrorMsg("A password (min 6 characters) is required when enabling portal login access.");
-      return;
-    }
-
-    if (editPasswordInput && editPasswordInput.length < 6) {
-      setErrorMsg("New password must be at least 6 characters long.");
-      return;
-    }
-
     if (editingStaff.username && editingStaff.username.includes("@")) {
       setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
       return;
@@ -485,27 +414,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: editingStaff.emergency_contact || undefined,
         notes: editingStaff.notes || undefined,
         can_login: editingStaff.can_login,
-        password: editPasswordInput ? editPasswordInput : undefined,
       });
       setStaffList((prev) => prev.map((s) => (s.id === editingStaff.id ? updated : s)));
       setSelectedStaff(updated);
       setSuccessMsg(`Details updated for ${updated.full_name}.`);
 
-      // If a new password was provided in edit mode, present it
-      if (editPasswordInput) {
-        setRecentPasswords((prev) => ({ ...prev, [updated.id]: editPasswordInput }));
-        setCredentialsModal({
-          staffName: updated.full_name,
-          role: updated.role,
-          username: updated.username || "",
-          email: updated.email || "",
-          password: editPasswordInput,
-        });
+      if (!originalStaff?.can_login && updated.can_login) {
+        setCredentialsModal({ staff: updated });
       }
 
       setEditingStaff(null);
       setEditCustomRole("");
-      setEditPasswordInput("");
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update staff member.");
@@ -971,91 +890,36 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
               {staffForm.can_login ? (
                 <div className="p-4 sm:p-5 rounded-xl bg-slate-50/60 border border-slate-200/80 space-y-4 animate-in fade-in">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* User ID */}
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Staff User ID <span className="text-slate-400 font-normal lowercase">(optional)</span>
-                        </label>
-                        <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                          Preview: {staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name)}
-                        </span>
-                      </div>
-                      <div className="relative flex items-center group">
-                        <input
-                          type="text"
-                          placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name) : "e.g. john.doe"}
-                          value={staffForm.username}
-                          onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
-                          className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
-                        />
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Leave blank to auto-generate from name (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name)}</span>).
-                      </p>
+                  <div>
+                    <div className="h-5 flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        Staff User ID <span className="text-slate-400 font-normal lowercase">(optional)</span>
+                      </label>
+                      <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                        Preview: {staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name)}
+                      </span>
                     </div>
-
-                    {/* Initial Password */}
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Initial Password <span className="text-brand-600">*</span>
-                        </label>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1 flex items-center group">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                          <input
-                            type={showAddPassword ? "text" : "password"}
-                            required={staffForm.can_login}
-                            placeholder="Minimum 6 characters (e.g. TempPass@123)"
-                            value={staffForm.password}
-                            onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
-                            className={`w-full h-10 pl-11 pr-10 bg-white hover:bg-slate-50/50 focus:bg-white border rounded-xl font-mono text-xs transition-all shadow-2xs ${staffForm.password.length > 0 && staffForm.password.length < 6
-                                ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-400/20 bg-rose-50/20 text-rose-900"
-                                : "border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 text-slate-900"
-                              }`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowAddPassword(!showAddPassword)}
-                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-                            title={showAddPassword ? "Hide password" : "Show password"}
-                          >
-                            {showAddPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const randomPass = "Clinic@" + Math.random().toString(36).substring(2, 7) + "!";
-                            setStaffForm({ ...staffForm, password: randomPass });
-                            setShowAddPassword(true);
-                          }}
-                          className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-2xs hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer shrink-0"
-                          title="Generate a secure temporary password"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-blue-100" />
-                          <span>Generate</span>
-                        </button>
-                      </div>
-                      {staffForm.password.length > 0 && staffForm.password.length < 6 && (
-                        <p className="mt-1 text-[11px] text-rose-600 flex items-center gap-1 font-medium animate-in fade-in">
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
-                          <span>Password must be at least 6 characters (currently {staffForm.password.length}).</span>
-                        </p>
-                      )}
+                    <div className="relative flex items-center group">
+                      <input
+                        type="text"
+                        placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name) : "e.g. john.doe"}
+                        value={staffForm.username}
+                        onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
+                        className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
+                      />
                     </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Leave blank to auto-generate from name (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name)}</span>).
+                    </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-1 text-slate-600">
                     <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
                       <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>Staff Portal Access Instructions</span>
+                      <span>One-Time Code Setup</span>
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      The staff member will sign in at <code className="text-brand-700 font-semibold">/login</code> on the <strong>Staff</strong> tab using their User ID and password.
+                      Staff will set their own password using a one-time code from you.
                     </p>
                   </div>
                 </div>
@@ -1523,94 +1387,34 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
               {editingStaff.can_login ? (
                 <div className="p-4 sm:p-5 rounded-xl bg-white border border-slate-200/80 space-y-4 animate-in fade-in shadow-2xs">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* User ID */}
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Staff User ID
-                        </label>
-                      </div>
-                      <div className="relative flex items-center group">
-                        <input
-                          type="text"
-                          placeholder="e.g. john.doe"
-                          value={editingStaff.username || ""}
-                          onChange={(e) => setEditingStaff({ ...editingStaff, username: e.target.value })}
-                          className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
-                        />
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Unique alphanumeric User ID used to log in at <code className="text-brand-700 font-semibold">/login</code>.
-                      </p>
+                  <div>
+                    <div className="h-5 flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        Staff User ID
+                      </label>
                     </div>
+                    <div className="relative flex items-center group">
+                      <input
+                        type="text"
+                        placeholder="e.g. john.doe"
+                        value={editingStaff.username || ""}
+                        onChange={(e) => setEditingStaff({ ...editingStaff, username: e.target.value })}
+                        className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Unique alphanumeric User ID used to log in at <code className="text-brand-700 font-semibold">/login</code>.
+                    </p>
+                  </div>
 
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Set / Change Password
-                        </label>
-                      </div>
-                      {(() => {
-                        const originalStaff = staffList.find((s) => s.id === editingStaff.id);
-                        const hasExistingLogin = Boolean(originalStaff?.can_login && originalStaff?.username);
-                        return (
-                          <>
-                            <div className="flex items-center gap-2">
-                              <div className="relative flex-1 flex items-center group">
-                                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                                <input
-                                  type={showAddPassword ? "text" : "password"}
-                                  placeholder={
-                                    hasExistingLogin
-                                      ? "Leave blank to keep unchanged (min 6 chars to change)"
-                                      : "Enter a password (min 6 characters) - required for login access"
-                                  }
-                                  value={editPasswordInput}
-                                  onChange={(e) => setEditPasswordInput(e.target.value)}
-                                  className={`w-full h-10 pl-11 pr-10 bg-white hover:bg-slate-50/50 focus:bg-white border rounded-xl font-mono text-xs transition-all shadow-2xs ${editPasswordInput.length > 0 && editPasswordInput.length < 6
-                                      ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-400/20 bg-rose-50/20 text-rose-900"
-                                      : "border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 text-slate-900"
-                                    }`}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowAddPassword(!showAddPassword)}
-                                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-                                  title={showAddPassword ? "Hide password" : "Show password"}
-                                >
-                                  {showAddPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                                </button>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const randomPass = "Clinic@" + Math.random().toString(36).substring(2, 7) + "!";
-                                  setEditPasswordInput(randomPass);
-                                  setShowAddPassword(true);
-                                }}
-                                className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-2xs hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer shrink-0"
-                                title="Generate a secure temporary password"
-                              >
-                                <Sparkles className="w-3.5 h-3.5 text-blue-100" />
-                                <span>Generate</span>
-                              </button>
-                            </div>
-                            {editPasswordInput.length > 0 && editPasswordInput.length < 6 && (
-                              <p className="mt-1 text-[11px] text-rose-600 flex items-center gap-1 font-medium animate-in fade-in">
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
-                                <span>Password must be at least 6 characters (currently {editPasswordInput.length}).</span>
-                              </p>
-                            )}
-                            <p className="mt-1 text-[11px] text-slate-500 leading-tight">
-                              {hasExistingLogin
-                                ? "Passwords are cryptographically hashed. Leave blank to keep existing password."
-                                : "A password is required so the staff member can sign in to the portal."}
-                            </p>
-                          </>
-                        );
-                      })()}
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-slate-600">
+                    <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>One-Time Code Setup</span>
                     </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Staff will set or reset their own password using a one-time code from you.
+                    </p>
                   </div>
                 </div>
               ) : null}
@@ -1856,108 +1660,53 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-slate-900">Portal Login Access</h3>
-                    <p className="text-[11px] text-slate-500">Staff dashboard credentials & security status</p>
+                    <p className="text-[11px] text-slate-500">Staff dashboard credentials &amp; setup status</p>
                   </div>
                 </div>
-
-                {selectedStaff.can_login && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetPasswordStaff(selectedStaff);
-                      setNewPasswordInput("");
-                    }}
-                    className="px-3 py-1.5 text-xs font-semibold text-brand-700 bg-white border border-brand-200 hover:bg-brand-50 rounded-xl shadow-2xs transition-colors cursor-pointer"
-                  >
-                    Reset Password
-                  </button>
-                )}
               </div>
 
               {selectedStaff.can_login ? (
                 <div className="p-4 sm:p-5 rounded-xl bg-slate-50/60 border border-slate-200/80 space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* User ID Banner with Copy */}
-                    <div className="p-4 bg-white rounded-xl border border-emerald-200 flex items-center justify-between shadow-2xs">
-                      <div>
-                        <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-                          Staff User ID
+                  {/* User ID Banner with Copy */}
+                  <div className="p-4 bg-white rounded-xl border border-emerald-200 flex items-center justify-between shadow-2xs">
+                    <div>
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+                        Staff User ID
+                      </span>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="font-mono text-sm font-bold text-slate-900 bg-emerald-50/80 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                          {selectedStaff.username}
                         </span>
-                        <div className="flex items-center gap-2 mt-1">
-                          <span className="font-mono text-sm font-bold text-slate-900 bg-emerald-50/80 px-2.5 py-0.5 rounded-lg border border-emerald-200">
-                            {selectedStaff.username}
-                          </span>
-                        </div>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(selectedStaff.username || "", "fullscreen-profile-id")}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-300 shadow-2xs transition-all cursor-pointer hover:shadow-xs"
-                      >
-                        {copiedStaffId === "fullscreen-profile-id" ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span className="font-bold text-emerald-700">Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Copy ID</span>
-                          </>
-                        )}
-                      </button>
                     </div>
 
-                    {/* Password Set this session (if available) */}
-                    {recentPasswords[selectedStaff.id] ? (
-                      <div className="p-4 bg-white border border-emerald-200 rounded-xl text-emerald-950 flex items-center justify-between shadow-2xs">
-                        <div className="space-y-0.5">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 block">
-                            Password Set This Session
-                          </span>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="font-mono text-xs font-bold text-slate-900 bg-emerald-50/80 px-2.5 py-0.5 rounded-lg border border-emerald-200">
-                              {showRecentPassword ? recentPasswords[selectedStaff.id] : "••••••••••••"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setShowRecentPassword(!showRecentPassword)}
-                              className="text-emerald-700 hover:text-emerald-900 p-0.5 rounded cursor-pointer"
-                              title={showRecentPassword ? "Hide password" : "Show password"}
-                            >
-                              {showRecentPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            copyToClipboard(recentPasswords[selectedStaff.id], "drawer-pass");
-                            setSuccessMsg("Password copied to clipboard!");
-                          }}
-                          className="px-3 py-1.5 bg-white border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-lg shadow-2xs flex items-center gap-1 cursor-pointer"
-                        >
-                          {copiedStaffId === "drawer-pass" ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              <span className="text-emerald-700 font-bold">Copied!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Copy Pass</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="p-4 bg-white border border-slate-200/80 rounded-xl flex items-center gap-3 text-slate-500 shadow-2xs">
-                        <Lock className="w-5 h-5 text-slate-400 shrink-0" />
-                        <span className="text-xs">Password is securely hashed. Use Reset Password above to assign a new one.</span>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(selectedStaff.username || "", "fullscreen-profile-id")}
+                      className="h-10 inline-flex items-center gap-1.5 px-3.5 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-300 shadow-2xs transition-all cursor-pointer hover:shadow-xs"
+                    >
+                      {copiedStaffId === "fullscreen-profile-id" ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span className="font-bold text-emerald-700">Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Copy ID</span>
+                        </>
+                      )}
+                    </button>
                   </div>
+
+                  {/* Owner-only One-Time Setup / Reset Code Card */}
+                  {isOwner && (
+                    <StaffResetCodeCard
+                      key={selectedStaff.id}
+                      staff={selectedStaff}
+                      defaultOpen={autoOpenCodeCardForStaffId === selectedStaff.id}
+                    />
+                  )}
 
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-1 text-slate-600">
                     <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
@@ -1965,7 +1714,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       <span>Portal Sign In Instructions</span>
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Staff members sign in at <code className="text-brand-700 font-semibold">/login</code> on the <strong>Staff</strong> tab using their User ID (<code>{selectedStaff.username}</code>) and assigned password.
+                      Staff members sign in at <code className="text-brand-700 font-semibold">/login</code> on the <strong>Staff</strong> tab using their User ID (<code>{selectedStaff.username}</code>) and their chosen password, or set one at <strong>Forgot / set up password?</strong>.
                     </p>
                   </div>
                 </div>
@@ -2226,7 +1975,10 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     return (
                       <tr
                         key={staff.id}
-                        onClick={() => setSelectedStaff(staff)}
+                        onClick={() => {
+                          setAutoOpenCodeCardForStaffId(null);
+                          setSelectedStaff(staff);
+                        }}
                         className="hover:bg-slate-50/70 transition-colors cursor-pointer group"
                       >
                         {/* Name + Avatar */}
@@ -2330,6 +2082,14 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                                 <span>Login</span>
                               </span>
                             )}
+                            {staff.can_login && !staff.has_password && (
+                              <span
+                                title="Staff member has not set their password yet"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                              >
+                                <span>Set up pending</span>
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -2363,80 +2123,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       )}
 
       {/* =========================================================================
-          RESET PASSWORD MODAL (Admin action)
-         ========================================================================= */}
-      {resetPasswordStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Key className="w-4 h-4 text-brand-600" />
-                <h3 className="text-sm font-bold text-slate-900">Reset Portal Password</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetPasswordStaff(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-600">
-              Set a new temporary password for <strong>{resetPasswordStaff.full_name}</strong>.
-            </p>
-
-            <form onSubmit={handleResetPassword} className="space-y-3 text-xs">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-slate-700 font-semibold">New Password *</label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Minimum 6 characters"
-                    value={newPasswordInput}
-                    onChange={(e) => setNewPasswordInput(e.target.value)}
-                    className="flex-1 h-10 px-3.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 font-mono text-xs shadow-2xs transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const randomPass = "Clinic@" + Math.random().toString(36).substring(2, 7) + "!";
-                      setNewPasswordInput(randomPass);
-                    }}
-                    className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-2xs hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer shrink-0"
-                    title="Generate a secure temporary password"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-blue-100" />
-                    <span>Generate</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setResetPasswordStaff(null)}
-                  className="h-9 px-3.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl border border-slate-200/80 bg-white transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="h-9 px-4 text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer"
-                >
-                  Save New Password
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          CREDENTIALS ISSUED CONFIRMATION MODAL
+          LOGIN ENABLED CONFIRMATION MODAL
          ========================================================================= */}
       {credentialsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
@@ -2447,8 +2134,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Portal Credentials Issued</h3>
-                  <p className="text-xs text-slate-500">Access granted for {credentialsModal.staffName}</p>
+                  <h3 className="text-base font-bold text-slate-900">Login enabled</h3>
+                  <p className="text-xs text-slate-500">Portal access granted for {credentialsModal.staff.full_name}</p>
                 </div>
               </div>
               <button
@@ -2465,16 +2152,20 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <span className="text-slate-500 font-medium">Portal URL:</span>
                 <span className="font-semibold text-slate-800">/login (Staff tab)</span>
               </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500 font-medium">Password Setup:</span>
+                <span className="font-mono font-semibold text-brand-700">/staff/reset-password</span>
+              </div>
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-500 font-medium">Staff User ID:</span>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-slate-900 font-mono bg-white px-2 py-0.5 rounded border border-slate-200">
-                    {credentialsModal.username || credentialsModal.email}
+                    {credentialsModal.staff.username || credentialsModal.staff.email}
                   </span>
                   <button
                     type="button"
                     onClick={() => {
-                      const uid = credentialsModal.username || credentialsModal.email || "";
+                      const uid = credentialsModal.staff.username || credentialsModal.staff.email || "";
                       copyToClipboard(uid, "modal-id");
                     }}
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-white hover:bg-emerald-50 px-2 py-0.5 rounded border border-emerald-300 shadow-2xs transition-colors cursor-pointer"
@@ -2493,66 +2184,38 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   </button>
                 </div>
               </div>
-              {credentialsModal.email && (
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-500 font-medium">Email:</span>
-                  <span className="font-medium text-slate-700 font-mono">{credentialsModal.email}</span>
-                </div>
-              )}
-              <div className="flex justify-between items-center text-xs pt-2 border-t border-slate-200/60">
-                <span className="text-slate-500 font-medium">Temporary Password:</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200 font-mono text-sm">
-                    {credentialsModal.password}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(credentialsModal.password, "modal-pass")}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-white hover:bg-emerald-50 px-2 py-0.5 rounded border border-emerald-300 shadow-2xs transition-colors cursor-pointer"
-                  >
-                    {copiedStaffId === "modal-pass" ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span className="text-emerald-700 font-bold">Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3 text-emerald-700" />
-                        <span>Copy Pass</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
             </div>
 
-            <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-200 flex items-start gap-2 text-xs text-amber-800">
-              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="p-3 bg-brand-50/60 rounded-xl border border-brand-100 flex items-start gap-2 text-xs text-slate-700">
+              <ShieldCheck className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
               <p className="text-[11px] leading-relaxed">
-                <strong>Important:</strong> Copy these credentials now. For HIPAA & security compliance, passwords are encrypted and cannot be viewed in plain text after leaving this screen.
+                Share the User ID and a one-time setup code so <strong>{credentialsModal.staff.full_name}</strong> can choose their own password.
               </p>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  const uid = credentialsModal.username || credentialsModal.email || "";
-                  const shareText = `Clinic Portal Login Credentials:\nStaff Member: ${credentialsModal.staffName} (${credentialsModal.role})\nPortal: Staff Login (/login)\nUser ID: ${uid}\nPassword: ${credentialsModal.password}`;
-                  navigator.clipboard.writeText(shareText);
-                  setCopiedCredentials(true);
-                  setTimeout(() => setCopiedCredentials(false), 3000);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-semibold rounded-xl border border-brand-200 transition-colors cursor-pointer"
-              >
-                {copiedCredentials ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedCredentials ? "Copied to Clipboard!" : "Copy Credentials"}</span>
-              </button>
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+              {isOwner ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = credentialsModal.staff;
+                    setCredentialsModal(null);
+                    setSelectedStaff(target);
+                    setAutoOpenCodeCardForStaffId(target.id);
+                  }}
+                  className="h-10 inline-flex items-center gap-1.5 px-4 bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  <span>Show setup code</span>
+                </button>
+              ) : (
+                <div />
+              )}
 
               <button
                 type="button"
                 onClick={() => setCredentialsModal(null)}
-                className="px-5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-black rounded-xl transition-colors cursor-pointer"
+                className="h-10 px-5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
               >
                 Done
               </button>

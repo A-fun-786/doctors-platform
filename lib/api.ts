@@ -1151,8 +1151,6 @@ export interface StaffMemberCreatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
-  /** @deprecated Removed on backend in Phase 2; retained until Phase 5 removes StaffTab callers. */
-  password?: string;
 }
 
 export const DOCTOR_ROLE_KEYWORDS = [
@@ -1215,8 +1213,6 @@ export interface StaffMemberUpdatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
-  /** @deprecated Removed on backend in Phase 2; retained until Phase 5 removes StaffTab callers. */
-  password?: string;
 }
 
 export interface StaffResetCodeResponse {
@@ -1267,21 +1263,6 @@ export async function updateStaffMember(
 export async function getStaffResetCode(staffId: string): Promise<StaffResetCodeResponse> {
   return apiFetch<StaffResetCodeResponse>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-code`, {
     method: "GET",
-    requireAuth: true,
-  });
-}
-
-/**
- * @deprecated Removed on backend in Phase 2; retained until Phase 5 updates StaffTab.
- */
-export async function resetStaffPassword(
-  staffId: string,
-  newPassword: string
-): Promise<StaffMember> {
-  return apiFetch<StaffMember>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ new_password: newPassword }),
     requireAuth: true,
   });
 }
