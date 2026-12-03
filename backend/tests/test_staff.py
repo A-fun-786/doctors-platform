@@ -231,7 +231,19 @@ def test_staff_update_and_delete(client, test_doctor_and_auth):
     assert get_res.status_code == 404
 
 
-def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
+def _provision_staff_password_via_code(client, headers, staff_id: str, username: str, password: str) -> None:
+    """Provision or reset a staff member's password via the Issue #97 one-time code flow."""
+    code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=headers)
+    assert code_res.status_code == 200, code_res.text
+    code = code_res.json()["code"]
+    reset_res = client.post(
+        "/api/v1/auth/staff/reset-password",
+        json={"username": username, "code": code, "new_password": password},
+    )
+    assert reset_res.status_code == 200, reset_res.text
+
+
+def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_session):
     _, headers = test_doctor_and_auth
 
     # 1. Create a staff member with initial details
@@ -247,7 +259,6 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
             "emergency_contact": "Ritika (+919876599992)",
             "notes": "General OPD surgeon",
             "can_login": True,
-            "password": "InitialPass@123",
         },
         headers=headers,
     )
@@ -256,6 +267,10 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
     staff_id = staff_data["id"]
     initial_username = staff_data["username"]
     assert initial_username == "rohit.sharma"
+    assert staff_data["has_password"] is False
+    assert staff_data["must_change_password"] is False
+
+    _provision_staff_password_via_code(client, headers, staff_id, initial_username, "InitialPass@123")
 
     # 2. Edit Profile: Update personal, contact, compensation, and notes
     edit_res = client.put(
@@ -270,7 +285,6 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
             "emergency_contact": "Ritika S (+919876588889)",
             "notes": "Promoted to Senior Consultant, currently on scheduled leave",
             "username": "rohit.senior",
-            "password": "UpdatedPass@456",
         },
         headers=headers,
     )
@@ -285,25 +299,27 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
     assert updated["emergency_contact"] == "Ritika S (+919876588889)"
     assert updated["notes"] == "Promoted to Senior Consultant, currently on scheduled leave"
     assert updated["username"] == "rohit.senior"
+    assert updated["has_password"] is True
 
     # 3. Verify login is rejected while on_leave
     on_leave_res = client.post(
         "/api/v1/auth/login",
         json={
             "email": "rohit.senior",
-            "password": "UpdatedPass@456",
+            "password": "InitialPass@123",
             "portal_type": "staff",
         },
     )
     assert on_leave_res.status_code == 401
     assert "Staff account is inactive" in on_leave_res.json()["detail"]
 
-    # 4. Set status back to active
+    # 4. Set status back to active and reset password via code flow
     client.put(
         f"/api/v1/staff/{staff_id}",
         json={"status": "active"},
         headers=headers,
     )
+    _provision_staff_password_via_code(client, headers, staff_id, "rohit.senior", "UpdatedPass@456")
 
     # 5. Verify login succeeds with updated username and new password
     login_res = client.post(
@@ -338,7 +354,6 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
             "role": "Receptionist",
             "can_login": True,
             "username": "suresh.raina",
-            "password": "SureshPass@123",
         },
         headers=headers,
     )
@@ -352,7 +367,7 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
     assert collision_res.status_code == 400
     assert "User ID already exists" in collision_res.json()["detail"]
 
-    # 8. Disable portal login access
+    # 8. Disable portal login access -> increments token_version
     disable_res = client.put(
         f"/api/v1/staff/{staff_id}",
         json={"can_login": False},
@@ -360,6 +375,8 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth):
     )
     assert disable_res.status_code == 200
     assert disable_res.json()["can_login"] is False
+    # 2 code-reset provisions + status active -> on_leave + disabling can_login = token_version 5
+    assert disable_res.json()["token_version"] == 5
 
     # Attempt login after disabling -> must be rejected (401 unauthorized)
     disabled_login_res = client.post(
@@ -573,7 +590,6 @@ def test_staff_update_email_collision_prevented(client, test_doctor_and_auth):
             "role": "Receptionist",
             "email": "staff.one@clinic.com",
             "can_login": True,
-            "password": "Password@123",
         },
         headers=headers,
     )
@@ -588,7 +604,6 @@ def test_staff_update_email_collision_prevented(client, test_doctor_and_auth):
             "role": "Nurse",
             "email": "staff.two@clinic.com",
             "can_login": True,
-            "password": "Password@123",
         },
         headers=headers,
     )
@@ -861,7 +876,6 @@ def test_case_insensitive_username_uniqueness_enforced(client, test_doctor_and_a
             "role": "Receptionist",
             "username": "JohnDoe",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=headers,
     )
@@ -937,7 +951,6 @@ def test_case_insensitive_login_email_uniqueness_enforced(client, test_doctor_an
             "phone": "+91 88888 11111",
             "role": "Nurse",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=headers,
     )
@@ -953,7 +966,6 @@ def test_case_insensitive_login_email_uniqueness_enforced(client, test_doctor_an
             "phone": "+91 88888 22222",
             "role": "Nurse",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=headers,
     )
@@ -1000,7 +1012,6 @@ def test_create_and_update_staff_rejects_existing_doctor_email(client, test_doct
             "phone": "+91 88888 44444",
             "role": "Nurse",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=headers,
     )
@@ -1016,7 +1027,6 @@ def test_create_and_update_staff_rejects_existing_doctor_email(client, test_doct
             "phone": "+91 88888 55555",
             "role": "Receptionist",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=headers,
     )

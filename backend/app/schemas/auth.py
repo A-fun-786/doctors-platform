@@ -1,7 +1,7 @@
 import re
 import uuid
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.storage import resolve_storage_url
 
@@ -110,6 +110,18 @@ class ChangePasswordRequest(BaseModel):
     @classmethod
     def validate_new_password(cls, v: str) -> str:
         return validate_strong_password(v)
+
+
+class StaffCodeResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(..., max_length=256)
+    code: str = Field(..., max_length=64)
+    new_password: str = Field(..., max_length=256)
+
+
+class StaffCodeResetResponse(BaseModel):
+    detail: str
 
 
 class DoctorResponse(BaseModel):

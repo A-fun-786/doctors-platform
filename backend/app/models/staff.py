@@ -113,6 +113,11 @@ class StaffMember(Base, TimestampMixin):
         """Returns True if this staff member is a qualified medical practitioner."""
         return is_doctor_role(self.role)
 
+    @property
+    def has_password(self) -> bool:
+        """Returns True if this staff member has configured a portal password."""
+        return self.hashed_password is not None
+
     __table_args__ = (
         Index("idx_staff_doctor_status", "doctor_id", "status"),
         Index("idx_staff_doctor_dept", "doctor_id", "department"),
