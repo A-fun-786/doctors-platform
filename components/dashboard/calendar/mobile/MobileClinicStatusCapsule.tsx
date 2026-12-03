@@ -19,14 +19,14 @@ export default function MobileClinicStatusCapsule({
   config = DEFAULT_WORKING_HOURS,
   onOpenHoursSheet,
 }: MobileClinicStatusCapsuleProps) {
-  const [minuteTick, setMinuteTick] = useState(() => Math.floor(Date.now() / 60000));
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const refreshTick = () => setMinuteTick(Math.floor(Date.now() / 60000));
-    const intervalId = window.setInterval(refreshTick, 30000);
+    const refreshTime = () => setNowMs(Date.now());
+    const intervalId = window.setInterval(refreshTime, 30000);
     const handleVisibilityChange = () => {
       if (!document.hidden) {
-        refreshTick();
+        refreshTime();
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -38,7 +38,7 @@ export default function MobileClinicStatusCapsule({
 
   // Determine current active shift / status based on current time
   const statusInfo = useMemo(() => {
-    const now = new Date();
+    const now = new Date(nowMs);
     const currentMins = now.getHours() * 60 + now.getMinutes();
 
     const shifts = getShiftsForDay(config, now.getDay());
@@ -106,7 +106,7 @@ export default function MobileClinicStatusCapsule({
       pulse: false,
       icon: Clock,
     };
-  }, [config, minuteTick]);
+  }, [config, nowMs]);
 
   const StatusIcon = statusInfo.icon;
 

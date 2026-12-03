@@ -674,3 +674,25 @@ def test_per_day_working_hours_rejects_invalid_key_or_overlap(client, headers_a)
     assert res_overlap.status_code == 422
 
 
+def test_working_hours_disabled_shift_skips_time_order_validation(client, headers_a):
+    """Disabled shifts may have end <= start without triggering 422, while enabled shifts still fail."""
+
+    disabled_payload = {
+        "shifts": [
+            {"id": "morning", "label": "Morning", "start": "09:00", "end": "13:00", "enabled": True},
+            {"id": "evening", "label": "Evening", "start": "18:00", "end": "17:00", "enabled": False},
+        ],
+        "closed_days": [],
+    }
+    res_ok = client.put("/api/v1/doctor/working-hours", json=disabled_payload, headers=headers_a)
+    assert res_ok.status_code == 200
+
+    enabled_bad_payload = {
+        "shifts": [
+            {"id": "morning", "label": "Morning", "start": "13:00", "end": "09:00", "enabled": True},
+        ],
+        "closed_days": [],
+    }
+    res_err = client.put("/api/v1/doctor/working-hours", json=enabled_bad_payload, headers=headers_a)
+    assert res_err.status_code == 422
+

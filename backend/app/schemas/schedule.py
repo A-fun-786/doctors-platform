@@ -75,7 +75,7 @@ class WorkingHoursShift(BaseModel):
         start_total = start_h * 60 + start_m
         end_total = end_h * 60 + end_m
 
-        if end_total <= start_total:
+        if self.enabled and end_total <= start_total:
             raise ValueError(f"end time ({self.end}) must be strictly after start time ({self.start})")
 
         return self
