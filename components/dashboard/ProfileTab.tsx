@@ -25,6 +25,8 @@ export default function ProfileTab({
   initialProfile,
   onProfileUpdated,
 }: ProfileTabProps) {
+  const isStaff = doctor.user_type === "staff";
+
   // Mode state: false = Clean View Mode (displays saved data), true = Edit Mode Form
   const [isEditing, setIsEditing] = useState(false);
 
@@ -33,7 +35,7 @@ export default function ProfileTab({
     initialProfile?.full_name || doctor.full_name || ""
   );
   const [clinicName, setClinicName] = useState(initialProfile?.clinic_name || "");
-  const [location, setLocation] = useState(initialProfile?.location || "India");
+  const [location, setLocation] = useState(initialProfile?.location || "");
   const [speciality, setSpeciality] = useState(initialProfile?.speciality || "");
   const [bio, setBio] = useState(initialProfile?.bio || "");
   const [phone, setPhone] = useState(initialProfile?.phone || doctor.phone || "");
@@ -111,7 +113,7 @@ export default function ProfileTab({
 
     setFullName(initialProfile?.full_name || doctor.full_name || "");
     setClinicName(initialProfile?.clinic_name || "");
-    setLocation(initialProfile?.location || "India");
+    setLocation(initialProfile?.location || "");
     setSpeciality(initialProfile?.speciality || "");
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");
@@ -192,7 +194,7 @@ export default function ProfileTab({
         />
       )}
 
-      {!isEditing ? (
+      {!isEditing || isStaff ? (
         <ProfileViewCard
           doctor={doctor}
           fullName={fullName}
@@ -203,7 +205,9 @@ export default function ProfileTab({
           phone={phone}
           avatarUrl={avatarUrl}
           services={services}
-          onEditClick={() => setIsEditing(true)}
+          onEditClick={() => {
+            if (!isStaff) setIsEditing(true);
+          }}
         />
       ) : (
         <ProfileEditForm

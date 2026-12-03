@@ -154,7 +154,7 @@ export default function ProfileViewCard({
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Professional Bio
             </span>
-            {!bio && (
+            {!isStaff && !bio && (
               <button
                 type="button"
                 onClick={onEditClick}
@@ -170,58 +170,62 @@ export default function ProfileViewCard({
             </p>
           ) : (
             <p className="text-xs text-slate-400 italic bg-slate-50 p-4 rounded-xl border border-slate-100">
-              No bio added yet. Click &ldquo;Edit Profile&rdquo; to add your medical background and care philosophy.
+              {isStaff
+                ? "No bio added yet."
+                : 'No bio added yet. Click "Edit Profile" to add your medical background and care philosophy.'}
             </p>
           )}
         </div>
 
-        {/* Active Practice Services Status - DRY Mapped */}
-        <div className="mt-6 pt-6 border-t border-slate-100 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Patient Practice Services
-            </span>
-            <button
-              type="button"
-              onClick={onEditClick}
-              className="text-xs font-semibold text-brand-600 hover:text-brand-700"
-            >
-              Configure Services
-            </button>
-          </div>
+        {/* Active Practice Services Status - Clinic Owner Only */}
+        {!isStaff && (
+          <div className="mt-6 pt-6 border-t border-slate-100 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Patient Practice Services
+              </span>
+              <button
+                type="button"
+                onClick={onEditClick}
+                className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+              >
+                Configure Services
+              </button>
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-            {SERVICE_DEFINITIONS.map((def) => {
-              const Icon = def.icon;
-              const isEnabled = !!services[def.key];
-              return (
-                <div
-                  key={def.key}
-                  className={`p-3.5 rounded-xl border transition-all ${
-                    isEnabled
-                      ? def.viewActiveBg
-                      : "bg-slate-50 border-slate-200 text-slate-400"
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <Icon className="w-4 h-4" />
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        isEnabled
-                          ? def.viewBadgeActive
-                          : "bg-slate-200 text-slate-600"
-                      }`}
-                    >
-                      {isEnabled ? "Active" : "Disabled"}
-                    </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+              {SERVICE_DEFINITIONS.map((def) => {
+                const Icon = def.icon;
+                const isEnabled = !!services[def.key];
+                return (
+                  <div
+                    key={def.key}
+                    className={`p-3.5 rounded-xl border transition-all ${
+                      isEnabled
+                        ? def.viewActiveBg
+                        : "bg-slate-50 border-slate-200 text-slate-400"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <Icon className="w-4 h-4" />
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          isEnabled
+                            ? def.viewBadgeActive
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {isEnabled ? "Active" : "Disabled"}
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-slate-900">{def.name}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{def.tagline}</p>
                   </div>
-                  <p className="text-xs font-bold text-slate-900">{def.name}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{def.tagline}</p>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
