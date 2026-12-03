@@ -136,9 +136,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   };
 
   const copyToClipboard = async (text: string, idKey: string) => {
-    if (!text) return;
+    if (!text || !navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard?.writeText(text);
+      await navigator.clipboard.writeText(text);
       setCopiedStaffId(idKey);
       setTimeout(() => {
         setCopiedStaffId((prev) => (prev === idKey ? null : prev));
@@ -2448,12 +2448,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (!navigator?.clipboard?.writeText) return;
                   const uid = credentialsModal.username || credentialsModal.email || "";
                   const shareText = `Clinic Portal Login Credentials:\nStaff Member: ${credentialsModal.staffName} (${credentialsModal.role})\nPortal: Staff Login (/login)\nUser ID: ${uid}\nPassword: ${credentialsModal.password}`;
-                  navigator.clipboard.writeText(shareText);
-                  setCopiedCredentials(true);
-                  setTimeout(() => setCopiedCredentials(false), 3000);
+                  try {
+                    await navigator.clipboard.writeText(shareText);
+                    setCopiedCredentials(true);
+                    setTimeout(() => setCopiedCredentials(false), 3000);
+                  } catch {
+                    // Clipboard API may be unavailable in non-secure contexts
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-semibold rounded-xl border border-brand-200 transition-colors cursor-pointer"
               >

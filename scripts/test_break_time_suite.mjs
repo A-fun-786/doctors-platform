@@ -23,7 +23,7 @@ const dayViewPath = path.join(projectRoot, "components", "dashboard", "calendar"
 const weekViewPath = path.join(projectRoot, "components", "dashboard", "calendar", "views", "WeekView.tsx");
 const monthViewPath = path.join(projectRoot, "components", "dashboard", "calendar", "views", "MonthView.tsx");
 const workingHoursCardPath = path.join(projectRoot, "components", "dashboard", "calendar", "sidebar", "WorkingHoursCard.tsx");
-const editWorkingHoursModalPath = path.join(projectRoot, "components", "dashboard", "calendar", "modals", "EditWorkingHoursModal.tsx");
+const workingHoursFormPath = path.join(projectRoot, "components", "dashboard", "settings", "WorkingHoursForm.tsx");
 
 const stats = {
   total: 0,
@@ -147,12 +147,12 @@ describe("UI Component Break-Free Structural Integrity", () => {
     assert.strictEqual(cardSrc.includes("Coffee"), false, "WorkingHoursCard must NOT include Coffee icon");
   });
 
-  test("EditWorkingHoursModal.tsx provides '+ Add Another Schedule Window' and has NO breakTime preview", () => {
-    const modalSrc = fs.readFileSync(editWorkingHoursModalPath, "utf-8");
-    assert.strictEqual(modalSrc.includes("calculatedBreak"), false, "EditWorkingHoursModal must NOT compute calculatedBreak");
-    assert.strictEqual(modalSrc.includes("Break Time:"), false, "EditWorkingHoursModal must NOT display Break Time banner");
-    assert.ok(modalSrc.includes("handleAddSchedule"), "EditWorkingHoursModal must support adding schedules");
-    assert.ok(modalSrc.includes("Add Another Schedule Window"), "EditWorkingHoursModal must include Add Another Schedule CTA");
+  test("WorkingHoursForm.tsx provides '+ Add Another Schedule Window' and has NO breakTime preview", () => {
+    const modalSrc = fs.readFileSync(workingHoursFormPath, "utf-8");
+    assert.strictEqual(modalSrc.includes("calculatedBreak"), false, "WorkingHoursForm must NOT compute calculatedBreak");
+    assert.strictEqual(modalSrc.includes("Break Time:"), false, "WorkingHoursForm must NOT display Break Time banner");
+    assert.ok(modalSrc.includes("handleAddSchedule"), "WorkingHoursForm must support adding schedules");
+    assert.ok(modalSrc.includes("Add Another Schedule Window"), "WorkingHoursForm must include Add Another Schedule CTA");
   });
 });
 

@@ -92,23 +92,31 @@ runCheck("V3", "Public booking page (app/[slug]/page.tsx) dynamic slot generatio
   assert.ok(code.includes("No available slots on this date"), "Must provide courteous empty slot message");
 });
 
-// V4: EditWorkingHoursModal dispatches backend API call (updateDoctorWorkingHours)
-runCheck("V4", "EditWorkingHoursModal backend persistence & loading state", () => {
-  const modalPath = path.join(
+// V4: WorkingHoursSection & WorkingHoursForm dispatch backend API call (updateDoctorWorkingHours)
+runCheck("V4", "WorkingHoursSection backend persistence & loading state", () => {
+  const sectionPath = path.join(
     projectRoot,
     "components",
     "dashboard",
-    "calendar",
-    "modals",
-    "EditWorkingHoursModal.tsx"
+    "settings",
+    "WorkingHoursSection.tsx"
   );
-  assert.ok(fs.existsSync(modalPath), "EditWorkingHoursModal.tsx must exist");
-  const code = fs.readFileSync(modalPath, "utf-8");
+  const formPath = path.join(
+    projectRoot,
+    "components",
+    "dashboard",
+    "settings",
+    "WorkingHoursForm.tsx"
+  );
+  assert.ok(fs.existsSync(sectionPath), "WorkingHoursSection.tsx must exist");
+  assert.ok(fs.existsSync(formPath), "WorkingHoursForm.tsx must exist");
+  const sectionCode = fs.readFileSync(sectionPath, "utf-8");
+  const formCode = fs.readFileSync(formPath, "utf-8");
 
-  assert.ok(code.includes("updateDoctorWorkingHours"), "Must import and call updateDoctorWorkingHours");
-  assert.ok(code.includes("saveDoctorWorkingHours"), "Must synchronize localStorage cache with updated config");
-  assert.ok(code.includes("isSaving"), "Must manage isSaving state");
-  assert.ok(code.includes("Loader2"), "Must render Loader2 spinner during save");
+  assert.ok(formCode.includes("updateDoctorWorkingHours"), "Must import and call updateDoctorWorkingHours");
+  assert.ok(formCode.includes("saveDoctorWorkingHours"), "Must synchronize localStorage cache with updated config");
+  assert.ok(formCode.includes("isSaving"), "Must manage isSaving state");
+  assert.ok(formCode.includes("Loader2"), "Must render Loader2 spinner during save");
 });
 
 // V5: CalendarTab.tsx fetches getDoctorWorkingHours on mount to eliminate split-brain drift

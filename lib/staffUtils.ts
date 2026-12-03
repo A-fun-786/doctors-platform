@@ -62,7 +62,10 @@ export function formatINR(paise: number): string {
 /** Safely parse a rupees input string/number into non-negative integer paise. */
 export function parseSalaryRupeesToPaise(rupeesInput: string | number | null | undefined): number {
   if (rupeesInput === null || rupeesInput === undefined || rupeesInput === "") return 0;
-  const numeric = typeof rupeesInput === "number" ? rupeesInput : parseFloat(String(rupeesInput).trim());
+  const numeric =
+    typeof rupeesInput === "number"
+      ? rupeesInput
+      : parseFloat(String(rupeesInput).replace(/,/g, "").trim());
   if (!Number.isFinite(numeric) || numeric <= 0) return 0;
   return Math.round(numeric * 100);
 }

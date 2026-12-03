@@ -208,7 +208,13 @@ export default function WeekView({
               const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
               const currentSlotStartM = timeToMinutes(slotStart);
               const currentSlotEndM = timeToMinutes(slotEnd);
-              const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig);
+              const prefStyles = getSlotShiftTheme(
+                slotStart,
+                workingHoursConfig,
+                currentWeekDays[0]?.dateStr
+                  ? new Date(`${currentWeekDays[0].dateStr}T12:00:00`).getDay()
+                  : undefined
+              );
 
               const isDiscontinuous =
                 prevSlotEndM !== null && currentSlotStartM > prevSlotEndM;

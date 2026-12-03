@@ -19,7 +19,6 @@ import MobileHorizonDayStrip from "./calendar/mobile/MobileHorizonDayStrip";
 import AddAppointmentModal from "./calendar/modals/AddAppointmentModal";
 import BlockTimeModal from "./calendar/modals/BlockTimeModal";
 import SlotActionModal from "./calendar/modals/SlotActionModal";
-import EditWorkingHoursModal from "./calendar/modals/EditWorkingHoursModal";
 import { useCalendarDrawer } from "./calendar/hooks/useCalendarDrawer";
 import CalendarDrawer from "./calendar/panels/CalendarDrawer";
 import AppointmentDetailsPanel from "./calendar/panels/AppointmentDetailsPanel";
@@ -88,12 +87,8 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     showSlotActionModal,
     setShowSlotActionModal,
     slotActionInitialTab,
-    showEditWorkingHoursModal,
-    setShowEditWorkingHoursModal,
     workingHoursConfig,
     setWorkingHoursConfig,
-    openEditWorkingHours,
-    handleSaveWorkingHours,
     selectedEvent,
     setSelectedEvent,
     modalDate,
@@ -329,7 +324,6 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
             miniCalDays={miniCalDays}
             onSelectDate={setSelectedDate}
             workingHoursConfig={workingHoursConfig}
-            onEditWorkingHours={openEditWorkingHours}
           />
         </div>
       </div>
@@ -365,168 +359,154 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         practitioners={practitioners}
       />
 
-      {/* MODAL: Edit Working Hours */}
-      <EditWorkingHoursModal
-        isOpen={showEditWorkingHoursModal}
-        onClose={() => setShowEditWorkingHoursModal(false)}
-        config={workingHoursConfig}
-        onSave={(newCfg) => handleSaveWorkingHours(newCfg, showToast)}
-      />
+  {/* MODAL: Add Appointment */ }
+  <AddAppointmentModal
+    isOpen={showAddAppointmentModal}
+    onClose={() => setShowAddAppointmentModal(false)}
+    patientName={newPatientName}
+    setPatientName={setNewPatientName}
+    patientContact={newPatientContact}
+    setPatientContact={setNewPatientContact}
+    date={modalDate}
+    setDate={setModalDate}
+    startTime={modalStartTime}
+    setStartTime={setModalStartTime}
+    endTime={modalEndTime}
+    setEndTime={setModalEndTime}
+    reason={newApptReason}
+    setReason={setNewApptReason}
+    submitting={modalSubmitting}
+    existingEvents={getEventsForDate(modalDate)}
+    selectedStaffId={selectedStaffId}
+    setSelectedStaffId={setSelectedStaffId}
+    onSubmit={(e) =>
+      handleAddAppointmentSubmit(
+        e,
+        refreshCurrentWeek,
+        showToast,
+        getEventsForDate(modalDate)
+      )
+    }
+    practitioners={practitioners}
+  />
 
-      {/* MODAL: Add Appointment */}
-      <AddAppointmentModal
-        isOpen={showAddAppointmentModal}
-        onClose={() => setShowAddAppointmentModal(false)}
-        patientName={newPatientName}
-        setPatientName={setNewPatientName}
-        patientContact={newPatientContact}
-        setPatientContact={setNewPatientContact}
-        date={modalDate}
-        setDate={setModalDate}
-        startTime={modalStartTime}
-        setStartTime={setModalStartTime}
-        endTime={modalEndTime}
-        setEndTime={setModalEndTime}
-        reason={newApptReason}
-        setReason={setNewApptReason}
-        submitting={modalSubmitting}
-        existingEvents={getEventsForDate(modalDate)}
-        selectedStaffId={selectedStaffId}
-        setSelectedStaffId={setSelectedStaffId}
-        onSubmit={(e) =>
-          handleAddAppointmentSubmit(
-            e,
-            refreshCurrentWeek,
-            showToast,
-            getEventsForDate(modalDate)
-          )
-        }
-        practitioners={practitioners}
-      />
+  {/* MODAL: Block Time / Leave */ }
+  <BlockTimeModal
+    isOpen={showBlockModal}
+    onClose={() => setShowBlockModal(false)}
+    blockType={blockType}
+    setBlockType={setBlockType}
+    date={modalDate}
+    setDate={setModalDate}
+    startTime={modalStartTime}
+    setStartTime={setModalStartTime}
+    endTime={modalEndTime}
+    setEndTime={setModalEndTime}
+    reason={blockReason}
+    setReason={setBlockReason}
+    submitting={modalSubmitting}
+    existingEvents={getEventsForDate(modalDate)}
+    onSubmit={(e) =>
+      handleBlockSubmit(
+        e,
+        refreshCurrentWeek,
+        showToast,
+        getEventsForDate(modalDate)
+      )
+    }
+  />
 
-      {/* MODAL: Block Time / Leave */}
-      <BlockTimeModal
-        isOpen={showBlockModal}
-        onClose={() => setShowBlockModal(false)}
-        blockType={blockType}
-        setBlockType={setBlockType}
-        date={modalDate}
-        setDate={setModalDate}
-        startTime={modalStartTime}
-        setStartTime={setModalStartTime}
-        endTime={modalEndTime}
-        setEndTime={setModalEndTime}
-        reason={blockReason}
-        setReason={setBlockReason}
-        submitting={modalSubmitting}
-        existingEvents={getEventsForDate(modalDate)}
-        onSubmit={(e) =>
-          handleBlockSubmit(
-            e,
-            refreshCurrentWeek,
-            showToast,
-            getEventsForDate(modalDate)
-          )
-        }
-      />
-
-      {/* RIGHT-SIDE DRAWER: Patient Appointment Slot Details & Rescheduling OR Doctor Leave Management */}
-      <CalendarDrawer
-        isOpen={drawerState.isOpen}
-        onClose={closeDrawer}
-        categoryBadge={
-          drawerState.type === "appointment" ? (
-            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
-              Patient Appointment
-            </span>
-          ) : (
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
-              Doctor Leave &amp; Exclusion
-            </span>
-          )
-        }
-        title={
-          drawerState.type === "appointment"
-            ? drawerState.event?.patient_name || "Patient Appointment"
-            : drawerState.event?.type === "LEAVE"
-            ? "Doctor Leave"
-            : drawerState.event?.type === "HOLIDAY"
+  {/* RIGHT-SIDE DRAWER: Patient Appointment Slot Details & Rescheduling OR Doctor Leave Management */ }
+  <CalendarDrawer
+    isOpen={drawerState.isOpen}
+    onClose={closeDrawer}
+    categoryBadge={
+      drawerState.type === "appointment" ? (
+        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+          Patient Appointment
+        </span>
+      ) : (
+        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+          Doctor Leave &amp; Exclusion
+        </span>
+      )
+    }
+    title={
+      drawerState.type === "appointment"
+        ? drawerState.event?.patient_name || "Patient Appointment"
+        : drawerState.event?.type === "LEAVE"
+          ? "Doctor Leave"
+          : drawerState.event?.type === "HOLIDAY"
             ? "Clinic Holiday"
             : "Blocked Time"
-        }
-        subtitle={
-          drawerState.event
-            ? `${drawerState.date} • ${format12Hour(drawerState.event.start)} – ${format12Hour(
-                drawerState.event.end
-              )}`
-            : undefined
-        }
-      >
-        {drawerState.type === "appointment" && drawerState.event && (
-          <AppointmentDetailsPanel
-            event={drawerState.event}
-            date={drawerState.date}
-            doctorUuid={doctor?.id}
-            onClose={closeDrawer}
-            onRefreshCalendar={refreshCurrentWeek}
-            showToast={showToast}
-            existingEvents={getEventsForDate(drawerState.date)}
-            workingHoursConfig={workingHoursConfig}
-            isStaffDoctor={isStaffDoctor}
-            canComplete={canCompleteAppointment}
-          />
-        )}
+    }
+    subtitle={
+      drawerState.event
+        ? `${drawerState.date} • ${format12Hour(drawerState.event.start)} – ${format12Hour(
+          drawerState.event.end
+        )}`
+        : undefined
+    }
+  >
+    {drawerState.type === "appointment" && drawerState.event && (
+      <AppointmentDetailsPanel
+        event={drawerState.event}
+        date={drawerState.date}
+        doctorUuid={doctor?.id}
+        onClose={closeDrawer}
+        onRefreshCalendar={refreshCurrentWeek}
+        showToast={showToast}
+        existingEvents={getEventsForDate(drawerState.date)}
+        workingHoursConfig={workingHoursConfig}
+        isStaffDoctor={isStaffDoctor}
+        canComplete={canCompleteAppointment}
+      />
+    )}
 
-        {(drawerState.type === "leave" || drawerState.type === "blocked") &&
-          drawerState.event && (
-            <LeaveDetailsPanel
-              event={drawerState.event}
-              date={drawerState.date}
-              doctorUuid={doctor?.id}
-              onClose={closeDrawer}
-              onRefreshCalendar={refreshCurrentWeek}
-              showToast={showToast}
-            />
-          )}
-      </CalendarDrawer>
+    {(drawerState.type === "leave" || drawerState.type === "blocked") &&
+      drawerState.event && (
+        <LeaveDetailsPanel
+          event={drawerState.event}
+          date={drawerState.date}
+          doctorUuid={doctor?.id}
+          onClose={closeDrawer}
+          onRefreshCalendar={refreshCurrentWeek}
+          showToast={showToast}
+        />
+      )}
+  </CalendarDrawer>
 
-      {/* MOBILE BOTTOM SHEET: Full Month MiniCalendar */}
-      <MobileBottomSheet
-        isOpen={showMobileMiniCal}
-        onClose={() => setShowMobileMiniCal(false)}
-        title="Select Date"
-        subtitle="Jump directly to any date or month"
-      >
-        <div className="max-w-md mx-auto">
-          <MiniCalendar
-            miniCalMonth={miniCalMonth}
-            setMiniCalMonth={setMiniCalMonth}
-            miniCalDays={miniCalDays}
-            onSelectDate={(dateStr) => {
-              setSelectedDate(dateStr);
-              setShowMobileMiniCal(false);
-            }}
-          />
-        </div>
-      </MobileBottomSheet>
-
-      {/* MOBILE BOTTOM SHEET: Clinic Working Hours */}
-      <MobileBottomSheet
-        isOpen={showMobileWorkingHours}
-        onClose={() => setShowMobileWorkingHours(false)}
-        title="Clinic Working Hours"
-        subtitle="Operational shift timings and daily slots"
-      >
-        <div className="max-w-md mx-auto">
-          <WorkingHoursCard
-            config={workingHoursConfig}
-            onEditHours={() => {
-              setShowMobileWorkingHours(false);
-              openEditWorkingHours();
-            }}
-          />
-        </div>
-      </MobileBottomSheet>
+  {/* MOBILE BOTTOM SHEET: Full Month MiniCalendar */ }
+  <MobileBottomSheet
+    isOpen={showMobileMiniCal}
+    onClose={() => setShowMobileMiniCal(false)}
+    title="Select Date"
+    subtitle="Jump directly to any date or month"
+  >
+    <div className="max-w-md mx-auto">
+      <MiniCalendar
+        miniCalMonth={miniCalMonth}
+        setMiniCalMonth={setMiniCalMonth}
+        miniCalDays={miniCalDays}
+        onSelectDate={(dateStr) => {
+          setSelectedDate(dateStr);
+          setShowMobileMiniCal(false);
+        }}
+      />
     </div>
+  </MobileBottomSheet>
+
+  {/* MOBILE BOTTOM SHEET: Clinic Working Hours */ }
+  <MobileBottomSheet
+    isOpen={showMobileWorkingHours}
+    onClose={() => setShowMobileWorkingHours(false)}
+    title="Clinic Working Hours"
+    subtitle="Operational shift timings and daily slots"
+  >
+    <div className="max-w-md mx-auto">
+      <WorkingHoursCard config={workingHoursConfig} />
+    </div>
+  </MobileBottomSheet>
+    </div >
   );
 }

@@ -25,7 +25,6 @@ export function useCalendarModals() {
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [showSlotActionModal, setShowSlotActionModal] = useState(false);
   const [slotActionInitialTab, setSlotActionInitialTab] = useState<"booking" | "leave">("booking");
-  const [showEditWorkingHoursModal, setShowEditWorkingHoursModal] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<SelectedEventState | null>(null);
 
   // Working Hours Config
@@ -83,21 +82,6 @@ export function useCalendarModals() {
       setSlotActionInitialTab(initialTab);
       setSelectedStaffId(staffId);
       setShowSlotActionModal(true);
-    },
-    []
-  );
-
-  const openEditWorkingHours = useCallback(() => {
-    setShowEditWorkingHoursModal(true);
-  }, []);
-
-  const handleSaveWorkingHours = useCallback(
-    (newConfig: WorkingHoursConfig, showToast?: (msg: string) => void) => {
-      setWorkingHoursConfig(newConfig);
-      saveDoctorWorkingHours(newConfig);
-      if (showToast) {
-        showToast("Working hours updated successfully!");
-      }
     },
     []
   );
@@ -308,16 +292,12 @@ export function useCalendarModals() {
     setShowSlotActionModal,
     slotActionInitialTab,
     setSlotActionInitialTab,
-    showEditWorkingHoursModal,
-    setShowEditWorkingHoursModal,
     selectedEvent,
     setSelectedEvent,
 
     // Working Hours
     workingHoursConfig,
     setWorkingHoursConfig,
-    openEditWorkingHours,
-    handleSaveWorkingHours,
 
     // Form fields
     modalDate,

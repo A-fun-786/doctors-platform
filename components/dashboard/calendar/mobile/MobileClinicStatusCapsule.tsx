@@ -19,7 +19,6 @@ export default function MobileClinicStatusCapsule({
   config = DEFAULT_WORKING_HOURS,
   onOpenHoursSheet,
 }: MobileClinicStatusCapsuleProps) {
-  const shifts = config.shifts || DEFAULT_WORKING_HOURS.shifts;
   const [minuteTick, setMinuteTick] = useState(() => Math.floor(Date.now() / 60000));
 
   useEffect(() => {
@@ -107,7 +106,7 @@ export default function MobileClinicStatusCapsule({
       pulse: false,
       icon: Clock,
     };
-  }, [shifts, config.closed_days, minuteTick]);
+  }, [config, minuteTick]);
 
   const StatusIcon = statusInfo.icon;
 
