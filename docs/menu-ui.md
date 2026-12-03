@@ -10,15 +10,14 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
   - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
-  - `Settings` (`settings`)
+  - `Settings` (`settings`) — shown only to clinic owners (`!isStaff`)
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
-  - Displays user avatar, formatted name, email, and speciality/role.
-  - Actions: **Admin Profile** / **My Profile** (navigates to `profile`) and **Sign Out**.
+  - Renders a single clickable identity card displaying the clinic logo, clinic name, formatted doctor/staff name, and email that navigates directly to `profile`, followed by a **Sign Out** button.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
-- Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"`.
+- Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` and restricted to clinic owners (`activeTab === "settings" && doctor.user_type !== "staff"`).
 - Fetches clinic-centric settings via `GET /api/v1/doctor/clinic-settings` for both clinic owners and staff members, and saves owner updates via `POST /api/v1/doctor/clinic-logo` and `PUT /api/v1/doctor/clinic-settings` without mutating doctor personal bio, Android app icon, or onboarding status.
 - **Buffered Logo Upload (`hooks/useBufferedImageUpload.ts` & `components/ui/ImageUploader.tsx`):**
   - Selecting a logo previews it locally via `URL.createObjectURL` (with automatic revocation on change/unmount) and defers the `POST /api/v1/doctor/clinic-logo` upload until the user clicks **Save Clinic Profile**; canceling discards the pending file without uploading.

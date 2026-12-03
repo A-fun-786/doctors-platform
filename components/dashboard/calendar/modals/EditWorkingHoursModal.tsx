@@ -12,6 +12,7 @@ import {
   timeToMinutes,
 } from "../calendarUtils";
 import { updateDoctorWorkingHours } from "@/lib/api";
+import { logger } from "@/lib/logger";
 
 interface EditWorkingHoursModalProps {
   isOpen: boolean;
@@ -241,7 +242,9 @@ export default function EditWorkingHoursModal({
       onSave(merged);
       onClose();
     } catch (err: unknown) {
-      console.error("Failed to persist working hours to server:", err);
+      logger.error("EditWorkingHoursModal", "Failed to persist working hours to server", {
+        error: err instanceof Error ? err.message : String(err),
+      });
       setError(err instanceof Error ? err.message : "Failed to update working hours");
     } finally {
       setIsSaving(false);

@@ -228,7 +228,9 @@ export default function DashboardShell({
     desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
   }
 
-  desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  if (!isStaff) {
+    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  }
 
   // Mobile navigation: Preserves Android App if enabled
   const navItems: {
@@ -251,11 +253,11 @@ export default function DashboardShell({
         ? trimmedAppIcon
         : DEFAULT_CLINIC_LOGO;
 
-  // Resolve clinic name: prioritize clinic_name from profile or tenant, fallback to doctor's clinic or generic
+  // Resolve clinic name: prioritize clinic_name from profile or tenant, fallback to doctor's clinic (owners only) or generic
   const clinicName =
     profile?.clinic_name?.trim() ||
     doctor.tenant?.clinic_name?.trim() ||
-    (doctor.full_name?.trim() ? `${doctor.full_name.trim()}'s Clinic` : "My Clinic");
+    (!isStaff && doctor.full_name?.trim() ? `${doctor.full_name.trim()}'s Clinic` : "My Clinic");
 
   const doctorDisplayName = doctor.full_name?.trim() || (isStaff ? "User" : "Doctor");
   const formattedDoctorName = isStaff

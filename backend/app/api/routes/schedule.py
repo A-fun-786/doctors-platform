@@ -18,7 +18,7 @@ from app.schemas.schedule import (
     AvailableSlotResponse,
     DoctorWorkingHoursUpdate,
     DoctorWorkingHoursResponse,
-    DEFAULT_DOCTOR_WORKING_HOURS,
+    resolve_doctor_working_hours,
 )
 from app.services import schedule_service
 from app.core.cache import get_cached_slots, set_cached_slots, invalidate_slot_cache
@@ -213,9 +213,9 @@ def get_doctor_working_hours(
     Returns the authenticated doctor's configured recurring shift hours.
     Falls back to system default shifts if unconfigured.
     """
-    if current_doctor.working_hours and "shifts" in current_doctor.working_hours:
-        return DoctorWorkingHoursResponse.model_validate(current_doctor.working_hours)
-    return DoctorWorkingHoursResponse.model_validate(DEFAULT_DOCTOR_WORKING_HOURS)
+    return DoctorWorkingHoursResponse.model_validate(
+        resolve_doctor_working_hours(current_doctor.working_hours)
+    )
 
 
 @router.put(
