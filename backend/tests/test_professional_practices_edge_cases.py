@@ -361,3 +361,42 @@ def test_appointment_repository_and_indexes(db_session, clinic_env):
     staff_index_names = {idx.name for idx in StaffMember.__table__.indexes}
     assert "idx_staff_doctor_status" in staff_index_names
     assert "uq_staff_username_lower" in staff_index_names
+
+
+@pytest.mark.parametrize(
+    "orig,expected_status,expected_code",
+    [
+        (Exception("UNIQUE constraint failed: staff_members.username"), 409, "INTEGRITY_ERROR"),
+        (type("UniqueViolation", (), {})(), 409, "INTEGRITY_ERROR"),
+        (type("Pg3Unique", (), {"sqlstate": "23505"})(), 409, "INTEGRITY_ERROR"),
+        (type("Pg2Unique", (), {"pgcode": "23505"})(), 409, "INTEGRITY_ERROR"),
+        (
+            type("Pg3NotNull", (), {"sqlstate": "23502", "__str__": lambda self: "duplicate entry in row"})(),
+            500,
+            "DATABASE_ERROR",
+        ),
+        (Exception("NOT NULL constraint failed: staff_members.doctor_id"), 500, "DATABASE_ERROR"),
+        (Exception("FOREIGN KEY constraint failed"), 500, "DATABASE_ERROR"),
+    ],
+)
+def test_integrity_error_handler_only_maps_unique_violations_to_409(orig, expected_status, expected_code):
+    import asyncio
+    import json
+    from fastapi import FastAPI
+    from sqlalchemy.exc import IntegrityError
+    from starlette.requests import Request
+    from app.core.exceptions import register_exception_handlers
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    handler = app.exception_handlers[IntegrityError]
+    request = Request({"type": "http", "method": "POST", "path": "/api/v1/test", "headers": []})
+
+    exc = IntegrityError("INSERT INTO staff_members ...", {}, orig)
+    resp = asyncio.run(handler(request, exc))
+    payload = json.loads(resp.body)
+
+    assert resp.status_code == expected_status
+    assert payload["error_code"] == expected_code
+    assert "INSERT INTO" not in payload["detail"]
+    assert "constraint failed" not in payload["detail"].lower()

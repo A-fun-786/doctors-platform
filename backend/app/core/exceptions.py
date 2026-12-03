@@ -87,6 +87,27 @@ def _error_response(
     )
 
 
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    """Return True only when an IntegrityError represents a unique-constraint violation."""
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if code is not None:
+            return code == "23505"
+        if orig.__class__.__name__ == "UniqueViolation":
+            return True
+    message = str(orig if orig is not None else exc).lower()
+    return any(
+        marker in message
+        for marker in (
+            "unique constraint failed",
+            "unique violation",
+            "duplicate key value violates unique constraint",
+            "duplicate entry",
+        )
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register centralized exception handlers on the FastAPI application."""
 
@@ -141,16 +162,31 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(IntegrityError)
     async def integrity_exception_handler(request: Request, exc: IntegrityError) -> JSONResponse:
         request_id = _get_request_id(request)
-        logger.warning(
+        if _is_unique_violation(exc):
+            logger.warning(
+                "database_unique_constraint_conflict",
+                request_id=request_id,
+                path=request.url.path,
+                error=str(exc),
+            )
+            return _error_response(
+                status.HTTP_409_CONFLICT,
+                detail="Resource conflict or duplicate record.",
+                error_code="INTEGRITY_ERROR",
+                request_id=request_id,
+            )
+
+        logger.error(
             "database_integrity_error",
             request_id=request_id,
             path=request.url.path,
             error=str(exc),
+            exc_info=True,
         )
         return _error_response(
-            status.HTTP_409_CONFLICT,
-            detail="Resource conflict or duplicate record.",
-            error_code="INTEGRITY_ERROR",
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="A database error occurred. Please try again.",
+            error_code="DATABASE_ERROR",
             request_id=request_id,
         )
 
