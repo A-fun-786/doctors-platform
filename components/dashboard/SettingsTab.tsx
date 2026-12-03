@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { Building2 } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   ClinicSettingsResponse,
   ClinicSettingsUpdateRequest,
@@ -16,8 +15,9 @@ import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
 import StatusBanner from "@/components/ui/StatusBanner";
 import ClinicViewCard from "./settings/ClinicViewCard";
 import ClinicEditForm from "./settings/ClinicEditForm";
+import WorkingHoursSection from "./settings/WorkingHoursSection";
 
-export type SettingsSectionId = "clinic";
+export type SettingsSectionId = "clinic" | "working-hours";
 
 export interface SettingsSectionDefinition {
   id: SettingsSectionId;
@@ -30,6 +30,11 @@ export const SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "clinic",
     label: "Clinic Profile",
     description: "Clinic identity, contact details, and public overview.",
+  },
+  {
+    id: "working-hours",
+    label: "Working Hours",
+    description: "Clinic shift timings and weekly closed days.",
   },
 ];
 
@@ -50,7 +55,6 @@ export default function SettingsTab({
   onClinicSettingsUpdated,
 }: SettingsTabProps) {
   const isStaff = doctor.user_type === "staff";
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>("clinic");
   const [isEditing, setIsEditing] = useState(false);
   const [isLoadingSettings, setIsLoadingSettings] = useState(true);
 
@@ -120,6 +124,17 @@ export default function SettingsTab({
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const successTimerRef = useRef<number | null>(null);
+
+  const showSaveSuccess = useCallback((message: string) => {
+    setSaveSuccess(message);
+    if (successTimerRef.current !== null) {
+      window.clearTimeout(successTimerRef.current);
+    }
+    successTimerRef.current = window.setTimeout(
+      () => setSaveSuccess(null),
+      4000
+    );
+  }, []);
 
   // Fetch canonical clinic settings for both clinic owners and staff
   useEffect(() => {
@@ -320,15 +335,8 @@ export default function SettingsTab({
       editBaselineRef.current = null;
       onClinicSettingsUpdated?.(updated);
 
-      setSaveSuccess("Clinic settings updated successfully!");
+      showSaveSuccess("Clinic settings updated successfully!");
       setIsEditing(false);
-      if (successTimerRef.current !== null) {
-        window.clearTimeout(successTimerRef.current);
-      }
-      successTimerRef.current = window.setTimeout(
-        () => setSaveSuccess(null),
-        4000
-      );
     } catch (err: unknown) {
       setSaveError(
         err instanceof Error
@@ -344,37 +352,14 @@ export default function SettingsTab({
 
   return (
     <div className="space-y-6">
-      {/* Settings Header & Section Registry Navigation */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-            Settings
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage clinic-wide configuration and account preferences.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {SETTINGS_SECTIONS.map((section) => {
-            const isActive = activeSection === section.id;
-            return (
-              <button
-                key={section.id}
-                type="button"
-                onClick={() => setActiveSection(section.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  isActive
-                    ? "bg-brand-50 text-brand-700 border border-brand-200"
-                    : "bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200"
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span>{section.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Settings Header */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
+        <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+          Settings
+        </h1>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Manage clinic-wide configuration and account preferences.
+        </p>
       </div>
 
       {saveSuccess && (
@@ -393,40 +378,45 @@ export default function SettingsTab({
         />
       )}
 
-      {activeSection === "clinic" &&
-        (isEditing && !isStaff ? (
-          <ClinicEditForm
-            clinicName={clinicName}
-            location={location}
-            phone={phone}
-            email={email}
-            bio={bio}
-            displayLogoUrl={displayLogoUrl}
-            saving={saving}
-            onClinicNameChange={setClinicName}
-            onLocationChange={setLocation}
-            onPhoneChange={setPhone}
-            onEmailChange={setEmail}
-            onBioChange={setBio}
-            onSelectLogoFile={handleSelectLogoFile}
-            onResetLogo={handleResetLogo}
-            onCancel={handleCancelEdit}
-            onSubmit={handleSaveClinic}
-            onLogoError={setSaveError}
-          />
-        ) : (
-          <ClinicViewCard
-            isStaff={isStaff}
-            loading={isLoadingSettings}
-            clinicName={clinicName}
-            location={location}
-            phone={phone}
-            email={email}
-            bio={bio}
-            clinicLogoUrl={clinicLogoUrl}
-            onEditClick={handleEnterEditMode}
-          />
-        ))}
+      {isEditing && !isStaff ? (
+        <ClinicEditForm
+          clinicName={clinicName}
+          location={location}
+          phone={phone}
+          email={email}
+          bio={bio}
+          displayLogoUrl={displayLogoUrl}
+          saving={saving}
+          onClinicNameChange={setClinicName}
+          onLocationChange={setLocation}
+          onPhoneChange={setPhone}
+          onEmailChange={setEmail}
+          onBioChange={setBio}
+          onSelectLogoFile={handleSelectLogoFile}
+          onResetLogo={handleResetLogo}
+          onCancel={handleCancelEdit}
+          onSubmit={handleSaveClinic}
+          onLogoError={setSaveError}
+        />
+      ) : (
+        <ClinicViewCard
+          isStaff={isStaff}
+          loading={isLoadingSettings}
+          clinicName={clinicName}
+          location={location}
+          phone={phone}
+          email={email}
+          bio={bio}
+          clinicLogoUrl={clinicLogoUrl}
+          onEditClick={handleEnterEditMode}
+        />
+      )}
+
+      <WorkingHoursSection
+        isStaff={isStaff}
+        onSuccess={showSaveSuccess}
+        onError={setSaveError}
+      />
     </div>
   );
 }

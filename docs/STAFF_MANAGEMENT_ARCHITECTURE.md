@@ -3,7 +3,7 @@
 **Document Version:** 2.7.0  
 **Status:** Production Ready  
 **Target Platform:** GoSmartClinic Practice Management System  
-**Last Updated:** December 2, 2026  
+**Last Updated:** December 3, 2026  
 
 ---
 
@@ -35,6 +35,7 @@ The **Staff Management & Authentication** system provides a multi-tenant, role-i
 | [`backend/app/api/routes/schedule.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/schedule.py) | Enforces `require_doctor_owner` on schedule entry creation, deletion, and working hours updates (returns 403 for staff). |
 | [`components/auth/EmailAuthForm.tsx`](file:///Users/emanur/doctors-platform/components/auth/EmailAuthForm.tsx) | Dual-tab login UI with 1-click tab switching when accounts attempt the wrong portal. |
 | [`components/dashboard/StaffTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/StaffTab.tsx) | Executive minimalist roster UI, interactive KPI filter bar, 3-card forms, and beside-box password generator. |
+| [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Pure staff helpers (`STAFF_ROLE_OPTIONS`, `STAFF_SPECIALITY_OPTIONS`, `formatINR`, `parseSalaryRupeesToPaise`, `derivePreviewUsername`, `getEmailWarning`, `validatePhoneAndEmail`, `computeStaffFilterCounts`, `filterStaffMembers`, `isStaffMemberDirty`). |
 | [`components/ui/CountryPhoneInput.tsx`](file:///Users/emanur/doctors-platform/components/ui/CountryPhoneInput.tsx) | Country-aware phone input tracking `lastEmittedValueRef` to preserve selected dial codes without re-parse flicker. |
 | [`lib/phone.ts`](file:///Users/emanur/doctors-platform/lib/phone.ts) | Country dial-code registry and `parsePhoneWithCountry` with whitespace-boundary and `preserveCountryPrefix` support. |
 | [`lib/api.ts`](file:///Users/emanur/doctors-platform/lib/api.ts) | Frontend client SDK types and methods for staff operations. |
@@ -159,6 +160,7 @@ npx tsc --noEmit && npm run lint
 
 # Frontend test suites (responsive QA & functional):
 npm test
+npm run test:staff
 
 # Production build:
 npm run build

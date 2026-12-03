@@ -16,7 +16,7 @@ from app.schemas.appointment import (
     AppointmentRescheduleRequest,
     AppointmentResponse,
 )
-from app.schemas.schedule import resolve_doctor_working_hours
+from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
 
 
@@ -115,7 +115,7 @@ def _validate_slot_against_schedule(
                 detail="Clinic is closed on this date",
             )
 
-        shifts = working_hours.get("shifts", [])
+        shifts = get_shifts_for_day(working_hours, day_index)
         in_shift_window = False
         for shift in shifts:
             if shift.get("enabled", True):

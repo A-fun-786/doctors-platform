@@ -38,7 +38,7 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `017_add_clinic_settings_to_tenants`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `018_add_appointments_doctor_date_status_index`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
 
@@ -1006,11 +1006,11 @@ const steps = [
 
 #### [`backend/alembic/versions/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/versions/)
 
-**Purpose:** Database migration manifests (`001` through `017`).
+**Purpose:** Database migration manifests (`001` through `018`).
 - `001_initial_foundation.py` – `005_alter_avatar_url_to_text.py`: Core `doctors` and `tenants` tables, auth providers, onboarding/services, `app_icon_url`, and `Text` `avatar_url`.
 - `006_appointment_system_foundation.py` – `009_add_working_hours_to_doctor.py`: Appointment & schedule models, active-slot unique indexes, patient details, and doctor working hours.
 - `010_staff_management.py` – `015_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
-- `016_align_doctor_working_hours_closed_days.py` – `017_add_clinic_settings_to_tenants.py`: Working-hours closed-day alignment and clinic-centric settings (`clinic_phone`, `clinic_email`, `clinic_bio`, `clinic_logo_url`) on `tenants`.
+- `016_align_doctor_working_hours_closed_days.py` – `018_add_appointments_doctor_date_status_index.py`: Working-hours closed-day alignment, clinic-centric settings (`clinic_phone`, `clinic_email`, `clinic_bio`, `clinic_logo_url`) on `tenants`, and composite appointment index `ix_appointments_doctor_date_status`.
 
 ---
 
@@ -1280,7 +1280,8 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Patient Route Alias (`/dr/[slug]`)** | [`app/dr/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dr/%5Bslug%5D/page.tsx) | Re-exports `app/[slug]/page.tsx` |
 | **Frontend API client & type interfaces** | [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) | Types (`ServicesConfig`, `PublicDoctorProfileResponse`, `AppBuildStatusResponse`), API request helpers |
 | **Dashboard APK Builder UI** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | Build trigger button, progress bar, terminal log console, download section |
-| **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Shared clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`), owner-only mutations |
+| **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
+| **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
 | **Buffered Image Upload & Picker** | [`components/ui/ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database
@@ -1395,6 +1396,6 @@ For deep-dive technical specifications and design systems, refer to the followin
 - **[Staff Management Architecture](file:///Users/emanur/doctors-platform/docs/STAFF_MANAGEMENT_ARCHITECTURE.md)**: Comprehensive architectural specification for the workforce roster directory, dual-portal authentication (`portal_type: "admin" | "staff"`), case-insensitive identity uniqueness (`uq_staff_username_lower`, `uq_staff_login_email_lower`), token version session invalidation (`token_version`), role-isolated access control, admin credential provisioning with 1-click copy delivery, session password caching, and Alembic migrations (`010_staff_management`, `011_staff_authentication`, `015_staff_case_insensitive_unique_indexes`).
 - **[DashboardShell Refactoring Guide](file:///Users/emanur/doctors-platform/docs/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
 - **[Appointment System Specification](file:///Users/emanur/doctors-platform/docs/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
-- **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and clinic-centric Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, buffered logo upload).
+- **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`, buffered logo upload).
 - **[Productionization Progress & Architecture Log](./productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
 

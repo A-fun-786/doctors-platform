@@ -95,6 +95,9 @@ export default function DashboardPage() {
   }, [loadDoctor]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
+    if (doctor?.user_type === "staff" && newTab === "settings") {
+      return;
+    }
     if (newTab !== activeTab) {
       logger.action("Dashboard", `Tab changed to "${newTab}"`, {
         from: activeTab,
@@ -279,7 +282,7 @@ export default function DashboardPage() {
             <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
-          {activeTab === "settings" && (
+          {activeTab === "settings" && doctor.user_type !== "staff" && (
             <SettingsTab
               doctor={doctor}
               profile={profile}

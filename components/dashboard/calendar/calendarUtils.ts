@@ -240,15 +240,9 @@ export function getDayStatus(
     }
   }
 
-  // 2. Evaluate doctor's configured closed days & shifts
-  const activeConfig = config || DEFAULT_WORKING_HOURS;
-  const closedDays = activeConfig.closed_days ?? [];
-  if (closedDays.includes(dayOfWeek)) {
-    return { text: "Closed", color: "bg-red-50 text-red-600 border-red-200" };
-  }
-
-  // If all shifts are disabled, clinic is closed
-  const enabledShifts = activeConfig.shifts?.filter((s) => s.enabled) ?? [];
+  // 2. Evaluate doctor's configured closed days & per-day shifts
+  const dayShifts = getShiftsForDay(config, dayOfWeek);
+  const enabledShifts = dayShifts.filter((s) => s.enabled);
   if (enabledShifts.length === 0) {
     return { text: "Closed", color: "bg-red-50 text-red-600 border-red-200" };
   }
@@ -355,6 +349,29 @@ export interface WorkingHoursConfig {
   shifts: WorkingHoursShift[];
   breakTime?: WorkingHoursBreak;
   closed_days?: number[];
+  day_schedules?: Record<string, WorkingHoursShift[]> | null;
+}
+
+/**
+ * Return configured shifts for a specific weekday (0=Sun..6=Sat), or [] if closed.
+ * Falls back to default `config.shifts` when no per-day override exists.
+ */
+export function getShiftsForDay(
+  config: WorkingHoursConfig | undefined,
+  dayIndex: number
+): WorkingHoursShift[] {
+  const activeConfig = config || DEFAULT_WORKING_HOURS;
+  const closedDays = activeConfig.closed_days ?? [];
+  if (closedDays.includes(dayIndex)) return [];
+
+  const dayKey = String(dayIndex);
+  if (
+    activeConfig.day_schedules &&
+    Array.isArray(activeConfig.day_schedules[dayKey])
+  ) {
+    return activeConfig.day_schedules[dayKey];
+  }
+  return activeConfig.shifts || DEFAULT_WORKING_HOURS.shifts;
 }
 
 export interface BreakIntervalInfo {
@@ -474,14 +491,12 @@ export function isSlotWithinWorkingHours(
 ): boolean {
   if (!dateStr || !slotStart || !slotEnd) return false;
   const d = parseYYYYMMDD(dateStr);
-  const activeConfig = config || DEFAULT_WORKING_HOURS;
-  const closedDays = activeConfig.closed_days ?? [];
-  if (closedDays.includes(d.getDay())) return false;
+  const dayShifts = getShiftsForDay(config, d.getDay());
 
   const startM = timeToMinutes(slotStart);
   const endM = timeToMinutes(slotEnd);
 
-  return activeConfig.shifts.some((shift) => {
+  return dayShifts.some((shift) => {
     if (!shift.enabled) return false;
     const shiftStartM = timeToMinutes(shift.start);
     const shiftEndM = timeToMinutes(shift.end);
@@ -530,20 +545,32 @@ export function formatPatientClinicalNotes(data: PatientVitalsData): string {
  */
 export function getWorkingHoursTimeRows(
   config?: WorkingHoursConfig,
-  additionalEvents?: CalendarEvent[]
+  additionalEvents?: CalendarEvent[],
+  dayIndex?: number
 ): string[] {
   const activeConfig = config || DEFAULT_WORKING_HOURS;
   const timeMinutesSet = new Set<number>();
 
-  // Add 30-minute intervals for all enabled shifts
-  activeConfig.shifts.forEach((shift) => {
-    if (!shift.enabled) return;
-    const startM = timeToMinutes(shift.start);
-    const endM = timeToMinutes(shift.end);
-    for (let m = startM; m + 30 <= endM; m += 30) {
-      timeMinutesSet.add(m);
+  const addShiftMinutes = (shifts: WorkingHoursShift[]) => {
+    shifts.forEach((shift) => {
+      if (!shift.enabled) return;
+      const startM = timeToMinutes(shift.start);
+      const endM = timeToMinutes(shift.end);
+      for (let m = startM; m + 30 <= endM; m += 30) {
+        timeMinutesSet.add(m);
+      }
+    });
+  };
+
+  if (dayIndex !== undefined) {
+    addShiftMinutes(getShiftsForDay(activeConfig, dayIndex));
+  } else if (activeConfig.day_schedules) {
+    for (let d = 0; d < 7; d++) {
+      addShiftMinutes(getShiftsForDay(activeConfig, d));
     }
-  });
+  } else {
+    addShiftMinutes(activeConfig.shifts);
+  }
 
   // Also include any 30-minute slots containing scheduled events
   if (additionalEvents && Array.isArray(additionalEvents)) {
@@ -659,10 +686,11 @@ export const SHIFT_THEME_PALETTES: ShiftThemeStyle[] = [
 /**
  * Dynamically resolves slot border & styling based on the specific shift schedule window it belongs to.
  */
-export function getSlotShiftTheme(time24: string, config?: WorkingHoursConfig): ShiftThemeStyle {
+export function getSlotShiftTheme(time24: string, config?: WorkingHoursConfig, dayIndex?: number): ShiftThemeStyle {
   const activeConfig = config || DEFAULT_WORKING_HOURS;
   const slotM = timeToMinutes(time24);
-  const enabledShifts = activeConfig.shifts.filter((s) => s.enabled);
+  const targetShifts = dayIndex !== undefined ? getShiftsForDay(activeConfig, dayIndex) : activeConfig.shifts;
+  const enabledShifts = targetShifts.filter((s) => s.enabled);
   const matchedIndex = enabledShifts.findIndex((shift) => {
     const startM = timeToMinutes(shift.start);
     const endM = timeToMinutes(shift.end);

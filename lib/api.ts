@@ -233,11 +233,13 @@ export interface WorkingHoursShift {
 export interface DoctorWorkingHoursResponse {
   shifts: WorkingHoursShift[];
   closed_days: number[];
+  day_schedules?: Record<string, WorkingHoursShift[]> | null;
 }
 
 export interface DoctorWorkingHoursUpdatePayload {
   shifts: WorkingHoursShift[];
   closed_days?: number[];
+  day_schedules?: Record<string, WorkingHoursShift[]> | null;
 }
 
 // Practitioner types
