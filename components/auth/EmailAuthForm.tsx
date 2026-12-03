@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, useRef, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   AlertCircle,
+  CheckCircle2,
   Loader2,
   ArrowLeft,
   ShieldCheck,
@@ -45,6 +46,19 @@ export function isValidEmail(email: string): boolean {
   return EMAIL_REGEX.test(email.trim().toLowerCase());
 }
 
+function ResetQueryObserver({ onResetDetected }: { onResetDetected: () => void }) {
+  const searchParams = useSearchParams();
+  const isReset = searchParams.get("reset") === "1";
+
+  useEffect(() => {
+    if (isReset) {
+      onResetDetected();
+    }
+  }, [isReset, onResetDetected]);
+
+  return null;
+}
+
 export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
   const router = useRouter();
   const [authRole, setAuthRole] = useState<"admin" | "staff">("admin");
@@ -55,7 +69,13 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [isGsiLoaded, setIsGsiLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState(false);
   const googleButtonRef = useRef<HTMLDivElement>(null);
+
+  const handleResetDetected = useRef(() => {
+    setResetSuccess(true);
+    setAuthRole("staff");
+  }).current;
 
   const DEFAULT_GOOGLE_CLIENT_ID = "644948532553-g01hlshcmkoaft84l6b06oc9nklm9j1u.apps.googleusercontent.com";
   const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID;
@@ -158,6 +178,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setResetSuccess(false);
     const cleanEmail = email.trim();
     logger.action("Auth", `User submitted ${mode} form`, {
       email: cleanEmail,
@@ -270,6 +291,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
                   onClick={() => {
                     setAuthRole("admin");
                     setError(null);
+                    setResetSuccess(false);
                   }}
                   className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     authRole === "admin"
@@ -320,6 +342,22 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
           )}
 
           {/* Error Alert with 1-Click Switch Option */}
+          {mode === "login" && (
+            <Suspense fallback={null}>
+              <ResetQueryObserver onResetDetected={handleResetDetected} />
+            </Suspense>
+          )}
+          {resetSuccess && !error && authRole === "staff" && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+              <p className="leading-snug font-medium">
+                Password set. Log in with your new password.
+              </p>
+            </div>
+          )}
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-col gap-2">
               <div className="flex items-start gap-2">
@@ -344,6 +382,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
                   onClick={() => {
                     setAuthRole("admin");
                     setError(null);
+                    setResetSuccess(false);
                   }}
                   className="self-start text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-white px-2.5 py-1 rounded-md border border-emerald-200 shadow-2xs hover:bg-emerald-50 transition-colors cursor-pointer"
                 >
@@ -400,7 +439,16 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
                   Password
                 </label>
                 {mode === "login" && authRole === "staff" && (
-                  <span className="text-[10px] text-slate-400">Clinic-assigned</span>
+                  <Link
+                    href={
+                      email.trim()
+                        ? `/staff/reset-password?u=${encodeURIComponent(email.trim())}`
+                        : "/staff/reset-password"
+                    }
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                  >
+                    Forgot / set up password?
+                  </Link>
                 )}
               </div>
               <div className="relative flex items-center group">
@@ -499,6 +547,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
                   onClick={() => {
                     setAuthRole("admin");
                     setError(null);
+                    setResetSuccess(false);
                   }}
                   className="text-emerald-700 font-semibold hover:underline cursor-pointer"
                 >
@@ -545,7 +594,7 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
               </p>
             ) : (
               <p className="text-[11px] text-slate-400">
-                Need to reset credentials? Contact your clinic administrator.
+                Need to set up or reset your password? Ask your clinic administrator for a 6-digit code.
               </p>
             )}
 

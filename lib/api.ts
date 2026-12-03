@@ -396,6 +396,16 @@ export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   token?: string;
 }
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 /**
  * Production-ready instrumented HTTP client that automatically tracks latency,
  * correlation IDs, response status codes, sanitized error details, and Sentry breadcrumbs.
@@ -492,7 +502,7 @@ export async function apiFetch<T = unknown>(
         new Error(errorDetail)
       );
 
-      throw new Error(errorDetail);
+      throw new ApiError(errorDetail, response.status);
     }
 
     logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
@@ -586,6 +596,16 @@ export interface ChangePasswordPayload {
   current_password?: string;
 }
 
+export interface StaffCodeResetRequest {
+  username: string;
+  code: string;
+  new_password: string;
+}
+
+export interface StaffCodeResetResponse {
+  detail: string;
+}
+
 /**
  * Self-service password change for authenticated staff or doctors.
  * Clears must_change_password and updates stored session token.
@@ -602,6 +622,18 @@ export async function changePassword(
     setAuthToken(data.access_token);
   }
   return data;
+}
+
+/**
+ * Public self-service staff password setup/reset using clinic-issued 6-digit code.
+ */
+export async function resetStaffPasswordWithCode(
+  payload: StaffCodeResetRequest
+): Promise<StaffCodeResetResponse> {
+  return apiFetch<StaffCodeResetResponse>("/api/v1/auth/staff/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 /**
@@ -1096,6 +1128,7 @@ export interface StaffMember {
   emergency_contact?: string | null;
   notes?: string | null;
   can_login?: boolean;
+  has_password?: boolean;
   must_change_password?: boolean;
   last_login_at?: string | null;
   token_version?: number;
@@ -1118,6 +1151,7 @@ export interface StaffMemberCreatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
+  /** @deprecated Removed on backend in Phase 2; retained until Phase 5 removes StaffTab callers. */
   password?: string;
 }
 
@@ -1181,8 +1215,14 @@ export interface StaffMemberUpdatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
+  /** @deprecated Removed on backend in Phase 2; retained until Phase 5 removes StaffTab callers. */
   password?: string;
-  must_change_password?: boolean;
+}
+
+export interface StaffResetCodeResponse {
+  code: string;
+  expires_at: number;
+  step_seconds: number;
 }
 
 export async function listStaff(params?: {
@@ -1224,6 +1264,16 @@ export async function updateStaffMember(
   });
 }
 
+export async function getStaffResetCode(staffId: string): Promise<StaffResetCodeResponse> {
+  return apiFetch<StaffResetCodeResponse>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-code`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+/**
+ * @deprecated Removed on backend in Phase 2; retained until Phase 5 updates StaffTab.
+ */
 export async function resetStaffPassword(
   staffId: string,
   newPassword: string
