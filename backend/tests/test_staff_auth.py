@@ -87,14 +87,16 @@ def doctor_fixture(db_session):
     return doctor, headers
 
 
-def _set_staff_password_in_db(
-    db_session, staff_id, password: str, *, must_change_password: bool = False
-) -> None:
-    """Phase 2 test helper: sets hashed_password directly until Phase 3 adds code-reset endpoints."""
-    staff = db_session.query(StaffMember).filter(StaffMember.id == uuid.UUID(str(staff_id))).one()
-    staff.hashed_password = hash_password(password)
-    staff.must_change_password = must_change_password
-    db_session.commit()
+def _provision_staff_password_via_code(client, headers, staff_id: str, username: str, password: str) -> None:
+    """Provision or reset a staff member's password via the Issue #97 one-time code flow."""
+    code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=headers)
+    assert code_res.status_code == 200, code_res.text
+    code = code_res.json()["code"]
+    reset_res = client.post(
+        "/api/v1/auth/staff/reset-password",
+        json={"username": username, "code": code, "new_password": password},
+    )
+    assert reset_res.status_code == 200, reset_res.text
 
 
 def test_create_staff_with_login_credentials(client, doctor_fixture, db_session):
@@ -184,7 +186,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     assert "Invalid User ID or password" in unset_login.json()["detail"]
 
     # Once staff sets a password, login succeeds and has_password reflects True
-    _set_staff_password_in_db(db_session, staff_data["id"], "ValidPassword123")
+    _provision_staff_password_via_code(client, headers, staff_data["id"], "john.doe", "ValidPassword@123")
     get_res = client.get(f"/api/v1/staff/{staff_data['id']}", headers=headers)
     assert get_res.status_code == 200
     assert get_res.json()["has_password"] is True
@@ -194,7 +196,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
         "/api/v1/auth/login",
         json={
             "email": "john.doe",
-            "password": "ValidPassword123",
+            "password": "ValidPassword@123",
             "portal_type": "staff",
         },
     )
@@ -236,7 +238,7 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
     assert create_res.status_code == 201
     assert create_res.json()["has_password"] is False
     nurse_username = create_res.json()["username"]
-    _set_staff_password_in_db(db_session, create_res.json()["id"], "NursePassword123!")
+    _provision_staff_password_via_code(client, doc_headers, create_res.json()["id"], nurse_username, "NursePassword123!")
 
     # 2. Attempt login using @nurse_username -> Rejected (Staff must use exact User ID without @)
     at_login_res = client.post(
@@ -300,7 +302,7 @@ def test_staff_login_wrong_password_and_inactive(client, doctor_fixture, db_sess
     assert create_res.status_code == 201
     staff_id = create_res.json()["id"]
     rohan_user = create_res.json()["username"]
-    _set_staff_password_in_db(db_session, staff_id, "RohanSecretPassword123!")
+    _provision_staff_password_via_code(client, doc_headers, staff_id, rohan_user, "RohanSecretPassword123!")
 
     # Test wrong password
     bad_login = client.post(
@@ -344,7 +346,7 @@ def test_staff_cannot_perform_admin_mutations(client, doctor_fixture, db_session
     assert create_res.status_code == 201
     staff_id = create_res.json()["id"]
     rahul_user = create_res.json()["username"]
-    _set_staff_password_in_db(db_session, staff_id, "JuniorPassword123!")
+    _provision_staff_password_via_code(client, doc_headers, staff_id, rahul_user, "JuniorPassword123!")
 
     # Log in as Rahul
     auth_res = client.post(
@@ -444,7 +446,7 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
     )
     assert create_res.status_code == 201
     maya_username = create_res.json()["username"]
-    _set_staff_password_in_db(db_session, create_res.json()["id"], "MayaPassword123!")
+    _provision_staff_password_via_code(client, doc_headers, create_res.json()["id"], maya_username, "MayaPassword123!")
 
     # 2. Staff tries to log in via "admin" portal using email -> Unregistered doctor email returns 401
     staff_on_admin = client.post(
@@ -620,7 +622,7 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db
     assert staff_res.status_code == 201
     staff_id = staff_res.json()["id"]
     username = staff_res.json()["username"]
-    _set_staff_password_in_db(db_session, staff_id, "InitialPass123!")
+    _provision_staff_password_via_code(client, doc_headers, staff_id, username, "InitialPass123!")
 
     # 2. Staff logs in with User ID
     login_res = client.post(
@@ -667,7 +669,7 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db
     )
     assert disable_res.status_code == 200
     assert disable_res.json()["can_login"] is False
-    assert disable_res.json()["token_version"] == 3
+    assert disable_res.json()["token_version"] == 4
 
     revoked_after_disable = client.get("/api/v1/auth/me", headers=new_headers)
     assert revoked_after_disable.status_code == 401
@@ -679,7 +681,7 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db
         headers=doc_headers,
     )
     assert repeat_disable.status_code == 200
-    assert repeat_disable.json()["token_version"] == 3
+    assert repeat_disable.json()["token_version"] == 4
 
 
 def test_staff_token_without_token_version_claim_rejected(client, doctor_fixture, db_session):
@@ -778,7 +780,7 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
     )
     assert staff_res.status_code == 201
     staff_id = staff_res.json()["id"]
-    _set_staff_password_in_db(db_session, staff_id, "LoginSecret123!")
+    _provision_staff_password_via_code(client, doc_headers, staff_id, staff_res.json()["username"], "LoginSecret123!")
 
     # 2. Login using @poojashah -> Rejected (must NOT use @)
     login1 = client.post(
@@ -871,7 +873,11 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture, 
     assert prov_res.json()["must_change_password"] is False
     assert prov_res.json()["has_password"] is False
     maya_user = prov_res.json()["username"]
-    _set_staff_password_in_db(db_session, prov_res.json()["id"], "TempPass@123", must_change_password=True)
+    _provision_staff_password_via_code(client, doc_headers, prov_res.json()["id"], maya_user, "TempPass@123")
+    # Simulate legacy must_change_password=True record in DB (Issue #37 compatibility)
+    maya_row = db_session.query(StaffMember).filter(StaffMember.id == uuid.UUID(prov_res.json()["id"])).one()
+    maya_row.must_change_password = True
+    db_session.commit()
 
     # 2. Login as Maya Roy
     login_res = client.post(

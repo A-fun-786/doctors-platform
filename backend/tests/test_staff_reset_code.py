@@ -605,3 +605,34 @@ def test_concurrent_token_version_cas_blocks_second_reset(client, db_session, mo
     )
     assert res.status_code == 400
     assert res.json() == {"detail": "Invalid User ID or code"}
+
+
+def test_create_and_update_with_password_rejected_422(client, db_session):
+    _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
+
+    create_with_pw = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Legacy Client",
+            "phone": "+91 98765 00095",
+            "role": "Receptionist",
+            "can_login": True,
+            "password": "OwnerSetPassword@123",
+        },
+        headers=owner_headers,
+    )
+    assert create_with_pw.status_code == 422
+
+    staff = _create_staff_via_api(client, owner_headers, username="valid.staff", phone="+91 98765 00096")
+    update_with_pw = client.put(
+        f"/api/v1/staff/{staff['id']}",
+        json={"password": "OwnerSetPassword@123"},
+        headers=owner_headers,
+    )
+    assert update_with_pw.status_code == 422
+    update_with_flag = client.put(
+        f"/api/v1/staff/{staff['id']}",
+        json={"must_change_password": True},
+        headers=owner_headers,
+    )
+    assert update_with_flag.status_code == 422
