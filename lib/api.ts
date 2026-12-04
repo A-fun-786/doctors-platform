@@ -1068,6 +1068,30 @@ export async function uploadDoctorAvatar(file: File): Promise<{ message: string;
 }
 
 /**
+ * Upload a personal profile image for the authenticated user (staff or clinic admin).
+ */
+export async function uploadMyAvatar(file: File): Promise<{ message: string; avatar_url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return apiFetch<{ message: string; avatar_url: string }>("/api/v1/auth/avatar", {
+    method: "POST",
+    requireAuth: true,
+    body: formData,
+  });
+}
+
+/**
+ * Remove the personal profile image for the authenticated user (staff or clinic admin).
+ */
+export async function removeMyAvatar(): Promise<{ message: string; avatar_url: string | null }> {
+  return apiFetch<{ message: string; avatar_url: string | null }>("/api/v1/auth/avatar", {
+    method: "DELETE",
+    requireAuth: true,
+  });
+}
+
+/**
  * Trigger background build of doctor's native Android app APK.
  */
 export async function triggerAppBuild(): Promise<AppBuildStartResponse> {

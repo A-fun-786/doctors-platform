@@ -182,6 +182,18 @@ export default function DashboardPage() {
     []
   );
 
+  const handleAvatarUpdated = React.useCallback(
+    (newAvatarUrl: string | null) => {
+      setDoctor((prev) => (prev ? { ...prev, avatar_url: newAvatarUrl } : prev));
+      setProfile((prev) =>
+        prev && doctor?.user_type !== "staff"
+          ? { ...prev, avatar_url: newAvatarUrl }
+          : prev
+      );
+    },
+    [doctor?.user_type]
+  );
+
   const handleLogout = () => {
     logger.action("Dashboard", "Doctor initiated logout", {
       doctorId: doctor?.id,
@@ -295,6 +307,7 @@ export default function DashboardPage() {
               doctor={doctor}
               initialProfile={profile}
               onProfileUpdated={handleProfileUpdated}
+              onAvatarUpdated={handleAvatarUpdated}
             />
           )}
 

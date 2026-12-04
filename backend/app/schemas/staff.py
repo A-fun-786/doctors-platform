@@ -237,6 +237,7 @@ class StaffMemberResponse(BaseModel):
     base_salary_paise: Optional[int] = None
     emergency_contact: Optional[str] = None
     notes: Optional[str] = None
+    avatar_url: Optional[str] = None
     can_login: bool = False
     has_password: bool = False
     must_change_password: bool = False

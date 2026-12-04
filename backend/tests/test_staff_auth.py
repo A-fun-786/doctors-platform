@@ -1031,3 +1031,90 @@ def test_can_login_toggle_without_password_and_code_invalidation(client, doctor_
     db_session.refresh(staff_obj)
     assert verify_staff_reset_code(staff_obj, code) is False
 
+
+def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture, db_session):
+    """Each staff member can upload and remove only their own profile image, and cannot mutate any other profile fields."""
+    doctor, doc_headers = doctor_fixture
+    original_doctor_avatar = doctor.avatar_url
+
+    # Provision two staff members
+    res_a = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Neha Sharma",
+            "phone": "+91 98765 61111",
+            "role": "Receptionist",
+            "can_login": True,
+        },
+        headers=doc_headers,
+    )
+    assert res_a.status_code == 201
+    staff_a = res_a.json()
+    _provision_staff_password_via_code(client, doc_headers, staff_a["id"], staff_a["username"], "StrongPass123!")
+
+    res_b = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Vikram Rao",
+            "phone": "+91 98765 62222",
+            "role": "Nurse",
+            "can_login": True,
+        },
+        headers=doc_headers,
+    )
+    assert res_b.status_code == 201
+    staff_b = res_b.json()
+    _provision_staff_password_via_code(client, doc_headers, staff_b["id"], staff_b["username"], "StrongPass123!")
+
+    login_a = client.post(
+        "/api/v1/auth/login",
+        json={"email": staff_a["username"], "password": "StrongPass123!", "portal_type": "staff"},
+    )
+    assert login_a.status_code == 200
+    headers_a = {"Authorization": f"Bearer {login_a.json()['access_token']}"}
+
+    # Invalid file type rejected
+    bad_res = client.post(
+        "/api/v1/auth/avatar",
+        files={"file": ("note.txt", b"not-an-image", "text/plain")},
+        headers=headers_a,
+    )
+    assert bad_res.status_code == 400
+
+    # Valid PNG magic bytes accepted for Staff A
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    upload_res = client.post(
+        "/api/v1/auth/avatar",
+        files={"file": ("neha.png", png_bytes, "image/png")},
+        headers=headers_a,
+    )
+    assert upload_res.status_code == 200
+    new_avatar_url = upload_res.json()["avatar_url"]
+    assert f"staff_{staff_a['id']}_" in new_avatar_url
+
+    # /auth/me reflects Staff A's own avatar_url, while Staff B and Doctor remain untouched
+    me_a = client.get("/api/v1/auth/me", headers=headers_a)
+    assert me_a.status_code == 200
+    assert me_a.json()["avatar_url"] == new_avatar_url
+
+    db_session.refresh(doctor)
+    assert doctor.avatar_url == original_doctor_avatar
+
+    staff_b_obj = db_session.query(StaffMember).filter(StaffMember.id == uuid.UUID(staff_b["id"])).one()
+    assert staff_b_obj.avatar_url is None
+
+    # Staff A still cannot edit profile fields, clinic settings, or owner avatar
+    assert client.put("/api/v1/doctor/profile", json={"full_name": "Hacked"}, headers=headers_a).status_code == 403
+    assert client.post("/api/v1/doctor/avatar", files={"file": ("neha.png", png_bytes, "image/png")}, headers=headers_a).status_code == 403
+    assert client.put(f"/api/v1/staff/{staff_a['id']}", json={"full_name": "Hacked"}, headers=headers_a).status_code == 403
+
+    # Staff A can remove only their own avatar
+    del_res = client.delete("/api/v1/auth/avatar", headers=headers_a)
+    assert del_res.status_code == 200
+    assert del_res.json()["avatar_url"] is None
+
+    me_a_after = client.get("/api/v1/auth/me", headers=headers_a)
+    assert me_a_after.status_code == 200
+    assert me_a_after.json()["avatar_url"] is None
+
+
