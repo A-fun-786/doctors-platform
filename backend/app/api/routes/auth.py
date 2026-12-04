@@ -1,4 +1,4 @@
-from pathlib import Path
+import io
 import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
@@ -206,20 +206,12 @@ def _has_valid_avatar_signature(header: bytes, content_type: str) -> bool:
     return False
 
 
-@router.post(
-    "/avatar",
-    status_code=status.HTTP_200_OK,
-    summary="Upload Own Profile Avatar",
-    description="Upload a personal profile image for the authenticated user (staff or clinic admin).",
-)
-@limiter.limit(settings.RATE_LIMIT_AUTH)
-def upload_my_avatar(
-    request: Request,
-    file: UploadFile = File(...),
-    current_doctor: Doctor = Depends(get_current_doctor),
-    db: Session = Depends(get_db),
-):
-    """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
+def save_user_avatar(
+    file: UploadFile,
+    current_doctor: Doctor,
+    db: Session,
+) -> dict[str, str]:
+    """Validate, store, and persist a personal avatar image for a staff member or clinic owner."""
     content_type = (file.content_type or "").lower()
     if content_type not in ALLOWED_AVATAR_TYPES:
         raise HTTPException(
@@ -238,8 +230,6 @@ def upload_my_avatar(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File contents do not match the declared image format.",
         )
-
-    import io
 
     storage = get_storage()
     ext = ALLOWED_AVATAR_TYPES[content_type]
@@ -271,6 +261,23 @@ def upload_my_avatar(
         "message": "Profile image updated successfully.",
         "avatar_url": file_url,
     }
+
+
+@router.post(
+    "/avatar",
+    status_code=status.HTTP_200_OK,
+    summary="Upload Own Profile Avatar",
+    description="Upload a personal profile image for the authenticated user (staff or clinic admin).",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def upload_my_avatar(
+    request: Request,
+    file: UploadFile = File(...),
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
+    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
 
 
 @router.delete(

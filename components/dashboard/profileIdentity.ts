@@ -39,6 +39,28 @@ export function getInitials(name?: string | null): string {
 }
 
 /**
+ * Return a real personal email or null if empty or synthetic (@staff.clinic).
+ */
+export function sanitizePersonalEmail(email?: string | null): string | null {
+  const rawEmail = email?.trim() || "";
+  return rawEmail && !rawEmail.toLowerCase().endsWith("@staff.clinic")
+    ? rawEmail
+    : null;
+}
+
+/**
+ * Return a custom avatar URL, or null when empty or pointing to a default placeholder.
+ */
+export function resolveCustomAvatarUrl(avatarUrl?: string | null): string | null {
+  const trimmedAvatar = avatarUrl?.trim() || "";
+  return trimmedAvatar &&
+    trimmedAvatar !== DEFAULT_DOCTOR_AVATAR &&
+    trimmedAvatar !== DEFAULT_CLINIC_LOGO
+    ? trimmedAvatar
+    : null;
+}
+
+/**
  * Resolve personal identity (name, designation, user ID, email, personal avatar)
  * alongside the active clinic workspace (clinic name, clinic logo).
  */
@@ -71,11 +93,7 @@ export function resolveProfileIdentity(
 
   const userId = doctor.username?.trim() || null;
 
-  const rawEmail = doctor.email?.trim() || "";
-  const email =
-    rawEmail && !rawEmail.toLowerCase().endsWith("@staff.clinic")
-      ? rawEmail
-      : null;
+  const email = sanitizePersonalEmail(doctor.email);
 
   const secondaryIdentifier = isStaff
     ? userId
@@ -84,13 +102,7 @@ export function resolveProfileIdentity(
     : email || (userId ? `ID: ${userId}` : "");
 
   const rawPersonalAvatar = (!isStaff ? profile?.avatar_url : null) || doctor.avatar_url;
-  const trimmedAvatar = rawPersonalAvatar?.trim() || "";
-  const avatarUrl =
-    trimmedAvatar &&
-    trimmedAvatar !== DEFAULT_DOCTOR_AVATAR &&
-    trimmedAvatar !== DEFAULT_CLINIC_LOGO
-      ? trimmedAvatar
-      : null;
+  const avatarUrl = resolveCustomAvatarUrl(rawPersonalAvatar);
 
   const trimmedTenantLogo = doctor.tenant?.clinic_logo_url?.trim();
   const trimmedAppIcon = profile?.app_icon_url?.trim();

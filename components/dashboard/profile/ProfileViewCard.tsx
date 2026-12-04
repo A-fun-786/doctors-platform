@@ -15,9 +15,12 @@ import {
   Trash2,
   Loader2,
 } from "lucide-react";
-import { DEFAULT_CLINIC_LOGO, DEFAULT_DOCTOR_AVATAR } from "@/lib/api";
 import UserAvatar from "../UserAvatar";
-import { getInitials } from "../profileIdentity";
+import {
+  getInitials,
+  resolveCustomAvatarUrl,
+  sanitizePersonalEmail,
+} from "../profileIdentity";
 import { ProfileViewCardProps, SERVICE_DEFINITIONS } from "./types";
 
 export default function ProfileViewCard({
@@ -37,16 +40,10 @@ export default function ProfileViewCard({
 }: ProfileViewCardProps) {
   const isStaff = doctor.user_type === "staff";
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const realEmail =
-    doctor.email && !doctor.email.toLowerCase().endsWith("@staff.clinic")
-      ? doctor.email
-      : null;
+  const realEmail = sanitizePersonalEmail(doctor.email);
 
-  const trimmedAvatar = avatarUrl?.trim() || "";
-  const hasCustomAvatar =
-    Boolean(trimmedAvatar) &&
-    trimmedAvatar !== DEFAULT_DOCTOR_AVATAR &&
-    trimmedAvatar !== DEFAULT_CLINIC_LOGO;
+  const customAvatarUrl = resolveCustomAvatarUrl(avatarUrl);
+  const hasCustomAvatar = Boolean(customAvatarUrl);
   const initials = getInitials(fullName || doctor.full_name);
 
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -124,7 +121,7 @@ export default function ProfileViewCard({
             >
               {isStaff ? (
                 <UserAvatar
-                  src={hasCustomAvatar ? trimmedAvatar : null}
+                  src={customAvatarUrl}
                   alt={fullName || "Profile"}
                   initials={initials}
                   sizeClass="w-full h-full rounded-none"

@@ -115,34 +115,34 @@ export default function DashboardPage() {
       setProfile((prev) =>
         prev
           ? {
-            ...prev,
-            clinic_name: updated.clinic_name,
-            location: updated.location,
-          }
+              ...prev,
+              clinic_name: updated.clinic_name,
+              location: updated.location,
+            }
           : prev
       );
       setDoctor((prev) =>
         prev
           ? {
-            ...prev,
-            tenant: prev.tenant
-              ? {
-                ...prev.tenant,
-                clinic_name: updated.clinic_name,
-                location: updated.location,
-                clinic_phone: updated.clinic_phone,
-                clinic_email: updated.clinic_email,
-                clinic_bio: updated.clinic_bio,
-                clinic_logo_url: updated.clinic_logo_url,
-                service_appointment: updated.services.appointment,
-                service_video_consultation:
-                  updated.services.video_consultation,
-                service_medicine_inventory:
-                  updated.services.medicine_inventory,
-                service_lab_reports: updated.services.lab_reports,
-              }
-              : prev.tenant,
-          }
+              ...prev,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
+                    clinic_phone: updated.clinic_phone,
+                    clinic_email: updated.clinic_email,
+                    clinic_bio: updated.clinic_bio,
+                    clinic_logo_url: updated.clinic_logo_url,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
           : prev
       );
     },
@@ -158,24 +158,24 @@ export default function DashboardPage() {
       setDoctor((prev) =>
         prev
           ? {
-            ...prev,
-            full_name: updated.full_name,
-            phone: updated.phone,
-            avatar_url: updated.avatar_url,
-            tenant: prev.tenant
-              ? {
-                ...prev.tenant,
-                clinic_name: updated.clinic_name,
-                location: updated.location,
-                service_appointment: updated.services.appointment,
-                service_video_consultation:
-                  updated.services.video_consultation,
-                service_medicine_inventory:
-                  updated.services.medicine_inventory,
-                service_lab_reports: updated.services.lab_reports,
-              }
-              : prev.tenant,
-          }
+              ...prev,
+              full_name: updated.full_name,
+              phone: updated.phone,
+              avatar_url: updated.avatar_url,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
           : prev
       );
     },
