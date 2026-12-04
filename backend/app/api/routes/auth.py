@@ -104,11 +104,11 @@ def get_me(
         return DoctorMeResponse(
             id=staff.id,
             full_name=staff.full_name,
-            email=staff.email or f"{staff.username}@staff.clinic",
+            email=staff.email,
             username=staff.username,
             phone=staff.phone,
             avatar_url=None,
-            speciality=staff.department,
+            speciality=staff.speciality or staff.department,
             bio=staff.notes,
             onboarding_completed=True,
             auth_provider="email",

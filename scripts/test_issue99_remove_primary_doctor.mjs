@@ -47,9 +47,11 @@ it("1.1 CalendarTab restricts canCompleteAppointment strictly to isStaffDoctor",
 });
 
 it("1.2 DashboardShell labels Clinic Admin without auto-prefixing Dr.", () => {
-  const src = readRel("components/dashboard/DashboardShell.tsx");
-  assert.ok(src.includes('"Clinic Admin"'));
-  assert.ok(src.includes("const isStaffDoctor = isStaff && isDoctorRole(doctor.role);"));
+  const shellSrc = readRel("components/dashboard/DashboardShell.tsx");
+  const identitySrc = readRel("components/dashboard/profileIdentity.ts");
+  assert.ok(shellSrc.includes("resolveProfileIdentity("));
+  assert.ok(identitySrc.includes('"Clinic Admin"'));
+  assert.ok(identitySrc.includes("const isStaffDoctor = isStaff && isDoctorRole(doctor.role);"));
 });
 
 it("1.3 OverviewTab removes Primary Doctor fallback and only prefixes Dr. for isStaffDoctor", () => {

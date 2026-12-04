@@ -343,7 +343,7 @@ class AuthService:
             doctor=DoctorResponse(
                 id=staff.id,
                 full_name=staff.full_name,
-                email=staff.email or f"{staff.username}@staff.clinic",
+                email=staff.email,
                 username=staff.username,
                 avatar_url=None,
                 auth_provider="staff_credentials",
@@ -559,7 +559,7 @@ class AuthService:
                 doctor=DoctorResponse(
                     id=staff.id,
                     full_name=staff.full_name,
-                    email=staff.email or f"{staff.username}@staff.clinic",
+                    email=staff.email,
                     username=staff.username,
                     avatar_url=None,
                     auth_provider="staff_credentials",

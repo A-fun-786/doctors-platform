@@ -10,6 +10,8 @@ import {
   Phone,
   Mail,
   Edit3,
+  AtSign,
+  BadgeCheck,
 } from "lucide-react";
 import { ProfileViewCardProps, SERVICE_DEFINITIONS } from "./types";
 
@@ -26,6 +28,10 @@ export default function ProfileViewCard({
   onEditClick,
 }: ProfileViewCardProps) {
   const isStaff = doctor.user_type === "staff";
+  const realEmail =
+    doctor.email && !doctor.email.toLowerCase().endsWith("@staff.clinic")
+      ? doctor.email
+      : null;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -97,6 +103,13 @@ export default function ProfileViewCard({
               )}
             </div>
 
+            {isStaff && doctor.role && (
+              <p className="text-xs font-semibold text-slate-700 flex items-center justify-center sm:justify-start gap-1.5">
+                <BadgeCheck className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                <span>{doctor.role}</span>
+              </p>
+            )}
+
             {speciality ? (
               <p className="text-sm font-semibold text-brand-600 flex items-center justify-center sm:justify-start gap-1.5">
                 <Stethoscope className="w-4 h-4 shrink-0" />
@@ -137,15 +150,27 @@ export default function ProfileViewCard({
             </p>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-              <Mail className="w-3 h-3 text-slate-400" />
-              <span>Registered Email</span>
-            </span>
-            <p className="text-xs font-semibold text-slate-800 truncate">
-              {doctor.email}
-            </p>
-          </div>
+          {isStaff && doctor.username ? (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <AtSign className="w-3 h-3 text-slate-400" />
+                <span>User ID</span>
+              </span>
+              <p className="text-xs font-semibold text-slate-800 truncate">
+                {doctor.username}
+              </p>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <Mail className="w-3 h-3 text-slate-400" />
+                <span>Registered Email</span>
+              </span>
+              <p className="text-xs font-semibold text-slate-800 truncate">
+                {realEmail || <span className="text-slate-400 font-normal italic">Not specified</span>}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Professional Bio */}

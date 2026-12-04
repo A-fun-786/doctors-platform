@@ -33,7 +33,7 @@ export interface Tenant {
 export interface Doctor {
   id: string;
   full_name: string;
-  email: string;
+  email?: string | null;
   username?: string | null;
   phone?: string | null;
   avatar_url?: string | null;
@@ -53,7 +53,7 @@ export interface AuthResponse {
 export interface DoctorMeResponse {
   id: string;
   full_name: string;
-  email: string;
+  email?: string | null;
   username?: string | null;
   phone?: string | null;
   avatar_url?: string | null;
