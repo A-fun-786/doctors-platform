@@ -1032,8 +1032,13 @@ def test_can_login_toggle_without_password_and_code_invalidation(client, doctor_
     assert verify_staff_reset_code(staff_obj, code) is False
 
 
-def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture, db_session):
+def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture, db_session, tmp_path, monkeypatch):
     """Each staff member can upload and remove only their own profile image, and cannot mutate any other profile fields."""
+    from app.core.storage import LocalStorage
+
+    storage = LocalStorage(base_dir=str(tmp_path))
+    monkeypatch.setattr("app.api.routes.auth.get_storage", lambda: storage)
+
     doctor, doc_headers = doctor_fixture
     original_doctor_avatar = doctor.avatar_url
 
