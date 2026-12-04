@@ -30,7 +30,8 @@
               "api_database",
               "regression",
               "testing",
-              "agents_md"
+              "agents_md",
+              "plan"
             ],
             "description": "Primary review category violated."
           },

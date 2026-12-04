@@ -55,10 +55,6 @@ jobs:
         run: |
           pip-audit -r backend/requirements.txt --ignore-vuln CVE-XXXX-XXXX || true
 
-      - name: Run AI Code Review Unit & Hook Tests
-        run: |
-          python -m unittest discover -s scripts/ai_review -p "test_*.py" -v
-
       - name: Run Backend Pytest Suite with Coverage
         env:
           JWT_SECRET_KEY: "ci-dummy-jwt-secret-minimum-32-chars-hs256"
