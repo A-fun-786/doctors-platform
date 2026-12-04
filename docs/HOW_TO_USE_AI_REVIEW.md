@@ -44,17 +44,6 @@ Run `git push` as usual. Before commits are sent to GitHub, `.githooks/pre-push`
 - **`BLOCK` (exit `1`)**: One or more `CRITICAL` or `HIGH` issues found. Your push is aborted with `file:line`, explanation, and suggested fix so you can resolve them first.
 - **`ERROR` (exit `2`)**: `agy` is missing, not signed in, timed out, returned invalid JSON, or workspace files changed during review. Fails closed and aborts the push.
 
-### Review Local Changes Before Committing
-Test your uncommitted changes anytime without pushing:
-```sh
-git diff | python3 scripts/ai_review/run_review.py --mode diff --diff-file -
-```
-
-For staged changes:
-```sh
-git diff --cached | python3 scripts/ai_review/run_review.py --mode diff --diff-file -
-```
-
 ### Emergency Local Bypass
 If you must push urgently and `agy` is unavailable:
 ```sh
@@ -70,8 +59,9 @@ Set any of these environment variables in your shell or per command:
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `AGY_MODEL` | *(agent default)* | Override the model (e.g. `AGY_MODEL=gemini-4-hydrogen-high`). |
-| `AGY_REVIEW_TIMEOUT` | `180` | Timeout in seconds per diff batch. |
-| `AGY_MAX_DIFF_CHARS` | `80000` | Maximum diff characters per review batch. |
+| `AGY_EFFORT` | `medium` | Reasoning effort level passed to `agy`. |
+| `AGY_REVIEW_TIMEOUT` | `300` | Timeout in seconds for the review run. |
+| `AGY_REVIEW_AGENT` | `ai-code-reviewer` | Agent profile used for the review. |
 | `AGY_BIN` | `agy` | Custom path to the `agy` executable. |
 
 ---
@@ -87,11 +77,12 @@ python3 scripts/ai_review/show_pr_review.py <pr-number>
 
 ---
 
-## 6. Running the Reviewer Test Suite
+## 6. Verification
 
-Verify the hook and review scripts locally (runs safely in temporary directories):
+Validate the runner script syntax and JSON schema:
 ```sh
-python3 -m unittest discover -s scripts/ai_review -p "test_*.py" -v
+python3 -m py_compile scripts/ai_review/run_review.py
+python3 -c "import json; json.load(open('scripts/ai_review/review_schema.json'))"
 ```
 
 ---
@@ -100,4 +91,4 @@ python3 -m unittest discover -s scripts/ai_review -p "test_*.py" -v
 
 - **`agy` not found during `git push`**: Confirm `which agy` works in your terminal, or pass `AGY_BIN=/opt/homebrew/bin/agy git push`. Note that GUI Git apps may not load your shell `PATH`; pushing from a terminal ensures `agy` is in `PATH`.
 - **Authentication error / fail closed (exit `2`)**: Run `agy` in your terminal to refresh your sign-in session, then retry `git push`.
-- **Large diff timeout**: Increase the per-batch timeout, e.g. `AGY_REVIEW_TIMEOUT=300 git push`.
+- **Large diff timeout**: Increase the review timeout, e.g. `AGY_REVIEW_TIMEOUT=600 git push`.
