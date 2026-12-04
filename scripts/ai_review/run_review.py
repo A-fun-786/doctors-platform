@@ -61,6 +61,10 @@ class ReviewExecutionError(RuntimeError):
     """Raised on any execution, auth, timeout, schema, or safety violation."""
 
 
+class _EmptyEnvelopeError(ReviewExecutionError):
+    """Raised when agy exits SUCCESS without structured_output or response."""
+
+
 def _configure_utf8_streams() -> None:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -347,7 +351,14 @@ def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dic
 
     if structured is None:
         if not isinstance(response_text, str) or not response_text.strip():
-            raise ReviewExecutionError("agy envelope missing both 'structured_output' and 'response'.")
+            stderr_hint = raw_stderr.strip()[:200]
+            raise _EmptyEnvelopeError(
+                "agy envelope missing both 'structured_output' and 'response' "
+                f"(finished_reason={finished_reason!r}, num_turns={envelope.get('num_turns')!r}, "
+                f"keys={sorted(envelope.keys())}"
+                + (f", stderr={stderr_hint!r}" if stderr_hint else "")
+                + ")."
+            )
         structured = _parse_response_json(response_text)
 
     return validate_review_payload(structured)
@@ -386,44 +397,50 @@ def invoke_agy(
         cmd.extend(["--effort", effort])
 
     stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
-    before = snapshot_workspace(repo_root)
-    completed: subprocess.CompletedProcess[str] | None = None
-    exec_error: ReviewExecutionError | None = None
-    try:
-        raw = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            env=env,
-            input=stdin_payload.encode("utf-8"),
-            capture_output=True,
-            text=False,
-            timeout=timeout_seconds + 30,
-            check=False,
-        )
-        completed = subprocess.CompletedProcess(
-            args=raw.args,
-            returncode=raw.returncode,
-            stdout=raw.stdout.decode("utf-8", errors="replace"),
-            stderr=raw.stderr.decode("utf-8", errors="replace"),
-        )
-    except subprocess.TimeoutExpired as exc:
-        exec_error = ReviewExecutionError(f"agy review timed out after {timeout_seconds + 30}s.")
-        exec_error.__cause__ = exc
-    except OSError as exc:
-        exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
-        exec_error.__cause__ = exc
-    finally:
-        after = snapshot_workspace(repo_root)
+    for attempt in range(2):
+        before = snapshot_workspace(repo_root)
+        completed: subprocess.CompletedProcess[str] | None = None
+        exec_error: ReviewExecutionError | None = None
+        try:
+            raw = subprocess.run(
+                cmd,
+                cwd=str(repo_root),
+                env=env,
+                input=stdin_payload.encode("utf-8"),
+                capture_output=True,
+                text=False,
+                timeout=timeout_seconds + 30,
+                check=False,
+            )
+            completed = subprocess.CompletedProcess(
+                args=raw.args,
+                returncode=raw.returncode,
+                stdout=raw.stdout.decode("utf-8", errors="replace"),
+                stderr=raw.stderr.decode("utf-8", errors="replace"),
+            )
+        except subprocess.TimeoutExpired as exc:
+            exec_error = ReviewExecutionError(f"agy review timed out after {timeout_seconds + 30}s.")
+            exec_error.__cause__ = exc
+        except OSError as exc:
+            exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
+            exec_error.__cause__ = exc
+        finally:
+            after = snapshot_workspace(repo_root)
 
-    if before != after:
-        raise ReviewExecutionError(
-            "SAFETY VIOLATION: Repository working tree or index changed during AI review execution. Failing closed."
-        )
-    if exec_error is not None:
-        raise exec_error
+        if before != after:
+            raise ReviewExecutionError(
+                "SAFETY VIOLATION: Repository working tree or index changed during AI review execution. Failing closed."
+            )
+        if exec_error is not None:
+            raise exec_error
 
-    assert completed is not None
-    return parse_agy_envelope(completed.stdout, completed.stderr, completed.returncode)
+        assert completed is not None
+        try:
+            return parse_agy_envelope(completed.stdout, completed.stderr, completed.returncode)
+        except _EmptyEnvelopeError:
+            if attempt == 0:
+                continue
+            raise
 
 
 def evaluate_findings(findings: list[dict[str, Any]]) -> tuple[str, int, dict[str, int]]:
