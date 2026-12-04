@@ -19,8 +19,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.alter_column("staff", "phone", existing_type=sa.String(30), nullable=True)
+    with op.batch_alter_table("staff_members") as batch_op:
+        batch_op.alter_column("phone", existing_type=sa.String(30), nullable=True)
 
 
 def downgrade() -> None:
-    op.alter_column("staff", "phone", existing_type=sa.String(30), nullable=False)
+    with op.batch_alter_table("staff_members") as batch_op:
+        batch_op.alter_column("phone", existing_type=sa.String(30), nullable=False)
