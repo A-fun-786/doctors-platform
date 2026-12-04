@@ -225,7 +225,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         full_name: staffForm.full_name,
         username: staffForm.username ? staffForm.username.trim() : undefined,
         email: staffForm.email ? staffForm.email.trim() : undefined,
-        phone: staffForm.phone,
+        phone: staffForm.phone.trim() || undefined,
         role: effectiveRole,
         speciality: isDoc ? (staffForm.speciality || "General Physician") : undefined,
         employment_type: staffForm.employment_type,
@@ -286,7 +286,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    const validationErr = validatePhoneAndEmail(editingStaff.phone, editingStaff.email);
+    const validationErr = validatePhoneAndEmail(editingStaff.phone || "", editingStaff.email);
     if (validationErr) {
       setErrorMsg(validationErr);
       return;
@@ -318,7 +318,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         full_name: editingStaff.full_name,
         username: editingStaff.username ? editingStaff.username.trim() : undefined,
         email: editingStaff.email ? editingStaff.email.trim() : undefined,
-        phone: editingStaff.phone,
+        phone: editingStaff.phone?.trim() || undefined,
         role: effectiveRole,
         speciality: isDoc ? (editingStaff.speciality || "General Physician") : null,
         employment_type: editingStaff.employment_type,
@@ -599,7 +599,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div>
                   <div className="h-5 flex items-center justify-between mb-1.5">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Phone Number <span className="text-brand-600">*</span>
+                      Phone Number <span className="text-slate-400 font-normal lowercase">(optional)</span>
                     </label>
                   </div>
                   <CountryPhoneInput
@@ -1081,11 +1081,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div>
                   <div className="h-5 flex items-center justify-between mb-1.5">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Phone Number <span className="text-brand-600">*</span>
+                      Phone Number <span className="text-slate-400 font-normal lowercase">(optional)</span>
                     </label>
                   </div>
                   <CountryPhoneInput
-                    value={editingStaff.phone}
+                    value={editingStaff.phone || ""}
                     touched={true}
                     onChange={(formatted) => setEditingStaff((prev) => (prev ? { ...prev, phone: formatted } : prev))}
                   />

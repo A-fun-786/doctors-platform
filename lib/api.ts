@@ -1116,7 +1116,7 @@ export interface StaffMember {
   full_name: string;
   username?: string | null;
   email?: string | null;
-  phone: string;
+  phone?: string | null;
   role: string;
   speciality?: string | null;
   department: string;
@@ -1139,7 +1139,7 @@ export interface StaffMemberCreatePayload {
   full_name: string;
   username?: string;
   email?: string;
-  phone: string;
+  phone?: string;
   role: string;
   speciality?: string;
   department?: string;

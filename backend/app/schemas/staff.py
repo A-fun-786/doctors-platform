@@ -41,7 +41,7 @@ def validate_staff_phone(val: Optional[str]) -> Optional[str]:
         return None
     cleaned = str(val).strip()
     if not cleaned:
-        raise ValueError("Phone number cannot be empty.")
+        return None
     if not PHONE_ALLOWED_CHARS_REGEX.match(cleaned):
         raise ValueError("Phone number contains invalid characters. Use digits, +, -, and spaces.")
     digits = "".join(c for c in cleaned if c.isdigit())
@@ -106,7 +106,7 @@ class StaffMemberCreate(BaseModel):
 
     full_name: str = Field(..., min_length=1, max_length=120)
     email: Optional[str] = Field(None, max_length=255)
-    phone: str = Field(..., min_length=5, max_length=30)
+    phone: Optional[str] = Field(None, min_length=5, max_length=30)
     role: str = Field(..., min_length=1, max_length=50)
     speciality: Optional[str] = Field(None, max_length=100, description="Mandatory medical speciality for doctors (e.g. Cardiologist, General Physician)")
     department: str = Field("Clinical", max_length=50)
@@ -227,7 +227,7 @@ class StaffMemberResponse(BaseModel):
     full_name: str
     username: Optional[str] = None
     email: Optional[str] = None
-    phone: str
+    phone: Optional[str] = None
     role: str
     speciality: Optional[str] = None
     department: str

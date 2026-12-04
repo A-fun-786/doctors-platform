@@ -97,7 +97,7 @@ export function validatePhoneAndEmail(
   email: string | null | undefined,
   validatePhone: (value: string, required?: boolean) => string | null
 ): string | null {
-  const phoneWarn = validatePhone(phone, true);
+  const phoneWarn = validatePhone(phone, false);
   if (phoneWarn) return phoneWarn;
   return getEmailWarning(email);
 }
