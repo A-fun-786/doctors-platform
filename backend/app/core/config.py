@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_GOOGLE: str = "10/minute"
     RATE_LIMIT_SCHEDULE: str = "30/minute"
     RATE_LIMIT_APPOINTMENT: str = "20/minute"
+    RATE_LIMIT_STAFF_RESET: str = "5/minute"
+
+    # Staff Password Reset Codes
+    STAFF_RESET_CODE_STEP_SECONDS: int = 300
+    STAFF_RESET_MAX_FAILS: str = "5/15 minutes"
 
     # Idempotency
     IDEMPOTENCY_TTL_SECONDS: int = 86400

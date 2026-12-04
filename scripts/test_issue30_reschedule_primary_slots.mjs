@@ -53,14 +53,14 @@ const formPath = path.join(
 );
 const formSource = fs.readFileSync(formPath, "utf-8");
 
-it("1.1 AppointmentRescheduleForm passes staff_id or 'primary' fallback to SlotSelectorGrid", () => {
+it("1.1 AppointmentRescheduleForm passes event.staff_id directly to SlotSelectorGrid without 'primary' fallback", () => {
   assert.ok(
-    formSource.includes('targetStaffId={event.staff_id || "primary"}'),
-    'AppointmentRescheduleForm must pass targetStaffId={event.staff_id || "primary"}'
+    formSource.includes("targetStaffId={event.staff_id}"),
+    "AppointmentRescheduleForm must pass targetStaffId={event.staff_id}"
   );
   assert.ok(
-    !formSource.includes("targetStaffId={event.staff_id || null}"),
-    "AppointmentRescheduleForm must NOT pass null for primary doctor appointments"
+    !formSource.includes('"primary"'),
+    'AppointmentRescheduleForm must NOT reference "primary"'
   );
 });
 
@@ -77,10 +77,10 @@ const gridPath = path.join(
 );
 const gridSource = fs.readFileSync(gridPath, "utf-8");
 
-it("2.1 SlotSelectorGrid normalizes effectiveStaffId to 'primary'", () => {
+it("2.1 SlotSelectorGrid normalizes effectiveStaffId without 'primary' fallback", () => {
   assert.ok(
-    gridSource.includes('const effectiveStaffId = targetStaffId || "primary";'),
-    'SlotSelectorGrid must normalize effectiveStaffId to "primary"'
+    gridSource.includes("const effectiveStaffId = targetStaffId || undefined;"),
+    "SlotSelectorGrid must normalize effectiveStaffId to targetStaffId || undefined"
   );
 });
 
@@ -91,10 +91,10 @@ it("2.2 SlotSelectorGrid invokes getDoctorAvailableSlots with effectiveStaffId",
   );
 });
 
-it("2.3 SlotSelectorGrid determines isTargetPrimary correctly", () => {
+it("2.3 SlotSelectorGrid has no 'primary' or isTargetPrimary logic", () => {
   assert.ok(
-    gridSource.includes('const isTargetPrimary = !targetStaffId || targetStaffId.toLowerCase() === "primary";'),
-    "SlotSelectorGrid must check isTargetPrimary using case-insensitive check"
+    !gridSource.includes("isTargetPrimary") && !gridSource.includes('"primary"'),
+    "SlotSelectorGrid must NOT contain primary doctor fallback logic"
   );
 });
 
@@ -138,18 +138,13 @@ function simulateSlotConflictCheck({
   targetStaffId,
   currentAppointmentId,
   event,
-  slotStart,
-  slotEnd,
 }) {
-  const isTargetPrimary = !targetStaffId || targetStaffId.toLowerCase() === "primary";
-
   if (currentAppointmentId && event.appointment_id === currentAppointmentId) {
     return { isBlocked: false, reason: "Own slot" };
   }
 
   if (event.type === "APPOINTMENT") {
-    const isEvPrimary = !event.staff_id || event.staff_id.toLowerCase() === "primary";
-    const sameDoctor = isTargetPrimary ? isEvPrimary : event.staff_id === targetStaffId;
+    const sameDoctor = !targetStaffId || event.staff_id === targetStaffId;
     if (!sameDoctor) {
       return { isBlocked: false, reason: "Different doctor" };
     }
@@ -157,63 +152,13 @@ function simulateSlotConflictCheck({
   }
 
   if (event.type === "LEAVE") {
-    if (!isTargetPrimary) {
-      return { isBlocked: false, reason: "Primary leave does not block staff doctor" };
-    }
     return { isBlocked: true, reason: "Doctor Leave" };
   }
 
   return { isBlocked: false };
 }
 
-it("3.1 Primary doctor reschedule conflicts with existing primary appointment", () => {
-  const result = simulateSlotConflictCheck({
-    targetStaffId: "primary",
-    currentAppointmentId: "appt-current",
-    event: {
-      type: "APPOINTMENT",
-      appointment_id: "appt-other-primary",
-      staff_id: null, // primary
-    },
-    slotStart: "10:00",
-    slotEnd: "10:30",
-  });
-  assert.strictEqual(result.isBlocked, true);
-  assert.strictEqual(result.reason, "Already Booked");
-});
-
-it("3.2 Primary doctor reschedule does NOT conflict with staff doctor appointment", () => {
-  const result = simulateSlotConflictCheck({
-    targetStaffId: "primary",
-    currentAppointmentId: "appt-current",
-    event: {
-      type: "APPOINTMENT",
-      appointment_id: "appt-staff-doc",
-      staff_id: "550e8400-e29b-41d4-a716-446655440000",
-    },
-    slotStart: "10:00",
-    slotEnd: "10:30",
-  });
-  assert.strictEqual(result.isBlocked, false);
-  assert.strictEqual(result.reason, "Different doctor");
-});
-
-it("3.3 Primary doctor reschedule IS blocked by primary doctor leave", () => {
-  const result = simulateSlotConflictCheck({
-    targetStaffId: "primary",
-    currentAppointmentId: "appt-current",
-    event: {
-      type: "LEAVE",
-      appointment_id: "leave-1",
-    },
-    slotStart: "10:00",
-    slotEnd: "10:30",
-  });
-  assert.strictEqual(result.isBlocked, true);
-  assert.strictEqual(result.reason, "Doctor Leave");
-});
-
-it("3.4 Staff doctor reschedule is NOT blocked by primary doctor leave", () => {
+it("3.1 Staff doctor reschedule is blocked by clinic-wide LEAVE", () => {
   const result = simulateSlotConflictCheck({
     targetStaffId: "550e8400-e29b-41d4-a716-446655440000",
     currentAppointmentId: "appt-current",
@@ -221,14 +166,14 @@ it("3.4 Staff doctor reschedule is NOT blocked by primary doctor leave", () => {
       type: "LEAVE",
       appointment_id: "leave-1",
     },
-    slotStart: "10:00",
-    slotEnd: "10:30",
   });
-  assert.strictEqual(result.isBlocked, false);
+  assert.strictEqual(result.isBlocked, true);
+  assert.strictEqual(result.reason, "Doctor Leave");
 });
 
-it("3.5 Staff doctor reschedule conflicts ONLY with same staff doctor appointments", () => {
+it("3.2 Staff doctor reschedule conflicts ONLY with same staff doctor appointments", () => {
   const staffId = "550e8400-e29b-41d4-a716-446655440000";
+  const otherStaffId = "660e8400-e29b-41d4-a716-446655440001";
   const sameDocResult = simulateSlotConflictCheck({
     targetStaffId: staffId,
     currentAppointmentId: "appt-current",
@@ -237,8 +182,6 @@ it("3.5 Staff doctor reschedule conflicts ONLY with same staff doctor appointmen
       appointment_id: "appt-same-staff",
       staff_id: staffId,
     },
-    slotStart: "10:00",
-    slotEnd: "10:30",
   });
   assert.strictEqual(sameDocResult.isBlocked, true);
 
@@ -247,26 +190,23 @@ it("3.5 Staff doctor reschedule conflicts ONLY with same staff doctor appointmen
     currentAppointmentId: "appt-current",
     event: {
       type: "APPOINTMENT",
-      appointment_id: "appt-primary",
-      staff_id: null,
+      appointment_id: "appt-other-staff",
+      staff_id: otherStaffId,
     },
-    slotStart: "10:00",
-    slotEnd: "10:30",
   });
   assert.strictEqual(diffDocResult.isBlocked, false);
 });
 
-it("3.6 Current appointment's own slot is NOT blocked by itself", () => {
+it("3.3 Current appointment's own slot is NOT blocked by itself", () => {
+  const staffId = "550e8400-e29b-41d4-a716-446655440000";
   const result = simulateSlotConflictCheck({
-    targetStaffId: "primary",
+    targetStaffId: staffId,
     currentAppointmentId: "appt-123",
     event: {
       type: "APPOINTMENT",
       appointment_id: "appt-123",
-      staff_id: null,
+      staff_id: staffId,
     },
-    slotStart: "10:00",
-    slotEnd: "10:30",
   });
   assert.strictEqual(result.isBlocked, false);
   assert.strictEqual(result.reason, "Own slot");

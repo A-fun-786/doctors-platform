@@ -63,6 +63,7 @@ Always run these before and after changes:
 - **Local Date Derivation**: Construct calendar query dates from local client date components (`getFullYear()`, `getMonth()`, `getDate()`) to avoid UTC midnight skew across different time zones.
 
 ### Don'ts:
+- **Do NOT allow owners to set or view staff passwords (Issue #97)**: Staff passwords are set only via the code-based Forgot-password page (`/staff/reset-password`); owners never set or see staff passwords, and only issue time-limited 6-digit setup/reset codes via `GET /api/v1/staff/{id}/reset-code`.
 - **Do NOT allow staff doctors to book, cancel, or reschedule**: Return 403 Forbidden on the backend and omit booking/cancellation buttons in the UI.
 - **Do NOT allow non-doctor staff to complete appointments**: Return 403 Forbidden on the backend (`detail="Non-doctor staff members are not permitted to complete appointments."`) and omit the Mark Completed button in the UI (`canComplete = false`).
 - **Do NOT delete staff members with active or completed appointments**: Return 400 Bad Request if a staff member has active (`BOOKED`) or completed (`COMPLETED`) visits. Staff with clinical history must be deactivated (`status = 'inactive'`) rather than hard deleted to prevent `SET NULL` slot collisions and preserve medical records.

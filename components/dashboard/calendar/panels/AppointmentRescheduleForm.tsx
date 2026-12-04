@@ -240,7 +240,7 @@ export default function AppointmentRescheduleForm({
         existingEvents={targetEvents}
         workingHoursConfig={workingHoursConfig}
         currentAppointmentId={event.appointment_id}
-        targetStaffId={event.staff_id || "primary"}
+        targetStaffId={event.staff_id}
       />
 
       {/* Field: Visit Reason */}

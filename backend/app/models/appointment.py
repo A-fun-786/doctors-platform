@@ -26,10 +26,10 @@ class Appointment(Base, TimestampMixin):
         index=True,
         nullable=False,
     )
-    staff_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+    staff_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
-        ForeignKey("staff_members.id", ondelete="SET NULL"),
-        nullable=True,
+        ForeignKey("staff_members.id", ondelete="RESTRICT"),
+        nullable=False,
         index=True,
     )
     patient_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -100,23 +100,14 @@ class Appointment(Base, TimestampMixin):
 
     __table_args__ = (
         Index(
-            "uq_primary_doctor_active_slot",
-            "doctor_id",
-            "date",
-            "start_time",
-            unique=True,
-            postgresql_where=text("status != 'CANCELLED' AND staff_id IS NULL"),
-            sqlite_where=text("status != 'CANCELLED' AND staff_id IS NULL"),
-        ),
-        Index(
             "uq_staff_doctor_active_slot",
             "doctor_id",
             "staff_id",
             "date",
             "start_time",
             unique=True,
-            postgresql_where=text("status != 'CANCELLED' AND staff_id IS NOT NULL"),
-            sqlite_where=text("status != 'CANCELLED' AND staff_id IS NOT NULL"),
+            postgresql_where=text("status != 'CANCELLED'"),
+            sqlite_where=text("status != 'CANCELLED'"),
         ),
         Index("ix_appointments_doctor_date", "doctor_id", "date"),
         Index("ix_appointments_doctor_status", "doctor_id", "status"),
@@ -128,7 +119,7 @@ class Appointment(Base, TimestampMixin):
         "Doctor",
         back_populates="appointments",
     )
-    staff_member: Mapped[Optional["StaffMember"]] = relationship(
+    staff_member: Mapped["StaffMember"] = relationship(
         "StaffMember",
         foreign_keys=[staff_id],
         lazy="joined",
@@ -142,8 +133,6 @@ class Appointment(Base, TimestampMixin):
     def doctor_name(self) -> Optional[str]:
         if self.staff_member:
             return self.staff_member.full_name
-        if self.doctor:
-            return self.doctor.full_name
         return None
 
 
@@ -161,14 +150,11 @@ def _create_appointment_overlap_triggers(target, connection, **kw):
                 WHERE EXISTS (
                     SELECT 1 FROM appointments
                     WHERE doctor_id = NEW.doctor_id
+                      AND staff_id = NEW.staff_id
                       AND date = NEW.date
                       AND status != 'CANCELLED'
                       AND start_time < NEW.end_time
                       AND end_time > NEW.start_time
-                      AND (
-                          (NEW.staff_id IS NULL AND staff_id IS NULL)
-                          OR (NEW.staff_id IS NOT NULL AND staff_id = NEW.staff_id)
-                      )
                 );
             END;
         """))
@@ -183,14 +169,11 @@ def _create_appointment_overlap_triggers(target, connection, **kw):
                     SELECT 1 FROM appointments
                     WHERE id != NEW.id
                       AND doctor_id = NEW.doctor_id
+                      AND staff_id = NEW.staff_id
                       AND date = NEW.date
                       AND status != 'CANCELLED'
                       AND start_time < NEW.end_time
                       AND end_time > NEW.start_time
-                      AND (
-                          (NEW.staff_id IS NULL AND staff_id IS NULL)
-                          OR (NEW.staff_id IS NOT NULL AND staff_id = NEW.staff_id)
-                      )
                 );
             END;
         """))
@@ -200,15 +183,6 @@ def _create_appointment_overlap_triggers(target, connection, **kw):
             DO $$
             BEGIN
                 IF NOT EXISTS (
-                    SELECT 1 FROM pg_constraint WHERE conname = 'uq_primary_doctor_no_overlap'
-                ) THEN
-                    ALTER TABLE appointments ADD CONSTRAINT uq_primary_doctor_no_overlap
-                    EXCLUDE USING gist (
-                        doctor_id WITH =,
-                        (tsrange(date + start_time, date + end_time, '[)')) WITH &&
-                    ) WHERE (status != 'CANCELLED' AND staff_id IS NULL);
-                END IF;
-                IF NOT EXISTS (
                     SELECT 1 FROM pg_constraint WHERE conname = 'uq_staff_doctor_no_overlap'
                 ) THEN
                     ALTER TABLE appointments ADD CONSTRAINT uq_staff_doctor_no_overlap
@@ -216,7 +190,7 @@ def _create_appointment_overlap_triggers(target, connection, **kw):
                         doctor_id WITH =,
                         staff_id WITH =,
                         (tsrange(date + start_time, date + end_time, '[)')) WITH &&
-                    ) WHERE (status != 'CANCELLED' AND staff_id IS NOT NULL);
+                    ) WHERE (status != 'CANCELLED');
                 END IF;
             END $$;
         """))

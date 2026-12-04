@@ -69,6 +69,7 @@ def freeze_clinic_now(monkeypatch):
 
 @pytest.fixture
 def test_doctor(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         id=uuid.uuid4(),
         email="working_hours_doc@example.com",
@@ -79,6 +80,18 @@ def test_doctor(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Shift Specialist",
+        phone="+919000000004",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -525,6 +538,7 @@ def test_shift_slot_generation_with_leave_and_appointment_exclusions(db_session,
     # Patient has a booked appointment at 10:00 - 10:30
     apt = Appointment(
         doctor_id=test_doctor.id,
+        staff_id=test_doctor._test_staff_id,
         date=q_date,
         start_time=time(10, 0),
         end_time=time(10, 30),
@@ -591,6 +605,7 @@ def test_booking_directly_within_working_hours_without_schedule_succeeds(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Direct Booking Patient",
             "patient_contact": "+91 99999 88888",
             "date": "2026-11-04",
@@ -626,6 +641,7 @@ def test_booking_outside_working_hours_rejected(client, auth_headers, test_docto
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Break Time Patient",
             "date": "2026-11-04",
             "start_time": "14:00:00",
@@ -654,6 +670,7 @@ def test_booking_on_closed_day_rejected(client, auth_headers, test_doctor, db_se
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -702,6 +719,7 @@ def test_booking_during_leave_rejected_and_cancellation_restores_booking(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Conference Blocked Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -720,6 +738,7 @@ def test_booking_during_leave_rejected_and_cancellation_restores_booking(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Restored Slot Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -750,6 +769,7 @@ def test_reschedule_within_working_hours_succeeds(client, auth_headers, test_doc
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Reschedule Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -805,6 +825,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Default Shift Patient",
             "date": "2026-12-02",
             "start_time": "10:00:00",
@@ -818,6 +839,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Patient",
             "date": "2026-11-29",
             "start_time": "10:00:00",
@@ -841,6 +863,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Blocked Patient",
             "date": "2026-11-29",
             "start_time": "10:00:00",
@@ -888,6 +911,7 @@ def test_saturday_closed_leaves_sunday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Saturday Rejected Patient",
             "date": "2026-11-07",
             "start_time": "10:00:00",
@@ -906,6 +930,7 @@ def test_saturday_closed_leaves_sunday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Accepted Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -941,6 +966,7 @@ def test_sunday_closed_leaves_saturday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Blocked Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -959,6 +985,7 @@ def test_sunday_closed_leaves_saturday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Saturday Accepted Patient",
             "date": "2026-11-07",
             "start_time": "10:00:00",

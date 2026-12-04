@@ -230,9 +230,23 @@ def test_staff_search_escapes_sql_like_wildcards(db_session, clinic_env):
 
 
 def test_appointments_pagination_out_of_range_and_inverted_dates(client, db_session, clinic_env):
+    from app.models.staff import StaffMember
+    staff_doc = StaffMember(
+        doctor_id=clinic_env["doctor"].id,
+        full_name="Dr. Paginated",
+        phone="+919000000088",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff_doc)
+    db_session.commit()
+    db_session.refresh(staff_doc)
+
     future = date.today() + timedelta(days=5)
     appt = Appointment(
         doctor_id=clinic_env["doctor"].id,
+        staff_id=staff_doc.id,
         patient_name="Paginated Patient",
         date=future,
         start_time=time(9, 0),

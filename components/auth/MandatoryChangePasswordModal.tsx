@@ -7,10 +7,14 @@ import {
   EyeOff,
   AlertCircle,
   Loader2,
-  Check,
 } from "lucide-react";
 import { changePassword, removeAuthToken, DoctorMeResponse } from "@/lib/api";
 import { logger } from "@/lib/logger";
+import {
+  evaluatePasswordStrength,
+  PasswordStrengthChecklist,
+  PasswordStrengthMeter,
+} from "@/components/auth/PasswordStrengthChecklist";
 
 interface MandatoryChangePasswordModalProps {
   doctor: DoctorMeResponse;
@@ -32,15 +36,8 @@ export default function MandatoryChangePasswordModal({
   const [error, setError] = useState<string | null>(null);
 
   // Real-time strength criteria
-  const hasMinLength = newPassword.length >= 8;
-  const hasUpper = /[A-Z]/.test(newPassword);
-  const hasLower = /[a-z]/.test(newPassword);
-  const hasNumber = /[0-9]/.test(newPassword);
-  const hasSpecial = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?~`]/.test(newPassword);
+  const { passedCount, isStrong } = evaluatePasswordStrength(newPassword);
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
-
-  const passedCount = [hasMinLength, hasUpper, hasLower, hasNumber, hasSpecial].filter(Boolean).length;
-  const isStrong = passedCount === 5;
   const canSubmit = isStrong && passwordsMatch && !submitting;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -163,25 +160,7 @@ export default function MandatoryChangePasswordModal({
             </div>
 
             {/* Strength Meter Bar */}
-            {newPassword.length > 0 && (
-              <div className="flex gap-1 mt-1.5 h-1">
-                <div
-                  className={`flex-1 rounded-full transition-all ${
-                    passedCount >= 1 ? (passedCount >= 5 ? "bg-emerald-500" : passedCount >= 3 ? "bg-amber-400" : "bg-rose-400") : "bg-slate-200"
-                  }`}
-                />
-                <div
-                  className={`flex-1 rounded-full transition-all ${
-                    passedCount >= 3 ? (passedCount >= 5 ? "bg-emerald-500" : "bg-amber-400") : "bg-slate-200"
-                  }`}
-                />
-                <div
-                  className={`flex-1 rounded-full transition-all ${
-                    passedCount >= 5 ? "bg-emerald-500" : "bg-slate-200"
-                  }`}
-                />
-              </div>
-            )}
+            <PasswordStrengthMeter password={newPassword} />
           </div>
 
           {/* Confirm Password */}
@@ -222,20 +201,7 @@ export default function MandatoryChangePasswordModal({
           </div>
 
           {/* Password Requirements Checklist */}
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-[11px] text-slate-500">
-            <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-700 font-semibold" : ""}`}>
-              <Check className={`w-3 h-3 ${hasMinLength ? "text-emerald-600" : "text-slate-300"}`} />
-              <span>At least 8 characters</span>
-            </div>
-            <div className={`flex items-center gap-1.5 ${hasUpper && hasLower ? "text-emerald-700 font-semibold" : ""}`}>
-              <Check className={`w-3 h-3 ${hasUpper && hasLower ? "text-emerald-600" : "text-slate-300"}`} />
-              <span>Uppercase (A-Z) & lowercase (a-z)</span>
-            </div>
-            <div className={`flex items-center gap-1.5 ${hasNumber && hasSpecial ? "text-emerald-700 font-semibold" : ""}`}>
-              <Check className={`w-3 h-3 ${hasNumber && hasSpecial ? "text-emerald-600" : "text-slate-300"}`} />
-              <span>Number (0-9) & special character (!@#$)</span>
-            </div>
-          </div>
+          <PasswordStrengthChecklist password={newPassword} />
 
           {/* Action Buttons: Cancel and Confirm */}
           <div className="pt-2 flex items-center gap-2">

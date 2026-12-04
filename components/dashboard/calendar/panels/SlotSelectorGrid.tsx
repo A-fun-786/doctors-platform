@@ -50,7 +50,6 @@ export function generateCandidateSlots({
   const startHour = 9;
   const endHour = 20;
 
-  const isTargetPrimary = !targetStaffId || targetStaffId.toLowerCase() === "primary";
   const localTodayStr = now
     ? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
     : null;
@@ -106,8 +105,7 @@ export function generateCandidateSlots({
         if (doesEventOverlapSlot(ev, start, end)) {
           // For appointments, only conflict if it belongs to the target doctor
           if (ev.type === "APPOINTMENT") {
-            const isEvPrimary = !ev.staff_id || ev.staff_id.toLowerCase() === "primary";
-            const sameDoctor = isTargetPrimary ? isEvPrimary : ev.staff_id === targetStaffId;
+            const sameDoctor = !targetStaffId || ev.staff_id === targetStaffId;
             if (!sameDoctor) {
               // Different doctor - does not conflict
               continue;
@@ -116,10 +114,6 @@ export function generateCandidateSlots({
             reason = "Already Booked";
             break;
           } else if (ev.type === "LEAVE") {
-            if (!isTargetPrimary) {
-              // Primary doctor leave does not block staff doctor
-              continue;
-            }
             isBlocked = true;
             reason = "Doctor Leave";
             break;
@@ -182,8 +176,7 @@ export default function SlotSelectorGrid({
   const [apiSlots, setApiSlots] = useState<AvailableSlot[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Normalize target doctor: default to "primary" if unspecified
-  const effectiveStaffId = targetStaffId || "primary";
+  const effectiveStaffId = targetStaffId || undefined;
 
   // Fetch available slots from backend whenever date or practitioner changes
   useEffect(() => {

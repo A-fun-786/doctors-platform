@@ -83,8 +83,20 @@ def doctor_setup(db_session):
         service_appointment=True,
     )
     db_session.add(tenant)
+    from app.models.staff import StaffMember
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Past Guard",
+        phone="+919000000002",
+        role="Doctor",
+        speciality="General Medicine",
+        status="active",
+    )
+    db_session.add(staff)
     db_session.commit()
     db_session.refresh(doc)
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
 
     token = create_access_token(str(doc.id))
     headers = {"Authorization": f"Bearer {token}"}
@@ -92,13 +104,14 @@ def doctor_setup(db_session):
 
 
 def test_create_appointment_rejects_past_date(client, doctor_setup, monkeypatch):
-    _, headers = doctor_setup
+    doc, headers = doctor_setup
     monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 11, 21, 10, 0))
 
     res = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Past Date Patient",
             "date": "2026-11-20",
             "start_time": "10:00:00",
@@ -110,7 +123,7 @@ def test_create_appointment_rejects_past_date(client, doctor_setup, monkeypatch)
 
 
 def test_create_appointment_rejects_elapsed_and_boundary_same_day_slots(client, doctor_setup, monkeypatch):
-    _, headers = doctor_setup
+    doc, headers = doctor_setup
     monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 11, 21, 11, 0))
 
     # Earlier elapsed slot: 10:00-10:30
@@ -118,6 +131,7 @@ def test_create_appointment_rejects_elapsed_and_boundary_same_day_slots(client, 
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Elapsed Patient",
             "date": "2026-11-21",
             "start_time": "10:00:00",
@@ -132,6 +146,7 @@ def test_create_appointment_rejects_elapsed_and_boundary_same_day_slots(client, 
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Boundary Patient",
             "date": "2026-11-21",
             "start_time": "10:30:00",
@@ -143,7 +158,7 @@ def test_create_appointment_rejects_elapsed_and_boundary_same_day_slots(client, 
 
 
 def test_create_appointment_allows_ongoing_and_future_slots(client, doctor_setup, monkeypatch):
-    _, headers = doctor_setup
+    doc, headers = doctor_setup
     monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 11, 21, 11, 15))
 
     # Ongoing slot (11:00-11:30 at 11:15) matches generate_available_slots behavior
@@ -151,6 +166,7 @@ def test_create_appointment_allows_ongoing_and_future_slots(client, doctor_setup
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Walk-in Patient",
             "date": "2026-11-21",
             "start_time": "11:00:00",
@@ -164,6 +180,7 @@ def test_create_appointment_allows_ongoing_and_future_slots(client, doctor_setup
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Future Patient",
             "date": "2026-11-22",
             "start_time": "09:00:00",
@@ -179,6 +196,7 @@ def test_reschedule_appointment_rejects_past_date_and_elapsed_time(client, db_se
 
     appt = Appointment(
         doctor_id=doc.id,
+        staff_id=doc._test_staff_id,
         patient_name="Reschedule Patient",
         date=date(2026, 11, 22),
         start_time=time(10, 0),
@@ -255,6 +273,7 @@ def test_clinic_timezone_utc_midnight_rollover_consistency(client, db_session, d
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Late UTC Patient",
             "date": "2026-11-21",
             "start_time": "09:00:00",
@@ -270,6 +289,7 @@ def test_clinic_timezone_utc_midnight_rollover_consistency(client, db_session, d
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "IST Morning Patient",
             "date": "2026-11-22",
             "start_time": "09:00:00",

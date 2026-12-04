@@ -277,9 +277,9 @@ def test_profile_mutations_require_clinic_owner_and_auth(client, db_session):
     assert client.get("/api/v1/doctor/profile").status_code == 401
     assert client.put("/api/v1/doctor/profile", json={"full_name": "Anon"}).status_code == 401
 
-    # Staff member can read workspace profile, but cannot mutate profile or avatar
+    # Staff member cannot read or mutate owner's personal profile/avatar (403)
     get_res = client.get("/api/v1/doctor/profile", headers=staff_hdrs)
-    assert get_res.status_code == 200
+    assert get_res.status_code == 403
 
     put_res = client.put("/api/v1/doctor/profile", headers=staff_hdrs, json={"clinic_name": "Hijacked Clinic"})
     assert put_res.status_code == 403
@@ -358,7 +358,7 @@ def test_public_practitioners_filters_non_doctors_and_inactive_staff(client, db_
     practitioners = res.json()
     names = [p["name"] for p in practitioners]
 
-    assert "Dr. Clinic Owner" in names
+    assert "Dr. Clinic Owner" not in names
     assert "Staff doc.active" in names
     assert "Staff doc.leave" not in names
     assert "Staff rec.active" not in names

@@ -117,10 +117,15 @@ export function useCalendarModals() {
         return;
       }
 
+      if (!selectedStaffId) {
+        showToast("Please select a Doctor / Practitioner before booking.");
+        return;
+      }
+
       setModalSubmitting(true);
       try {
         await createAppointment({
-          staff_id: selectedStaffId || undefined,
+          staff_id: selectedStaffId,
           patient_name: newPatientName,
           patient_contact: newPatientContact || undefined,
           date: modalDate,
@@ -215,10 +220,15 @@ export function useCalendarModals() {
         return;
       }
 
+      if (!data.staffId) {
+        showToast("Please select a Doctor / Practitioner before booking.");
+        return;
+      }
+
       setModalSubmitting(true);
       try {
         await createAppointment({
-          staff_id: data.staffId || undefined,
+          staff_id: data.staffId,
           patient_name: data.patientName,
           patient_contact: data.patientContact,
           patient_gender: data.patientGender,

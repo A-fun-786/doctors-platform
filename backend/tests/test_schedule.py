@@ -564,15 +564,14 @@ def test_available_slots_accepts_valid_staff_doctor(client, doctor_a, headers_a,
 
 
 def test_available_slots_accepts_primary_doctor_flag(client, doctor_a, headers_a):
-    """GET /doctor/available-slots accepts staff_id=primary (case-insensitive)."""
+    """GET /doctor/available-slots rejects legacy staff_id=primary sentinel with 400 Bad Request."""
     client.post("/api/v1/doctor/schedule", json={
         "date": "2026-12-07", "start_time": "10:00:00", "end_time": "11:00:00", "type": "AVAILABLE"
     }, headers=headers_a)
 
     for sentinel in ["primary", "PRIMARY", "Primary"]:
         res = client.get(f"/api/v1/doctor/available-slots?date=2026-12-07&staff_id={sentinel}", headers=headers_a)
-        assert res.status_code == 200
-        assert len(res.json()) == 2
+        assert res.status_code == 400
 
 
 def test_public_available_slots_validates_staff_id(client, doctor_a, db_session):
@@ -695,4 +694,47 @@ def test_working_hours_disabled_shift_skips_time_order_validation(client, header
     }
     res_err = client.put("/api/v1/doctor/working-hours", json=enabled_bad_payload, headers=headers_a)
     assert res_err.status_code == 422
+
+
+def test_resolve_doctor_working_hours_returns_deep_copy():
+    """Mutating resolved default working hours must not mutate DEFAULT_DOCTOR_WORKING_HOURS."""
+    from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS, resolve_doctor_working_hours
+
+    resolved = resolve_doctor_working_hours(None)
+    resolved["closed_days"].append(6)
+    resolved["shifts"][0]["enabled"] = False
+
+    assert DEFAULT_DOCTOR_WORKING_HOURS["closed_days"] == []
+    assert DEFAULT_DOCTOR_WORKING_HOURS["shifts"][0]["enabled"] is True
+
+
+def test_get_working_hours_handles_stringified_json(client, doctor_a, headers_a, db_session):
+    """GET /doctor/working-hours must parse stringified JSON working_hours via resolve_doctor_working_hours."""
+    import json
+
+    custom_wh = {
+        "shifts": [
+            {"id": "morning", "label": "Morning Shift", "start": "09:00", "end": "12:00", "enabled": True}
+        ],
+        "closed_days": [5],
+    }
+    doctor_a.working_hours = json.dumps(custom_wh)
+    db_session.commit()
+
+    res = client.get("/api/v1/doctor/working-hours", headers=headers_a)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["closed_days"] == [5]
+    assert len(data["shifts"]) == 1
+    assert data["shifts"][0]["start"] == "09:00"
+
+
+def test_resolve_doctor_working_hours_handles_null_or_invalid_shifts():
+    """Malformed working_hours with shifts=None or non-list shifts must fall back to defaults."""
+    from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS, resolve_doctor_working_hours
+
+    for bad_payload in [{"shifts": None}, {"shifts": "invalid"}, '{"shifts": null}']:
+        resolved = resolve_doctor_working_hours(bad_payload)
+        assert resolved == DEFAULT_DOCTOR_WORKING_HOURS
+        assert isinstance(resolved["shifts"], list)
 

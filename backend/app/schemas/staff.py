@@ -102,6 +102,8 @@ def validate_staff_email(val: Optional[str]) -> Optional[str]:
 # Staff Member Schemas
 # ---------------------------------------------------------------------------
 class StaffMemberCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: str = Field(..., min_length=1, max_length=120)
     email: Optional[str] = Field(None, max_length=255)
     phone: str = Field(..., min_length=5, max_length=30)
@@ -118,7 +120,6 @@ class StaffMemberCreate(BaseModel):
     # Authentication & Access Control
     username: Optional[str] = Field(None, min_length=3, max_length=60, description="Optional custom User ID (alphanumeric with dots). If omitted, automatically generated from staff name.")
     can_login: bool = False
-    password: Optional[str] = Field(None, min_length=6, max_length=100)
 
     @field_validator("full_name", "role", "department", mode="before")
     @classmethod
@@ -159,6 +160,8 @@ class StaffMemberCreate(BaseModel):
 
 
 class StaffMemberUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     full_name: Optional[str] = Field(None, min_length=1, max_length=120)
     email: Optional[str] = Field(None, max_length=255)
     phone: Optional[str] = Field(None, min_length=5, max_length=30)
@@ -175,8 +178,6 @@ class StaffMemberUpdate(BaseModel):
     # Authentication & Access Control
     username: Optional[str] = Field(None, min_length=3, max_length=60)
     can_login: Optional[bool] = None
-    password: Optional[str] = Field(None, min_length=6, max_length=100)
-    must_change_password: Optional[bool] = None
 
     @field_validator("full_name", "role", "department", mode="before")
     @classmethod
@@ -237,15 +238,12 @@ class StaffMemberResponse(BaseModel):
     emergency_contact: Optional[str] = None
     notes: Optional[str] = None
     can_login: bool = False
-    must_change_password: bool = True
+    has_password: bool = False
+    must_change_password: bool = False
     last_login_at: Optional[datetime] = None
     token_version: int = 1
     created_at: datetime
     updated_at: datetime
-
-
-class StaffPasswordResetRequest(BaseModel):
-    new_password: str = Field(..., min_length=6, max_length=100)
 
 
 class StaffSelfPasswordChangeRequest(BaseModel):
@@ -258,3 +256,9 @@ class StaffSummaryMetricsResponse(BaseModel):
     active_staff: int
     doctors_count: int
     departments_count: int
+
+
+class StaffResetCodeResponse(BaseModel):
+    code: str
+    expires_at: int
+    step_seconds: int

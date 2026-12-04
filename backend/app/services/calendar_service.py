@@ -15,7 +15,6 @@ def get_doctor_calendar(
     to_date: date,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
-    primary_only: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Composes schedules and appointments into a unified, time-ordered calendar view.
@@ -51,9 +50,7 @@ def get_doctor_calendar(
             Appointment.status.in_(["BOOKED", "COMPLETED"]),
         )
     )
-    if primary_only:
-        apt_query = apt_query.filter(Appointment.staff_id.is_(None))
-    elif staff_id is not None:
+    if staff_id is not None:
         apt_query = apt_query.filter(Appointment.staff_id == staff_id)
 
     appointments = (
@@ -86,6 +83,7 @@ def get_doctor_calendar(
                 doctor_id=doctor_id,
                 query_date=d,
                 db=db,
+                staff_id=str(staff_id) if staff_id else None,
             )
             for slot in available_slots:
                 events.append({

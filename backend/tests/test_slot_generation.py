@@ -65,6 +65,7 @@ def freeze_clinic_now(monkeypatch):
 
 @pytest.fixture
 def test_doctor(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         email="doctor.slot@example.com",
         full_name="Dr. Gregory House",
@@ -74,6 +75,18 @@ def test_doctor(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Gregory House",
+        phone="+919000000001",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -197,6 +210,7 @@ def test_2_20_booked_appointment(db_session, test_doctor):
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="John Doe",
             date=q_date,
             start_time=time(10, 0),
@@ -219,6 +233,7 @@ def test_2_21_cancelled_appointment(db_session, test_doctor):
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="Jane Doe",
             date=q_date,
             start_time=time(10, 0),
@@ -241,6 +256,7 @@ def test_2_22_completed_appointment(db_session, test_doctor):
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="Alice Brown",
             date=q_date,
             start_time=time(10, 0),

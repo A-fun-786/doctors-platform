@@ -136,10 +136,6 @@ export default function CalendarHeader({
         ? `All Doctors (${practitioners.length})`
         : "All Doctors";
     }
-    if (selectedPractitionerId === "PRIMARY") {
-      const primaryDoc = practitioners.find((p) => p.is_primary);
-      return primaryDoc ? `${primaryDoc.name} (Primary)` : "Primary Doctor";
-    }
     const staffDoc = practitioners.find((p) => p.id === selectedPractitionerId);
     return staffDoc ? staffDoc.name : "Selected Doctor";
   }, [selectedPractitionerId, practitioners]);
@@ -369,12 +365,12 @@ export default function CalendarHeader({
 
                       {/* Filtered Individual Doctors */}
                       {filteredPractitioners.map((p) => {
-                        const val = p.id ?? "PRIMARY";
+                        const val = p.id;
                         const isSelected = selectedPractitionerId === val;
 
                         return (
                           <button
-                            key={p.id ?? "PRIMARY"}
+                            key={p.id}
                             type="button"
                             onClick={() => {
                               onPractitionerChange(val);
@@ -392,7 +388,7 @@ export default function CalendarHeader({
                               </div>
                               <div className="text-[10px] text-slate-500 font-normal truncate flex items-center gap-1.5 mt-0.5">
                                 <span className="font-medium text-slate-600">
-                                  {p.is_primary ? "Practice Owner" : "Staff Doctor"}
+                                  {p.role || "Staff Doctor"}
                                 </span>
                                 {p.speciality && (
                                   <>

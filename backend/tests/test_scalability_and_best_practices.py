@@ -185,12 +185,22 @@ def test_appointments_list_avoids_n_plus_one_queries(client, db_session):
 
 def test_public_slot_cache_populates_and_invalidates_on_booking(client, db_session):
     """Verify public slot availability caches reads and invalidates immediately on mutation."""
+    from app.models.staff import StaffMember
     doctor, tenant, _, headers = _seed_practice_with_appointments(
         db_session,
         booked_count=0,
         completed_count=0,
         staff_count=0,
     )
+    staff_doc = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Dr. Cache Doctor",
+        phone="+919000000055",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff_doc)
     target_date = date(2026, 10, 12)  # Monday
 
     db_session.add(
@@ -203,6 +213,7 @@ def test_public_slot_cache_populates_and_invalidates_on_booking(client, db_sessi
         )
     )
     db_session.commit()
+    db_session.refresh(staff_doc)
 
     # Cache is empty before first request
     assert get_cached_slots(doctor.id, target_date) is None
@@ -218,6 +229,7 @@ def test_public_slot_cache_populates_and_invalidates_on_booking(client, db_sessi
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(staff_doc.id),
             "patient_name": "Cache Test Patient",
             "patient_contact": "+91-9876543210",
             "date": target_date.isoformat(),

@@ -18,7 +18,7 @@ from app.schemas.schedule import (
     AvailableSlotResponse,
     DoctorWorkingHoursUpdate,
     DoctorWorkingHoursResponse,
-    DEFAULT_DOCTOR_WORKING_HOURS,
+    resolve_doctor_working_hours,
 )
 from app.services import schedule_service
 from app.core.cache import get_cached_slots, set_cached_slots, invalidate_slot_cache
@@ -138,7 +138,7 @@ def delete_doctor_schedule(
 )
 def get_doctor_available_slots(
     date: date = Query(..., description="Query date for available slots"),
-    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID or 'primary')"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -166,7 +166,7 @@ def get_public_available_slots(
     request: Request,
     slug: str,
     date: date = Query(..., description="Query date for available slots"),
-    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID or 'primary')"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     db: Session = Depends(get_db),
 ):
     """
@@ -213,9 +213,9 @@ def get_doctor_working_hours(
     Returns the authenticated doctor's configured recurring shift hours.
     Falls back to system default shifts if unconfigured.
     """
-    if current_doctor.working_hours and "shifts" in current_doctor.working_hours:
-        return DoctorWorkingHoursResponse.model_validate(current_doctor.working_hours)
-    return DoctorWorkingHoursResponse.model_validate(DEFAULT_DOCTOR_WORKING_HOURS)
+    return DoctorWorkingHoursResponse.model_validate(
+        resolve_doctor_working_hours(current_doctor.working_hours)
+    )
 
 
 @router.put(

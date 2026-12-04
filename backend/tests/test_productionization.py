@@ -100,6 +100,20 @@ def auth_doctor(test_db):
     test_db.add(tenant)
     test_db.commit()
 
+    from app.models.staff import StaffMember
+    staff = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Dr. Production Test",
+        phone="555-0100",
+        role="Doctor",
+        speciality="General Medicine",
+        status="active",
+    )
+    test_db.add(staff)
+    test_db.commit()
+    test_db.refresh(staff)
+    doctor._test_staff_id = staff.id
+
     token = create_access_token(str(doctor.id))
     headers = {"Authorization": f"Bearer {token}"}
     return doctor, tenant, headers
@@ -147,6 +161,7 @@ def test_idempotency_key_appointment_creation(client, auth_doctor, test_db):
     test_db.commit()
 
     payload = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-10",
         "start_time": "09:00:00",
         "end_time": "09:30:00",
@@ -190,12 +205,14 @@ def test_idempotency_key_rejects_mismatched_payload(client, auth_doctor, test_db
     test_db.commit()
 
     payload1 = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-11",
         "start_time": "09:00:00",
         "end_time": "09:30:00",
         "patient_name": "Patient One",
     }
     payload2 = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-11",
         "start_time": "09:30:00",
         "end_time": "10:00:00",
@@ -227,6 +244,7 @@ def test_idempotency_key_validation_errors(client, auth_doctor, test_db):
     test_db.commit()
 
     payload = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-12",
         "start_time": "09:00:00",
         "end_time": "09:30:00",
@@ -265,6 +283,7 @@ def test_idempotency_key_expired_record_allows_reuse(client, auth_doctor, test_d
 
     key = "expiring-key-1"
     payload1 = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-13",
         "start_time": "09:00:00",
         "end_time": "09:30:00",
@@ -282,6 +301,7 @@ def test_idempotency_key_expired_record_allows_reuse(client, auth_doctor, test_d
     test_db.commit()
 
     payload2 = {
+        "staff_id": str(doctor._test_staff_id),
         "date": "2026-11-13",
         "start_time": "09:30:00",
         "end_time": "10:00:00",
@@ -312,6 +332,18 @@ def test_idempotency_key_tenant_isolation_and_failed_validation_not_poisoned(cli
     test_db.add(doctor2)
     test_db.commit()
     test_db.refresh(doctor2)
+    from app.models.staff import StaffMember
+    staff2 = StaffMember(
+        doctor_id=doctor2.id,
+        full_name="Dr. Second Practice",
+        phone="555-0200",
+        role="Doctor",
+        speciality="Dermatology",
+        status="active",
+    )
+    test_db.add(staff2)
+    test_db.commit()
+    test_db.refresh(staff2)
     headers2 = {"Authorization": f"Bearer {create_access_token(str(doctor2.id))}"}
 
     for doc in (doctor1, doctor2):
@@ -329,6 +361,7 @@ def test_idempotency_key_tenant_isolation_and_failed_validation_not_poisoned(cli
     key = "shared-across-tenants-key"
     # First attempt for doctor1 outside schedule fails with 400 and must NOT poison key
     bad_payload = {
+        "staff_id": str(doctor1._test_staff_id),
         "date": "2026-11-14",
         "start_time": "14:00:00",
         "end_time": "14:30:00",
@@ -341,20 +374,26 @@ def test_idempotency_key_tenant_isolation_and_failed_validation_not_poisoned(cli
     )
     assert res_bad.status_code == 400
 
-    good_payload = {
-        "date": "2026-11-14",
-        "start_time": "09:00:00",
-        "end_time": "09:30:00",
-        "patient_name": "Retry Patient",
-    }
     res_doc1 = client.post(
         "/api/v1/doctor/appointments",
-        json=good_payload,
+        json={
+            "staff_id": str(doctor1._test_staff_id),
+            "date": "2026-11-14",
+            "start_time": "09:00:00",
+            "end_time": "09:30:00",
+            "patient_name": "Retry Patient",
+        },
         headers={**headers1, "Idempotency-Key": key},
     )
     res_doc2 = client.post(
         "/api/v1/doctor/appointments",
-        json=good_payload,
+        json={
+            "staff_id": str(staff2.id),
+            "date": "2026-11-14",
+            "start_time": "09:00:00",
+            "end_time": "09:30:00",
+            "patient_name": "Retry Patient",
+        },
         headers={**headers2, "Idempotency-Key": key},
     )
     assert res_doc1.status_code == 201
@@ -386,6 +425,16 @@ def test_idempotency_key_concurrent_requests_safe(tmp_path):
         setup_db.commit()
         setup_db.refresh(doctor)
 
+        from app.models.staff import StaffMember
+        staff = StaffMember(
+            doctor_id=doctor.id,
+            full_name="Dr. Concurrent Test",
+            phone="555-0300",
+            role="Doctor",
+            speciality="General Medicine",
+            status="active",
+        )
+        setup_db.add(staff)
         setup_db.add(
             Schedule(
                 doctor_id=doctor.id,
@@ -396,9 +445,12 @@ def test_idempotency_key_concurrent_requests_safe(tmp_path):
             )
         )
         setup_db.commit()
+        setup_db.refresh(staff)
         doctor_id = doctor.id
+        staff_id = staff.id
 
     payload = AppointmentCreateRequest(
+        staff_id=staff_id,
         date=date(2026, 11, 15),
         start_time=time(9, 0),
         end_time=time(9, 30),
@@ -443,6 +495,7 @@ def test_idempotency_race_integrity_error_recovery(test_db, auth_doctor, monkeyp
     test_db.commit()
 
     payload = AppointmentCreateRequest(
+        staff_id=doctor._test_staff_id,
         date=date(2026, 11, 16),
         start_time=time(9, 0),
         end_time=time(9, 30),

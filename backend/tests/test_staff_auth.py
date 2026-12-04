@@ -87,6 +87,18 @@ def doctor_fixture(db_session):
     return doctor, headers
 
 
+def _provision_staff_password_via_code(client, headers, staff_id: str, username: str, password: str) -> None:
+    """Provision or reset a staff member's password via the Issue #97 one-time code flow."""
+    code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=headers)
+    assert code_res.status_code == 200, code_res.text
+    code = code_res.json()["code"]
+    reset_res = client.post(
+        "/api/v1/auth/staff/reset-password",
+        json={"username": username, "code": code, "new_password": password},
+    )
+    assert reset_res.status_code == 200, reset_res.text
+
+
 def test_create_staff_with_login_credentials(client, doctor_fixture, db_session):
     doctor, headers = doctor_fixture
 
@@ -97,7 +109,6 @@ def test_create_staff_with_login_credentials(client, doctor_fixture, db_session)
         "role": "Nurse",
         "department": "Nursing",
         "can_login": True,
-        "password": "SecurePassword123!",
     }
 
     response = client.post("/api/v1/staff", json=payload, headers=headers)
@@ -105,23 +116,46 @@ def test_create_staff_with_login_credentials(client, doctor_fixture, db_session)
     data = response.json()
     assert data["full_name"] == "Priya Sharma"
     assert data["can_login"] is True
-    assert data["must_change_password"] is True
+    assert data["has_password"] is False
+    assert data["must_change_password"] is False
     # Sensitive hashed_password must never be returned in API response
     assert "password" not in data
     assert "hashed_password" not in data
 
-    # Verify staff was created in DB with hashed password
+    # Verify staff was created in DB without owner-set password
     staff_db = db_session.query(StaffMember).filter(StaffMember.email == "priya.nurse@example.com").first()
     assert staff_db is not None
     assert staff_db.can_login is True
-    assert staff_db.hashed_password is not None
-    assert staff_db.hashed_password != "SecurePassword123!"
+    assert staff_db.hashed_password is None
+    assert staff_db.must_change_password is False
+
+    # Sending password on create or update must be rejected with 422 (extra="forbid")
+    reject_create = client.post(
+        "/api/v1/staff",
+        json={**payload, "email": "priya2@example.com", "phone": "+91 98765 11112", "password": "SecurePassword123!"},
+        headers=headers,
+    )
+    assert reject_create.status_code == 422
+
+    reject_update = client.put(
+        f"/api/v1/staff/{data['id']}",
+        json={"password": "SecurePassword123!"},
+        headers=headers,
+    )
+    assert reject_update.status_code == 422
+
+    reject_mcp = client.put(
+        f"/api/v1/staff/{data['id']}",
+        json={"must_change_password": True},
+        headers=headers,
+    )
+    assert reject_mcp.status_code == 422
 
 
-def test_create_staff_login_validation_failures(client, doctor_fixture):
+def test_create_staff_login_validation_failures(client, doctor_fixture, db_session):
     doctor, headers = doctor_fixture
 
-    # 1. can_login=True without email now succeeds and assigns auto-generated User ID
+    # 1. can_login=True without email or password succeeds and assigns auto-generated User ID
     res1 = client.post(
         "/api/v1/staff",
         json={
@@ -129,7 +163,6 @@ def test_create_staff_login_validation_failures(client, doctor_fixture):
             "phone": "+91 99999 00000",
             "role": "Receptionist",
             "can_login": True,
-            "password": "ValidPassword123",
         },
         headers=headers,
     )
@@ -137,9 +170,11 @@ def test_create_staff_login_validation_failures(client, doctor_fixture):
     staff_data = res1.json()
     assert staff_data["username"] == "john.doe"
     assert staff_data["email"] is None
+    assert staff_data["has_password"] is False
+    assert staff_data["must_change_password"] is False
 
-    # Staff can log in using their auto-generated User ID and password
-    login_res = client.post(
+    # Login before password setup fails with generic 401
+    unset_login = client.post(
         "/api/v1/auth/login",
         json={
             "email": "john.doe",
@@ -147,10 +182,28 @@ def test_create_staff_login_validation_failures(client, doctor_fixture):
             "portal_type": "staff",
         },
     )
+    assert unset_login.status_code == 401
+    assert "Invalid User ID or password" in unset_login.json()["detail"]
+
+    # Once staff sets a password, login succeeds and has_password reflects True
+    _provision_staff_password_via_code(client, headers, staff_data["id"], "john.doe", "ValidPassword@123")
+    get_res = client.get(f"/api/v1/staff/{staff_data['id']}", headers=headers)
+    assert get_res.status_code == 200
+    assert get_res.json()["has_password"] is True
+    assert "hashed_password" not in get_res.json()
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "john.doe",
+            "password": "ValidPassword@123",
+            "portal_type": "staff",
+        },
+    )
     assert login_res.status_code == 200
     assert login_res.json()["doctor"]["username"] == "john.doe"
 
-    # 2. can_login=True without password must fail
+    # 2. Sending password on create must fail with 422 (owner-set passwords removed)
     res2 = client.post(
         "/api/v1/staff",
         json={
@@ -159,17 +212,17 @@ def test_create_staff_login_validation_failures(client, doctor_fixture):
             "phone": "+91 99999 00001",
             "role": "Receptionist",
             "can_login": True,
+            "password": "OwnerPassword123!",
         },
         headers=headers,
     )
-    assert res2.status_code == 400
-    assert "password" in res2.json()["detail"].lower()
+    assert res2.status_code == 422
 
 
 def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
     doctor, doc_headers = doctor_fixture
 
-    # 1. Provision a Nurse with login
+    # 1. Provision a Nurse with login (no owner-set password)
     create_res = client.post(
         "/api/v1/staff",
         json={
@@ -179,12 +232,13 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
             "role": "Nurse",
             "department": "Triage",
             "can_login": True,
-            "password": "NursePassword123!",
         },
         headers=doc_headers,
     )
     assert create_res.status_code == 201
+    assert create_res.json()["has_password"] is False
     nurse_username = create_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, create_res.json()["id"], nurse_username, "NursePassword123!")
 
     # 2. Attempt login using @nurse_username -> Rejected (Staff must use exact User ID without @)
     at_login_res = client.post(
@@ -218,7 +272,7 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
     nurse_token = auth_data["access_token"]
     nurse_headers = {"Authorization": f"Bearer {nurse_token}"}
 
-    # 3. Call /api/v1/auth/me with Nurse token
+    # 4. Call /api/v1/auth/me with Nurse token
     me_res = client.get("/api/v1/auth/me", headers=nurse_headers)
     assert me_res.status_code == 200
     me_data = me_res.json()
@@ -226,7 +280,7 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
     assert me_data["user_type"] == "staff"
     assert me_data["role"] == "Nurse"
     assert me_data["can_manage_staff"] is False
-    assert me_data["must_change_password"] is True
+    assert me_data["must_change_password"] is False
     assert me_data["tenant"]["slug"] == "lifecare-clinic"
 
 
@@ -242,13 +296,13 @@ def test_staff_login_wrong_password_and_inactive(client, doctor_fixture, db_sess
             "phone": "+91 98765 33333",
             "role": "Receptionist",
             "can_login": True,
-            "password": "RohanSecretPassword123!",
         },
         headers=doc_headers,
     )
     assert create_res.status_code == 201
     staff_id = create_res.json()["id"]
     rohan_user = create_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, staff_id, rohan_user, "RohanSecretPassword123!")
 
     # Test wrong password
     bad_login = client.post(
@@ -274,7 +328,7 @@ def test_staff_login_wrong_password_and_inactive(client, doctor_fixture, db_sess
     assert "inactive" in inactive_login.json()["detail"].lower()
 
 
-def test_staff_cannot_perform_admin_mutations(client, doctor_fixture):
+def test_staff_cannot_perform_admin_mutations(client, doctor_fixture, db_session):
     doctor, doc_headers = doctor_fixture
 
     # Provision Staff
@@ -286,40 +340,25 @@ def test_staff_cannot_perform_admin_mutations(client, doctor_fixture):
             "phone": "+91 98765 44444",
             "role": "Junior Doctor",
             "can_login": True,
-            "password": "JuniorPassword123!",
         },
         headers=doc_headers,
     )
     assert create_res.status_code == 201
     staff_id = create_res.json()["id"]
     rahul_user = create_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, staff_id, rahul_user, "JuniorPassword123!")
 
     # Log in as Rahul
     auth_res = client.post(
         "/api/v1/auth/login",
         json={"email": rahul_user, "password": "JuniorPassword123!", "portal_type": "staff"},
     )
-    assert auth_res.json()["doctor"]["must_change_password"] is True
-    initial_staff_token = auth_res.json()["access_token"]
-    initial_staff_headers = {"Authorization": f"Bearer {initial_staff_token}"}
-
-    # Before changing password, accessing clinic roster is blocked with 403 (Issue #37)
-    blocked_res = client.get("/api/v1/staff", headers=initial_staff_headers)
-    assert blocked_res.status_code == 403
-    assert "Password change required" in blocked_res.json()["detail"]
-
-    # Rahul performs mandatory self-service password change
-    cp_res = client.post(
-        "/api/v1/auth/change-password",
-        json={"current_password": "JuniorPassword123!", "new_password": "RahulNewPassword456!"},
-        headers=initial_staff_headers,
-    )
-    assert cp_res.status_code == 200
-    assert cp_res.json()["doctor"]["must_change_password"] is False
-    staff_token = cp_res.json()["access_token"]
+    assert auth_res.status_code == 200
+    assert auth_res.json()["doctor"]["must_change_password"] is False
+    staff_token = auth_res.json()["access_token"]
     staff_headers = {"Authorization": f"Bearer {staff_token}"}
 
-    # Staff CAN read clinic roster once password is changed, but sensitive compensation and personal data are masked (#33)
+    # Staff CAN read clinic roster, but sensitive compensation and personal data are masked (#33)
     list_res = client.get("/api/v1/staff", headers=staff_headers)
     assert list_res.status_code == 200
     roster = list_res.json()
@@ -357,12 +396,17 @@ def test_staff_cannot_perform_admin_mutations(client, doctor_fixture):
     )
     assert profile_res.status_code == 403
 
+    # Staff CANNOT read clinic owner personal profile (forbidden 403; staff use /auth/me)
+    get_profile_res = client.get("/api/v1/doctor/profile", headers=staff_headers)
+    assert get_profile_res.status_code == 403
+
     # Staff CANNOT trigger Android app compilation (forbidden 403)
     build_res = client.post("/api/v1/doctor/app/build", headers=staff_headers)
     assert build_res.status_code == 403
 
 
-def test_doctor_admin_reset_staff_password(client, doctor_fixture):
+def test_doctor_admin_reset_staff_password_removed(client, doctor_fixture):
+    """Issue #97 Phase 2: Owner-triggered password reset endpoint is removed."""
     doctor, doc_headers = doctor_fixture
 
     # Create Staff
@@ -374,38 +418,22 @@ def test_doctor_admin_reset_staff_password(client, doctor_fixture):
             "phone": "+91 98765 55555",
             "role": "Receptionist",
             "can_login": True,
-            "password": "OldPassword123!",
         },
         headers=doc_headers,
     )
+    assert create_res.status_code == 201
     staff_id = create_res.json()["id"]
-    amina_user = create_res.json()["username"]
 
-    # Admin Doctor resets Amina's password
+    # Legacy POST /api/v1/staff/{id}/reset-password route must no longer exist
     reset_res = client.post(
         f"/api/v1/staff/{staff_id}/reset-password",
         json={"new_password": "NewFreshPassword456!"},
         headers=doc_headers,
     )
-    assert reset_res.status_code == 200
-
-    # Amina can now log in with the new password
-    new_login = client.post(
-        "/api/v1/auth/login",
-        json={"email": amina_user, "password": "NewFreshPassword456!", "portal_type": "staff"},
-    )
-    assert new_login.status_code == 200
-    assert "access_token" in new_login.json()
-
-    # Old password no longer works
-    old_login = client.post(
-        "/api/v1/auth/login",
-        json={"email": amina_user, "password": "OldPassword123!", "portal_type": "staff"},
-    )
-    assert old_login.status_code == 401
+    assert reset_res.status_code in (404, 405)
 
 
-def test_portal_type_strict_enforcement(client, doctor_fixture):
+def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
     doctor, doc_headers = doctor_fixture
 
     # 1. Create Staff
@@ -417,12 +445,12 @@ def test_portal_type_strict_enforcement(client, doctor_fixture):
             "phone": "+91 98765 66666",
             "role": "Nurse",
             "can_login": True,
-            "password": "MayaPassword123!",
         },
         headers=doc_headers,
     )
     assert create_res.status_code == 201
     maya_username = create_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, create_res.json()["id"], maya_username, "MayaPassword123!")
 
     # 2. Staff tries to log in via "admin" portal using email -> Unregistered doctor email returns 401
     staff_on_admin = client.post(
@@ -514,7 +542,6 @@ def test_staff_username_collision_resolution(client, doctor_fixture):
                 "phone": f"+91 99999 {10000 + i}",
                 "role": "Doctor",
                 "can_login": True,
-                "password": "ValidPassword123!",
             },
             headers=doc_headers,
         )
@@ -547,7 +574,6 @@ def test_custom_username_validation_and_collision(client, doctor_fixture):
             "phone": "+91 88888 11111",
             "role": "Nurse",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=doc_headers,
     )
@@ -563,7 +589,6 @@ def test_custom_username_validation_and_collision(client, doctor_fixture):
             "phone": "+91 88888 22222",
             "role": "Nurse",
             "can_login": True,
-            "password": "Password123!",
         },
         headers=doc_headers,
     )
@@ -584,7 +609,7 @@ def test_custom_username_validation_and_collision(client, doctor_fixture):
     assert res_invalid.status_code == 422
 
 
-def test_token_version_invalidation_on_password_reset(client, doctor_fixture):
+def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db_session):
     doctor, doc_headers = doctor_fixture
 
     # 1. Create staff
@@ -595,12 +620,13 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture):
             "phone": "+91 77777 11111",
             "role": "Receptionist",
             "can_login": True,
-            "password": "InitialPass123!",
         },
         headers=doc_headers,
     )
+    assert staff_res.status_code == 201
     staff_id = staff_res.json()["id"]
     username = staff_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, staff_id, username, "InitialPass123!")
 
     # 2. Staff logs in with User ID
     login_res = client.post(
@@ -620,35 +646,46 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture):
     assert me_res.status_code == 200
     assert me_res.json()["username"] == username
 
-    # 4. Admin resets staff password
-    reset_res = client.post(
-        f"/api/v1/staff/{staff_id}/reset-password",
-        json={"new_password": "NewSecretPass456!"},
-        headers=doc_headers,
+    # 4. Self-service password change increments token_version and rotates session
+    cp_res = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "InitialPass123!", "new_password": "NewSecretPass456!"},
+        headers=staff_headers,
     )
-    assert reset_res.status_code == 200
-    assert reset_res.json()["token_version"] == 2
+    assert cp_res.status_code == 200
+    new_token = cp_res.json()["access_token"]
+    new_headers = {"Authorization": f"Bearer {new_token}"}
 
     # 5. Old token is immediately revoked
     revoked_me = client.get("/api/v1/auth/me", headers=staff_headers)
     assert revoked_me.status_code == 401
     assert "credentials have changed" in revoked_me.json()["detail"].lower()
 
-    # 6. Logging in with new password succeeds and works
-    new_login = client.post(
-        "/api/v1/auth/login",
-        json={
-            "email": username,
-            "password": "NewSecretPass456!",
-            "portal_type": "staff",
-        },
-    )
-    assert new_login.status_code == 200
-    new_token = new_login.json()["access_token"]
-    new_headers = {"Authorization": f"Bearer {new_token}"}
-
+    # 6. New token succeeds
     me_again = client.get("/api/v1/auth/me", headers=new_headers)
     assert me_again.status_code == 200
+
+    # 7. Disabling can_login (True -> False) increments token_version and revokes active JWT (Issue #81)
+    disable_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        json={"can_login": False},
+        headers=doc_headers,
+    )
+    assert disable_res.status_code == 200
+    assert disable_res.json()["can_login"] is False
+    assert disable_res.json()["token_version"] == 4
+
+    revoked_after_disable = client.get("/api/v1/auth/me", headers=new_headers)
+    assert revoked_after_disable.status_code == 401
+
+    # 8. Repeated can_login=False while already off does not increment token_version further
+    repeat_disable = client.put(
+        f"/api/v1/staff/{staff_id}",
+        json={"can_login": False},
+        headers=doc_headers,
+    )
+    assert repeat_disable.status_code == 200
+    assert repeat_disable.json()["token_version"] == 4
 
 
 def test_staff_token_without_token_version_claim_rejected(client, doctor_fixture, db_session):
@@ -666,7 +703,6 @@ def test_staff_token_without_token_version_claim_rejected(client, doctor_fixture
             "phone": "+91 98888 22222",
             "role": "Receptionist",
             "can_login": True,
-            "password": "SecurePass123!",
         },
         headers=doc_headers,
     )
@@ -743,12 +779,12 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
             "username": "PoojaShah",
             "email": "Pooja.Shah@Clinic.com",
             "can_login": True,
-            "password": "LoginSecret123!",
         },
         headers=doc_headers,
     )
     assert staff_res.status_code == 201
     staff_id = staff_res.json()["id"]
+    _provision_staff_password_via_code(client, doc_headers, staff_id, staff_res.json()["username"], "LoginSecret123!")
 
     # 2. Login using @poojashah -> Rejected (must NOT use @)
     login1 = client.post(
@@ -811,11 +847,11 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
     assert login5.json()["doctor"]["id"] == staff_id
 
 
-def test_must_change_password_enforcement_and_clearance(client, doctor_fixture):
+def test_must_change_password_enforcement_and_clearance(client, doctor_fixture, db_session):
     """
-    Test Issue #37:
-    1. Provisioning sets must_change_password=True.
-    2. Login returns must_change_password=True.
+    Test Issue #37 (legacy must_change_password=True compatibility):
+    1. New provisioning sets must_change_password=False; legacy records with must_change_password=True remain enforced.
+    2. Login returns must_change_password=True for legacy records.
     3. Accessing protected non-auth routes returns 403 Forbidden.
     4. Accessing /auth/me succeeds.
     5. Self-service password change validates current password and strength.
@@ -825,7 +861,7 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture):
     """
     doctor, doc_headers = doctor_fixture
 
-    # 1. Provision staff member with initial password
+    # 1. Provision staff member (new flow starts without password and with must_change_password=False)
     prov_res = client.post(
         "/api/v1/staff",
         json={
@@ -834,12 +870,18 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture):
             "phone": "+91 98765 11111",
             "role": "Nurse",
             "can_login": True,
-            "password": "TempPass@123",
         },
         headers=doc_headers,
     )
     assert prov_res.status_code == 201
+    assert prov_res.json()["must_change_password"] is False
+    assert prov_res.json()["has_password"] is False
     maya_user = prov_res.json()["username"]
+    _provision_staff_password_via_code(client, doc_headers, prov_res.json()["id"], maya_user, "TempPass@123")
+    # Simulate legacy must_change_password=True record in DB (Issue #37 compatibility)
+    maya_row = db_session.query(StaffMember).filter(StaffMember.id == uuid.UUID(prov_res.json()["id"])).one()
+    maya_row.must_change_password = True
+    db_session.commit()
 
     # 2. Login as Maya Roy
     login_res = client.post(
@@ -934,5 +976,58 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture):
     assert "current password is required" in no_curr_res.json()["detail"].lower()
 
 
+def test_can_login_toggle_without_password_and_code_invalidation(client, doctor_fixture, db_session):
+    """Phase 2: can_login off->on needs no password; on->off bumps token_version and invalidates reset codes."""
+    from app.core.security import current_reset_code, verify_staff_reset_code
 
+    _, doc_headers = doctor_fixture
+
+    # 1. Create staff without portal login
+    create_res = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Meera Nair",
+            "phone": "+91 98765 77777",
+            "role": "Receptionist",
+            "can_login": False,
+        },
+        headers=doc_headers,
+    )
+    assert create_res.status_code == 201
+    staff_id = create_res.json()["id"]
+    assert create_res.json()["can_login"] is False
+    assert create_res.json()["has_password"] is False
+    assert create_res.json()["must_change_password"] is False
+    assert create_res.json()["token_version"] == 1
+
+    # 2. Enable portal login (off -> on) without password succeeds and ensures username exists
+    enable_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        json={"can_login": True},
+        headers=doc_headers,
+    )
+    assert enable_res.status_code == 200
+    enabled = enable_res.json()
+    assert enabled["can_login"] is True
+    assert enabled["username"] == "meera.nair"
+    assert enabled["has_password"] is False
+    assert enabled["token_version"] == 1
+
+    # 3. Compute reset code while token_version == 1
+    staff_obj = db_session.query(StaffMember).filter(StaffMember.id == uuid.UUID(staff_id)).one()
+    code, _ = current_reset_code(staff_obj)
+    assert verify_staff_reset_code(staff_obj, code) is True
+
+    # 4. Disable portal login (on -> off) increments token_version and invalidates the old code
+    disable_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        json={"can_login": False},
+        headers=doc_headers,
+    )
+    assert disable_res.status_code == 200
+    assert disable_res.json()["can_login"] is False
+    assert disable_res.json()["token_version"] == 2
+
+    db_session.refresh(staff_obj)
+    assert verify_staff_reset_code(staff_obj, code) is False
 

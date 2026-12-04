@@ -1,20 +1,26 @@
 import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from limits import parse as parse_rate_limit
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_db
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.core.rate_limit import limiter
+from app.core.security import current_reset_code
 from app.models.doctor import Doctor
 from app.schemas.staff import (
     StaffMemberCreate,
     StaffMemberUpdate,
     StaffMemberResponse,
     StaffSummaryMetricsResponse,
-    StaffPasswordResetRequest,
+    StaffResetCodeResponse,
 )
 from app.services.staff_service import StaffService
 
 router = APIRouter(prefix="/staff", tags=["Staff Management"])
+logger = get_logger("staff")
 
 
 def _serialize_staff_member(staff, is_owner: bool) -> StaffMemberResponse:
@@ -92,6 +98,57 @@ def create_staff(
 
 
 @router.get(
+    "/{staff_id}/reset-code",
+    response_model=StaffResetCodeResponse,
+    summary="Get one-time password setup / reset code for a staff member",
+)
+def get_staff_reset_code(
+    staff_id: uuid.UUID,
+    response: Response,
+    current_doctor: Doctor = Depends(require_doctor_owner),
+    db: Session = Depends(get_db),
+):
+    """Generate the active 6-digit password reset code for an eligible staff member."""
+    service = StaffService(db)
+    staff = service.get_staff_by_id(current_doctor.id, staff_id)
+    if not staff:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
+    if not staff.can_login:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Portal login is not enabled for this staff member.",
+        )
+    if staff.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset code is only available for active staff accounts.",
+        )
+    if not staff.username:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Staff member does not have a User ID configured.",
+        )
+
+    settings = get_settings()
+    # Clinic owner issuing a fresh code clears any prior per-User-ID brute-force lockout
+    fail_limit_item = parse_rate_limit(settings.STAFF_RESET_MAX_FAILS)
+    limiter._limiter.clear(fail_limit_item, f"staff-reset-fail:{staff.username.lower()}")
+    code, expires_at = current_reset_code(staff)
+    response.headers["Cache-Control"] = "no-store"
+    logger.info(
+        "staff_reset_code_generated",
+        staff_id=str(staff.id),
+        doctor_id=str(current_doctor.id),
+        success=True,
+    )
+    return StaffResetCodeResponse(
+        code=code,
+        expires_at=expires_at,
+        step_seconds=settings.STAFF_RESET_CODE_STEP_SECONDS,
+    )
+
+
+@router.get(
     "/{staff_id}",
     response_model=StaffMemberResponse,
     summary="Get single staff member details",
@@ -125,21 +182,6 @@ def update_staff_member(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     return updated
-
-
-@router.post(
-    "/{staff_id}/reset-password",
-    response_model=StaffMemberResponse,
-    summary="Admin reset of staff member portal password",
-)
-def reset_staff_password(
-    staff_id: uuid.UUID,
-    payload: StaffPasswordResetRequest,
-    current_doctor: Doctor = Depends(require_doctor_owner),
-    db: Session = Depends(get_db),
-):
-    service = StaffService(db)
-    return service.reset_staff_password(current_doctor.id, staff_id, payload.new_password)
 
 
 @router.delete(

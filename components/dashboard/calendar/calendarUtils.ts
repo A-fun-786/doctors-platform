@@ -97,9 +97,9 @@ export function doesEventOverlapSlot(
 }
 
 /**
- * Find conflicting booked appointments or doctor leaves that collide with a target window.
- * When targetStaffId is provided (or "" / null for primary doctor), only conflicts for the
- * selected doctor are returned, allowing multiple doctors to have concurrent bookings!
+ * Find conflicting booked appointments or clinic-wide leaves/blocks that collide with a target window.
+ * When targetStaffId is provided, only appointment conflicts for that selected doctor are returned,
+ * allowing multiple doctors to have concurrent bookings. LEAVE, BLOCKED, and HOLIDAY apply clinic-wide.
  */
 export function findConflictingEvents(
   start: string,
@@ -111,19 +111,15 @@ export function findConflictingEvents(
     if (ev.status === "CANCELLED") return false;
     if (!isIntervalOverlapping(start, end, ev.start, ev.end)) return false;
 
-    // If target doctor is specified, only flag conflicts with that specific doctor
+    // If target doctor is specified, only flag appointment conflicts with that specific doctor
     if (targetStaffId !== undefined) {
       const target = targetStaffId || null;
       if (ev.type === "APPOINTMENT") {
         const evStaff = ev.staff_id || null;
         return evStaff === target;
       }
-      // Clinic-wide Holiday blocks everyone
-      if (ev.type === "HOLIDAY") {
-        return true;
-      }
-      // Primary doctor personal leaves / blocks only block primary doctor
-      return target === null;
+      // Clinic-wide Holiday, Leave, and Blocked windows apply to all doctors
+      return true;
     }
 
     return true;

@@ -14,8 +14,7 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
-  - Displays user avatar, formatted name, email, and speciality/role.
-  - Actions: **Admin Profile** / **My Profile** (navigates to `profile`) and **Sign Out**.
+  - Renders a single clickable identity card displaying the clinic logo, clinic name, formatted doctor/staff name, and email that navigates directly to `profile`, followed by a **Sign Out** button.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"` and `doctor.user_type !== "staff"`.

@@ -116,8 +116,8 @@ export default function DashboardPage() {
         prev
           ? {
               ...prev,
-              clinic_name: updated.clinic_name ?? prev.clinic_name,
-              location: updated.location ?? prev.location,
+              clinic_name: updated.clinic_name,
+              location: updated.location,
             }
           : prev
       );
@@ -128,8 +128,8 @@ export default function DashboardPage() {
               tenant: prev.tenant
                 ? {
                     ...prev.tenant,
-                    clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
-                    location: updated.location ?? prev.tenant.location,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
                     clinic_phone: updated.clinic_phone,
                     clinic_email: updated.clinic_email,
                     clinic_bio: updated.clinic_bio,
@@ -165,8 +165,8 @@ export default function DashboardPage() {
               tenant: prev.tenant
                 ? {
                     ...prev.tenant,
-                    clinic_name: updated.clinic_name ?? prev.tenant.clinic_name,
-                    location: updated.location ?? prev.tenant.location,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
                     service_appointment: updated.services.appointment,
                     service_video_consultation:
                       updated.services.video_consultation,

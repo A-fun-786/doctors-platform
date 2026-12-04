@@ -140,8 +140,8 @@ def test_concurrent_booking_multiple_doctors_same_time_slot(client, clinic_setup
     start_time = "10:00:00"
     end_time = "10:30:00"
 
-    # 1. Book under Primary Doctor (staff_id = None)
-    res_primary = client.post(
+    # 1. Booking without staff_id (or staff_id=None) is rejected with 422
+    res_null = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
@@ -151,15 +151,12 @@ def test_concurrent_booking_multiple_doctors_same_time_slot(client, clinic_setup
             "start_time": start_time,
             "end_time": end_time,
             "staff_id": None,
-            "reason": "Primary consultation",
+            "reason": "Missing doctor",
         },
     )
-    assert res_primary.status_code == 201
-    apt_primary = res_primary.json()
-    assert apt_primary["staff_id"] is None
-    assert apt_primary["doctor_name"] == "Dr. Gregory House"
+    assert res_null.status_code == 422
 
-    # 2. Book under Staff Doctor 1 at the EXACT SAME TIME SLOT!
+    # 2. Book under Staff Doctor 1 at 10:00
     res_staff1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
@@ -199,14 +196,14 @@ def test_concurrent_booking_multiple_doctors_same_time_slot(client, clinic_setup
     assert apt_staff2["doctor_name"] == "Dr. Lisa Cuddy"
     assert apt_staff2["staff_name"] == "Dr. Lisa Cuddy"
 
-    # All three bookings exist concurrently at 10:00:00!
+    # Both staff doctor bookings exist concurrently at 10:00:00!
     list_res = client.get(
         f"/api/v1/doctor/appointments?from={target_date}&to={target_date}",
         headers=headers,
     )
     assert list_res.status_code == 200
     items = list_res.json()["items"]
-    assert len(items) == 3
+    assert len(items) == 2
     assert all(item["start_time"] == "10:00:00" for item in items)
 
 
@@ -296,7 +293,7 @@ def test_cancelled_appointment_frees_slot_for_that_doctor(client, clinic_setup):
 def test_practitioners_list_endpoints(client, clinic_setup):
     """
     Verify GET /doctor/practitioners and GET /public/tenants/{slug}/practitioners
-    return primary doctor and all clinical/doctor staff members.
+    return only active clinical/doctor staff members (excluding Clinic Admin and non-doctors).
     """
     headers = clinic_setup["headers"]
     tenant = clinic_setup["tenant"]
@@ -305,26 +302,24 @@ def test_practitioners_list_endpoints(client, clinic_setup):
     res = client.get("/api/v1/doctor/practitioners", headers=headers)
     assert res.status_code == 200
     practitioners = res.json()
-    assert len(practitioners) == 3  # Primary + staff1 + staff2 (receptionist excluded)
+    assert len(practitioners) == 2  # staff1 + staff2 (Clinic Admin and receptionist excluded)
 
-    primary = next(p for p in practitioners if p["is_primary"])
-    assert primary["name"] == "Dr. Gregory House"
-    assert primary["id"] is None
-
-    staff_names = [p["name"] for p in practitioners if not p["is_primary"]]
+    staff_names = [p["name"] for p in practitioners]
+    assert "Dr. Gregory House" not in staff_names
     assert "Dr. James Wilson" in staff_names
     assert "Dr. Lisa Cuddy" in staff_names
+    assert all("is_primary" not in p and p["id"] is not None for p in practitioners)
 
     # Public patient endpoint
     pub_res = client.get(f"/api/v1/public/tenants/{tenant.slug}/practitioners")
     assert pub_res.status_code == 200
     pub_practitioners = pub_res.json()
-    assert len(pub_practitioners) == 3
+    assert len(pub_practitioners) == 2
 
 
 def test_multi_doctor_slot_availability_engine(client, clinic_setup, db_session):
     """
-    Total capacity = 3. Slot 10:00 stays available until ALL 3 doctors are booked!
+    Total capacity = 2 (active staff doctors). Slot 10:00 stays available until ALL 2 doctors are booked!
     """
     doc = clinic_setup["primary_doc"]
     staff1 = clinic_setup["staff1"]
@@ -336,23 +331,7 @@ def test_multi_doctor_slot_availability_engine(client, clinic_setup, db_session)
     slot_starts = [s["start"] for s in slots]
     assert "10:00" in slot_starts
 
-    # 2. Book Primary Doctor at 10:00
-    apt1 = Appointment(
-        doctor_id=doc.id,
-        staff_id=None,
-        patient_name="P1",
-        date=target_date,
-        start_time=time(10, 0),
-        end_time=time(10, 30),
-        status="BOOKED",
-    )
-    db_session.add(apt1)
-    db_session.commit()
-
-    slots_after_1 = schedule_service.generate_available_slots(doc.id, target_date, db_session)
-    assert "10:00" in [s["start"] for s in slots_after_1]  # Still open because staff1 & staff2 are free!
-
-    # 3. Book Staff 1 at 10:00
+    # 2. Book Staff 1 at 10:00
     apt2 = Appointment(
         doctor_id=doc.id,
         staff_id=staff1.id,
@@ -365,10 +344,10 @@ def test_multi_doctor_slot_availability_engine(client, clinic_setup, db_session)
     db_session.add(apt2)
     db_session.commit()
 
-    slots_after_2 = schedule_service.generate_available_slots(doc.id, target_date, db_session)
-    assert "10:00" in [s["start"] for s in slots_after_2]  # Still open because staff2 is free!
+    slots_after_1 = schedule_service.generate_available_slots(doc.id, target_date, db_session)
+    assert "10:00" in [s["start"] for s in slots_after_1]  # Still open because staff2 is free!
 
-    # 4. Book Staff 2 at 10:00
+    # 3. Book Staff 2 at 10:00
     apt3 = Appointment(
         doctor_id=doc.id,
         staff_id=staff2.id,
@@ -381,31 +360,20 @@ def test_multi_doctor_slot_availability_engine(client, clinic_setup, db_session)
     db_session.add(apt3)
     db_session.commit()
 
-    slots_after_3 = schedule_service.generate_available_slots(doc.id, target_date, db_session)
-    assert "10:00" not in [s["start"] for s in slots_after_3]  # All 3 doctors booked! Full capacity reached!
+    slots_after_2 = schedule_service.generate_available_slots(doc.id, target_date, db_session)
+    assert "10:00" not in [s["start"] for s in slots_after_2]  # Both doctors booked! Full capacity reached!
 
 
 def test_calendar_and_appointments_doctor_filtering(client, clinic_setup):
     """
-    Verify /doctor/calendar and /doctor/appointments filter by staff_id and primary_only.
+    Verify /doctor/calendar and /doctor/appointments filter by staff_id.
     """
     headers = clinic_setup["headers"]
     staff1 = clinic_setup["staff1"]
     staff2 = clinic_setup["staff2"]
     target_date = "2026-11-21"
 
-    # Book 1 for primary, 1 for staff1, 1 for staff2
-    client.post(
-        "/api/v1/doctor/appointments",
-        headers=headers,
-        json={
-            "patient_name": "Primary Patient",
-            "date": target_date,
-            "start_time": "09:00:00",
-            "end_time": "09:30:00",
-            "staff_id": None,
-        },
-    )
+    # Book 1 for staff1, 1 for staff2
     client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
@@ -433,7 +401,7 @@ def test_calendar_and_appointments_doctor_filtering(client, clinic_setup):
     res_all = client.get(f"/api/v1/doctor/calendar?from={target_date}&to={target_date}", headers=headers)
     assert res_all.status_code == 200
     events_all = res_all.json()["dates"][0]["events"]
-    assert len(events_all) == 3
+    assert len(events_all) == 2
 
     # Filter to staff 1 only
     res_staff1 = client.get(
@@ -444,16 +412,6 @@ def test_calendar_and_appointments_doctor_filtering(client, clinic_setup):
     events_staff1 = res_staff1.json()["dates"][0]["events"]
     assert len(events_staff1) == 1
     assert events_staff1[0]["patient_name"] == "Staff 1 Patient"
-
-    # Filter to primary only
-    res_primary = client.get(
-        f"/api/v1/doctor/calendar?from={target_date}&to={target_date}&primary_only=true",
-        headers=headers,
-    )
-    assert res_primary.status_code == 200
-    events_primary = res_primary.json()["dates"][0]["events"]
-    assert len(events_primary) == 1
-    assert events_primary[0]["patient_name"] == "Primary Patient"
 
     # Filter /doctor/appointments to staff 2 only
     res_apt_staff2 = client.get(
@@ -468,23 +426,24 @@ def test_calendar_and_appointments_doctor_filtering(client, clinic_setup):
 
 def test_reschedule_allows_concurrent_slots_across_doctors(client, clinic_setup):
     """
-    Rescheduling an appointment for staff doctor to a slot already occupied by
-    primary doctor succeeds without 409 conflict.
+    Rescheduling an appointment for staff1 to a slot already occupied by
+    staff2 succeeds without 409 conflict.
     """
     headers = clinic_setup["headers"]
     staff1 = clinic_setup["staff1"]
+    staff2 = clinic_setup["staff2"]
     target_date = "2026-11-22"
 
-    # Primary booked at 10:00
+    # Staff 2 booked at 10:00
     client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
-            "patient_name": "Primary Patient 10am",
+            "patient_name": "Staff 2 Patient 10am",
             "date": target_date,
             "start_time": "10:00:00",
             "end_time": "10:30:00",
-            "staff_id": None,
+            "staff_id": str(staff2.id),
         },
     )
 
@@ -503,7 +462,7 @@ def test_reschedule_allows_concurrent_slots_across_doctors(client, clinic_setup)
     assert res_staff.status_code == 201
     apt_id = res_staff.json()["id"]
 
-    # Reschedule Staff 1 to 10:00 (concurrent with Primary) -> succeeds!
+    # Reschedule Staff 1 to 10:00 (concurrent with Staff 2) -> succeeds!
     res_resched = client.patch(
         f"/api/v1/doctor/appointments/{apt_id}",
         headers=headers,
@@ -577,21 +536,7 @@ def test_concurrent_different_doctors_overlapping_intervals_allowed(client, clin
     staff2 = clinic_setup["staff2"]
     target_date = "2026-11-20"
 
-    # Primary Doctor: 14:00 - 15:00
-    res_primary = client.post(
-        "/api/v1/doctor/appointments",
-        headers=headers,
-        json={
-            "patient_name": "Patient Primary",
-            "date": target_date,
-            "start_time": "14:00:00",
-            "end_time": "15:00:00",
-            "staff_id": None,
-        },
-    )
-    assert res_primary.status_code == 201
-
-    # Staff Doctor 1: 14:15 - 14:45 (Overlaps Primary Doctor)
+    # Staff Doctor 1: 14:15 - 14:45
     res_staff1 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,
@@ -605,7 +550,7 @@ def test_concurrent_different_doctors_overlapping_intervals_allowed(client, clin
     )
     assert res_staff1.status_code == 201
 
-    # Staff Doctor 2: 14:30 - 15:30 (Overlaps Primary Doctor and Staff 1)
+    # Staff Doctor 2: 14:30 - 15:30 (Overlaps Staff 1)
     res_staff2 = client.post(
         "/api/v1/doctor/appointments",
         headers=headers,

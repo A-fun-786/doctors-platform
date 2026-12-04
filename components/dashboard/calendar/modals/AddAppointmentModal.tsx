@@ -67,11 +67,17 @@ export default function AddAppointmentModal({
     if (isOpen) {
       if (initialPractitioners && initialPractitioners.length > 0) {
         setPractitioners(initialPractitioners);
+        if (!staffId) {
+          setStaffId(initialPractitioners[0].id);
+        }
       } else {
         getClinicPractitioners()
           .then((list) => {
             if (list && list.length > 0) {
               setPractitioners(list);
+              if (!staffId) {
+                setStaffId(list[0].id);
+              }
             }
           })
           .catch(() => {
@@ -99,7 +105,7 @@ export default function AddAppointmentModal({
     <Modal isOpen={isOpen} onClose={onClose} title="Book Patient Appointment">
       <form onSubmit={onSubmit} className="mt-4 space-y-4">
         {/* Attending Doctor / Practitioner Selection */}
-        {practitioners.length > 0 && (
+        {practitioners.length > 0 ? (
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
@@ -113,14 +119,22 @@ export default function AddAppointmentModal({
             <select
               value={staffId}
               onChange={(e) => setStaffId(e.target.value)}
+              required
               className="w-full px-3 py-2 text-xs border border-slate-200 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
             >
               {practitioners.map((p) => (
-                <option key={p.id || "primary"} value={p.id || ""}>
-                  {p.name} {p.is_primary ? "— Primary Doctor / Owner" : `— ${p.role}`}
+                <option key={p.id} value={p.id}>
+                  {p.name} — {p.role}
                 </option>
               ))}
             </select>
+          </div>
+        ) : (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            <p className="font-semibold">No active doctors in clinic roster</p>
+            <p className="text-[11px] text-amber-700 mt-0.5">
+              Add an active Doctor in the Staff tab before booking appointments.
+            </p>
           </div>
         )}
 
@@ -287,7 +301,7 @@ export default function AddAppointmentModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || hasConflict}
+            disabled={submitting || hasConflict || practitioners.length === 0 || !staffId}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}

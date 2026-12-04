@@ -120,8 +120,8 @@ def require_doctor_owner(
     current_doctor: Doctor = Depends(get_current_doctor),
 ) -> Doctor:
     """
-    Dependency that guarantees only the primary clinic Doctor/Admin can perform the action
-    (e.g., managing clinic roster, issuing credentials, financial administration).
+    Dependency that guarantees only the Clinic Administrator (owner account) can perform
+    the action (e.g., managing clinic roster, issuing credentials, financial administration).
     """
     if getattr(current_doctor, "_is_staff", False):
         raise HTTPException(

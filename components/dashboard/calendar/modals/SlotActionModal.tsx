@@ -100,11 +100,17 @@ export default function SlotActionModal({
     if (isOpen) {
       if (initialPractitioners && initialPractitioners.length > 0) {
         setPractitioners(initialPractitioners);
+        if (!staffId) {
+          setStaffId(initialPractitioners[0].id);
+        }
       } else {
         getClinicPractitioners()
           .then((list) => {
             if (list && list.length > 0) {
               setPractitioners(list);
+              if (!staffId) {
+                setStaffId(list[0].id);
+              }
             }
           })
           .catch(() => {});
@@ -194,6 +200,8 @@ export default function SlotActionModal({
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
   const isBookingValid = useMemo(() => {
     return (
+      Boolean(staffId) &&
+      practitioners.length > 0 &&
       patientName.trim().length >= 1 &&
       patientContact.trim().length >= 5 &&
       (patientGender === "Male" || patientGender === "Female" || patientGender === "Other") &&
@@ -205,6 +213,8 @@ export default function SlotActionModal({
       !hasConflict
     );
   }, [
+    staffId,
+    practitioners.length,
     patientName,
     patientContact,
     patientGender,
@@ -321,7 +331,7 @@ export default function SlotActionModal({
         {activeTab === "booking" && (
           <form onSubmit={handleBookingSubmit} className="space-y-4">
             {/* Attending Doctor / Specialist Selection */}
-            {practitioners.length > 0 && (
+            {practitioners.length > 0 ? (
               <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl">
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
@@ -335,14 +345,22 @@ export default function SlotActionModal({
                 <select
                   value={staffId}
                   onChange={(e) => setStaffId(e.target.value)}
+                  required
                   className="w-full px-2.5 py-1.5 text-xs border border-slate-200 bg-white rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
                 >
                   {practitioners.map((p) => (
-                    <option key={p.id || "primary"} value={p.id || ""}>
-                      {p.name} {p.is_primary ? "— Primary Doctor / Owner" : `— ${p.role}`}
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.role}
                     </option>
                   ))}
                 </select>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                <p className="font-semibold">No active doctors in clinic roster</p>
+                <p className="text-[11px] text-amber-700 mt-0.5">
+                  Add an active Doctor in the Staff tab before booking appointments.
+                </p>
               </div>
             )}
 

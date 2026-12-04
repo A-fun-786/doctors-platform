@@ -1,7 +1,7 @@
 import re
 import uuid
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.storage import resolve_storage_url
 
@@ -112,6 +112,18 @@ class ChangePasswordRequest(BaseModel):
         return validate_strong_password(v)
 
 
+class StaffCodeResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(..., max_length=256)
+    code: str = Field(..., max_length=64)
+    new_password: str = Field(..., max_length=256)
+
+
+class StaffCodeResetResponse(BaseModel):
+    detail: str
+
+
 class DoctorResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -122,7 +134,7 @@ class DoctorResponse(BaseModel):
     avatar_url: Optional[str] = None
     auth_provider: str = "google"
     onboarding_completed: bool = False
-    role: Optional[str] = "Doctor"
+    role: Optional[str] = "Clinic Admin"
     user_type: Optional[str] = "doctor"  # "doctor" | "staff"
     staff_id: Optional[uuid.UUID] = None
     must_change_password: Optional[bool] = False
@@ -151,7 +163,7 @@ class DoctorMeResponse(BaseModel):
     onboarding_completed: bool = False
     auth_provider: str = "google"
     tenant: Optional[TenantResponse] = None
-    role: Optional[str] = "Doctor"
+    role: Optional[str] = "Clinic Admin"
     user_type: Optional[str] = "doctor"  # "doctor" | "staff"
     staff_id: Optional[uuid.UUID] = None
     can_manage_staff: Optional[bool] = True

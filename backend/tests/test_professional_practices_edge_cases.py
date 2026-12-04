@@ -283,6 +283,7 @@ def test_input_validation_edge_cases(client, clinic_env):
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(uuid.uuid4()),
             "patient_name": "   ",
             "date": future_date,
             "start_time": "10:00:00",
@@ -339,9 +340,22 @@ def test_rbac_and_security_headers(client, clinic_env):
 
 def test_appointment_repository_and_indexes(db_session, clinic_env):
     doc1 = clinic_env["doc1"]
+    staff_doc = StaffMember(
+        doctor_id=doc1.id,
+        full_name="Dr. Repo Staff",
+        phone="+919000000077",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff_doc)
+    db_session.commit()
+    db_session.refresh(staff_doc)
+
     appt_date = date.today() + timedelta(days=3)
     appt = Appointment(
         doctor_id=doc1.id,
+        staff_id=staff_doc.id,
         patient_name="Repo Patient",
         date=appt_date,
         start_time=time(9, 0),

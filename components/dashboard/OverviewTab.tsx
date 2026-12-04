@@ -73,10 +73,10 @@ export default function OverviewTab({
   );
 
   const formattedDoctorName = useMemo(() => {
-    const name = doctor.full_name?.trim() || "User";
-    if (isNonDoctorStaff) return name;
+    const name = doctor.full_name?.trim() || (isStaff ? "User" : "Admin");
+    if (!isStaffDoctor) return name;
     return name.toLowerCase().startsWith("dr.") ? name : `Dr. ${name}`;
-  }, [doctor.full_name, isNonDoctorStaff]);
+  }, [doctor.full_name, isStaff, isStaffDoctor]);
 
   const bannerBadgeText = useMemo(() => {
     if (!isStaff) return "Practice Active";
@@ -327,7 +327,7 @@ export default function OverviewTab({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {todayAppointments.map((appt) => {
-                    const practitionerName = appt.staff_name || appt.doctor_name || "Primary Doctor";
+                    const practitionerName = appt.staff_name || appt.doctor_name || "Assigned Doctor";
                     return (
                       <tr key={appt.id} className="hover:bg-slate-50/50">
                         <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
@@ -357,7 +357,7 @@ export default function OverviewTab({
               </table>
             )}
             renderMobileCard={(appt) => {
-              const practitionerName = appt.staff_name || appt.doctor_name || "Primary Doctor";
+              const practitionerName = appt.staff_name || appt.doctor_name || "Assigned Doctor";
               return (
                 <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
                   <div className="flex items-center justify-between gap-2">

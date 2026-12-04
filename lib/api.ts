@@ -244,12 +244,11 @@ export interface DoctorWorkingHoursUpdatePayload {
 
 // Practitioner types
 export interface Practitioner {
-  id: string | null; // null for primary practice doctor
+  id: string;
   name: string;
   role: string;
   speciality?: string | null;
   department?: string | null;
-  is_primary: boolean;
 }
 
 // Appointment types
@@ -282,7 +281,7 @@ export interface AppointmentEntry {
 }
 
 export interface AppointmentCreatePayload {
-  staff_id?: string | null;
+  staff_id: string;
   patient_name: string;
   patient_contact?: string;
   patient_gender?: string;
@@ -398,6 +397,16 @@ export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   token?: string;
 }
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 /**
  * Production-ready instrumented HTTP client that automatically tracks latency,
  * correlation IDs, response status codes, sanitized error details, and Sentry breadcrumbs.
@@ -494,7 +503,7 @@ export async function apiFetch<T = unknown>(
         new Error(errorDetail)
       );
 
-      throw new Error(errorDetail);
+      throw new ApiError(errorDetail, response.status);
     }
 
     logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
@@ -588,6 +597,16 @@ export interface ChangePasswordPayload {
   current_password?: string;
 }
 
+export interface StaffCodeResetRequest {
+  username: string;
+  code: string;
+  new_password: string;
+}
+
+export interface StaffCodeResetResponse {
+  detail: string;
+}
+
 /**
  * Self-service password change for authenticated staff or doctors.
  * Clears must_change_password and updates stored session token.
@@ -604,6 +623,18 @@ export async function changePassword(
     setAuthToken(data.access_token);
   }
   return data;
+}
+
+/**
+ * Public self-service staff password setup/reset using clinic-issued 6-digit code.
+ */
+export async function resetStaffPasswordWithCode(
+  payload: StaffCodeResetRequest
+): Promise<StaffCodeResetResponse> {
+  return apiFetch<StaffCodeResetResponse>("/api/v1/auth/staff/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 /**
@@ -818,7 +849,7 @@ export async function getPublicAvailableSlots(
 }
 
 /**
- * Retrieve clinic practitioners (Primary Doctor + Staff Doctors/Specialists) for the authenticated clinic.
+ * Retrieve clinic practitioners (active Staff Doctors/Specialists) for the authenticated clinic.
  */
 export async function getClinicPractitioners(): Promise<Practitioner[]> {
   return apiFetch<Practitioner[]>("/api/v1/doctor/practitioners", {
@@ -961,9 +992,7 @@ export async function getDoctorCalendar(
     from,
     to,
   });
-  if (staffId === "PRIMARY") {
-    params.set("primary_only", "true");
-  } else if (staffId) {
+  if (staffId && staffId !== "ALL") {
     params.set("staff_id", staffId);
   }
 
@@ -1098,6 +1127,7 @@ export interface StaffMember {
   emergency_contact?: string | null;
   notes?: string | null;
   can_login?: boolean;
+  has_password?: boolean;
   must_change_password?: boolean;
   last_login_at?: string | null;
   token_version?: number;
@@ -1120,7 +1150,6 @@ export interface StaffMemberCreatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
-  password?: string;
 }
 
 export const DOCTOR_ROLE_KEYWORDS = [
@@ -1183,8 +1212,12 @@ export interface StaffMemberUpdatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
-  password?: string;
-  must_change_password?: boolean;
+}
+
+export interface StaffResetCodeResponse {
+  code: string;
+  expires_at: number;
+  step_seconds: number;
 }
 
 export async function listStaff(params?: {
@@ -1226,14 +1259,9 @@ export async function updateStaffMember(
   });
 }
 
-export async function resetStaffPassword(
-  staffId: string,
-  newPassword: string
-): Promise<StaffMember> {
-  return apiFetch<StaffMember>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-password`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ new_password: newPassword }),
+export async function getStaffResetCode(staffId: string): Promise<StaffResetCodeResponse> {
+  return apiFetch<StaffResetCodeResponse>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-code`, {
+    method: "GET",
     requireAuth: true,
   });
 }
