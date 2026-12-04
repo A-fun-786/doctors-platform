@@ -2,13 +2,14 @@
 
 import React, { useState, useEffect } from "react";
 import {
+  Building2,
   Camera,
   MapPin,
   Phone,
   Mail,
   Edit3,
-  Building2,
   FileText,
+  Loader2,
 } from "lucide-react";
 import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 
@@ -99,10 +100,15 @@ export default function ClinicViewCard({
             type="button"
             disabled={loading}
             onClick={onEditClick}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[42px] shrink-0"
+            aria-label={loading ? "Loading clinic profile" : "Edit Clinic Profile"}
+            title={loading ? "Loading..." : "Edit Clinic Profile"}
+            className="inline-flex items-center justify-center w-9 h-9 bg-brand-600 hover:bg-brand-700 text-white rounded-xl shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 self-start sm:self-auto"
           >
-            <Edit3 className="w-4 h-4" />
-            <span>{loading ? "Loading..." : "Edit Clinic Profile"}</span>
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Edit3 className="w-4 h-4" />
+            )}
           </button>
         )}
       </div>

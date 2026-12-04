@@ -22,10 +22,12 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -51,14 +53,61 @@ ALLOWED_CATEGORIES = frozenset(
 )
 REQUIRED_FINDING_FIELDS = ("severity", "category", "file", "line", "explanation", "suggested_fix")
 DEFAULT_TIMEOUT_SECONDS = 300
+MAX_RETRY_TIMEOUT_SECONDS = 600
+MAX_REVIEW_ATTEMPTS = 3
 DEFAULT_EFFORT = "medium"
 MAX_LOG_STAT_CHARS = 4000
 COMMENT_MARKER = "<!-- agy-ai-code-review -->"
 TRANSIENT_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next"})
+TRANSIENT_FILENAMES = frozenset({".DS_Store", "Thumbs.db"})
+TRANSIENT_SUFFIXES = (".swp", ".swo", ".tmp", "~")
+_NON_RETRYABLE_PATTERNS = (
+    "401",
+    "403",
+    "unauthorized",
+    "forbidden",
+    "not logged in",
+    "authentication",
+    "invalid api key",
+    "unknown flag",
+    "unknown option",
+    "invalid argument",
+)
+_TIMEOUT_PATTERNS = ("print_timeout", "deadline_exceeded", "timed out")
+_TRANSIENT_PATTERNS = (
+    "429",
+    "502",
+    "503",
+    "504",
+    "rate limit",
+    "overloaded",
+    "unavailable",
+    "resource_exhausted",
+    "connection reset",
+    "econnreset",
+    "etimedout",
+    "temporary",
+    "try again",
+)
 
 
 class ReviewExecutionError(RuntimeError):
     """Raised on any execution, auth, timeout, schema, or safety violation."""
+
+
+class _RetryableReviewError(ReviewExecutionError):
+    """Transient or recoverable review error eligible for bounded retry."""
+
+    def __init__(self, message: str, kind: str = "transient") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class _EmptyEnvelopeError(_RetryableReviewError):
+    """Raised when agy exits SUCCESS without structured_output or response."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, kind="empty")
 
 
 def _configure_utf8_streams() -> None:
@@ -191,17 +240,45 @@ def resolve_pr_ranges(base_sha: str, head_sha: str, repo_root: Path) -> list[str
     return [rev_range] if _range_has_changes(repo_root, rev_range) else []
 
 
+def _is_transient_path(path_part: str) -> bool:
+    parts = [p for p in path_part.split("/") if p]
+    if any(part in TRANSIENT_DIRS for part in parts):
+        return True
+    filename = parts[-1] if parts else path_part
+    return filename in TRANSIENT_FILENAMES or filename.endswith(TRANSIENT_SUFFIXES)
+
+
 def snapshot_workspace(repo_root: Path) -> tuple[str, tuple[str, ...], str, str]:
     head = run_git(["rev-parse", "HEAD"], repo_root, check=False).stdout.strip()
     status_lines = []
     for line in run_git(["status", "--porcelain=v1", "--untracked-files=all"], repo_root).stdout.splitlines():
         path_part = line[3:].strip().strip('"').replace("\\", "/")
-        if any(part in TRANSIENT_DIRS for part in path_part.split("/")):
+        if _is_transient_path(path_part):
             continue
         status_lines.append(line)
     diff_hash = hashlib.sha256(run_git(["diff"], repo_root).stdout.encode("utf-8")).hexdigest()
     cached_hash = hashlib.sha256(run_git(["diff", "--cached"], repo_root).stdout.encode("utf-8")).hexdigest()
     return head, tuple(sorted(status_lines)), diff_hash, cached_hash
+
+
+def _describe_workspace_delta(
+    before: tuple[str, tuple[str, ...], str, str],
+    after: tuple[str, tuple[str, ...], str, str],
+) -> str:
+    details: list[str] = []
+    if before[0] != after[0]:
+        details.append(f"HEAD changed ({before[0][:8]} -> {after[0][:8]})")
+    added = sorted(set(after[1]) - set(before[1]))
+    removed = sorted(set(before[1]) - set(after[1]))
+    if added:
+        details.append(f"added/modified={added[:5]}")
+    if removed:
+        details.append(f"removed={removed[:5]}")
+    if before[2] != after[2]:
+        details.append("working tree diff changed")
+    if before[3] != after[3]:
+        details.append("staged index changed")
+    return "; ".join(details) or "unknown workspace change"
 
 
 def _resolve_agy_binary(agy_bin: str, env: dict[str, str]) -> str:
@@ -263,6 +340,50 @@ def _extract_result_envelope(raw_stdout: str) -> dict[str, Any]:
     raise ReviewExecutionError(f"agy returned malformed output. Prefix: {raw_stdout[:300]!r}")
 
 
+def _extract_agent_response_texts(raw_stdout: str) -> list[str]:
+    """Collect complete agent_response text blocks from NDJSON step_update events in order."""
+    chunks_by_step: dict[int, list[str]] = {}
+    anonymous_chunks: list[str] = []
+    for raw_line in raw_stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            event_obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event_obj, dict) or event_obj.get("event") != "step_update":
+            continue
+        step = event_obj.get("step_update")
+        if not isinstance(step, dict) or step.get("step_type") != "agent_response":
+            continue
+        delta = step.get("text_delta")
+        if not isinstance(delta, str) or not delta:
+            continue
+        step_idx = step.get("step_index")
+        if isinstance(step_idx, int) and not isinstance(step_idx, bool):
+            chunks_by_step.setdefault(step_idx, []).append(delta)
+        else:
+            anonymous_chunks.append(delta)
+
+    texts = ["".join(chunks_by_step[idx]).strip() for idx in sorted(chunks_by_step)]
+    if anonymous_chunks:
+        texts.append("".join(anonymous_chunks).strip())
+    return [t for t in texts if t]
+
+
+def _classify_cli_failure(detail: str) -> str | None:
+    """Return retryable failure kind for transient CLI/network errors, or None if fatal."""
+    lowered = detail.lower()
+    if any(pat in lowered for pat in _NON_RETRYABLE_PATTERNS):
+        return None
+    if any(pat in lowered for pat in _TIMEOUT_PATTERNS):
+        return "timeout"
+    if any(pat in lowered for pat in _TRANSIENT_PATTERNS):
+        return "transient"
+    return None
+
+
 def _parse_response_json(text: str) -> Any:
     cleaned = text.strip()
     try:
@@ -273,39 +394,59 @@ def _parse_response_json(text: str) -> Any:
             try:
                 return json.loads(match.group(1).strip())
             except json.JSONDecodeError as exc:
-                raise ReviewExecutionError(f"agy response is not valid JSON: {exc}") from exc
-        raise ReviewExecutionError("agy response is not valid JSON matching schema.")
+                raise _RetryableReviewError(f"agy response is not valid JSON: {exc}", kind="malformed") from exc
+        # Handle concatenated JSON objects (e.g. multi-turn agy responses joined together).
+        decoder = json.JSONDecoder()
+        pos = 0
+        parsed_objects: list[Any] = []
+        while pos < len(cleaned):
+            while pos < len(cleaned) and cleaned[pos].isspace():
+                pos += 1
+            if pos >= len(cleaned):
+                break
+            try:
+                obj, next_pos = decoder.raw_decode(cleaned, pos)
+            except json.JSONDecodeError:
+                parsed_objects = []
+                break
+            parsed_objects.append(obj)
+            pos = next_pos
+        if parsed_objects:
+            return parsed_objects[-1]
+        raise _RetryableReviewError("agy response is not valid JSON matching schema.", kind="malformed")
 
 
 def validate_review_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ReviewExecutionError("Review payload must be a JSON object.")
+        raise _RetryableReviewError("Review payload must be a JSON object.", kind="malformed")
     summary = payload.get("summary")
     findings = payload.get("findings")
     if not isinstance(summary, str) or not summary.strip():
-        raise ReviewExecutionError("Review payload missing non-empty 'summary'.")
+        raise _RetryableReviewError("Review payload missing non-empty 'summary'.", kind="malformed")
     if not isinstance(findings, list):
-        raise ReviewExecutionError("Review payload missing 'findings' array.")
+        raise _RetryableReviewError("Review payload missing 'findings' array.", kind="malformed")
 
     validated: list[dict[str, Any]] = []
     for idx, item in enumerate(findings):
         if not isinstance(item, dict):
-            raise ReviewExecutionError(f"Finding #{idx + 1} must be an object.")
+            raise _RetryableReviewError(f"Finding #{idx + 1} must be an object.", kind="malformed")
         missing = [f for f in REQUIRED_FINDING_FIELDS if f not in item]
         if missing:
-            raise ReviewExecutionError(f"Finding #{idx + 1} missing required fields: {', '.join(missing)}.")
+            raise _RetryableReviewError(
+                f"Finding #{idx + 1} missing required fields: {', '.join(missing)}.", kind="malformed"
+            )
         sev = item["severity"]
         cat = item["category"]
         line = item["line"]
         if sev not in ALLOWED_SEVERITIES:
-            raise ReviewExecutionError(f"Finding #{idx + 1} has invalid severity {sev!r}.")
+            raise _RetryableReviewError(f"Finding #{idx + 1} has invalid severity {sev!r}.", kind="malformed")
         if cat not in ALLOWED_CATEGORIES:
-            raise ReviewExecutionError(f"Finding #{idx + 1} has invalid category {cat!r}.")
+            raise _RetryableReviewError(f"Finding #{idx + 1} has invalid category {cat!r}.", kind="malformed")
         if isinstance(line, bool) or not isinstance(line, int) or line < 1:
-            raise ReviewExecutionError(f"Finding #{idx + 1} has invalid line {line!r}.")
+            raise _RetryableReviewError(f"Finding #{idx + 1} has invalid line {line!r}.", kind="malformed")
         for field in ("file", "explanation", "suggested_fix"):
             if not isinstance(item[field], str) or not item[field].strip():
-                raise ReviewExecutionError(f"Finding #{idx + 1} has empty '{field}'.")
+                raise _RetryableReviewError(f"Finding #{idx + 1} has empty '{field}'.", kind="malformed")
         validated.append(
             {
                 "severity": sev,
@@ -322,15 +463,35 @@ def validate_review_payload(payload: Any) -> dict[str, Any]:
 def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dict[str, Any]:
     if returncode != 0:
         detail = raw_stderr.strip() or raw_stdout.strip() or f"exit code {returncode}"
-        raise ReviewExecutionError(f"agy exited with status {returncode}: {detail[:600]}")
+        msg = f"agy exited with status {returncode}: {detail[:600]}"
+        retry_kind = _classify_cli_failure(detail)
+        if retry_kind is not None:
+            raise _RetryableReviewError(msg, kind=retry_kind)
+        raise ReviewExecutionError(msg)
     if not raw_stdout.strip():
-        raise ReviewExecutionError(f"agy produced empty stdout. stderr: {raw_stderr.strip()[:400]}")
+        detail = raw_stderr.strip()[:400]
+        msg = f"agy produced empty stdout. stderr: {detail}"
+        retry_kind = _classify_cli_failure(detail) or "empty"
+        raise _RetryableReviewError(msg, kind=retry_kind)
 
-    envelope = _extract_result_envelope(raw_stdout)
+    try:
+        envelope = _extract_result_envelope(raw_stdout)
+    except ReviewExecutionError as exc:
+        retry_kind = _classify_cli_failure(str(exc))
+        if retry_kind is not None:
+            raise _RetryableReviewError(str(exc), kind=retry_kind) from exc
+        if "without a terminal 'result' event" in str(exc) or "malformed" in str(exc):
+            raise _RetryableReviewError(str(exc), kind="malformed") from exc
+        raise
+
     status = envelope.get("status")
     error = envelope.get("error")
     if status != "SUCCESS" or error:
-        raise ReviewExecutionError(f"agy execution did not succeed (status={status!r}, error={error!r}).")
+        msg = f"agy execution did not succeed (status={status!r}, error={error!r})."
+        retry_kind = _classify_cli_failure(f"{status} {error} {raw_stderr}")
+        if retry_kind is not None:
+            raise _RetryableReviewError(msg, kind=retry_kind)
+        raise ReviewExecutionError(msg)
 
     finished_reason = envelope.get("finished_reason")
     structured = envelope.get("structured_output")
@@ -340,17 +501,46 @@ def parse_agy_envelope(raw_stdout: str, raw_stderr: str, returncode: int) -> dic
         and (not isinstance(response_text, str) or not response_text.strip())
         and ("print_timeout" in raw_stderr or "DEADLINE_EXCEEDED" in raw_stderr)
     ):
-        raise ReviewExecutionError(
+        raise _RetryableReviewError(
             "agy review hit --print-timeout before completing its turn (finished_reason='print_timeout'). "
-            "Raise AGY_REVIEW_TIMEOUT / --timeout."
+            "Raise AGY_REVIEW_TIMEOUT / --timeout.",
+            kind="timeout",
         )
 
     if structured is None:
-        if not isinstance(response_text, str) or not response_text.strip():
-            raise ReviewExecutionError("agy envelope missing both 'structured_output' and 'response'.")
-        structured = _parse_response_json(response_text)
+        if isinstance(response_text, str) and response_text.strip():
+            try:
+                return validate_review_payload(_parse_response_json(response_text))
+            except ReviewExecutionError as primary_exc:
+                for candidate_text in reversed(_extract_agent_response_texts(raw_stdout)):
+                    try:
+                        return validate_review_payload(_parse_response_json(candidate_text))
+                    except ReviewExecutionError:
+                        continue
+                raise primary_exc
+        # Recover from streamed agent_response text_delta if result omitted response.
+        for candidate_text in reversed(_extract_agent_response_texts(raw_stdout)):
+            try:
+                return validate_review_payload(_parse_response_json(candidate_text))
+            except ReviewExecutionError:
+                continue
+        stderr_hint = raw_stderr.strip()[:200]
+        raise _EmptyEnvelopeError(
+            "agy envelope missing both 'structured_output' and 'response' "
+            f"(finished_reason={finished_reason!r}, num_turns={envelope.get('num_turns')!r}, "
+            f"keys={sorted(envelope.keys())}"
+            + (f", stderr={stderr_hint!r}" if stderr_hint else "")
+            + ")."
+        )
 
     return validate_review_payload(structured)
+
+
+def _step_down_effort(effort: str | None) -> str | None:
+    if not effort:
+        return None
+    ladder = {"max": "high", "xhigh": "high", "high": "medium", "medium": "low"}
+    return ladder.get(effort.lower(), effort)
 
 
 def invoke_agy(
@@ -365,7 +555,10 @@ def invoke_agy(
     env: dict[str, str],
 ) -> dict[str, Any]:
     resolved_bin = _resolve_agy_binary(agy_bin, env)
-    cmd = [
+    current_prompt = prompt
+    current_effort = effort
+    current_timeout = timeout_seconds
+    base_cmd = [
         resolved_bin,
         "--agent",
         agent_name,
@@ -377,53 +570,85 @@ def invoke_agy(
         "stream-json",
         "--json-schema",
         str(schema_path),
-        "--print-timeout",
-        f"{timeout_seconds}s",
     ]
     if model:
-        cmd.extend(["--model", model])
-    if effort:
-        cmd.extend(["--effort", effort])
+        base_cmd.extend(["--model", model])
 
-    stdin_payload = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
-    before = snapshot_workspace(repo_root)
-    completed: subprocess.CompletedProcess[str] | None = None
-    exec_error: ReviewExecutionError | None = None
-    try:
-        raw = subprocess.run(
-            cmd,
-            cwd=str(repo_root),
-            env=env,
-            input=stdin_payload.encode("utf-8"),
-            capture_output=True,
-            text=False,
-            timeout=timeout_seconds + 30,
-            check=False,
-        )
-        completed = subprocess.CompletedProcess(
-            args=raw.args,
-            returncode=raw.returncode,
-            stdout=raw.stdout.decode("utf-8", errors="replace"),
-            stderr=raw.stderr.decode("utf-8", errors="replace"),
-        )
-    except subprocess.TimeoutExpired as exc:
-        exec_error = ReviewExecutionError(f"agy review timed out after {timeout_seconds + 30}s.")
-        exec_error.__cause__ = exc
-    except OSError as exc:
-        exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
-        exec_error.__cause__ = exc
-    finally:
-        after = snapshot_workspace(repo_root)
+    for attempt in range(1, MAX_REVIEW_ATTEMPTS + 1):
+        cmd = [*base_cmd, "--print-timeout", f"{current_timeout}s"]
+        if current_effort:
+            cmd.extend(["--effort", current_effort])
 
-    if before != after:
-        raise ReviewExecutionError(
-            "SAFETY VIOLATION: Repository working tree or index changed during AI review execution. Failing closed."
-        )
-    if exec_error is not None:
-        raise exec_error
+        stdin_payload = json.dumps({"event": "user", "message": {"content": current_prompt}}, ensure_ascii=False) + "\n"
+        before = snapshot_workspace(repo_root)
+        completed: subprocess.CompletedProcess[str] | None = None
+        exec_error: ReviewExecutionError | None = None
+        try:
+            raw = subprocess.run(
+                cmd,
+                cwd=str(repo_root),
+                env=env,
+                input=stdin_payload.encode("utf-8"),
+                capture_output=True,
+                text=False,
+                timeout=current_timeout + 30,
+                check=False,
+            )
+            completed = subprocess.CompletedProcess(
+                args=raw.args,
+                returncode=raw.returncode,
+                stdout=raw.stdout.decode("utf-8", errors="replace"),
+                stderr=raw.stderr.decode("utf-8", errors="replace"),
+            )
+        except subprocess.TimeoutExpired as exc:
+            exec_error = _RetryableReviewError(
+                f"agy review timed out after {current_timeout + 30}s.", kind="timeout"
+            )
+            exec_error.__cause__ = exc
+        except OSError as exc:
+            exec_error = ReviewExecutionError(f"Failed to launch agy binary {resolved_bin!r}: {exc}")
+            exec_error.__cause__ = exc
+        finally:
+            after = snapshot_workspace(repo_root)
 
-    assert completed is not None
-    return parse_agy_envelope(completed.stdout, completed.stderr, completed.returncode)
+        if before != after:
+            delta = _describe_workspace_delta(before, after)
+            raise ReviewExecutionError(
+                f"SAFETY VIOLATION: Repository working tree or index changed during AI review execution ({delta}). Failing closed."
+            )
+
+        try:
+            if exec_error is not None:
+                raise exec_error
+            assert completed is not None
+            return parse_agy_envelope(completed.stdout, completed.stderr, completed.returncode)
+        except _RetryableReviewError as exc:
+            if attempt >= MAX_REVIEW_ATTEMPTS:
+                raise
+            if exc.kind in ("empty", "malformed"):
+                if "IMPORTANT: Your previous attempt did not emit valid JSON." not in current_prompt:
+                    current_prompt = (
+                        f"{current_prompt.rstrip()}\n\n"
+                        "IMPORTANT: Your previous attempt did not emit valid JSON. "
+                        "Return ONLY the valid JSON object matching the schema in your final assistant message."
+                    )
+                delay = 1.0
+            elif exc.kind == "timeout":
+                current_effort = _step_down_effort(current_effort)
+                current_timeout = max(current_timeout, min(int(current_timeout * 1.5), MAX_RETRY_TIMEOUT_SECONDS))
+                delay = random.uniform(1.5, 2.5) if attempt == 1 else random.uniform(4.0, 6.0)
+            else:
+                delay = random.uniform(1.5, 2.5) if attempt == 1 else random.uniform(4.0, 6.0)
+
+            print(
+                f"[ai-review] Attempt {attempt}/{MAX_REVIEW_ATTEMPTS} failed ({exc.kind}); "
+                f"retrying in {delay:.1f}s...",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(delay)
+
+    raise ReviewExecutionError("agy review failed after maximum retry attempts.")
 
 
 def evaluate_findings(findings: list[dict[str, Any]]) -> tuple[str, int, dict[str, int]]:
@@ -583,13 +808,22 @@ def main(argv: list[str] | None = None) -> int:
         prompt_template = prompt_path.read_text(encoding="utf-8")
         range_lines = "\n".join(f"- `{r}`" for r in ranges)
         log_sections: list[str] = []
+        changed_file_sections: list[str] = []
         for rev_range in ranges:
             stat_out = run_git(["log", "--stat", rev_range], repo_root, check=False).stdout.strip()
             if stat_out:
                 log_sections.append(f"### `{rev_range}`\n```\n{stat_out}\n```")
+            names_out = run_git(["diff", "--name-only", rev_range], repo_root, check=False).stdout.strip()
+            if names_out:
+                changed_file_sections.append(f"### `{rev_range}`\n```\n{names_out}\n```")
         log_summary = "\n\n".join(log_sections)
         if len(log_summary) > MAX_LOG_STAT_CHARS:
-            log_summary = log_summary[:MAX_LOG_STAT_CHARS] + "\n...(truncated; run `git log --stat` for full list)\n```"
+            changed_summary = "\n\n".join(changed_file_sections)
+            log_summary = (
+                log_summary[:MAX_LOG_STAT_CHARS]
+                + "\n...(truncated; run `git log --stat` for full list)\n```"
+                + (f"\n\n### Full Changed File List (`git diff --name-only`)\n{changed_summary}" if changed_summary else "")
+            )
 
         prompt = (
             f"{prompt_template.rstrip()}\n\n"

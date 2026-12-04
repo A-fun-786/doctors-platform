@@ -56,6 +56,14 @@ const dashboardShellPath = path.join(
 );
 const dashboardShellSrc = fs.readFileSync(dashboardShellPath, "utf-8");
 
+const profileIdentityPath = path.join(
+  projectRoot,
+  "components",
+  "dashboard",
+  "profileIdentity.ts"
+);
+const profileIdentitySrc = fs.readFileSync(profileIdentityPath, "utf-8");
+
 const authSchemaPath = path.join(
   projectRoot,
   "backend",
@@ -66,61 +74,64 @@ const authSchemaPath = path.join(
 const authSchemaSrc = fs.readFileSync(authSchemaPath, "utf-8");
 
 // ============================================================================
-// SUITE 1: Header Clinic Identity & Logo Integration (Issue #51)
+// SUITE 1: Header Personal Profile & Clinic Context Integration (Issue #104)
 // ============================================================================
-describe("Dashboard Header Clinic Identity & Logo Integration", () => {
-  test("DEFAULT_CLINIC_LOGO is imported from @/lib/api", () => {
+describe("Dashboard Header Personal Profile & Clinic Context Integration", () => {
+  test("DEFAULT_CLINIC_LOGO is imported in profileIdentity and DashboardShell", () => {
     assert.ok(
-      dashboardShellSrc.includes("DEFAULT_CLINIC_LOGO"),
-      "DashboardShell must import DEFAULT_CLINIC_LOGO"
+      dashboardShellSrc.includes("DEFAULT_CLINIC_LOGO") &&
+      profileIdentitySrc.includes("DEFAULT_CLINIC_LOGO"),
+      "DashboardShell and profileIdentity must import DEFAULT_CLINIC_LOGO"
     );
   });
 
   test("clinicLogo resolution prioritizes custom logo and falls back to DEFAULT_CLINIC_LOGO", () => {
     assert.ok(
-      dashboardShellSrc.includes("const clinicLogo ="),
-      "DashboardShell must compute clinicLogo"
+      profileIdentitySrc.includes("const clinicLogo ="),
+      "profileIdentity must compute clinicLogo"
     );
     assert.ok(
-      dashboardShellSrc.includes("DEFAULT_DOCTOR_AVATAR"),
+      profileIdentitySrc.includes("DEFAULT_DOCTOR_AVATAR"),
       "clinicLogo resolution must ignore DEFAULT_DOCTOR_AVATAR"
     );
     assert.ok(
-      dashboardShellSrc.includes("DEFAULT_CLINIC_LOGO"),
+      profileIdentitySrc.includes("DEFAULT_CLINIC_LOGO"),
       "clinicLogo resolution must fall back to DEFAULT_CLINIC_LOGO"
     );
   });
 
   test("clinicName resolution prioritizes clinic_name from profile or tenant", () => {
     assert.ok(
-      dashboardShellSrc.includes("const clinicName ="),
-      "DashboardShell must compute clinicName"
+      profileIdentitySrc.includes("const clinicName ="),
+      "profileIdentity must compute clinicName"
     );
     assert.ok(
-      dashboardShellSrc.includes("profile?.clinic_name?.trim()"),
+      profileIdentitySrc.includes("profile?.clinic_name?.trim()"),
       "clinicName must check profile?.clinic_name"
     );
     assert.ok(
-      dashboardShellSrc.includes("doctor.tenant?.clinic_name?.trim()"),
+      profileIdentitySrc.includes("doctor.tenant?.clinic_name?.trim()"),
       "clinicName must check doctor.tenant?.clinic_name"
     );
   });
 
-  test("Desktop top bar renders clinicName in the header profile pill", () => {
+  test("Desktop top bar renders personal name, designation, and UserAvatar in the header pill", () => {
     assert.ok(
-      dashboardShellSrc.includes("{clinicName}"),
-      "Desktop profile pill must render {clinicName}"
+      dashboardShellSrc.includes("{formattedDoctorName}") &&
+      dashboardShellSrc.includes("{designation}"),
+      "Desktop profile pill must render {formattedDoctorName} and {designation}"
+    );
+    assert.ok(
+      dashboardShellSrc.includes("<UserAvatar"),
+      "Desktop profile pill must render <UserAvatar>"
     );
   });
 
-  test("Desktop top bar renders clinicLogo with accessible alt={clinicName}", () => {
+  test("profileIdentity resolves staff User ID and filters synthetic @staff.clinic emails", () => {
     assert.ok(
-      dashboardShellSrc.includes("src={clinicLogo}"),
-      "Desktop profile pill must render src={clinicLogo}"
-    );
-    assert.ok(
-      dashboardShellSrc.includes("alt={clinicName}"),
-      "Desktop profile pill must render alt={clinicName}"
+      profileIdentitySrc.includes("`ID: ${userId}`") &&
+      profileIdentitySrc.includes('!rawEmail.toLowerCase().endsWith("@staff.clinic")'),
+      "profileIdentity must format staff User ID and filter synthetic @staff.clinic emails"
     );
   });
 
@@ -141,10 +152,10 @@ describe("Dashboard Header Clinic Identity & Logo Integration", () => {
     );
   });
 
-  test("Accessible button aria-label reflects clinic profile and session menu", () => {
+  test("Accessible button aria-label reflects personal profile and clinic session menu", () => {
     assert.ok(
-      dashboardShellSrc.includes('aria-label="Clinic profile and session menu"'),
-      "Profile button must have accessible aria-label for clinic profile"
+      dashboardShellSrc.includes('aria-label="Personal profile and clinic session menu"'),
+      "Profile button must have accessible aria-label for personal profile and clinic session"
     );
   });
 });
@@ -153,7 +164,7 @@ describe("Dashboard Header Clinic Identity & Logo Integration", () => {
 // SUITE 2: Mobile Top Bar, Drawer & Profile Dropdown Consistency
 // ============================================================================
 describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
-  test("Mobile top bar uses clinicLogo and clinicName", () => {
+  test("Mobile top bar renders personal UserAvatar and opens ProfileDropdownMenu", () => {
     const mobileHeaderStart = dashboardShellSrc.indexOf("MOBILE TOP BAR");
     const mobileHeaderEnd = dashboardShellSrc.indexOf("MOBILE HAMBURGER SLIDE-OUT DRAWER");
     assert.ok(
@@ -162,9 +173,9 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
     );
     const mobileHeaderSrc = dashboardShellSrc.slice(mobileHeaderStart, mobileHeaderEnd);
     assert.ok(
-      mobileHeaderSrc.includes("src={clinicLogo}") &&
-      mobileHeaderSrc.includes("alt={clinicName}"),
-      "Mobile top bar must render clinic logo"
+      mobileHeaderSrc.includes("<UserAvatar") &&
+      mobileHeaderSrc.includes("alt={formattedDoctorName}"),
+      "Mobile top bar must render personal UserAvatar"
     );
   });
 
@@ -181,7 +192,7 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
     );
   });
 
-  test("ProfileDropdownMenu accepts clinicLogo and clinicName props", () => {
+  test("ProfileDropdownMenu accepts clinicLogo, clinicName, designation, and secondaryIdentifier props", () => {
     assert.ok(
       dashboardShellSrc.includes("clinicLogo: string;"),
       "ProfileDropdownMenuProps must declare clinicLogo"
@@ -189,6 +200,14 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
     assert.ok(
       dashboardShellSrc.includes("clinicName: string;"),
       "ProfileDropdownMenuProps must declare clinicName"
+    );
+    assert.ok(
+      dashboardShellSrc.includes("designation: string;"),
+      "ProfileDropdownMenuProps must declare designation"
+    );
+    assert.ok(
+      dashboardShellSrc.includes("secondaryIdentifier: string;"),
+      "ProfileDropdownMenuProps must declare secondaryIdentifier"
     );
   });
 
