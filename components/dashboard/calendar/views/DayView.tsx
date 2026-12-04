@@ -48,9 +48,10 @@ export default function DayView({
   );
 
   // Only show working hours slots (active shifts) or slots that contain scheduled events
+  const dayIndex = new Date(`${selectedDate}T00:00:00`).getDay();
   const workingTimeRows = useMemo(() => {
-    return getWorkingHoursTimeRows(workingHoursConfig, events);
-  }, [workingHoursConfig, events]);
+    return getWorkingHoursTimeRows(workingHoursConfig, events, dayIndex);
+  }, [workingHoursConfig, events, dayIndex]);
 
   // Calculate unbooked empty 30-minute slots count within active working shifts and open days
   const emptySlotsCount = useMemo(() => {
@@ -172,7 +173,7 @@ export default function DayView({
               let prevShiftName: string | null = null;
               return workingTimeRows.map((timeRow, rowIndex) => {
                 const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
-                const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig);
+                const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig, dayIndex);
 
                 // Subtle pure thin line divider on schedule transition (no timing/badge text)
                 const isShiftChange =

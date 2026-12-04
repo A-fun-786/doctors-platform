@@ -45,52 +45,23 @@ import StaffResetCodeCard from "./StaffResetCodeCard";
 import { DashboardTabId } from "./DashboardShell";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
 import { validateStaffPhoneValue } from "@/lib/phone";
+import {
+  STAFF_ROLE_OPTIONS as ROLE_OPTIONS,
+  STAFF_SPECIALITY_OPTIONS as SPECIALITY_OPTIONS,
+  StaffQuickFilter,
+  formatINR,
+  parseSalaryRupeesToPaise,
+  derivePreviewUsername,
+  getEmailWarning,
+  validatePhoneAndEmail as validatePhoneAndEmailHelper,
+  computeStaffFilterCounts,
+  filterStaffMembers,
+  isStaffMemberDirty,
+} from "@/lib/staffUtils";
 
 interface StaffTabProps {
   doctor: DoctorMeResponse;
   onNavigateTab?: (tab: DashboardTabId) => void;
-}
-
-const ROLE_OPTIONS = [
-  "Doctor",
-  "Nurse",
-  "Receptionist",
-  "Other",
-];
-
-const SPECIALITY_OPTIONS = [
-  "General Physician",
-  "Cardiologist",
-  "Dermatologist",
-  "Pediatrician",
-  "Gynecologist & Obstetrician",
-  "Orthopedic Surgeon",
-  "Neurologist",
-  "ENT Specialist",
-  "Psychiatrist",
-  "Dentist",
-  "Ophthalmologist",
-  "Endocrinologist",
-  "Pulmonologist",
-  "Gastroenterologist",
-  "General Surgeon",
-  "Oncologist",
-  "Radiologist",
-  "Pathologist",
-  "Nephrologist",
-  "Urologist",
-  "Emergency Medicine",
-  "Other Specialist",
-];
-
-// Helper to format currency
-function formatINR(paise: number): string {
-  if (!paise || paise <= 0) return "₹0";
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(paise / 100);
 }
 
 export default function StaffTab({ doctor }: StaffTabProps) {
@@ -104,7 +75,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Filtering states
   const [searchQuery, setSearchQuery] = useState("");
-  const [quickFilter, setQuickFilter] = useState<"all" | "doctors" | "active" | "portal">("all");
+  const [quickFilter, setQuickFilter] = useState<StaffQuickFilter>("all");
 
   // Modals state
   const [isAddStaffOpen, setIsAddStaffOpen] = useState(false);
@@ -139,24 +110,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const isStaffFormDirty = (editing: StaffMember | null): boolean => {
     if (!editing) return false;
     const original = staffList.find((s) => s.id === editing.id);
-    if (!original) return false;
-
-    const effectiveRole = editing.role === "Other" ? editCustomRole.trim() : editing.role;
-
-    if (editing.full_name.trim() !== original.full_name.trim()) return true;
-    if (effectiveRole !== original.role) return true;
-    if ((editing.speciality || "").trim() !== (original.speciality || "").trim()) return true;
-    if (editing.phone.trim() !== original.phone.trim()) return true;
-    if ((editing.email || "").trim() !== (original.email || "").trim()) return true;
-    if (editing.status !== original.status) return true;
-    if (editing.employment_type !== original.employment_type) return true;
-    if (editing.base_salary_paise !== original.base_salary_paise) return true;
-    if ((editing.emergency_contact || "").trim() !== (original.emergency_contact || "").trim()) return true;
-    if ((editing.notes || "").trim() !== (original.notes || "").trim()) return true;
-    if (Boolean(editing.can_login) !== Boolean(original.can_login)) return true;
-    if ((editing.username || "").trim() !== (original.username || "").trim()) return true;
-
-    return false;
+    return isStaffMemberDirty(editing, original, editCustomRole, "");
   };
 
   const cancelEditingStaff = () => {
@@ -168,47 +122,21 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setEditCustomRole("");
   };
 
-  const copyToClipboard = (text: string, idKey: string) => {
-    if (!text) return;
-    navigator.clipboard.writeText(text);
-    setCopiedStaffId(idKey);
-    setTimeout(() => {
-      setCopiedStaffId((prev) => (prev === idKey ? null : prev));
-    }, 2000);
-  };
-
-  const derivePreviewUsername = (fullName: string): string => {
-    const raw = (fullName || "").toLowerCase().trim();
-    if (!raw) return "username";
-    const honorifics = new Set([
-      "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
-      "prof", "prof.", "nurse", "sister", "brother"
-    ]);
-    const tokens = raw.match(/[a-z0-9]+/g) || [];
-    const filtered = tokens.filter((t) => !honorifics.has(t));
-    const parts = filtered.length > 0 ? filtered : tokens;
-    if (parts.length === 0) return "staff";
-    if (parts.length === 1) return parts[0];
-    return `${parts[0]}.${parts[parts.length - 1]}`;
-  };
-
-  const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
-
-  const getEmailWarning = (email?: string | null): string | null => {
-    if (!email || !email.trim()) return null;
-    if (!EMAIL_REGEX.test(email.trim())) {
-      return "Please enter a valid email format (e.g. name@example.com).";
+  const copyToClipboard = async (text: string, idKey: string) => {
+    if (!text || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedStaffId(idKey);
+      setTimeout(() => {
+        setCopiedStaffId((prev) => (prev === idKey ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard API may be unavailable in non-secure contexts
     }
-    return null;
   };
 
-  const validatePhoneAndEmail = (phone: string, email?: string | null): string | null => {
-    const phoneWarn = validateStaffPhoneValue(phone, true);
-    if (phoneWarn) return phoneWarn;
-    const emailWarn = getEmailWarning(email);
-    if (emailWarn) return emailWarn;
-    return null;
-  };
+  const validatePhoneAndEmail = (phone: string, email?: string | null): string | null =>
+    validatePhoneAndEmailHelper(phone, email, validateStaffPhoneValue);
 
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
@@ -254,32 +182,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     loadData();
   }, []);
 
+  // Single-pass memoized KPI & quick-filter counts
+  const filterCounts = useMemo(
+    () => computeStaffFilterCounts(staffList, isDoctorRole),
+    [staffList]
+  );
+
   // Filtered staff roster
-  const filteredStaff = useMemo(() => {
-    return staffList.filter((s) => {
-      const query = searchQuery.trim().toLowerCase();
-      const matchesSearch =
-        query === "" ||
-        s.full_name.toLowerCase().includes(query) ||
-        (s.username && s.username.toLowerCase().includes(query)) ||
-        s.role.toLowerCase().includes(query) ||
-        s.phone.includes(query) ||
-        (s.email && s.email.toLowerCase().includes(query));
-
-      const matchesQuick =
-        quickFilter === "all"
-          ? true
-          : quickFilter === "doctors"
-            ? isDoctorRole(s.role)
-            : quickFilter === "active"
-              ? s.status === "active"
-              : quickFilter === "portal"
-                ? Boolean(s.can_login)
-                : true;
-
-      return matchesSearch && matchesQuick;
-    });
-  }, [staffList, searchQuery, quickFilter]);
+  const filteredStaff = useMemo(
+    () => filterStaffMembers(staffList, searchQuery, quickFilter, isDoctorRole),
+    [staffList, searchQuery, quickFilter]
+  );
 
   // Handle Add Staff
   const handleCreateStaff = async (e: React.FormEvent) => {
@@ -307,7 +220,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     try {
-      const paise = Math.round(parseFloat(staffForm.base_salary_rupees || "0") * 100);
+      const paise = parseSalaryRupeesToPaise(staffForm.base_salary_rupees);
       const created = await createStaffMember({
         full_name: staffForm.full_name,
         username: staffForm.username ? staffForm.username.trim() : undefined,
@@ -454,24 +367,24 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     <div className="space-y-4 animate-in fade-in duration-150">
       {/* Alert Notices */}
       {errorMsg && (
-        <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between">
+        <div role="alert" aria-live="polite" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
             <span>{errorMsg}</span>
           </div>
-          <button type="button" onClick={() => setErrorMsg(null)} className="text-rose-500 hover:text-rose-800">
+          <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error" className="text-rose-500 hover:text-rose-800">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {successMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between">
+        <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
             <span>{successMsg}</span>
           </div>
-          <button type="button" onClick={() => setSuccessMsg(null)} className="text-emerald-600 hover:text-emerald-900">
+          <button type="button" onClick={() => setSuccessMsg(null)} aria-label="Dismiss notification" className="text-emerald-600 hover:text-emerald-900">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -1796,7 +1709,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 </div>
                 <div className="flex items-baseline gap-1.5 mt-1">
                   <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {staffList.length}
+                    {filterCounts.all}
                   </span>
                   <span className="text-[11px] text-slate-500 font-medium">clinic members</span>
                 </div>
@@ -1818,7 +1731,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 </div>
                 <div className="flex items-baseline gap-1.5 mt-1">
                   <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {staffList.filter((s) => isDoctorRole(s.role)).length}
+                    {filterCounts.doctors}
                   </span>
                   <span className="text-[11px] text-purple-700 font-semibold">care providers</span>
                 </div>
@@ -1840,7 +1753,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 </div>
                 <div className="flex items-baseline gap-1.5 mt-1">
                   <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {staffList.filter((s) => s.status === "active").length}
+                    {filterCounts.active}
                   </span>
                   <span className="text-[11px] text-teal-700 font-semibold">active shifts</span>
                 </div>
@@ -1862,7 +1775,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 </div>
                 <div className="flex items-baseline gap-1.5 mt-1">
                   <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {staffList.filter((s) => s.can_login).length}
+                    {filterCounts.portal}
                   </span>
                   <span className="text-[11px] text-emerald-700 font-semibold">login enabled</span>
                 </div>
@@ -1884,7 +1797,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
                     }`}
                 >
-                  All ({staffList.length})
+                  All ({filterCounts.all})
                 </button>
                 <button
                   type="button"
@@ -1894,7 +1807,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
                     }`}
                 >
-                  Doctors ({staffList.filter((s) => isDoctorRole(s.role)).length})
+                  Doctors ({filterCounts.doctors})
                 </button>
                 <button
                   type="button"
@@ -1904,7 +1817,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
                     }`}
                 >
-                  Active ({staffList.filter((s) => s.status === "active").length})
+                  Active ({filterCounts.active})
                 </button>
                 <button
                   type="button"
@@ -1914,7 +1827,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
                     }`}
                 >
-                  Sign-In ({staffList.filter((s) => s.can_login).length})
+                  Sign-In ({filterCounts.portal})
                 </button>
               </div>
 

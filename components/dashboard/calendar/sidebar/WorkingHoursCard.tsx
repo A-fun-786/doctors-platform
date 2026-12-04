@@ -1,27 +1,26 @@
 "use client";
 
 import React from "react";
-import { Clock, Edit2 } from "lucide-react";
+import { Clock } from "lucide-react";
 import {
   WorkingHoursConfig,
   DEFAULT_WORKING_HOURS,
   format12Hour,
   calculateShiftSlotCount,
+  getShiftsForDay,
   timeToMinutes,
 } from "../calendarUtils";
 
 interface WorkingHoursCardProps {
   config?: WorkingHoursConfig;
-  onEditHours?: () => void;
 }
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function WorkingHoursCard({
   config = DEFAULT_WORKING_HOURS,
-  onEditHours,
 }: WorkingHoursCardProps) {
-  const shifts = config.shifts || DEFAULT_WORKING_HOURS.shifts;
+  const shifts = getShiftsForDay(config, new Date().getDay());
   const enabledShifts = shifts.filter((s) => s.enabled);
   const closedDays = config.closed_days ?? DEFAULT_WORKING_HOURS.closed_days ?? [];
   const closedDaysText =
@@ -52,19 +51,6 @@ export default function WorkingHoursCard({
             </span>
           </div>
         </div>
-
-        {onEditHours && (
-          <button
-            type="button"
-            onClick={onEditHours}
-            className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-brand-700 hover:text-brand-800 bg-brand-50/80 hover:bg-brand-100/80 px-2.5 py-1 rounded-lg border border-brand-200 transition-all cursor-pointer shadow-2xs whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-            title="Edit Working Hours"
-            aria-label="Edit Working Hours"
-          >
-            <Edit2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span>Edit</span>
-          </button>
-        )}
       </div>
 
       {/* Shifts List */}

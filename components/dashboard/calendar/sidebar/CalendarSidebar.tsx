@@ -12,7 +12,6 @@ interface CalendarSidebarProps {
   miniCalDays: MiniCalDayItem[];
   onSelectDate: (dateStr: string) => void;
   workingHoursConfig?: WorkingHoursConfig;
-  onEditWorkingHours?: () => void;
   selectedDate?: string;
   onToday?: () => void;
 }
@@ -23,7 +22,6 @@ export default function CalendarSidebar({
   miniCalDays,
   onSelectDate,
   workingHoursConfig,
-  onEditWorkingHours,
 }: CalendarSidebarProps) {
   return (
     <div className="hidden xl:grid xl:col-span-3 grid-cols-1 gap-5 select-none min-w-0">
@@ -36,10 +34,7 @@ export default function CalendarSidebar({
       />
 
       {/* Working Hours Schedule */}
-      <WorkingHoursCard
-        config={workingHoursConfig}
-        onEditHours={onEditWorkingHours}
-      />
+      <WorkingHoursCard config={workingHoursConfig} />
     </div>
   );
 }

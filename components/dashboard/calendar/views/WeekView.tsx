@@ -208,7 +208,16 @@ export default function WeekView({
               const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
               const currentSlotStartM = timeToMinutes(slotStart);
               const currentSlotEndM = timeToMinutes(slotEnd);
-              const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig);
+              const firstMatchingDay = currentWeekDays.find((day) =>
+                isSlotWithinWorkingHours(day.dateStr, slotStart, slotEnd, workingHoursConfig)
+              );
+              const rowPrefStyles = getSlotShiftTheme(
+                slotStart,
+                workingHoursConfig,
+                firstMatchingDay
+                  ? new Date(`${firstMatchingDay.dateStr}T12:00:00`).getDay()
+                  : undefined
+              );
 
               const isDiscontinuous =
                 prevSlotEndM !== null && currentSlotStartM > prevSlotEndM;
@@ -232,16 +241,16 @@ export default function WeekView({
                   {/* Left Time Column - Bold Preference-Themed Labels */}
                   <div
                     className={`p-1.5 border-r border-slate-200 flex items-center justify-end pr-2 select-none relative ${
-                      isHour ? prefStyles.timeBg : "bg-slate-50/30"
+                      isHour ? rowPrefStyles.timeBg : "bg-slate-50/30"
                     }`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full absolute left-1.5 ${prefStyles.indicator} opacity-75`}
-                      title={prefStyles.name}
+                      className={`w-1.5 h-1.5 rounded-full absolute left-1.5 ${rowPrefStyles.indicator} opacity-75`}
+                      title={rowPrefStyles.name}
                     />
                     <span
                       className={`font-mono font-bold tracking-tight text-[11px] whitespace-nowrap ${
-                        isHour ? prefStyles.timeText : "text-slate-700"
+                        isHour ? rowPrefStyles.timeText : "text-slate-700"
                       }`}
                     >
                       {timeRow}
@@ -269,6 +278,11 @@ export default function WeekView({
                       slotEnd,
                       workingHoursConfig
                     );
+                    const dayPrefStyles = getSlotShiftTheme(
+                      slotStart,
+                      workingHoursConfig,
+                      new Date(`${day.dateStr}T12:00:00`).getDay()
+                    );
 
                     return (
                       <div
@@ -281,7 +295,7 @@ export default function WeekView({
                           /* FILLED CALENDAR SLOT: PREFERENCE ACCENTED APPOINTMENT */
                           <div
                             onClick={() => onEventClick(apptEvent, day.dateStr)}
-                            className={`w-full h-full min-h-[38px] px-2 py-1 rounded-md border text-slate-900 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center group/appt ${prefStyles.apptBorder}`}
+                            className={`w-full h-full min-h-[38px] px-2 py-1 rounded-md border text-slate-900 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center group/appt ${dayPrefStyles.apptBorder}`}
                             title={`Appointment: ${apptEvent.patient_name || "Patient"} (${format12Hour(apptEvent.start)} - ${format12Hour(apptEvent.end)})${apptEvent.reason ? ` • ${apptEvent.reason}` : ""}`}
                           >
                             <span className="text-[11px] font-bold text-slate-900 truncate w-full">
@@ -333,7 +347,7 @@ export default function WeekView({
                             className={`w-full h-full min-h-[38px] rounded-md transition-all flex items-center justify-center group/slot ${
                               !onEmptySlotClick && !onQuickAddSlot
                                 ? "cursor-default opacity-40 hover:bg-transparent"
-                                : `cursor-pointer ${prefStyles.emptySlot}`
+                                : `cursor-pointer ${dayPrefStyles.emptySlot}`
                             }`}
                             title={
                               !onEmptySlotClick && !onQuickAddSlot
@@ -342,7 +356,7 @@ export default function WeekView({
                             }
                           >
                             {(onEmptySlotClick || onQuickAddSlot) && (
-                              <span className={`opacity-0 group-hover/slot:opacity-100 text-[11px] font-bold transition-opacity ${prefStyles.plusIcon}`}>
+                              <span className={`opacity-0 group-hover/slot:opacity-100 text-[11px] font-bold transition-opacity ${dayPrefStyles.plusIcon}`}>
                                 +
                               </span>
                             )}

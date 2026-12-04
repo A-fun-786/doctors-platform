@@ -246,3 +246,153 @@ def test_public_slot_cache_populates_and_invalidates_on_booking(client, db_sessi
     slots_after = res2.json()
     assert len(slots_after) == 3
     assert all(s["start"] != "09:00" for s in slots_after)
+
+
+def test_staff_list_avoids_n_plus_one_and_enforces_pagination_bounds(client, db_session):
+    """Ensure staff roster listing stays query-bounded at scale and validates pagination bounds."""
+    _, _, _, headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=25,
+    )
+
+    query_count = 0
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_queries)
+    try:
+        res = client.get("/api/v1/staff?page=1&page_size=20", headers=headers)
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_queries)
+
+    assert res.status_code == 200
+    assert len(res.json()) == 20
+    assert res.headers.get("X-Total-Count") == "25"
+    assert query_count <= 6, f"Expected bounded query count (<= 6), got {query_count} (possible N+1)"
+
+    # Out-of-range page returns empty list while preserving accurate X-Total-Count
+    oob = client.get("/api/v1/staff?page=99&page_size=20", headers=headers)
+    assert oob.status_code == 200
+    assert oob.json() == []
+    assert oob.headers.get("X-Total-Count") == "25"
+
+    # Invalid pagination bounds are rejected with 422
+    assert client.get("/api/v1/staff?page=0&page_size=20", headers=headers).status_code == 422
+    assert client.get("/api/v1/staff?page=1&page_size=0", headers=headers).status_code == 422
+    assert client.get("/api/v1/staff?page=1&page_size=101", headers=headers).status_code == 422
+
+
+def test_staff_summary_and_sensitive_field_masking_rbac(client, db_session):
+    """Verify staff summary query bounds, HR field masking for non-owners, and owner-only mutations."""
+    doctor, _, staff_doctors, owner_headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=3,
+    )
+    receptionist = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Priya Receptionist",
+        phone="+919876543299",
+        role="Receptionist",
+        department="Front Desk",
+        status="active",
+        username="priya.rec",
+        can_login=True,
+        token_version=1,
+        must_change_password=False,
+        base_salary_paise=4500000,
+        emergency_contact="+919811111111",
+        notes="Confidential HR review note",
+    )
+    db_session.add(receptionist)
+    db_session.commit()
+    db_session.refresh(receptionist)
+
+    query_count = 0
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_queries)
+    try:
+        summary_res = client.get("/api/v1/staff/summary", headers=owner_headers)
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_queries)
+
+    assert summary_res.status_code == 200
+    assert query_count <= 8, f"Expected bounded summary query count (<= 8), got {query_count}"
+    assert summary_res.json() == {
+        "total_staff": 4,
+        "active_staff": 4,
+        "doctors_count": 3,
+        "departments_count": 2,
+    }
+
+    staff_token = create_access_token(
+        str(receptionist.id),
+        claims={"user_type": "staff", "token_version": 1},
+    )
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
+
+    # Non-owner staff sees masked HR fields in both list and detail endpoints
+    list_res = client.get("/api/v1/staff", headers=staff_headers)
+    assert list_res.status_code == 200
+    for item in list_res.json():
+        assert item["base_salary_paise"] is None
+        assert item["emergency_contact"] is None
+        assert item["notes"] is None
+
+    detail_res = client.get(f"/api/v1/staff/{receptionist.id}", headers=staff_headers)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["base_salary_paise"] is None
+    assert detail_res.json()["emergency_contact"] is None
+    assert detail_res.json()["notes"] is None
+
+    # Non-owner staff cannot mutate staff roster or reset passwords
+    assert client.post(
+        "/api/v1/staff",
+        headers=staff_headers,
+        json={"full_name": "Unauthorized Add", "phone": "+919876543200", "role": "Nurse"},
+    ).status_code == 403
+    assert client.put(
+        f"/api/v1/staff/{staff_doctors[0].id}",
+        headers=staff_headers,
+        json={"full_name": "Unauthorized Edit"},
+    ).status_code == 403
+    assert client.delete(f"/api/v1/staff/{staff_doctors[0].id}", headers=staff_headers).status_code == 403
+    assert client.get(
+        f"/api/v1/staff/{receptionist.id}/reset-code",
+        headers=staff_headers,
+    ).status_code == 403
+
+
+def test_staff_reset_password_edge_cases(client, db_session):
+    """Verify reset-code endpoint rejects non-login staff and cross-tenant/nonexistent IDs."""
+    _, _, staff_doctors, owner_headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=1,
+    )
+    non_login_staff = staff_doctors[0]
+
+    # Staff without portal login enabled -> 400 Bad Request
+    no_login_res = client.get(
+        f"/api/v1/staff/{non_login_staff.id}/reset-code",
+        headers=owner_headers,
+    )
+    assert no_login_res.status_code == 400
+
+    # Nonexistent / foreign staff ID -> 404 Not Found
+    missing_res = client.get(
+        "/api/v1/staff/00000000-0000-0000-0000-000000000999/reset-code",
+        headers=owner_headers,
+    )
+    assert missing_res.status_code == 404
+

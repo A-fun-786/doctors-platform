@@ -9,7 +9,7 @@ from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
-from app.schemas.schedule import ScheduleCreateRequest, resolve_doctor_working_hours
+from app.schemas.schedule import ScheduleCreateRequest, get_shifts_for_day, resolve_doctor_working_hours
 
 
 def _time_to_minutes(t: time) -> int:
@@ -244,13 +244,10 @@ def generate_available_slots(
         if doctor:
             working_hours = resolve_doctor_working_hours(doctor.working_hours)
 
-            closed_days = working_hours.get("closed_days", [])
             # Evaluate closed days using schema standard convention (0=Sun, 1=Mon, ..., 6=Sat)
             day_index = (query_date.weekday() + 1) % 7
-            is_closed = day_index in closed_days
-            if not is_closed:
-                shifts = working_hours.get("shifts", [])
-                for shift in shifts:
+            shifts = get_shifts_for_day(working_hours, day_index)
+            for shift in shifts:
                     if shift.get("enabled", True):
                         start_h, start_m = map(int, shift["start"].split(":"))
                         end_h, end_m = map(int, shift["end"].split(":"))

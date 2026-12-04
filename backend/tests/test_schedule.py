@@ -604,6 +604,99 @@ def test_public_available_slots_validates_staff_id(client, doctor_a, db_session)
     assert "is not a clinical doctor" in res_nurse.json()["detail"]
 
 
+def test_per_day_working_hours_update_and_slot_generation(client, doctor_a, headers_a, db_session):
+    """Per-day working hours (day_schedules) persist and control available slots per weekday."""
+    _create_staff_and_headers(db_session, doctor_a, role="Doctor")
+    payload = {
+        "shifts": [
+            {"id": "default", "label": "Default", "start": "09:00", "end": "20:00", "enabled": True}
+        ],
+        "closed_days": [0],  # Sunday closed
+        "day_schedules": {
+            "1": [  # Monday: 09:00 - 11:00 (4 slots)
+                {"id": "mon", "label": "Monday", "start": "09:00", "end": "11:00", "enabled": True}
+            ],
+            "6": [  # Saturday: 09:00 - 10:00 (2 slots)
+                {"id": "sat", "label": "Saturday", "start": "09:00", "end": "10:00", "enabled": True}
+            ],
+        },
+    }
+    put_res = client.put("/api/v1/doctor/working-hours", json=payload, headers=headers_a)
+    assert put_res.status_code == 200
+    body = put_res.json()
+    assert body["closed_days"] == [0]
+    assert body["day_schedules"]["1"][0]["end"] == "11:00"
+    assert body["day_schedules"]["6"][0]["end"] == "10:00"
+
+    get_res = client.get("/api/v1/doctor/working-hours", headers=headers_a)
+    assert get_res.status_code == 200
+    assert get_res.json()["day_schedules"]["6"][0]["end"] == "10:00"
+
+    # Monday 2026-12-07 -> 4 slots (09:00..11:00)
+    mon_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-07", headers=headers_a)
+    assert mon_slots.status_code == 200
+    assert len(mon_slots.json()) == 4
+
+    # Saturday 2026-12-05 -> 2 slots (09:00..10:00)
+    sat_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-05", headers=headers_a)
+    assert sat_slots.status_code == 200
+    assert len(sat_slots.json()) == 2
+
+    # Sunday 2026-12-06 -> closed -> 0 slots
+    sun_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-06", headers=headers_a)
+    assert sun_slots.status_code == 200
+    assert sun_slots.json() == []
+
+
+def test_per_day_working_hours_rejects_invalid_key_or_overlap(client, headers_a):
+    """day_schedules rejects invalid weekday keys and overlapping shifts within a day."""
+    bad_key_payload = {
+        "shifts": [{"id": "s1", "label": "Shift 1", "start": "09:00", "end": "12:00", "enabled": True}],
+        "closed_days": [],
+        "day_schedules": {
+            "7": [{"id": "s1", "label": "Invalid", "start": "09:00", "end": "12:00", "enabled": True}]
+        },
+    }
+    res_bad_key = client.put("/api/v1/doctor/working-hours", json=bad_key_payload, headers=headers_a)
+    assert res_bad_key.status_code == 422
+
+    overlap_payload = {
+        "shifts": [{"id": "s1", "label": "Shift 1", "start": "09:00", "end": "12:00", "enabled": True}],
+        "closed_days": [],
+        "day_schedules": {
+            "2": [
+                {"id": "a", "label": "Morning", "start": "09:00", "end": "13:00", "enabled": True},
+                {"id": "b", "label": "Overlap", "start": "12:00", "end": "15:00", "enabled": True},
+            ]
+        },
+    }
+    res_overlap = client.put("/api/v1/doctor/working-hours", json=overlap_payload, headers=headers_a)
+    assert res_overlap.status_code == 422
+
+
+def test_working_hours_disabled_shift_skips_time_order_validation(client, headers_a):
+    """Disabled shifts may have end <= start without triggering 422, while enabled shifts still fail."""
+
+    disabled_payload = {
+        "shifts": [
+            {"id": "morning", "label": "Morning", "start": "09:00", "end": "13:00", "enabled": True},
+            {"id": "evening", "label": "Evening", "start": "18:00", "end": "17:00", "enabled": False},
+        ],
+        "closed_days": [],
+    }
+    res_ok = client.put("/api/v1/doctor/working-hours", json=disabled_payload, headers=headers_a)
+    assert res_ok.status_code == 200
+
+    enabled_bad_payload = {
+        "shifts": [
+            {"id": "morning", "label": "Morning", "start": "13:00", "end": "09:00", "enabled": True},
+        ],
+        "closed_days": [],
+    }
+    res_err = client.put("/api/v1/doctor/working-hours", json=enabled_bad_payload, headers=headers_a)
+    assert res_err.status_code == 422
+
+
 def test_resolve_doctor_working_hours_returns_deep_copy():
     """Mutating resolved default working hours must not mutate DEFAULT_DOCTOR_WORKING_HOURS."""
     from app.schemas.schedule import DEFAULT_DOCTOR_WORKING_HOURS, resolve_doctor_working_hours
@@ -645,6 +738,4 @@ def test_resolve_doctor_working_hours_handles_null_or_invalid_shifts():
         resolved = resolve_doctor_working_hours(bad_payload)
         assert resolved == DEFAULT_DOCTOR_WORKING_HOURS
         assert isinstance(resolved["shifts"], list)
-
-
 

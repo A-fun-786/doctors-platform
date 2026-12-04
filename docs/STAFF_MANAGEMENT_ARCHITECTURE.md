@@ -3,7 +3,7 @@
 **Document Version:** 2.7.0  
 **Status:** Production Ready  
 **Target Platform:** GoSmartClinic Practice Management System  
-**Last Updated:** December 2, 2026  
+**Last Updated:** December 3, 2026  
 
 ---
 
@@ -37,6 +37,7 @@ The **Staff Management & Authentication** system provides a multi-tenant, role-i
 | [`components/auth/StaffResetPasswordForm.tsx`](file:///Users/emanur/doctors-platform/components/auth/StaffResetPasswordForm.tsx) | Self-service 6-digit code password setup/reset form (`/staff/reset-password`) with 6 numeric OTP boxes and shared `PasswordStrengthChecklist`. |
 | [`components/dashboard/StaffTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/StaffTab.tsx) | Executive minimalist roster UI, interactive KPI filter bar, 3-card forms (passwordless staff provisioning), and `"Set up pending"` badges. |
 | [`components/dashboard/StaffResetCodeCard.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/StaffResetCodeCard.tsx) | Owner-only setup/reset code card showing `Password set` / `Not set up yet` status, 6-digit code (`123 456`), live countdown ring, and auto-refresh while open. |
+| [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Pure staff helpers (`STAFF_ROLE_OPTIONS`, `STAFF_SPECIALITY_OPTIONS`, `formatINR`, `parseSalaryRupeesToPaise`, `derivePreviewUsername`, `getEmailWarning`, `validatePhoneAndEmail`, `computeStaffFilterCounts`, `filterStaffMembers`, `isStaffMemberDirty`). |
 | [`components/ui/CountryPhoneInput.tsx`](file:///Users/emanur/doctors-platform/components/ui/CountryPhoneInput.tsx) | Country-aware phone input tracking `lastEmittedValueRef` to preserve selected dial codes without re-parse flicker. |
 | [`lib/phone.ts`](file:///Users/emanur/doctors-platform/lib/phone.ts) | Country dial-code registry and `parsePhoneWithCountry` with whitespace-boundary and `preserveCountryPrefix` support. |
 | [`lib/api.ts`](file:///Users/emanur/doctors-platform/lib/api.ts) | Frontend client SDK types and methods for staff operations. |
@@ -163,6 +164,7 @@ npx tsc --noEmit && npm run lint
 
 # Frontend test suites (responsive QA & functional):
 npm test
+npm run test:staff
 
 # Production build:
 npm run build
