@@ -7,6 +7,7 @@ import ts from "typescript";
 const root = process.cwd();
 const staffUtilsSrc = fs.readFileSync(path.join(root, "lib/staffUtils.ts"), "utf8");
 const staffTabSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffTab.tsx"), "utf8");
+const portalCardSrc = fs.readFileSync(path.join(root, "components/dashboard/PortalLoginAccessCard.tsx"), "utf8");
 
 // Transpile lib/staffUtils.ts for runtime unit & scalability tests
 const jsCode = ts.transpileModule(staffUtilsSrc, {
@@ -72,6 +73,19 @@ check("Best Practices: StaffTab.tsx uses accessible alerts, safe clipboard handl
   assert(staffTabSrc.includes('editingStaff.username.includes("@")'));
   assert(STAFF_ROLE_OPTIONS.includes("Doctor"));
   assert(STAFF_SPECIALITY_OPTIONS.includes("General Physician"));
+});
+
+check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accordion, ergonomics & '@' guard", () => {
+  assert(staffTabSrc.includes('from "./PortalLoginAccessCard"'));
+  assert(staffTabSrc.includes('<PortalLoginAccessCard'));
+  assert(portalCardSrc.includes('data-testid="portal-login-access-card"'));
+  assert(portalCardSrc.includes("Configured"));
+  assert(portalCardSrc.includes("Grant Portal Login Access"));
+  assert(portalCardSrc.includes("Preview Username"));
+  assert(portalCardSrc.includes("One-Time Code Setup"));
+  assert(portalCardSrc.includes("aria-expanded={isCodeSetupExpanded}"));
+  assert(portalCardSrc.includes("h-10 pl-11 pr-3.5"));
+  assert(portalCardSrc.includes('username.includes("@")'));
 });
 
 check("Edge Cases: formatINR handles positive, zero, negative, NaN, and Infinity", () => {
