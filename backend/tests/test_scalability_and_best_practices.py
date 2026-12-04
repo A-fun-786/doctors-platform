@@ -366,15 +366,14 @@ def test_staff_summary_and_sensitive_field_masking_rbac(client, db_session):
         json={"full_name": "Unauthorized Edit"},
     ).status_code == 403
     assert client.delete(f"/api/v1/staff/{staff_doctors[0].id}", headers=staff_headers).status_code == 403
-    assert client.post(
-        f"/api/v1/staff/{receptionist.id}/reset-password",
+    assert client.get(
+        f"/api/v1/staff/{receptionist.id}/reset-code",
         headers=staff_headers,
-        json={"new_password": "NewPassword@123"},
     ).status_code == 403
 
 
 def test_staff_reset_password_edge_cases(client, db_session):
-    """Verify password reset rejects non-login staff, short passwords, and cross-tenant IDs."""
+    """Verify reset-code endpoint rejects non-login staff and cross-tenant/nonexistent IDs."""
     _, _, staff_doctors, owner_headers = _seed_practice_with_appointments(
         db_session,
         booked_count=0,
@@ -384,26 +383,16 @@ def test_staff_reset_password_edge_cases(client, db_session):
     non_login_staff = staff_doctors[0]
 
     # Staff without portal login enabled -> 400 Bad Request
-    no_login_res = client.post(
-        f"/api/v1/staff/{non_login_staff.id}/reset-password",
+    no_login_res = client.get(
+        f"/api/v1/staff/{non_login_staff.id}/reset-code",
         headers=owner_headers,
-        json={"new_password": "ValidPass@123"},
     )
     assert no_login_res.status_code == 400
 
-    # Short password -> 400 or 422
-    short_res = client.post(
-        f"/api/v1/staff/{non_login_staff.id}/reset-password",
-        headers=owner_headers,
-        json={"new_password": "123"},
-    )
-    assert short_res.status_code in (400, 422)
-
     # Nonexistent / foreign staff ID -> 404 Not Found
-    missing_res = client.post(
-        "/api/v1/staff/00000000-0000-0000-0000-000000000999/reset-password",
+    missing_res = client.get(
+        "/api/v1/staff/00000000-0000-0000-0000-000000000999/reset-code",
         headers=owner_headers,
-        json={"new_password": "ValidPass@123"},
     )
     assert missing_res.status_code == 404
 

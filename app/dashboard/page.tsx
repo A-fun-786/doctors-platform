@@ -95,7 +95,7 @@ export default function DashboardPage() {
   }, [loadDoctor]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
-    if (doctor?.user_type === "staff" && newTab === "settings") {
+    if (newTab === "settings" && doctor?.user_type === "staff") {
       return;
     }
     if (newTab !== activeTab) {

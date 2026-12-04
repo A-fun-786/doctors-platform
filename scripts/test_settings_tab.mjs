@@ -46,7 +46,8 @@ const clinicViewCardSrc = readRel("components/dashboard/settings/ClinicViewCard.
 const clinicEditFormSrc = readRel("components/dashboard/settings/ClinicEditForm.tsx");
 const imageUploaderSrc = readRel("components/ui/ImageUploader.tsx");
 const calendarTabSrc = readRel("components/dashboard/CalendarTab.tsx");
-const editWorkingHoursSrc = readRel("components/dashboard/calendar/modals/EditWorkingHoursModal.tsx");
+const workingHoursFormSrc = readRel("components/dashboard/settings/WorkingHoursForm.tsx");
+const workingHoursSectionSrc = readRel("components/dashboard/settings/WorkingHoursSection.tsx");
 
 describe("Settings Tab Admin-Only Visibility & Staff Privacy Guards", () => {
   test("DashboardShell gates Settings nav item behind !isStaff", () => {
@@ -133,25 +134,24 @@ describe("ClinicEditForm & ImageUploader Hardening", () => {
   });
 });
 
-describe("Calendar Working Hours Staff Gating & Structured Logging", () => {
-  test("EditWorkingHoursModal uses structured logger instead of console.error", () => {
+describe("Settings Working Hours Staff Gating & Structured Logging", () => {
+  test("WorkingHoursForm & WorkingHoursSection use structured logger instead of console.error", () => {
     assert.ok(
-      editWorkingHoursSrc.includes('from "@/lib/logger"') &&
-        editWorkingHoursSrc.includes("logger.error(") &&
-        !editWorkingHoursSrc.includes("console.error("),
-      "EditWorkingHoursModal must log errors via @/lib/logger instead of console.error"
+      workingHoursFormSrc.includes('from "@/lib/logger"') &&
+        workingHoursFormSrc.includes("logger.error(") &&
+        !workingHoursFormSrc.includes("console.error(") &&
+        workingHoursSectionSrc.includes('from "@/lib/logger"') &&
+        workingHoursSectionSrc.includes("logger.error(") &&
+        !workingHoursSectionSrc.includes("console.error("),
+      "WorkingHoursForm and WorkingHoursSection must log errors via @/lib/logger instead of console.error"
     );
   });
 
-  test("CalendarTab disables working hours editing UI for staff users", () => {
+  test("CalendarTab does not expose working hours editing modal", () => {
     assert.ok(
-      calendarTabSrc.includes("onEditWorkingHours={isStaff ? undefined : openEditWorkingHours}"),
-      "CalendarSidebar must not receive onEditWorkingHours for staff users"
-    );
-    assert.match(
-      calendarTabSrc,
-      /\{!isStaff\s*&&\s*\(\s*<EditWorkingHoursModal/,
-      "EditWorkingHoursModal must only mount for clinic owners"
+      !calendarTabSrc.includes("EditWorkingHoursModal") &&
+        !calendarTabSrc.includes("onEditWorkingHours"),
+      "CalendarTab must keep working hours read-only (editing lives in owner-only SettingsTab)"
     );
   });
 });

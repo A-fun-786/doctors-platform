@@ -604,8 +604,9 @@ def test_public_available_slots_validates_staff_id(client, doctor_a, db_session)
     assert "is not a clinical doctor" in res_nurse.json()["detail"]
 
 
-def test_per_day_working_hours_update_and_slot_generation(client, doctor_a, headers_a):
+def test_per_day_working_hours_update_and_slot_generation(client, doctor_a, headers_a, db_session):
     """Per-day working hours (day_schedules) persist and control available slots per weekday."""
+    _create_staff_and_headers(db_session, doctor_a, role="Doctor")
     payload = {
         "shifts": [
             {"id": "default", "label": "Default", "start": "09:00", "end": "20:00", "enabled": True}
