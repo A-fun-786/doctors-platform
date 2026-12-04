@@ -14,7 +14,15 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
-  - Renders a single clickable identity card displaying the clinic logo, clinic name, formatted doctor/staff name, and email that navigates directly to `profile`, followed by a **Sign Out** button.
+  - Uses `resolveProfileIdentity` (`components/dashboard/profileIdentity.ts`) and `<UserAvatar />` (`components/dashboard/UserAvatar.tsx`) to separate personal identity from clinic workspace branding:
+    - **Active Clinic Context Header:** Displays `clinicLogo` and `clinicName`.
+    - **Clickable Personal Profile Identity Card:** Displays `UserAvatar` (personal photo or computed initials), `formattedDoctorName` (`Dr.` prefix only for staff doctors), `designation` (`Clinic Admin` or `<Role>`, with `• <speciality>` when present), and `secondaryIdentifier` (`ID: <username>` for staff or real `email` for admins, filtering out `@staff.clinic` fallback addresses), navigating directly to `profile`.
+    - **Sign Out Button:** Signs the user out of the current session.
+
+## Profile Tab (`components/dashboard/profile/ProfileViewCard.tsx`)
+- Displays `doctor.role` badge (`BadgeCheck`) for staff accounts.
+- Shows **User ID** (`doctor.username`) instead of **Registered Email** for staff when `username` is present, and filters out legacy `@staff.clinic` fallback emails (showing `"Not specified"` when no real email is set).
+- Hides bio and clinical service edit actions for staff accounts.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"` and `doctor.user_type !== "staff"`.

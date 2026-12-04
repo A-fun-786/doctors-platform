@@ -3,7 +3,7 @@
 **Document Version:** 2.7.0  
 **Status:** Production Ready  
 **Target Platform:** GoSmartClinic Practice Management System  
-**Last Updated:** December 3, 2026  
+**Last Updated:** December 4, 2026  
 
 ---
 
@@ -29,7 +29,11 @@ The **Staff Management & Authentication** system provides a multi-tenant, role-i
 | [`backend/app/schemas/staff.py`](file:///Users/emanur/doctors-platform/backend/app/schemas/staff.py) | Pydantic v2 schemas (`StaffMemberCreate`, `StaffMemberUpdate`) with validators for User ID (rejecting `@`), non-blank text (`full_name`, `role`, `department`), email, and phone. |
 | [`backend/app/services/staff_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/staff_service.py) | Candidate User ID generation, collision handling, credential rotation, and CRUD operations (delegating queries to `StaffRepository`). |
 | [`backend/app/repositories/staff_repository.py`](file:///Users/emanur/doctors-platform/backend/app/repositories/staff_repository.py) | Tenant-isolated `StaffMember` queries, `escape_ilike` wildcard escaping, filtering, and optional pagination. |
-| [`backend/app/services/auth_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/auth_service.py) | Authenticates staff User IDs, verifies passwords, issues JWTs, and enforces portal boundaries. |
+| [`backend/app/services/auth_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/auth_service.py) | Authenticates staff User IDs, verifies passwords, issues JWTs, enforces portal boundaries, and returns nullable `email` (`staff.email`) without synthetic `@staff.clinic` fallbacks. |
+| [`backend/app/api/routes/auth.py`](../backend/app/api/routes/auth.py) | Auth endpoints including `GET /api/v1/auth/me` (returning `email=staff.email` and `speciality=staff.speciality or staff.department` for staff). |
+| [`components/dashboard/profileIdentity.ts`](../components/dashboard/profileIdentity.ts) | Resolves personal identity (`displayName`, `initials`, `designation`, `userId`, real `email`, `secondaryIdentifier`, `avatarUrl`) separately from clinic branding (`clinicName`, `clinicLogo`). |
+| [`components/dashboard/UserAvatar.tsx`](../components/dashboard/UserAvatar.tsx) | Personal user avatar component with automatic fallback to computed initials. |
+| [`components/dashboard/profile/ProfileViewCard.tsx`](../components/dashboard/profile/ProfileViewCard.tsx) | Displays staff `role` badge and `User ID` (`username`) instead of `Registered Email` when present, hiding bio/services edits for staff. |
 | [`backend/app/api/deps.py`](file:///Users/emanur/doctors-platform/backend/app/api/deps.py) | Injects tenant context, validates non-boolean integer JWT `token_version`, blocks `must_change_password` accounts on non-auth routes (`403`), and enforces `is_staff_doctor` restrictions. |
 | [`backend/app/api/routes/staff.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/staff.py) | Endpoints for listing (with optional `page`/`page_size` and `X-Total-Count` header), creating, updating, issuing 6-digit setup/reset codes (`GET /staff/{id}/reset-code`), and removing staff members. |
 | [`backend/app/api/routes/schedule.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/schedule.py) | Enforces `require_doctor_owner` on schedule entry creation, deletion, and working hours updates (returns 403 for staff). |
@@ -183,8 +187,7 @@ curl -X POST http://localhost:8000/api/v1/staff \
     "department": "Clinical",
     "employment_type": "full_time",
     "base_salary_paise": 7500000,
-    "can_login": true,
-    "password": "Clinic@Temp123!"
+    "can_login": true
   }'
 ```
 
@@ -216,8 +219,8 @@ curl -X POST http://localhost:8000/api/v1/staff \
   - Enforce `overflow-x-hidden` and `table-fixed w-full`. All columns must fit 100% of viewport without horizontal scrollbar.
 - **Preserve CalendarSidebar mounting:**
   - Keep `<CalendarSidebar>` in `CalendarTab.tsx` (using `<div className="hidden" aria-hidden="true">` wrapper) to preserve automated test assertions.
-- **Maintain Multi-Doctor Partial Indexes:**
-  - Never use a single unique index across nullable `staff_id`; preserve `uq_primary_doctor_active_slot` and `uq_staff_doctor_active_slot`.
+- **Maintain Multi-Doctor Partial Index:**
+  - All appointments require a non-null `staff_id` (`ondelete="RESTRICT"`); preserve `uq_staff_doctor_active_slot` (`WHERE status != 'CANCELLED'`).
 - **Canonical Practitioner Classification:**
   - Always use `is_doctor_role(role)` from [`backend/app/models/staff.py`](file:///Users/emanur/doctors-platform/backend/app/models/staff.py) for practitioner identification. Never infer doctor status from `department == "Clinical"`.
 

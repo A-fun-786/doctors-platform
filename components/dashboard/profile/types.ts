@@ -86,6 +86,9 @@ export interface ProfileViewCardProps {
   avatarUrl: string;
   services: ServicesConfig;
   onEditClick: () => void;
+  onStaffAvatarUpload?: (file: File) => Promise<void>;
+  onStaffAvatarRemove?: () => Promise<void>;
+  avatarUploading?: boolean;
 }
 
 export interface ProfileEditFormProps {

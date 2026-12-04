@@ -7,6 +7,8 @@ import {
   ServicesConfig,
   updateDoctorProfile,
   uploadDoctorAvatar,
+  uploadMyAvatar,
+  removeMyAvatar,
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
 import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
@@ -18,14 +20,17 @@ interface ProfileTabProps {
   doctor: DoctorMeResponse;
   initialProfile: DoctorProfileResponse | null;
   onProfileUpdated: (updated: DoctorProfileResponse) => void;
+  onAvatarUpdated?: (avatarUrl: string | null) => void;
 }
 
 export default function ProfileTab({
   doctor,
   initialProfile,
   onProfileUpdated,
+  onAvatarUpdated,
 }: ProfileTabProps) {
   const isStaff = doctor.user_type === "staff";
+  const defaultAvatarForRole = isStaff ? "" : DEFAULT_DOCTOR_AVATAR;
 
   // Mode state: false = Clean View Mode (displays saved data), true = Edit Mode Form
   const [isEditing, setIsEditing] = useState(false);
@@ -40,7 +45,8 @@ export default function ProfileTab({
   const [bio, setBio] = useState(initialProfile?.bio || "");
   const [phone, setPhone] = useState(initialProfile?.phone || doctor.phone || "");
   const [avatarUrl, setAvatarUrl] = useState<string>(
-    initialProfile?.avatar_url || doctor.avatar_url || DEFAULT_DOCTOR_AVATAR
+    (isStaff ? doctor.avatar_url : initialProfile?.avatar_url || doctor.avatar_url) ||
+      defaultAvatarForRole
   );
 
   // Avatar lifecycle buffer state (avoids orphaned uploads if cancelled)
@@ -62,6 +68,7 @@ export default function ProfileTab({
 
   // Loading & Feedback states
   const [saving, setSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const successTimerRef = useRef<number | null>(null);
@@ -75,11 +82,14 @@ export default function ProfileTab({
     setSpeciality(initialProfile?.speciality || "");
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");
-    setAvatarUrl(initialProfile?.avatar_url || doctor.avatar_url || DEFAULT_DOCTOR_AVATAR);
+    setAvatarUrl(
+      (isStaff ? doctor.avatar_url : initialProfile?.avatar_url || doctor.avatar_url) ||
+        defaultAvatarForRole
+    );
     if (initialProfile?.services) {
       setServices(initialProfile.services);
     }
-  }, [isEditing, initialProfile, doctor]);
+  }, [isEditing, isStaff, defaultAvatarForRole, initialProfile, doctor]);
 
   useEffect(() => {
     return () => {
@@ -97,7 +107,57 @@ export default function ProfileTab({
 
   const handleResetAvatar = () => {
     clearPendingAvatar();
-    setAvatarUrl(DEFAULT_DOCTOR_AVATAR);
+    setAvatarUrl(defaultAvatarForRole);
+  };
+
+  const handleStaffAvatarUpload = async (file: File) => {
+    const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+    if (!allowedTypes.includes(file.type)) {
+      setSaveError("Please select a PNG, JPG, or WebP image.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setSaveError("Profile image must be 2 MB or smaller.");
+      return;
+    }
+
+    try {
+      setAvatarUploading(true);
+      setSaveError(null);
+      setSaveSuccess(null);
+      const res = await uploadMyAvatar(file);
+      setAvatarUrl(res.avatar_url);
+      onAvatarUpdated?.(res.avatar_url);
+      setSaveSuccess("Profile photo updated successfully!");
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = window.setTimeout(() => setSaveSuccess(null), 4000);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : "Failed to upload profile photo.");
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleStaffAvatarRemove = async () => {
+    try {
+      setAvatarUploading(true);
+      setSaveError(null);
+      setSaveSuccess(null);
+      await removeMyAvatar();
+      setAvatarUrl("");
+      onAvatarUpdated?.(null);
+      setSaveSuccess("Profile photo removed.");
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = window.setTimeout(() => setSaveSuccess(null), 4000);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : "Failed to remove profile photo.");
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
   const toggleService = (key: keyof ServicesConfig) => {
@@ -117,7 +177,10 @@ export default function ProfileTab({
     setSpeciality(initialProfile?.speciality || "");
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");
-    setAvatarUrl(initialProfile?.avatar_url || doctor.avatar_url || DEFAULT_DOCTOR_AVATAR);
+    setAvatarUrl(
+      (isStaff ? doctor.avatar_url : initialProfile?.avatar_url || doctor.avatar_url) ||
+        defaultAvatarForRole
+    );
     setServices(
       initialProfile?.services || {
         appointment: true,
@@ -208,6 +271,9 @@ export default function ProfileTab({
           onEditClick={() => {
             if (!isStaff) setIsEditing(true);
           }}
+          onStaffAvatarUpload={isStaff ? handleStaffAvatarUpload : undefined}
+          onStaffAvatarRemove={isStaff ? handleStaffAvatarRemove : undefined}
+          avatarUploading={avatarUploading}
         />
       ) : (
         <ProfileEditForm

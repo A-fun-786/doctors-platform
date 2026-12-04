@@ -52,7 +52,7 @@ export default function DashboardPage() {
       // Attach doctor & tenant identity to production logger
       logger.setUserContext({
         userId: meData.id,
-        email: meData.email,
+        email: meData.email || undefined,
         tenantSlug: meData.tenant?.slug || undefined,
         role: meData.user_type === "staff" ? "staff" : "doctor",
       });
@@ -76,7 +76,7 @@ export default function DashboardPage() {
 
       logger.info("Dashboard", "Doctor portal initialized successfully", {
         doctorId: meData.id,
-        email: meData.email,
+        email: meData.email || undefined,
         tenantSlug: meData.tenant?.slug,
         onboardingCompleted: meData.onboarding_completed,
       });
@@ -180,6 +180,18 @@ export default function DashboardPage() {
       );
     },
     []
+  );
+
+  const handleAvatarUpdated = React.useCallback(
+    (newAvatarUrl: string | null) => {
+      setDoctor((prev) => (prev ? { ...prev, avatar_url: newAvatarUrl } : prev));
+      setProfile((prev) =>
+        prev && doctor?.user_type !== "staff"
+          ? { ...prev, avatar_url: newAvatarUrl }
+          : prev
+      );
+    },
+    [doctor?.user_type]
   );
 
   const handleLogout = () => {
@@ -295,6 +307,7 @@ export default function DashboardPage() {
               doctor={doctor}
               initialProfile={profile}
               onProfileUpdated={handleProfileUpdated}
+              onAvatarUpdated={handleAvatarUpdated}
             />
           )}
 

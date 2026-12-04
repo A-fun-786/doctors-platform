@@ -187,14 +187,18 @@ When temporary development modules were removed, having `h-full` and `flex-1 min
 - **Avatar Image**: Dual-layer `border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs` with a green `bg-emerald-500 ring-2 ring-white` active presence dot.
 
 #### 2. Reusable Modular Popover (`ProfileDropdownMenu`):
-Extracted into a reusable subcomponent shared between mobile and desktop headers:
+Extracted into a reusable subcomponent shared between mobile and desktop headers, backed by `resolveProfileIdentity` ([`components/dashboard/profileIdentity.ts`](file:///d:/doctors-platform/components/dashboard/profileIdentity.ts)) and [`UserAvatar.tsx`](file:///d:/doctors-platform/components/dashboard/UserAvatar.tsx):
 
 ```tsx
 interface ProfileDropdownMenuProps {
-  avatar: string;
+  clinicLogo: string;
+  clinicName: string;
   formattedDoctorName: string;
-  email: string;
-  speciality: string;
+  designation: string;
+  secondaryIdentifier: string;
+  avatarUrl?: string | null;
+  initials: string;
+  isStaff?: boolean;
   onNavigateProfile: () => void;
   onLogout: () => void;
   className?: string;
@@ -202,15 +206,9 @@ interface ProfileDropdownMenuProps {
 ```
 
 #### 3. Visual Information vs. Action Hierarchy:
-- **Top Card (Read-Only Information)**:
-  - Displayed inside `bg-slate-50/90 border border-slate-100 rounded-xl select-text cursor-default`.
-  - Shows avatar, presence ring, doctor name, email, and speciality badge.
-  - No interactive button styling; explicitly signals pure account context.
-- **Action Items (Clickable)**:
-  - Distinct bordered interactive rows (`hover:bg-brand-50/80 border border-slate-100 hover:border-brand-200/80 shadow-2xs`).
-  - Right-pointing navigation chevron (`ChevronRight`) with subtle hover translation (`group-hover:translate-x-0.5`).
-  - **Admin Profile**: Navigates to doctor practice details, fees, and photo.
-  - **Sign Out**: Highlighted with rose accents (`bg-rose-50 text-rose-600 hover:bg-rose-50 border-slate-100 hover:border-rose-200/80`).
+- **Active Clinic Context Header:** Compact top strip (`bg-slate-50/70 border border-slate-100 rounded-lg`) displaying `clinicLogo` (with `DEFAULT_CLINIC_LOGO` fallback) and `clinicName`.
+- **Clickable Personal Profile Identity Card:** Interactive button (`bg-slate-50/90 hover:bg-brand-50/80 border border-slate-100 hover:border-brand-200/80 rounded-xl shadow-2xs`) showing `UserAvatar` (personal photo or `getInitials` fallback), emerald active presence dot, `formattedDoctorName`, `designation` (e.g. `Clinic Admin • <speciality>` or `<Role> • <speciality>`), `secondaryIdentifier` (`ID: <username>` for staff or email for admins), and a right-pointing `ChevronRight` to navigate to `profile`.
+- **Sign Out Action Button:** Highlighted with rose accents (`hover:bg-rose-50 border-slate-100 hover:border-rose-200/80`).
 - **Scale**: Compact `w-[268px]` (desktop) and `w-[264px]` (mobile).
 
 ---
