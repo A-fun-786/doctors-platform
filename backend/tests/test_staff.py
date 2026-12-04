@@ -266,7 +266,7 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
     staff_data = create_res.json()
     staff_id = staff_data["id"]
     initial_username = staff_data["username"]
-    assert initial_username == "rohit.sharma"
+    assert initial_username == "rohit.sharma@apolloheartclinic.gosmartclinic.com"
     assert staff_data["has_password"] is False
     assert staff_data["must_change_password"] is False
 
@@ -551,31 +551,29 @@ def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):
         headers=headers,
     )
     assert res.status_code == 422
-    assert "do not include '@'" in str(res.json()).lower()
 
-    # Creating with exact User ID without '@' succeeds
+    # Creating with exact User ID (both domain-qualified and legacy alphanumeric) succeeds
     valid_res = client.post(
         "/api/v1/staff",
         json={
             "full_name": "Prefix Test",
             "phone": "+91 98765 43210",
             "role": "Receptionist",
-            "username": "prefix.user",
+            "username": "prefix.user@apolloheartclinic.gosmartclinic.com",
         },
         headers=headers,
     )
     assert valid_res.status_code == 201
-    assert valid_res.json()["username"] == "prefix.user"
+    assert valid_res.json()["username"] == "prefix.user@apolloheartclinic.gosmartclinic.com"
     staff_id = valid_res.json()["id"]
 
-    # Updating username with '@' must also be rejected
+    # Updating username with leading '@' must still be rejected
     upd_res = client.put(
         f"/api/v1/staff/{staff_id}",
         json={"username": "@prefix.user2"},
         headers=headers,
     )
     assert upd_res.status_code == 422
-    assert "do not include '@'" in str(upd_res.json()).lower()
 
 
 def test_staff_update_email_collision_prevented(client, test_doctor_and_auth):
@@ -1147,3 +1145,66 @@ def test_staff_optional_phone_create_and_clear(client, test_doctor_and_auth):
     )
     assert upd.status_code == 200
     assert upd.json()["phone"] is None
+
+
+def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
+    """Issue #108: Automatic & unique Staff User ID generation endpoint and edge cases."""
+    _, headers = test_doctor_and_auth
+
+    # 1. Suggest username for a standard name
+    s1 = client.get(
+        "/api/v1/staff/suggest-username",
+        params={"full_name": "Dr. Priya Nair"},
+        headers=headers,
+    )
+    assert s1.status_code == 200
+    assert s1.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+
+    # 2. Create first Priya Nair (auto-generated username)
+    c1 = client.post(
+        "/api/v1/staff",
+        json={"full_name": "Dr. Priya Nair", "role": "Nurse", "can_login": True},
+        headers=headers,
+    )
+    assert c1.status_code == 201
+    assert c1.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+    priya_id = c1.json()["id"]
+
+    # 3. Suggest again -> must avoid collision and append incremental number (priya.nair1@...)
+    s2 = client.get(
+        "/api/v1/staff/suggest-username",
+        params={"full_name": "Priya Nair"},
+        headers=headers,
+    )
+    assert s2.status_code == 200
+    assert s2.json()["username"] == "priya.nair1@apolloheartclinic.gosmartclinic.com"
+
+    # 4. Suggest with exclude_staff_id=priya_id -> returns priya.nair@... (own ID not a collision)
+    s3 = client.get(
+        "/api/v1/staff/suggest-username",
+        params={"full_name": "Priya Nair", "exclude_staff_id": priya_id},
+        headers=headers,
+    )
+    assert s3.status_code == 200
+    assert s3.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+
+    # 5. Edge cases: short names (<3 chars), punctuation-only, very long names
+    for edge_name in ["Li", "A", "A B", "...", "VeryLongFirstNameExceedingThirtyChars VeryLongLastNameExceedingThirtyChars"]:
+        res = client.get(
+            "/api/v1/staff/suggest-username",
+            params={"full_name": edge_name},
+            headers=headers,
+        )
+        assert res.status_code == 200
+        uname = res.json()["username"]
+        assert 3 <= len(uname) <= 150, f"Invalid length for {edge_name!r}: {uname!r}"
+        assert uname.endswith("@apolloheartclinic.gosmartclinic.com")
+
+        created = client.post(
+            "/api/v1/staff",
+            json={"full_name": edge_name, "role": "Receptionist", "can_login": True},
+            headers=headers,
+        )
+        assert created.status_code == 201
+        assert 3 <= len(created.json()["username"]) <= 150
+        assert created.json()["username"].endswith("@apolloheartclinic.gosmartclinic.com")

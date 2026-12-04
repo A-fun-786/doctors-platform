@@ -63,13 +63,12 @@ check("Maintainability: StaffTab.tsx delegates pure logic to @/lib/staffUtils an
   assert(!staffTabSrc.includes("staffList.filter((s)"), "Expected no redundant inline staffList.filter() calls in StaffTab.tsx");
 });
 
-check("Best Practices: StaffTab.tsx uses accessible alerts, safe clipboard handling, and strict '@' User ID guard", () => {
+check("Best Practices: StaffTab.tsx uses accessible alerts, safe clipboard handling, and User ID format guard", () => {
   assert(staffTabSrc.includes('role="alert"'));
   assert(staffTabSrc.includes('role="status"'));
   assert(staffTabSrc.includes('aria-live="polite"'));
   assert(staffTabSrc.includes("navigator.clipboard?.writeText"));
-  assert(staffTabSrc.includes('staffForm.username.includes("@")'));
-  assert(staffTabSrc.includes('editingStaff.username.includes("@")'));
+  assert(staffTabSrc.includes("suggestStaffUsername"));
   assert(STAFF_ROLE_OPTIONS.includes("Doctor"));
   assert(STAFF_SPECIALITY_OPTIONS.includes("General Physician"));
 });
@@ -94,14 +93,14 @@ check("Edge Cases: parseSalaryRupeesToPaise safely parses and clamps invalid/neg
 });
 
 check("Edge Cases: derivePreviewUsername strips honorifics and handles single/multi/empty names", () => {
-  assert.equal(derivePreviewUsername("Dr. Rajesh Sharma"), "rajesh.sharma");
-  assert.equal(derivePreviewUsername("Nurse Priya"), "priya");
-  assert.equal(derivePreviewUsername("John Robert Doe"), "john.doe");
-  assert.equal(derivePreviewUsername("Ananya"), "ananya");
-  assert.equal(derivePreviewUsername(""), "username");
-  assert.equal(derivePreviewUsername("   "), "username");
-  assert.equal(derivePreviewUsername("---"), "staff");
-  assert.equal(derivePreviewUsername("Dr."), "dr");
+  assert.equal(derivePreviewUsername("Dr. Rajesh Sharma", "City Care Clinic"), "rajesh.sharma@citycareclinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("Nurse Priya", "City Care"), "priya@citycare.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("John Robert Doe"), "john.doe@clinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("Ananya"), "ananya@clinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername(""), "username@clinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("   "), "username@clinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("---"), "staff@clinic.gosmartclinic.com");
+  assert.equal(derivePreviewUsername("Dr."), "dr@clinic.gosmartclinic.com");
 });
 
 check("Edge Cases: getEmailWarning & validatePhoneAndEmail treat email as optional and validate formats", () => {
@@ -179,6 +178,15 @@ check("Scalability: computeStaffFilterCounts and filterStaffMembers process 5,00
   assert.equal(counts.all, 5000);
   assert(filtered.length >= 1);
   assert(elapsedMs < 100, `Expected < 100ms for 5,000 records, took ${elapsedMs.toFixed(2)}ms`);
+});
+
+check("Issue #108: derivePreviewUsername handles honorifics, truncation, and length bounds", () => {
+  assert.strictEqual(derivePreviewUsername("Dr. John Doe", "Apollo Heart Clinic"), "john.doe@apolloheartclinic.gosmartclinic.com");
+  assert.strictEqual(derivePreviewUsername("A B", "LifeCare"), "a.b@lifecare.gosmartclinic.com");
+  assert.strictEqual(derivePreviewUsername("..."), "staff@clinic.gosmartclinic.com");
+  const longPreview = derivePreviewUsername("VeryLongFirstNameExceedingThirtyChars VeryLongLastNameExceedingThirtyChars", "VeryLongClinicNameExceedingThirtyChars");
+  assert(longPreview.length >= 3 && longPreview.length <= 150, `Expected 3..150 chars, got ${longPreview.length}`);
+  assert(longPreview.endsWith(".gosmartclinic.com"));
 });
 
 console.log(`Scorecard: ${passed}/${total} checks passed`);

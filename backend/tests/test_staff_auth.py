@@ -168,7 +168,8 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     )
     assert res1.status_code == 201
     staff_data = res1.json()
-    assert staff_data["username"] == "john.doe"
+    expected_username = "john.doe@lifecareclinic.gosmartclinic.com"
+    assert staff_data["username"] == expected_username
     assert staff_data["email"] is None
     assert staff_data["has_password"] is False
     assert staff_data["must_change_password"] is False
@@ -177,7 +178,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     unset_login = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "john.doe",
+            "email": expected_username,
             "password": "ValidPassword123",
             "portal_type": "staff",
         },
@@ -186,7 +187,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     assert "Invalid User ID or password" in unset_login.json()["detail"]
 
     # Once staff sets a password, login succeeds and has_password reflects True
-    _provision_staff_password_via_code(client, headers, staff_data["id"], "john.doe", "ValidPassword@123")
+    _provision_staff_password_via_code(client, headers, staff_data["id"], expected_username, "ValidPassword@123")
     get_res = client.get(f"/api/v1/staff/{staff_data['id']}", headers=headers)
     assert get_res.status_code == 200
     assert get_res.json()["has_password"] is True
@@ -195,13 +196,13 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     login_res = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "john.doe",
+            "email": expected_username,
             "password": "ValidPassword@123",
             "portal_type": "staff",
         },
     )
     assert login_res.status_code == 200
-    assert login_res.json()["doctor"]["username"] == "john.doe"
+    assert login_res.json()["doctor"]["username"] == expected_username
 
     # 2. Sending password on create must fail with 422 (owner-set passwords removed)
     res2 = client.post(
@@ -472,7 +473,7 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
             "portal_type": "staff",
         },
     )
-    assert staff_email_rejected.status_code == 422
+    assert staff_email_rejected.status_code == 401
     assert "user id" in str(staff_email_rejected.json()).lower()
 
     # 4. Staff logs in via "staff" portal using User ID -> Success 200
@@ -486,7 +487,7 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
     )
     assert staff_on_staff.status_code == 200
 
-    # 5. Doctor owner tries to log in via "staff" portal using email -> Rejected with 422 (Staff requires User ID)
+    # 5. Doctor owner tries to log in via "staff" portal using email -> Rejected with 401 (Staff requires User ID)
     doc_on_staff = client.post(
         "/api/v1/auth/login",
         json={
@@ -495,7 +496,7 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
             "portal_type": "staff",
         },
     )
-    assert doc_on_staff.status_code == 422
+    assert doc_on_staff.status_code == 401
     assert "user id" in str(doc_on_staff.json()).lower()
 
     # 6. Doctor owner logs in via "admin" portal -> Success 200
@@ -513,28 +514,25 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
 def test_staff_username_candidate_generator():
     from app.services.staff_service import generate_username_candidates
 
-    # Dr. John Doe
-    candidates = generate_username_candidates("Dr. John Doe")
-    assert candidates[0] == "john.doe"
-    assert candidates[1] == "j.doe"
-    assert candidates[2] == "john.d"
-    assert candidates[3] == "johndoe"
-    assert "j1.doe" in candidates
-    assert "john.d1" in candidates
+    # Dr. John Doe at City Care Clinic -> name@clinicname.gosmartclinic.com + incremental numbers
+    candidates = generate_username_candidates("Dr. John Doe", clinic_name="City Care Clinic")
+    assert candidates[0] == "john.doe@citycareclinic.gosmartclinic.com"
+    assert candidates[1] == "john.doe1@citycareclinic.gosmartclinic.com"
+    assert candidates[2] == "john.doe2@citycareclinic.gosmartclinic.com"
 
     # Single name
-    single_candidates = generate_username_candidates("Rita")
-    assert single_candidates[0] == "rita"
-    assert single_candidates[1] == "rita1"
-    assert single_candidates[2] == "rita2"
+    single_candidates = generate_username_candidates("Rita", clinic_name="LifeCare")
+    assert single_candidates[0] == "rita@lifecare.gosmartclinic.com"
+    assert single_candidates[1] == "rita1@lifecare.gosmartclinic.com"
+    assert single_candidates[2] == "rita2@lifecare.gosmartclinic.com"
 
 
 def test_staff_username_collision_resolution(client, doctor_fixture):
     doctor, doc_headers = doctor_fixture
 
-    # Create 8 staff members all named "John Doe"
+    # Create 4 staff members all named "John Doe" in the same clinic
     created_usernames = []
-    for i in range(8):
+    for i in range(4):
         res = client.post(
             "/api/v1/staff",
             json={
@@ -548,18 +546,14 @@ def test_staff_username_collision_resolution(client, doctor_fixture):
         assert res.status_code == 201, res.json()
         created_usernames.append(res.json()["username"])
 
-    # Verify priority sequence: natural names first, then minimal numbers
-    assert created_usernames[0] == "john.doe"
-    assert created_usernames[1] == "j.doe"
-    assert created_usernames[2] == "john.d"
-    assert created_usernames[3] == "johndoe"
-    assert created_usernames[4] == "jdoe"
-    assert created_usernames[5] == "johnd"
-    assert created_usernames[6] == "j1.doe"
-    assert created_usernames[7] == "john.d1"
+    # Verify Issue #108 sequence: default, then incremental numbers
+    assert created_usernames[0] == "john.doe@lifecareclinic.gosmartclinic.com"
+    assert created_usernames[1] == "john.doe1@lifecareclinic.gosmartclinic.com"
+    assert created_usernames[2] == "john.doe2@lifecareclinic.gosmartclinic.com"
+    assert created_usernames[3] == "john.doe3@lifecareclinic.gosmartclinic.com"
 
     # All generated usernames are unique
-    assert len(set(created_usernames)) == 8
+    assert len(set(created_usernames)) == 4
 
 
 def test_custom_username_validation_and_collision(client, doctor_fixture):
@@ -831,7 +825,7 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
             "portal_type": "staff",
         },
     )
-    assert login4.status_code == 422
+    assert login4.status_code == 401
     assert "user id" in str(login4.json()).lower()
 
     # 6. Login using mixed-case User ID PoojaShah (without @)
@@ -1009,7 +1003,7 @@ def test_can_login_toggle_without_password_and_code_invalidation(client, doctor_
     assert enable_res.status_code == 200
     enabled = enable_res.json()
     assert enabled["can_login"] is True
-    assert enabled["username"] == "meera.nair"
+    assert enabled["username"] == "meera.nair@lifecareclinic.gosmartclinic.com"
     assert enabled["has_password"] is False
     assert enabled["token_version"] == 1
 
