@@ -149,7 +149,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     custom_role: "",
     speciality: "General Physician",
     employment_type: "full_time",
-    base_salary_rupees: "50000",
+    base_salary_rupees: "",
     emergency_contact: "",
     notes: "",
     can_login: false,
