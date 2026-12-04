@@ -202,8 +202,8 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
         return;
       }
     } else {
-      // Staff mode: strictly accept exact clinic-assigned User ID (e.g. john.doe)
-      const isUsername = /^[a-zA-Z0-9._-]+$/.test(cleanEmail) && cleanEmail.length >= 3;
+      // Staff mode: accept clinic-assigned User ID (e.g. name@clinicname.gosmartclinic.com or legacy alphanumeric ID)
+      const isUsername = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(cleanEmail) && cleanEmail.length >= 3 && cleanEmail.length <= 150;
       if (!isUsername) {
         logger.warn("Auth", `Validation rejected invalid staff identifier: ${cleanEmail}`);
         setError("Invalid User ID or password");
@@ -421,14 +421,14 @@ export default function EmailAuthForm({ mode }: EmailAuthFormProps) {
                       ? "doctor@example.com"
                       : authRole === "admin"
                       ? "doctor@example.com"
-                      : "e.g. john.doe"
+                      : "e.g. name@clinicname.gosmartclinic.com"
                   }
                   className="w-full h-11 pl-11 pr-3.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
                 />
               </div>
               {mode === "login" && authRole === "staff" && (
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Enter the User ID provided by your clinic administrator (e.g. <span className="font-mono text-slate-700 font-medium">john.doe</span>).
+                  Enter the User ID provided by your clinic administrator (e.g. <span className="font-mono text-slate-700 font-medium">name@clinicname.gosmartclinic.com</span>).
                 </p>
               )}
             </div>

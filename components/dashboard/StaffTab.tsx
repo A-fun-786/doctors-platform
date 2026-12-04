@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Users,
   Plus,
@@ -39,6 +39,7 @@ import {
   createStaffMember,
   updateStaffMember,
   deleteStaffMember,
+  suggestStaffUsername,
   isDoctorRole,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
@@ -140,6 +141,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
+  const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
+  const [isGeneratingAddUsername, setIsGeneratingAddUsername] = useState(false);
+  const [isGeneratingEditUsername, setIsGeneratingEditUsername] = useState(false);
+  const addSuggestSeqRef = useRef(0);
+  const editSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",
     username: "",
@@ -154,6 +160,62 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     notes: "",
     can_login: false,
   });
+
+  const requestSuggestedAddUsername = async (fullName: string, forceOverwrite = false) => {
+    const seq = ++addSuggestSeqRef.current;
+    setIsGeneratingAddUsername(true);
+    try {
+      const res = await suggestStaffUsername(fullName.trim() || "staff");
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManual) {
+        setStaffForm((prev) => ({ ...prev, username: res.username }));
+      }
+    } catch {
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManual) {
+        const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
+        if (fallback && !fallback.startsWith("username@")) {
+          setStaffForm((prev) => ({ ...prev, username: fallback }));
+        }
+      }
+    } finally {
+      if (addSuggestSeqRef.current === seq) {
+        setIsGeneratingAddUsername(false);
+      }
+    }
+  };
+
+  const requestSuggestedEditUsername = async (staffId: string, fullName: string) => {
+    const seq = ++editSuggestSeqRef.current;
+    setIsGeneratingEditUsername(true);
+    try {
+      const res = await suggestStaffUsername(fullName.trim() || "staff", staffId);
+      if (editSuggestSeqRef.current !== seq) return;
+      setEditingStaff((prev) => (prev && prev.id === staffId ? { ...prev, username: res.username } : prev));
+    } catch {
+      if (editSuggestSeqRef.current !== seq) return;
+      const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
+      if (fallback && !fallback.startsWith("username@")) {
+        setEditingStaff((prev) => (prev && prev.id === staffId ? { ...prev, username: fallback } : prev));
+      }
+    } finally {
+      if (editSuggestSeqRef.current === seq) {
+        setIsGeneratingEditUsername(false);
+      }
+    }
+  };
+
+  // Auto-generate unique Staff User ID in Add Staff when Portal Login Access is enabled
+  useEffect(() => {
+    if (!isAddStaffOpen || !staffForm.can_login || isAddUsernameManual) return;
+    const trimmedName = staffForm.full_name.trim();
+    if (trimmedName.length < 2) return;
+    const timer = setTimeout(() => {
+      requestSuggestedAddUsername(trimmedName, false);
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddStaffOpen, staffForm.can_login, staffForm.full_name, isAddUsernameManual]);
 
   // Auto-dismiss alerts
   useEffect(() => {
@@ -214,8 +276,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (staffForm.username && staffForm.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedAddUsername = staffForm.username.trim();
+    if (trimmedAddUsername && (trimmedAddUsername.length < 3 || trimmedAddUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedAddUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 
@@ -242,6 +305,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           : `${created.role} ${created.full_name} added to staff roster.`
       );
       setIsAddStaffOpen(false);
+      setIsAddUsernameManual(false);
 
       if (created.can_login) {
         setCredentialsModal({ staff: created });
@@ -304,8 +368,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (editingStaff.username && editingStaff.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedEditUsername = (editingStaff.username || "").trim();
+    if (trimmedEditUsername && (trimmedEditUsername.length < 3 || trimmedEditUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedEditUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 
@@ -712,20 +777,39 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                         Staff User ID <span className="text-slate-400 font-normal lowercase">(optional)</span>
                       </label>
                       <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                        Preview: {staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name)}
+                        {isGeneratingAddUsername
+                          ? "Checking availability..."
+                          : `Preview: ${staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug)}`}
                       </span>
                     </div>
-                    <div className="relative flex items-center group">
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
-                        placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name) : "e.g. john.doe"}
+                        placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug) : `e.g. ${derivePreviewUsername("John Doe", doctor.tenant?.clinic_name, doctor.tenant?.slug)}`}
                         value={staffForm.username}
-                        onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })}
-                        className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setIsAddUsernameManual(val.trim().length > 0);
+                          setStaffForm({ ...staffForm, username: val });
+                        }}
+                        className="flex-1 h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
                       />
+                      <button
+                        type="button"
+                        disabled={isGeneratingAddUsername}
+                        onClick={() => {
+                          setIsAddUsernameManual(false);
+                          requestSuggestedAddUsername(staffForm.full_name, true);
+                        }}
+                        className="h-10 px-3.5 shrink-0 inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all shadow-2xs"
+                        title="Auto-generate unique Staff User ID"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingAddUsername ? "animate-spin" : ""}`} />
+                        <span>Generate</span>
+                      </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      Leave blank to auto-generate from name (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name)}</span>).
+                      Auto-generated from name or leave blank for automatic unique ID (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug)}</span>).
                     </p>
                   </div>
 
@@ -1191,7 +1275,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   type="button"
                   role="switch"
                   aria-checked={editingStaff.can_login}
-                  onClick={() => setEditingStaff({ ...editingStaff, can_login: !editingStaff.can_login })}
+                  onClick={() => {
+                    const nextCanLogin = !editingStaff.can_login;
+                    setEditingStaff({ ...editingStaff, can_login: nextCanLogin });
+                    if (nextCanLogin && !editingStaff.username?.trim()) {
+                      requestSuggestedEditUsername(editingStaff.id, editingStaff.full_name);
+                    }
+                  }}
                   className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${editingStaff.can_login ? "bg-brand-600" : "bg-slate-300"
                     }`}
                 >
@@ -1209,15 +1299,30 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                         Staff User ID
                       </label>
+                      {isGeneratingEditUsername && (
+                        <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                          Generating unique ID...
+                        </span>
+                      )}
                     </div>
-                    <div className="relative flex items-center group">
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
                         placeholder="e.g. john.doe"
                         value={editingStaff.username || ""}
                         onChange={(e) => setEditingStaff({ ...editingStaff, username: e.target.value })}
-                        className="w-full h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
+                        className="flex-1 h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
                       />
+                      <button
+                        type="button"
+                        disabled={isGeneratingEditUsername}
+                        onClick={() => requestSuggestedEditUsername(editingStaff.id, editingStaff.full_name)}
+                        className="h-10 px-3.5 shrink-0 inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all shadow-2xs"
+                        title="Auto-generate unique Staff User ID"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingEditUsername ? "animate-spin" : ""}`} />
+                        <span>Generate</span>
+                      </button>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
                       Unique alphanumeric User ID used to log in at <code className="text-brand-700 font-semibold">/login</code>.

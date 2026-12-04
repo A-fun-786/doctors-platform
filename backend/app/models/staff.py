@@ -98,7 +98,7 @@ class StaffMember(Base, TimestampMixin):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Authentication & Portal Access fields
-    username: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    username: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     can_login: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

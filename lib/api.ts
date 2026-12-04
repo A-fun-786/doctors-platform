@@ -1266,6 +1266,19 @@ export async function getStaffResetCode(staffId: string): Promise<StaffResetCode
   });
 }
 
+export async function suggestStaffUsername(
+  fullName: string,
+  excludeStaffId?: string
+): Promise<{ username: string }> {
+  const query = new URLSearchParams();
+  query.set("full_name", fullName);
+  if (excludeStaffId) query.set("exclude_staff_id", excludeStaffId);
+  return apiFetch<{ username: string }>(`/api/v1/staff/suggest-username?${query.toString()}`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
 export async function deleteStaffMember(staffId: string): Promise<void> {
   return apiFetch<void>(`/api/v1/staff/${encodeURIComponent(staffId)}`, {
     method: "DELETE",

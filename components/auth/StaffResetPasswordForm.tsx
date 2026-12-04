@@ -55,7 +55,6 @@ export default function StaffResetPasswordForm() {
   }, [initialUserParam]);
 
   const cleanUsername = username.trim();
-  const hasAtSymbol = cleanUsername.includes("@");
   const fullCode = codeDigits.join("");
   const { passedCount, isStrong } = evaluatePasswordStrength(newPassword);
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
@@ -213,15 +212,10 @@ export default function StaffResetPasswordForm() {
                     setUsername(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="e.g. riya.desk"
+                  placeholder="e.g. name@clinicname.gosmartclinic.com"
                   className="w-full h-11 pl-11 pr-3.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
                 />
               </div>
-              {hasAtSymbol && (
-                <p className="mt-1 text-[11px] text-rose-600 font-medium">
-                  User ID cannot contain &apos;@&apos;. Enter your User ID without a domain.
-                </p>
-              )}
             </div>
 
             {/* Step 2: 6-Digit Code */}
