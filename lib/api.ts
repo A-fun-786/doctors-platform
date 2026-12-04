@@ -1138,8 +1138,8 @@ export interface StaffMember {
 export interface StaffMemberCreatePayload {
   full_name: string;
   username?: string;
-  email?: string;
-  phone?: string;
+  email?: string | null;
+  phone?: string | null;
   role: string;
   speciality?: string;
   department?: string;
@@ -1200,8 +1200,8 @@ export function isDoctorRole(role?: string | null): boolean {
 export interface StaffMemberUpdatePayload {
   full_name?: string;
   username?: string;
-  email?: string;
-  phone?: string;
+  email?: string | null;
+  phone?: string | null;
   role?: string;
   speciality?: string | null;
   department?: string;

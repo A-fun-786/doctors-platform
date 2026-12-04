@@ -318,7 +318,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         full_name: editingStaff.full_name,
         username: editingStaff.username ? editingStaff.username.trim() : undefined,
         email: editingStaff.email ? editingStaff.email.trim() : undefined,
-        phone: editingStaff.phone?.trim() || undefined,
+        phone: editingStaff.phone?.trim() || null,
         role: effectiveRole,
         speciality: isDoc ? (editingStaff.speciality || "General Physician") : null,
         employment_type: editingStaff.employment_type,

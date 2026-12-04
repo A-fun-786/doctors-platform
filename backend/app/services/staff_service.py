@@ -215,7 +215,7 @@ class StaffService:
             full_name=data.full_name.strip(),
             username=username,
             email=email,
-            phone=data.phone.strip(),
+            phone=data.phone.strip() if data.phone else None,
             role=data.role.strip(),
             speciality=data.speciality.strip() if data.speciality else None,
             department=data.department.strip() if data.department else "Clinical",

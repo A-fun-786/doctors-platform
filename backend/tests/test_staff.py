@@ -1099,3 +1099,51 @@ def test_migration_015_deduplicates_case_colliding_usernames_and_login_emails():
 
 
 
+
+
+def test_staff_optional_phone_create_and_clear(client, test_doctor_and_auth):
+    """Issue #105: Staff can be created without phone and phone can be cleared on update."""
+    _, headers = test_doctor_and_auth
+
+    # 1. Create with omitted phone
+    res1 = client.post(
+        "/api/v1/staff",
+        json={"full_name": "No Phone Staff", "role": "Receptionist"},
+        headers=headers,
+    )
+    assert res1.status_code == 201
+    assert res1.json()["phone"] is None
+
+    # 2. Create with null and empty string phone
+    res2 = client.post(
+        "/api/v1/staff",
+        json={"full_name": "Null Phone Staff", "role": "Nurse", "phone": None},
+        headers=headers,
+    )
+    assert res2.status_code == 201
+    assert res2.json()["phone"] is None
+
+    res3 = client.post(
+        "/api/v1/staff",
+        json={"full_name": "Empty Phone Staff", "role": "Nurse", "phone": ""},
+        headers=headers,
+    )
+    assert res3.status_code == 201
+    assert res3.json()["phone"] is None
+
+    # 3. Create with phone then clear it to null on update
+    res4 = client.post(
+        "/api/v1/staff",
+        json={"full_name": "Clear Phone Staff", "role": "Nurse", "phone": "+91 98765 43210"},
+        headers=headers,
+    )
+    assert res4.status_code == 201
+    staff_id = res4.json()["id"]
+
+    upd = client.put(
+        f"/api/v1/staff/{staff_id}",
+        json={"phone": None},
+        headers=headers,
+    )
+    assert upd.status_code == 200
+    assert upd.json()["phone"] is None
