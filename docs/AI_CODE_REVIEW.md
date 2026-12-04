@@ -25,7 +25,8 @@ Both gates share the centralized rubric ([`scripts/ai_review/review_prompt.md`](
 - **Trusted workflow definition**: `.github/workflows/ai-code-review.yml` triggers on `pull_request_target`, so GitHub **always** executes the workflow YAML from the target base branch—PR commits cannot edit workflow steps, thresholds, or `runs-on`.
 - **Trusted execution workspace**: The job checks out **only `base.sha`** (`clean: true`, `persist-credentials: false`), fetches `head.sha` solely as Git objects, and verifies `HEAD == base.sha` in `run_review.py`. PR code, PR `.agents/hooks.json`, or PR-modified reviewer scripts are **never** checked out or executed on the runner.
 - **Protected-path audit + `CODEOWNERS`**: Any PR touching `.github/workflows/`, `.github/actions/`, `CODEOWNERS`, `scripts/ai_review/`, `.agents/`, `.agent/`, `_agents/`, `_agent/`, `AGENTS.md`, `GEMINI.md`, `.gitattributes`, or `.githooks/` is flagged for strict tamper auditing and gated by `.github/CODEOWNERS`.
-- **Lockfiles included**: Dependency manifests and lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Cargo.lock`, `requirements*.txt`) are **never** excluded from analysis—they are chunked across hunks and audited for supply-chain risks. Only binary/generated build artifacts (`.tsbuildinfo`, images, `.apk`, `.db`, etc.) are skipped.
+- **Lean agent-first inspection**: Rather than pasting and chunking raw diffs in Python, `run_review.py` passes Git commit ranges and `git log --stat` metadata to `ai-code-reviewer`, which uses read-only git inspection and subagent delegation inside `agy --sandbox` (checking commits against any plan, edge cases, and design patterns).
+- **Explicit timeout detection**: `run_review.py` explicitly detects `agy` `print_timeout` / `DEADLINE_EXCEEDED` responses and fails closed with an actionable timeout message.
 
 ### 2. Isolated & Ephemeral Self-Hosted Runner Setup
 Do **not** rely on GitHub-hosted `ubuntu-latest` cached OAuth credentials (there are none). Instead, run `AI Code Review` on an isolated, preferably **ephemeral** self-hosted runner signed into your Antigravity subscription:
@@ -54,11 +55,10 @@ Do **not** rely on GitHub-hosted `ubuntu-latest` cached OAuth credentials (there
      ```
 3. Optional environment variables:
    - `AGY_MODEL` — override `agy`'s configured default model.
-   - `AGY_REVIEW_TIMEOUT` — per-batch timeout in seconds (default: `180`).
-   - `AGY_TOTAL_TIMEOUT` — global timeout in seconds across all batches (default: `600`).
-   - `AGY_MAX_DIFF_CHARS` — per-batch diff size budget (default: `80000`).
-   - `AGY_MAX_BATCHES` — maximum batches allowed before failing closed (default: `12`).
-   - `AGY_EMBED_AGENTS_MD` — set to `1` to inline `AGENTS.md` into prompts (default: `0`; `agy` auto-loads it).
+   - `AGY_EFFORT` — reasoning effort level (default: `medium`).
+   - `AGY_REVIEW_TIMEOUT` — review timeout in seconds (default: `300`).
+   - `AGY_REVIEW_AGENT` — agent name to invoke (default: `ai-code-reviewer`).
+   - `AGY_BIN` — custom path to the `agy` executable (default: `agy`).
 
 ---
 
@@ -105,17 +105,17 @@ flowchart TD
     F -->|"No (same repo)"| H["Checkout trusted base.sha only + fetch head.sha objects"]
     H --> I["scripts/ai_review/run_review.py --mode pr"]
 
-    E --> J["Collect outgoing commit diff (remote_sha..local_sha)"]
-    I --> K["Verify HEAD == base.sha and diff base_sha...head_sha"]
+    E --> J["Collect outgoing Git ranges (remote_sha..local_sha) & git log --stat"]
+    I --> K["Verify HEAD == base.sha and collect base_sha...head_sha & git log --stat"]
 
-    J --> L["Filter binary artifacts & chunk text/lockfile diffs"]
+    J --> L{"Any commits in range?"}
     K --> L
 
-    L -->|"No reviewable diff"| M["Exit 0: PASS"]
-    L -->|"1..N diff chunks"| N["Build prompt: review_prompt.md + diff chunk"]
+    L -->|"No commits"| M["Exit 0: PASS"]
+    L -->|"Commits present"| N["Build prompt: review_prompt.md + Git range & metadata"]
 
     N --> O["Snapshot git HEAD, working tree & index (SHA-256)"]
-    O --> P["Run agy --agent ai-code-reviewer --sandbox --input-format stream-json --output-format stream-json --json-schema review_schema.json"]
+    O --> P["Run agy --agent ai-code-reviewer --sandbox --effort medium --output-format stream-json --json-schema review_schema.json"]
     P --> Q["Re-snapshot git HEAD, working tree & index"]
 
     Q -->|"Workspace mutated"| G
@@ -130,10 +130,11 @@ flowchart TD
 
 ---
 
-## 6. Isolated Testing & Live Verification
+## 6. Verification & Live Testing
 
-- **Automated unit & git-hook suite** (runs inside disposable `/tmp` git repositories and in CI via [`.github/workflows/ai-review-tests.yml`](../.github/workflows/ai-review-tests.yml) on Ubuntu and Windows):
+- **Syntax & Schema Validation**:
   ```bash
-  python3 -m unittest discover -s scripts/ai_review -p "test_*.py" -v
+  python3 -m py_compile scripts/ai_review/run_review.py
+  python3 -c "import json; json.load(open('scripts/ai_review/review_schema.json'))"
   ```
 - **Live `agy` testing**: Always test against a disposable `/tmp` git repository or an isolated staging/ephemeral runner—never against dirty developer working trees or production branches.

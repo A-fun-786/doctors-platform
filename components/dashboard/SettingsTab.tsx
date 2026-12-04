@@ -351,16 +351,23 @@ export default function SettingsTab({
   const displayLogoUrl = previewLogoUrl || clinicLogoUrl;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2.5">
       {/* Settings Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
-        <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-          Settings
-        </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Manage clinic-wide configuration and account preferences.
-        </p>
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 tracking-tight">
+            Settings
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Manage clinic-wide configuration and account preferences.
+          </p>
+        </div>
+        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-600 self-start sm:self-auto">
+          Clinic Workspace
+        </span>
       </div>
+
+      <hr className="border-0 border-t border-slate-200/80" />
 
       {saveSuccess && (
         <StatusBanner
@@ -411,6 +418,8 @@ export default function SettingsTab({
           onEditClick={handleEnterEditMode}
         />
       )}
+
+      <hr className="border-0 border-t border-slate-200/80" />
 
       <WorkingHoursSection
         isStaff={isStaff}
