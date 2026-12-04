@@ -1778,16 +1778,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <thead className="bg-slate-50/80 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
                   <tr>
                     <th className="py-3.5 px-4">Staff Member</th>
-                    <th className="py-3.5 px-4">Role / Designation</th>
-                    <th className="py-3.5 px-4">Phone Number</th>
-                    <th className="py-3.5 px-4">Duty Status</th>
+                    <th className="py-3.5 px-4">Role</th>
+                    <th className="py-3.5 px-4">Specialist</th>
                     <th className="py-3.5 px-4 text-right">View</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredStaff.map((staff) => {
-                    const isDoctor = isDoctorRole(staff.role);
-                    return (
+                  {filteredStaff.map((staff) => (
                       <tr
                         key={staff.id}
                         onClick={() => {
@@ -1796,116 +1793,19 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                         }}
                         className="hover:bg-slate-50/70 transition-colors cursor-pointer group"
                       >
-                        {/* Name + Avatar */}
-                        <td className="py-3.5 px-4 font-semibold text-slate-900">
-                          <div className="flex items-center gap-3">
-                            <div
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 border shadow-2xs ${isDoctor
-                                  ? "bg-purple-100 text-purple-700 border-purple-200"
-                                  : "bg-brand-50 text-brand-700 border-brand-100"
-                                }`}
-                            >
-                              {isDoctor ? (
-                                <Stethoscope className="w-4.5 h-4.5" />
-                              ) : (
-                                staff.full_name.charAt(0).toUpperCase()
-                              )}
-                            </div>
-                            <div>
-                              <div className="font-bold text-slate-900 group-hover:text-brand-700 transition-colors">
-                                {staff.full_name}
-                              </div>
-                              {staff.username ? (
-                                <div className="flex items-center gap-1.5 mt-0.5">
-                                  <span className="text-[11px] font-mono text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/70 font-medium leading-none">
-                                    {staff.username}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      copyToClipboard(staff.username || "", `table-${staff.id}`);
-                                    }}
-                                    title="Copy Staff User ID"
-                                    className="p-0.5 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
-                                  >
-                                    {copiedStaffId === `table-${staff.id}` ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                </div>
-                              ) : staff.email ? (
-                                <div className="text-[11px] text-slate-400 font-normal">
-                                  {staff.email}
-                                </div>
-                              ) : null}
-                            </div>
-                          </div>
+                        {/* Staff Member Name */}
+                        <td className="py-3.5 px-4 font-bold text-slate-900 group-hover:text-brand-700 transition-colors">
+                          {staff.full_name}
                         </td>
 
                         {/* Role */}
-                        <td className="py-3.5 px-4">
-                          <div className="flex flex-col items-start gap-1">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${isDoctor
-                                  ? "bg-purple-50 text-purple-700 border-purple-200 font-bold"
-                                  : "bg-slate-100 text-slate-700 border-slate-200"
-                                }`}
-                            >
-                              {staff.role}
-                            </span>
-                            {staff.speciality && (
-                              <span className="text-[10px] font-semibold text-purple-600 bg-purple-50/60 px-2 py-0.5 rounded border border-purple-100 inline-block">
-                                {staff.speciality}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Phone */}
                         <td className="py-3.5 px-4 text-slate-700 font-medium">
-                          {staff.phone}
+                          {staff.role}
                         </td>
 
-                        {/* Status */}
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-xs text-slate-800 font-medium">
-                              <span className="relative flex h-2 w-2">
-                                {staff.status === "active" && (
-                                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                                )}
-                                <span
-                                  className={`relative inline-flex rounded-full h-2 w-2 ${staff.status === "active"
-                                      ? "bg-emerald-500"
-                                      : staff.status === "on_leave"
-                                        ? "bg-amber-500"
-                                        : "bg-slate-400"
-                                    }`}
-                                />
-                              </span>
-                              <span className="capitalize">{staff.status.replace("_", " ")}</span>
-                            </span>
-                            {staff.can_login && (
-                              <span
-                                title="Portal Login Access Active"
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200"
-                              >
-                                <Key className="w-2.5 h-2.5 text-emerald-600" />
-                                <span>Login</span>
-                              </span>
-                            )}
-                            {staff.can_login && !staff.has_password && (
-                              <span
-                                title="Staff member has not set their password yet"
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
-                              >
-                                <span>Set up pending</span>
-                              </span>
-                            )}
-                          </div>
+                        {/* Specialist */}
+                        <td className="py-3.5 px-4 text-slate-600">
+                          {staff.speciality || "—"}
                         </td>
 
                         {/* View Action */}
@@ -1916,12 +1816,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                           </span>
                         </td>
                       </tr>
-                    );
-                  })}
+                  ))}
 
                   {filteredStaff.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-12 text-center text-slate-400">
+                      <td colSpan={4} className="py-12 text-center text-slate-400">
                         <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                         <p className="text-xs font-medium text-slate-600">No staff members found.</p>
                         <p className="text-[11px] text-slate-400 mt-0.5">
