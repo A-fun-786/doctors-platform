@@ -652,9 +652,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <PortalLoginAccessCard
               mode="add"
               canLogin={staffForm.can_login}
-              onToggleCanLogin={(next) => setStaffForm({ ...staffForm, can_login: next })}
+              onToggleCanLogin={(next) =>
+                setStaffForm((prev) => ({ ...prev, can_login: next }))
+              }
               username={staffForm.username}
-              onUsernameChange={(value) => setStaffForm({ ...staffForm, username: value })}
+              onUsernameChange={(value) =>
+                setStaffForm((prev) => ({ ...prev, username: value }))
+              }
               fullName={staffForm.full_name}
             />
 
@@ -1066,9 +1070,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <PortalLoginAccessCard
               mode="edit"
               canLogin={Boolean(editingStaff.can_login)}
-              onToggleCanLogin={(next) => setEditingStaff({ ...editingStaff, can_login: next })}
+              onToggleCanLogin={(next) =>
+                setEditingStaff((prev) =>
+                  prev ? { ...prev, can_login: next } : prev
+                )
+              }
               username={editingStaff.username || ""}
-              onUsernameChange={(value) => setEditingStaff({ ...editingStaff, username: value })}
+              onUsernameChange={(value) =>
+                setEditingStaff((prev) =>
+                  prev ? { ...prev, username: value } : prev
+                )
+              }
               fullName={editingStaff.full_name}
             />
 

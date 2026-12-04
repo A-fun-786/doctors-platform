@@ -118,7 +118,7 @@ export default function PortalLoginAccessCard({
               Grant Portal Login Access
             </span>
             <span className="text-[11px] sm:text-xs text-slate-500 block mt-0.5">
-              Allow staff member to sign in and log in with their Staff User ID
+              Allow staff member to sign in at /login with their Staff User ID
             </span>
           </div>
         </div>

@@ -1,7 +1,10 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 const root = process.cwd();
@@ -81,11 +84,104 @@ check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accord
   assert(portalCardSrc.includes('data-testid="portal-login-access-card"'));
   assert(portalCardSrc.includes("Configured"));
   assert(portalCardSrc.includes("Grant Portal Login Access"));
+  assert(portalCardSrc.includes("Allow staff member to sign in at /login with their Staff User ID"));
+  assert(!portalCardSrc.includes("sign in and log in"));
   assert(portalCardSrc.includes("Preview Username"));
   assert(portalCardSrc.includes("One-Time Code Setup"));
   assert(portalCardSrc.includes("aria-expanded={isCodeSetupExpanded}"));
   assert(portalCardSrc.includes("h-10 pl-11 pr-3.5"));
   assert(portalCardSrc.includes('username.includes("@")'));
+  assert.match(
+    staffTabSrc,
+    /onToggleCanLogin=\{\(next\)\s*=>\s*setStaffForm\(\(prev\)\s*=>/
+  );
+  assert.match(
+    staffTabSrc,
+    /onUsernameChange=\{\(value\)\s*=>\s*setStaffForm\(\(prev\)\s*=>/
+  );
+  assert.match(
+    staffTabSrc,
+    /onToggleCanLogin=\{\(next\)\s*=>\s*setEditingStaff\(\(prev\)\s*=>/
+  );
+  assert.match(
+    staffTabSrc,
+    /onUsernameChange=\{\(value\)\s*=>\s*setEditingStaff\(\(prev\)\s*=>/
+  );
+});
+
+const nodeRequire = createRequire(import.meta.url);
+const lucideReact = await import("lucide-react");
+
+function loadPortalLoginAccessCard() {
+  const js = ts.transpileModule(portalCardSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+
+  const mod = { exports: {} };
+  const customRequire = (specifier) => {
+    if (specifier === "@/lib/staffUtils") return staffUtils;
+    if (specifier === "lucide-react") return lucideReact;
+    return nodeRequire(specifier);
+  };
+
+  const fn = new Function("exports", "require", "module", js);
+  fn(mod.exports, customRequire, mod);
+  return mod.exports.default;
+}
+
+const PortalLoginAccessCard = loadPortalLoginAccessCard();
+
+check("PortalLoginAccessCard Runtime: renders add/edit states, clean copy, auto-generated preview, and '@' alert", () => {
+  const noop = () => {};
+
+  const disabledHtml = renderToStaticMarkup(
+    React.createElement(PortalLoginAccessCard, {
+      mode: "add",
+      canLogin: false,
+      onToggleCanLogin: noop,
+      username: "",
+      onUsernameChange: noop,
+      fullName: "Dr. Rajesh Sharma",
+    })
+  );
+  assert(disabledHtml.includes("Allow staff member to sign in at /login with their Staff User ID"));
+  assert(disabledHtml.includes('aria-checked="false"'));
+  assert(!disabledHtml.includes("One-Time Code Setup"));
+
+  const addEnabledHtml = renderToStaticMarkup(
+    React.createElement(PortalLoginAccessCard, {
+      mode: "add",
+      canLogin: true,
+      onToggleCanLogin: noop,
+      username: "",
+      onUsernameChange: noop,
+      fullName: "Dr. Rajesh Sharma",
+    })
+  );
+  assert(addEnabledHtml.includes('aria-checked="true"'));
+  assert(addEnabledHtml.includes("Configured"));
+  assert(addEnabledHtml.includes("e.g. rajesh.sharma"));
+  assert(addEnabledHtml.includes("(Optional)"));
+  assert(addEnabledHtml.includes("One-Time Code Setup"));
+
+  const editInvalidHtml = renderToStaticMarkup(
+    React.createElement(PortalLoginAccessCard, {
+      mode: "edit",
+      canLogin: true,
+      onToggleCanLogin: noop,
+      username: "rajesh@clinic",
+      onUsernameChange: noop,
+      fullName: "Dr. Rajesh Sharma",
+    })
+  );
+  assert(editInvalidHtml.includes('aria-invalid="true"'));
+  assert(editInvalidHtml.includes('role="alert"'));
+  assert(editInvalidHtml.includes("cannot contain &#x27;@&#x27;"));
 });
 
 check("Edge Cases: formatINR handles positive, zero, negative, NaN, and Infinity", () => {
