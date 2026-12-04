@@ -59,10 +59,10 @@ export function CountryPhoneInput({
     return parsed.localDigits;
   }, [value, selectedIso]);
 
-  const warning = useMemo(
-    () => getLocalPhoneWarning(localDigits, selectedCountry, Boolean(touched || localDigits.length > 0)),
-    [localDigits, selectedCountry, touched]
-  );
+  const warning = useMemo(() => {
+    if (!required && localDigits.length === 0) return null;
+    return getLocalPhoneWarning(localDigits, selectedCountry, Boolean(touched || localDigits.length > 0));
+  }, [localDigits, selectedCountry, touched, required]);
 
   const filteredCountries = useMemo(() => {
     const q = countrySearch.trim().toLowerCase();

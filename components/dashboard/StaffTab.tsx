@@ -256,7 +256,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         custom_role: "",
         speciality: "General Physician",
         employment_type: "full_time",
-        base_salary_rupees: "50000",
+        base_salary_rupees: "",
         emergency_contact: "",
         notes: "",
         can_login: false,
@@ -604,6 +604,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   </div>
                   <CountryPhoneInput
                     value={staffForm.phone}
+                    required={false}
                     touched={Boolean(staffFormTouched.phone)}
                     onBlur={() => setStaffFormTouched((prev) => ({ ...prev, phone: true }))}
                     onChange={(formatted) => {
@@ -988,6 +989,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   </div>
                   <CountryPhoneInput
                     value={editingStaff.phone || ""}
+                    required={false}
                     touched={true}
                     onChange={(formatted) => setEditingStaff((prev) => (prev ? { ...prev, phone: formatted } : prev))}
                   />
@@ -1392,12 +1394,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 flex items-center justify-between">
                   <div>
                     <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Phone Number</span>
-                    <a
-                      href={`tel:${selectedStaff.phone}`}
-                      className="text-xs font-bold text-slate-900 hover:text-brand-700 mt-1 block transition-colors"
-                    >
-                      {selectedStaff.phone}
-                    </a>
+                    {selectedStaff.phone ? (
+                      <a
+                        href={`tel:${selectedStaff.phone}`}
+                        className="text-xs font-bold text-slate-900 hover:text-brand-700 mt-1 block transition-colors"
+                      >
+                        {selectedStaff.phone}
+                      </a>
+                    ) : (
+                      <span className="text-xs font-bold text-slate-400 mt-1 block">—</span>
+                    )}
                   </div>
                   <Phone className="w-4 h-4 text-slate-400 shrink-0" />
                 </div>
