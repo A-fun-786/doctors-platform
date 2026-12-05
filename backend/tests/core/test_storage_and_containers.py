@@ -177,11 +177,16 @@ def _make_valid_png_bytes(width: int = 32, height: int = 32) -> bytes:
     return buf.getvalue()
 
 
-def test_upload_avatar_and_icon_security_hardening(client, db_session):
+def test_upload_avatar_and_icon_security_hardening(client, db_session, tmp_path, monkeypatch):
     import uuid
     from app.core.security import create_access_token
+    from app.core.storage import LocalStorage
     from app.models.doctor import Doctor
     from app.models.tenant import Tenant
+
+    storage = LocalStorage(base_dir=str(tmp_path))
+    monkeypatch.setattr("app.api.routes.auth.get_storage", lambda: storage)
+    monkeypatch.setattr("app.api.routes.doctor.get_storage", lambda: storage)
 
     doc = Doctor(
         id=uuid.uuid4(),

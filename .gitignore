@@ -62,6 +62,7 @@ htmlcov/
 *.aab
 backend/builds/
 backend/uploads/
+uploads/
 
 # Local Process Management & Logs
 logs/
