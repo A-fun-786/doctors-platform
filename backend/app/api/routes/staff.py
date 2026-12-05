@@ -5,6 +5,7 @@ from limits import parse as parse_rate_limit
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_db
+from app.core.cache import invalidate_slot_cache
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -94,7 +95,9 @@ def create_staff(
     db: Session = Depends(get_db),
 ):
     service = StaffService(db)
-    return service.create_staff(current_doctor.id, payload)
+    created = service.create_staff(current_doctor.id, payload)
+    invalidate_slot_cache(current_doctor.id)
+    return created
 
 
 @router.get(
@@ -181,6 +184,7 @@ def update_staff_member(
     updated = service.update_staff(current_doctor.id, staff_id, payload)
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
+    invalidate_slot_cache(current_doctor.id)
     return updated
 
 
@@ -198,4 +202,5 @@ def delete_staff_member(
     deleted = service.delete_staff(current_doctor.id, staff_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
+    invalidate_slot_cache(current_doctor.id)
     return None

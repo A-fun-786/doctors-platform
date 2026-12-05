@@ -22,6 +22,7 @@ import {
   sanitizePersonalEmail,
 } from "../profileIdentity";
 import { ProfileViewCardProps, SERVICE_DEFINITIONS } from "./types";
+import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 
 export default function ProfileViewCard({
   doctor,
@@ -55,18 +56,18 @@ export default function ProfileViewCard({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+    <Card className="overflow-hidden">
       {/* Card Header with prominent Edit Profile button */}
-      <div className="p-5 sm:p-6 md:p-7 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <CardHeader className="p-5 sm:p-6 md:p-7 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+          <CardTitle className="text-lg sm:text-xl">
             {isStaff ? "Staff Member Profile" : "Admin Profile"}
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          </CardTitle>
+          <CardDescription>
             {isStaff
               ? "Your active clinic personnel identity and assignments."
               : "Your active clinic profile and practice information visible to patients."}
-          </p>
+          </CardDescription>
         </div>
 
         {!isStaff && (
@@ -79,7 +80,7 @@ export default function ProfileViewCard({
             <span>Edit Profile</span>
           </button>
         )}
-      </div>
+      </CardHeader>
 
       {/* Identity Block */}
       <div className="p-5 sm:p-7 md:p-8">
@@ -345,7 +346,7 @@ export default function ProfileViewCard({
           </div>
         )}
       </div>
-    </div>
+    </Card>
   );
 }
 

@@ -41,7 +41,7 @@ def init_db() -> None:
     retry=retry_if_exception_type(OperationalError),
 )
 def create_session_with_retry() -> Session:
-    """Create a database session; stale connections are handled by pool_pre_ping=True."""
+    """Create a database session (connection health is verified on checkout via pool_pre_ping=True)."""
     return SessionLocal()
 
 

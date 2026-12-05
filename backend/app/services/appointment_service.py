@@ -30,7 +30,7 @@ def _validate_slot_not_in_past(
     is_reschedule: bool = False,
     now: Optional[datetime] = None,
 ) -> None:
-    """Reject appointments on past dates or today's already-elapsed time slots."""
+    """Reject appointments on past dates or today's already-elapsed time slots in clinic timezone."""
     current_dt = clinic_time.get_clinic_now(now)
     action = "reschedule an appointment to" if is_reschedule else "create an appointment on"
     if slot_date < current_dt.date():
@@ -116,6 +116,11 @@ def _validate_slot_against_schedule(
             )
 
         shifts = get_shifts_for_day(working_hours, day_index)
+        if not shifts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No AVAILABLE schedule window for this date",
+            )
         in_shift_window = False
         for shift in shifts:
             if shift.get("enabled", True):
@@ -491,7 +496,7 @@ def reschedule_appointment(
     """
     Reschedule an existing appointment:
     - Verify doctor ownership and status == BOOKED
-    - Validate new slot availability and exclusion absence
+    - Validate new slot is not in the past, availability, and exclusion absence
     - Verify new slot is not occupied by another BOOKED appointment for target doctor
     - Update date, start_time, end_time while status remains BOOKED
     """

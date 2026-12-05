@@ -1,15 +1,14 @@
 import uuid
 from datetime import date
 from typing import List, Optional, Union
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor, require_doctor_owner
+from app.api.deps import get_current_doctor, require_doctor_owner, get_active_tenant_by_slug
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.models.doctor import Doctor
-from app.models.tenant import Tenant
 from app.schemas.schedule import (
     ScheduleCreateRequest,
     ScheduleBulkCreateRequest,
@@ -171,17 +170,9 @@ def get_public_available_slots(
 ):
     """
     Public, rate-limited endpoint returning available 30-minute slots for a tenant practice or specific doctor.
+    Employs an in-memory TTL cache to alleviate high-frequency database reads for clinic-wide queries.
     """
-    tenant = (
-        db.query(Tenant)
-        .filter(Tenant.slug == slug.lower(), Tenant.status == "active")
-        .first()
-    )
-    if not tenant or not tenant.doctor:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Doctor practice with link '{slug}' was not found.",
-        )
+    tenant = get_active_tenant_by_slug(slug, db)
 
     clean_staff_id = staff_id.strip() if staff_id and staff_id.strip() else None
     if clean_staff_id is None:

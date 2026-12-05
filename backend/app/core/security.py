@@ -5,7 +5,7 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, Tuple, Union
+from typing import Optional, Dict, Any, Tuple, Union, NamedTuple
 import jwt
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -15,7 +15,14 @@ from app.core.config import get_settings
 settings = get_settings()
 
 # Bcrypt context for all new password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+pwd_context = CryptContext(
+    schemes=["bcrypt"],
+    deprecated="auto",
+    bcrypt__rounds=settings.BCRYPT_ROUNDS,
+)
+
+# Pre-computed bcrypt hash on startup for constant-time comparison when email is not found
+DUMMY_BCRYPT_HASH: str = pwd_context.hash("dummy_constant_time_timing_mitigation_secret")
 
 
 def hash_password(password: str) -> str:
@@ -97,9 +104,45 @@ def verify_google_token(credential: str) -> Dict[str, Any]:
     return id_info
 
 
+class VerificationTokenPair(NamedTuple):
+    otp: str
+    token: str
+
+
+def generate_verification_token() -> VerificationTokenPair:
+    """
+    Generate a cryptographically secure 6-digit OTP and a high-entropy URL-safe token.
+    Returns a VerificationTokenPair(otp, token).
+    """
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    token = secrets.token_urlsafe(32)
+    return VerificationTokenPair(otp=otp, token=token)
+
+
+def hash_token(raw_token: str) -> str:
+    """
+    Compute SHA-256 hex digest of a raw token or OTP for secure database storage.
+    Plaintext tokens and OTPs must never be stored in the database.
+    """
+    if not isinstance(raw_token, str):
+        raise ValueError("Token must be a string")
+    return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+
+
+def verify_token_hash(raw_token: str, stored_hash: str) -> bool:
+    """
+    Verify a raw token or OTP against its stored SHA-256 hash using constant-time comparison.
+    """
+    if not raw_token or not stored_hash:
+        return False
+    computed_hash = hash_token(raw_token)
+    return secrets.compare_digest(computed_hash, stored_hash)
+
+
 def create_access_token(
     subject: str,
     expires_delta: Optional[timedelta] = None,
+    token_version: Optional[int] = None,
     claims: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Create a signed JWT access token for a doctor or staff member."""
@@ -114,7 +157,14 @@ def create_access_token(
         "sub": str(subject),
         "exp": expire,
         "iat": datetime.now(timezone.utc),
+        "jti": str(uuid.uuid4()),
+        "type": "access",
     }
+
+    if token_version is not None:
+        to_encode["token_version"] = int(token_version)
+    elif not (claims and "staff_id" in claims):
+        to_encode["token_version"] = 1
 
     if claims:
         to_encode.update(claims)

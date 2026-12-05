@@ -5,6 +5,7 @@ from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.staff import StaffMember
 from app.models.idempotency import IdempotencyRecord
+from app.models.verification_token import EmailVerificationToken
 
 __all__ = [
     "Base",
@@ -15,4 +16,5 @@ __all__ = [
     "Appointment",
     "StaffMember",
     "IdempotencyRecord",
+    "EmailVerificationToken",
 ]

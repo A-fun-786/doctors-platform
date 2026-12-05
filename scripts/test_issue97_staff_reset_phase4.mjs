@@ -235,12 +235,13 @@ check("lib/api.ts exports ApiError, reset endpoints, and StaffMember.has_passwor
   assert.equal(resetFnBlock.includes("requireAuth: true"), false);
 });
 
-check("EmailAuthForm.tsx links to reset page in staff mode and clears resetSuccess on submit/Admin", () => {
-  assert.ok(emailAuthSrc.includes("Forgot / set up password?"));
+check("EmailAuthForm.tsx links to staff reset page without toggle and clears resetSuccess on submit", () => {
+  assert.ok(emailAuthSrc.includes("Staff? Set up / reset password"));
   assert.ok(emailAuthSrc.includes("/staff/reset-password?u=${encodeURIComponent(email.trim())}"));
   assert.ok(emailAuthSrc.includes("<ResetQueryObserver"));
   assert.ok(emailAuthSrc.includes("setResetSuccess(false);"));
-  assert.ok(emailAuthSrc.includes('{resetSuccess && !error && authRole === "staff" && ('));
+  assert.ok(emailAuthSrc.includes("{resetSuccess && !error && ("));
+  assert.equal(emailAuthSrc.includes("authRole"), false);
 });
 
 check("StaffResetPasswordForm.tsx meets OTP, ergonomics, logging, and redirect contracts", () => {

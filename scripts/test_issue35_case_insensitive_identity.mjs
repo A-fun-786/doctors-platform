@@ -68,7 +68,7 @@ const migrationPath = path.join(
   "backend",
   "alembic",
   "versions",
-  "015_staff_case_insensitive_unique_indexes.py"
+  "020_staff_case_insensitive_unique_indexes.py"
 );
 
 it("2.1 Migration 015 exists and defines safe upgrade/downgrade for case-insensitive indexes", () => {

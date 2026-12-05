@@ -108,7 +108,7 @@ it("2.2 update_staff rejects emails belonging to registered doctors", () => {
 // ------------------------------------------------------------------
 // 3. Regression Test Verification
 // ------------------------------------------------------------------
-const testAuthPath = path.join(projectRoot, "backend", "tests", "test_auth.py");
+const testAuthPath = path.join(projectRoot, "backend", "tests", "auth", "test_auth.py");
 const testAuthSource = fs.readFileSync(testAuthPath, "utf-8");
 
 it("3.1 test_auth.py includes test_doctor_registration_rejects_existing_staff_email", () => {
@@ -164,14 +164,16 @@ it("4.2 auth_service login_email queries staff strictly by username", () => {
 const formPath = path.join(projectRoot, "components", "auth", "EmailAuthForm.tsx");
 const formSource = fs.readFileSync(formPath, "utf-8");
 
-it("4.3 EmailAuthForm rejects invalid staff IDs including email with clean uniform message", () => {
+it("4.3 EmailAuthForm rejects invalid staff IDs including email-shaped @ with clean uniform message", () => {
   assert.ok(
-    formSource.includes("/^[a-zA-Z0-9._-]+$/.test(cleanEmail)"),
-    "Form must enforce exact alphanumeric User ID pattern"
+    formSource.includes("USERNAME_REGEX = /^[a-zA-Z0-9._-]+$/") &&
+      formSource.includes("USERNAME_REGEX.test(cleaned)") &&
+      formSource.includes('!cleaned.includes("@")'),
+    "Form must enforce exact alphanumeric User ID pattern without @"
   );
   assert.ok(
-    formSource.includes("Invalid User ID or password"),
-    "Form must display uniform Invalid User ID or password error"
+    formSource.includes("Please enter a valid email address or Staff User ID (without @)."),
+    "Form must display uniform invalid identifier error"
   );
 });
 

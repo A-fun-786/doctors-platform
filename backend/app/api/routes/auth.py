@@ -9,6 +9,7 @@ from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.core.storage import get_storage
+from app.core.uploads import DEFAULT_MAX_UPLOAD_BYTES, validate_and_sanitize_image
 from app.models.doctor import Doctor
 from app.schemas.auth import (
     GoogleAuthRequest,
@@ -17,6 +18,12 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     StaffCodeResetRequest,
     StaffCodeResetResponse,
+    VerifyEmailRequest,
+    ResendVerificationRequest,
+    VerificationMessageResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    ResetPasswordRequest,
     AuthResponse,
     DoctorMeResponse,
     TenantResponse,
@@ -90,6 +97,86 @@ def email_login(
     )
 
 
+@router.post(
+    "/verify-email",
+    response_model=AuthResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Verify Doctor Email Address",
+    description="Validate 6-digit OTP code or URL token to verify doctor email and activate platform access.",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def verify_email(
+    request: Request,
+    payload: VerifyEmailRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Verify email using OTP code or URL-safe token."""
+    raw_code = (payload.code or payload.token or "").strip()
+    return auth_service.verify_email(
+        db=db,
+        raw_code_or_token=raw_code,
+        email=payload.email,
+    )
+
+
+@router.post(
+    "/resend-verification",
+    response_model=VerificationMessageResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Resend Verification Code",
+    description="Resend a fresh email verification code with a 60-second rate-limiting cooldown.",
+)
+@limiter.limit(settings.RATE_LIMIT_RESEND_VERIFICATION)
+def resend_verification(
+    request: Request,
+    payload: ResendVerificationRequest,
+    db: Session = Depends(get_db),
+) -> VerificationMessageResponse:
+    """Resend email verification token/OTP."""
+    result = auth_service.resend_verification(db=db, email=payload.email)
+    return VerificationMessageResponse(message=result["message"], email=payload.email)
+
+
+@router.post(
+    "/forgot-password",
+    response_model=ForgotPasswordResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Request Password Reset",
+    description="Initiate password reset via OTP and magic link. Returns generic message to prevent email enumeration.",
+)
+@limiter.limit(settings.RATE_LIMIT_PASSWORD_RESET)
+def forgot_password(
+    request: Request,
+    payload: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+) -> ForgotPasswordResponse:
+    """Send password reset OTP and magic link if account exists."""
+    result = auth_service.forgot_password(db=db, email=payload.email)
+    return ForgotPasswordResponse(message=result["message"])
+
+
+@router.post(
+    "/reset-password",
+    response_model=AuthResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Reset Doctor Password",
+    description="Validate OTP code or URL token, set new password, and automatically authenticate.",
+)
+@limiter.limit(settings.RATE_LIMIT_PASSWORD_RESET)
+def reset_password(
+    request: Request,
+    payload: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Reset password using OTP code or URL-safe token."""
+    raw_code = (payload.code or payload.token or "").strip()
+    return auth_service.reset_password(
+        db=db,
+        raw_code_or_token=raw_code,
+        email=payload.email,
+        new_password=payload.new_password,
+    )
+
 
 @router.get(
     "/me",
@@ -133,6 +220,8 @@ def get_me(
         bio=current_doctor.bio,
         onboarding_completed=current_doctor.onboarding_completed,
         auth_provider=current_doctor.auth_provider,
+        email_verified=current_doctor.email_verified,
+        email_verified_at=current_doctor.email_verified_at,
         tenant=TenantResponse.model_validate(current_doctor.tenant) if current_doctor.tenant else None,
         role="Clinic Admin",
         user_type="doctor",
@@ -187,52 +276,17 @@ def staff_reset_password_with_code(
     )
 
 
-MAX_AVATAR_BYTES = 2 * 1024 * 1024
-ALLOWED_AVATAR_TYPES = {
-    "image/png": ".png",
-    "image/jpeg": ".jpg",
-    "image/webp": ".webp",
-}
-
-
-def _has_valid_avatar_signature(header: bytes, content_type: str) -> bool:
-    """Verify file magic bytes match the declared raster image MIME type."""
-    if content_type == "image/png":
-        return header.startswith(b"\x89PNG\r\n\x1a\n")
-    if content_type == "image/jpeg":
-        return header.startswith(b"\xff\xd8\xff")
-    if content_type == "image/webp":
-        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
-    return False
-
-
 def save_user_avatar(
     file: UploadFile,
     current_doctor: Doctor,
     db: Session,
 ) -> dict[str, str]:
-    """Validate, store, and persist a personal avatar image for a staff member or clinic owner."""
-    content_type = (file.content_type or "").lower()
-    if content_type not in ALLOWED_AVATAR_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file must be a valid image (PNG, JPG, or WebP).",
-        )
-
-    raw_bytes = file.file.read(MAX_AVATAR_BYTES + 1)
-    if len(raw_bytes) > MAX_AVATAR_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Profile image must be 2 MB or smaller.",
-        )
-    if not _has_valid_avatar_signature(raw_bytes[:12], content_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File contents do not match the declared image format.",
-        )
+    """Validate, sanitize, store, and persist a personal avatar image for a staff member or clinic owner."""
+    sanitized_bytes, ext, canonical_mime = validate_and_sanitize_image(
+        file, max_bytes=DEFAULT_MAX_UPLOAD_BYTES
+    )
 
     storage = get_storage()
-    ext = ALLOWED_AVATAR_TYPES[content_type]
     is_staff = getattr(current_doctor, "_is_staff", False)
     if is_staff:
         staff = current_doctor._current_staff
@@ -242,9 +296,9 @@ def save_user_avatar(
     storage_path = f"avatars/{filename}"
 
     storage.save_file(
-        io.BytesIO(raw_bytes),
+        io.BytesIO(sanitized_bytes),
         destination_path=storage_path,
-        content_type=content_type,
+        content_type=canonical_mime,
     )
     file_url = storage.get_url(storage_path)
 

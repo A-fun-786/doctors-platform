@@ -76,6 +76,7 @@ def _seed_clinic_admin(db_session):
         speciality="General Medicine",
         auth_provider="email",
         is_active=True,
+        email_verified=True,
         onboarding_completed=True,
     )
     db_session.add(admin)
@@ -272,7 +273,7 @@ def test_migration_019_backfills_legacy_appointments_and_downgrades(tmp_path):
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    command.upgrade(cfg, "018_add_appointments_doctor_date_status_index")
+    command.upgrade(cfg, "022_add_appointments_doctor_date_status_index")
 
     engine = create_engine(db_url)
     doc_id = uuid.uuid4().hex
@@ -294,7 +295,7 @@ def test_migration_019_backfills_legacy_appointments_and_downgrades(tmp_path):
             {"id": appt_id, "doc_id": doc_id, "now": now_str},
         )
 
-    command.upgrade(cfg, "019_remove_primary_doctor")
+    command.upgrade(cfg, "023_remove_primary_doctor")
 
     with engine.connect() as conn:
         inspector = inspect(conn)
@@ -317,7 +318,7 @@ def test_migration_019_backfills_legacy_appointments_and_downgrades(tmp_path):
         assert staff_row[2] is None
         assert staff_row[3] in (0, False)
 
-    command.downgrade(cfg, "018_add_appointments_doctor_date_status_index")
+    command.downgrade(cfg, "022_add_appointments_doctor_date_status_index")
     with engine.connect() as conn:
         inspector = inspect(conn)
         cols_after = {c["name"]: c for c in inspector.get_columns("appointments")}

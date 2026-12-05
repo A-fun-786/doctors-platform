@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
+from app.models.tenant import Tenant
 
 # HTTP Bearer token extractor
 security_scheme = HTTPBearer(auto_error=True)
@@ -40,7 +41,7 @@ def get_current_doctor(
         user_type: str = payload.get("user_type", "doctor")
         if user_type not in ("doctor", "staff"):
             raise credentials_exception
-    except (jwt.PyJWTError, ValueError):
+    except (jwt.PyJWTError, ValueError, TypeError):
         raise credentials_exception
 
     # Handle Staff Member authentication
@@ -109,6 +110,19 @@ def get_current_doctor(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Inactive user account",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    jwt_token_version = payload.get("token_version")
+    if (
+        isinstance(jwt_token_version, bool)
+        or not isinstance(jwt_token_version, int)
+        or int(doctor.token_version or 1) != jwt_token_version
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credentials have changed. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     doctor._current_staff = None
@@ -142,3 +156,23 @@ def is_staff_doctor(doctor: Doctor) -> bool:
     if not staff:
         return False
     return staff.is_doctor
+
+
+def get_active_tenant_by_slug(slug: str, db: Session = Depends(get_db)) -> Tenant:
+    """
+    Dependency & helper that fetches an active Tenant by its slug and validates
+    that an associated doctor practice exists, raising a 404 if not found.
+    Eagerly loads the associated doctor to eliminate lazy-load N+1 queries.
+    """
+    tenant = (
+        db.query(Tenant)
+        .options(joinedload(Tenant.doctor))
+        .filter(Tenant.slug == slug.lower(), Tenant.status == "active")
+        .first()
+    )
+    if not tenant or not tenant.doctor:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Doctor practice with link '{slug}' was not found.",
+        )
+    return tenant

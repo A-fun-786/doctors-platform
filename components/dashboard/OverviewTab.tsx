@@ -23,17 +23,8 @@ import {
 import { formatDateToYYYYMMDD } from "./calendar/calendarUtils";
 import { DashboardTabId } from "./DashboardShell";
 import { ResponsiveGrid, AdaptiveStack, AdaptiveDataView } from "@/components/layout";
-
-function getStatusBadgeStyle(status: string): string {
-  switch (status) {
-    case "BOOKED":
-      return "bg-blue-50 text-blue-700 border border-blue-200";
-    case "COMPLETED":
-      return "bg-emerald-50 text-emerald-700 border border-emerald-200";
-    default:
-      return "bg-slate-100 text-slate-600 border border-slate-200";
-  }
-}
+import { Card } from "@/components/ui/Card";
+import StatusBadge from "@/components/ui/StatusBadge";
 
 interface OverviewTabProps {
   doctor: DoctorMeResponse;
@@ -129,13 +120,21 @@ export default function OverviewTab({
         }
 
         if (bookedApptRes.status === "fulfilled") {
-          setTotalBookedCount(bookedApptRes.value.total ?? 0);
+          const total =
+            typeof bookedApptRes.value.total === "number"
+              ? bookedApptRes.value.total
+              : (bookedApptRes.value.items || []).length;
+          setTotalBookedCount(total);
         } else {
           fetchErrors.push(bookedApptRes.reason?.message || "Failed to load booked appointment count");
         }
 
         if (completedApptRes.status === "fulfilled") {
-          setCompletedCount(completedApptRes.value.total ?? 0);
+          const total =
+            typeof completedApptRes.value.total === "number"
+              ? completedApptRes.value.total
+              : (completedApptRes.value.items || []).length;
+          setCompletedCount(total);
         } else {
           fetchErrors.push(completedApptRes.reason?.message || "Failed to load completed appointment count");
         }
@@ -224,9 +223,9 @@ export default function OverviewTab({
       {/* Smart KPI Grid (3 cols; switches to 2x2 when 4 cards) */}
       <div className={`grid ${kpiColsClass} gap-2 sm:gap-4`}>
         {kpiCards.map(({ id, label, sublabel, value, Icon, bg, text }) => (
-          <div
+          <Card
             key={id}
-            className="bg-white border border-slate-200 shadow-xs rounded-xl sm:rounded-2xl p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2"
+            className="rounded-xl sm:rounded-2xl p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2"
           >
             {/* Icon */}
             <div className={`w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl ${bg} ${text} flex items-center justify-center shrink-0`}>
@@ -249,12 +248,12 @@ export default function OverviewTab({
             <p className="hidden sm:block text-[11px] text-slate-400">
               {sublabel}
             </p>
-          </div>
+          </Card>
         ))}
       </div>
 
       {/* Today's Appointments Section */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
+      <Card className="p-4 sm:p-6 space-y-4">
         <AdaptiveStack align="between">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-bold text-slate-900">
@@ -342,13 +341,9 @@ export default function OverviewTab({
                         <td className="py-3 px-4 text-slate-600">{appt.patient_contact || "—"}</td>
                         <td className="py-3 px-4 text-slate-500 max-w-xs truncate">{appt.reason || "General Consultation"}</td>
                         <td className="py-3 px-4">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeStyle(
-                              appt.status
-                            )}`}
-                          >
+                          <StatusBadge status={appt.status}>
                             {appt.status}
-                          </span>
+                          </StatusBadge>
                         </td>
                       </tr>
                     );
@@ -362,13 +357,9 @@ export default function OverviewTab({
                 <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 truncate">{appt.patient_name}</span>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeStyle(
-                        appt.status
-                      )}`}
-                    >
+                    <StatusBadge status={appt.status}>
                       {appt.status}
-                    </span>
+                    </StatusBadge>
                   </div>
                   <div className="text-xs text-slate-600 flex items-center justify-between gap-2">
                     <span className="font-semibold text-brand-700 flex items-center gap-1 whitespace-nowrap">
@@ -392,7 +383,7 @@ export default function OverviewTab({
             }}
           />
         )}
-      </div>
+      </Card>
 
       {/* Auto-Responsive Quick Actions Grid */}
       <ResponsiveGrid minItemWidth={260} gap="md">

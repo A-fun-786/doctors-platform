@@ -1055,7 +1055,7 @@ def test_migration_015_deduplicates_case_colliding_usernames_and_login_emails():
         Path(__file__).resolve().parents[1]
         / "alembic"
         / "versions"
-        / "015_staff_case_insensitive_unique_indexes.py"
+        / "020_staff_case_insensitive_unique_indexes.py"
     )
     spec = importlib.util.spec_from_file_location("mig_015", mig_path)
     mig_015 = importlib.util.module_from_spec(spec)

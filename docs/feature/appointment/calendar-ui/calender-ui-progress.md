@@ -971,25 +971,27 @@
 
 ---
 
-## 26. PR #59 / #70 Review Fixes: DayView Closed-Day Enforcement, Forward Migration `016`, and Clinic Logo Fallback Hardening
+## 26. PR #59 / #70 Review Fixes: DayView Closed-Day Enforcement, Forward Migration `014`, and Clinic Logo Fallback Hardening
 
 - **Affected Files**:
   - `components/dashboard/calendar/views/DayView.tsx`
   - `components/dashboard/DashboardShell.tsx`
-  - `backend/alembic/versions/016_align_doctor_working_hours_closed_days.py`
-  - `scripts/test_calendar_utils.mjs`
+  - `backend/alembic/versions/009_add_working_hours_to_doctor.py`
+  - `backend/alembic/versions/014_align_doctor_working_hours_closed_days.py`
+  - `scripts/tests/calendar/test_calendar_utils.mjs`
   - `scripts/tests/dashboard/test_dashboard_header.mjs`
-  - `backend/tests/test_working_hours_engine.py`
+  - `backend/tests/appointments/test_working_hours_engine.py`
 - **Changes**:
   1. **DayView Closed-Day Slot Guard (`DayView.tsx`)**:
      - Added `getDayStatus` and `isSlotWithinWorkingHours` checks in `DayView.tsx`.
      - Excluded closed-day / out-of-shift slots from `emptySlotsCount` and rendered them as non-clickable `Closed` (`aria-disabled="true"`, `cursor-not-allowed`) rows, matching `WeekView` behavior.
      - Added a header status badge when `dayStatus.text !== "Clinic Open"`.
-  2. **Forward Migration for Legacy `closed_days` (`016_align_doctor_working_hours_closed_days.py`)**:
-     - Added forward migration `016_align_doctor_working_hours_closed_days.py` (revising `015_staff_case_insensitive_unique_indexes`) to migrate existing `doctors.working_hours` rows from legacy `[0]` to `[]` while preserving Saturday `[6]` and custom closed days (using PostgreSQL `jsonb_set` with a batched fallback), with an intentional no-op `downgrade()`.
+  2. **Forward Migration for Legacy `closed_days` (`009` + `014`)**:
+     - Restored historical migration `009_add_working_hours_to_doctor.py` to its original `closed_days: [0]` definition.
+     - Added forward migration `014_align_doctor_working_hours_closed_days.py` (revising `013_add_token_version_to_doctors`, aligned with `016` during the `feat/staff-management` merge) to migrate existing `doctors.working_hours` rows from legacy `[0]` to `[]` while preserving Saturday `[6]` and custom closed days (with an intentional no-op `downgrade()`).
   3. **Clinic Logo Fallback & `onError` Loop Prevention (`DashboardShell.tsx`)**:
      - Removed `profile?.avatar_url` and `doctor.avatar_url` fallbacks from `clinicLogo` so personal avatars are never displayed as the clinic logo when `clinic_logo_url` / `app_icon_url` are unset; `clinicLogo` falls back directly to `DEFAULT_CLINIC_LOGO`.
      - Extracted shared `handleClinicLogoError` helper that clears `target.onerror = null` and checks `target.getAttribute("src") !== DEFAULT_CLINIC_LOGO` to prevent infinite `onError` loops.
 - **Verification**:
-  - Updated `scripts/test_calendar_utils.mjs`, `scripts/tests/dashboard/test_dashboard_header.mjs`, and `backend/tests/test_working_hours_engine.py` (`test_alembic_migration_016_aligns_legacy_closed_days`).
-  - `npm test`, `npm run lint`, and `pytest backend/tests/test_working_hours_engine.py` all pass.
+  - Updated `scripts/tests/calendar/test_calendar_utils.mjs`, `scripts/tests/dashboard/test_dashboard_header.mjs`, and `backend/tests/appointments/test_working_hours_engine.py` (`test_alembic_migration_014_aligns_legacy_closed_days`).
+  - `npm test`, `npm run lint`, and `pytest backend/tests/appointments/test_working_hours_engine.py` all pass.

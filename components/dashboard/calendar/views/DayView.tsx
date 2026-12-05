@@ -16,6 +16,7 @@ import {
   getSlotShiftTheme,
   SHIFT_THEME_PALETTES,
   DEFAULT_WORKING_HOURS,
+  resolveCellEvents,
 } from "../calendarUtils";
 import Badge from "@/components/ui/Badge";
 
@@ -46,13 +47,11 @@ export default function DayView({
     () => getDayStatus(selectedDate, workingHoursConfig, events),
     [selectedDate, workingHoursConfig, events]
   );
-
   // Only show working hours slots (active shifts) or slots that contain scheduled events
   const dayIndex = new Date(`${selectedDate}T00:00:00`).getDay();
   const workingTimeRows = useMemo(() => {
     return getWorkingHoursTimeRows(workingHoursConfig, events, dayIndex);
   }, [workingHoursConfig, events, dayIndex]);
-
   // Calculate unbooked empty 30-minute slots count within active working shifts and open days
   const emptySlotsCount = useMemo(() => {
     return workingTimeRows.filter((timeRow) => {
@@ -80,7 +79,7 @@ export default function DayView({
                 key={shift.id || idx}
                 className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
               >
-                <span className={`w-2 h-2 rounded-full ${theme.indicator} shrink-0`} />
+                <span className={`w-2 h-2 rounded-full ${theme.indicator} shrink-0`} aria-hidden="true" />
                 <span className="font-semibold text-[11px]">
                   {shift.label || `Schedule ${idx + 1}`} ({format12Hour(shift.start)} – {format12Hour(shift.end)})
                 </span>
@@ -93,11 +92,11 @@ export default function DayView({
           <span className="hidden sm:inline">Dynamic Schedule Slots</span>
           <span className="hidden sm:inline text-slate-300">•</span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+            <span className="w-1.5 h-1.5 rounded-full bg-brand-500" aria-hidden="true"></span>
             Appointment (Patient)
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true"></span>
             Doctor Leave
           </span>
         </div>
@@ -193,26 +192,22 @@ export default function DayView({
                   doesEventOverlapSlot(ev, slotStart, slotEnd)
                 );
 
-                const apptEvents = cellEvents.filter((ev) => ev.type === "APPOINTMENT");
-                const leaveEvent = cellEvents.find(
-                  (ev) => ev.type === "LEAVE" || ev.type === "HOLIDAY"
-                );
-                const blockedEvent = cellEvents.find((ev) => ev.type === "BLOCKED");
+                const { apptEvents, leaveEvent, blockedEvent } = resolveCellEvents(cellEvents);
 
                 // 1. Booked Patient Appointments (Supports multi-doctor concurrent bookings)
-                if (apptEvents.length > 0) {
+                if (apptEvents && apptEvents.length > 0) {
                   return (
                     <React.Fragment key={timeRow}>
                       {shiftDivider}
-                      <div className="space-y-1.5">
-                        {apptEvents.map((event, aIdx) => {
+                      <div className="space-y-1.5 w-full">
+                        {apptEvents.map((event, idx) => {
                           const patientName = event.patient_name || "Patient";
                           const reason = event.reason || "General Visit";
                           const docName = event.doctor_name || event.staff_name || "Assigned Doctor";
 
                           return (
                             <div
-                              key={event.appointment_id || aIdx}
+                              key={event.appointment_id || event.id || `${timeRow}-${event.staff_id || event.doctor_id || idx}`}
                               onClick={() => onEventClick(event, selectedDate)}
                               className={`p-2.5 sm:p-3.5 rounded-xl transition-all flex items-center justify-between gap-2 sm:gap-3 cursor-pointer ${prefStyles.bookedBorder}`}
                             >
@@ -224,7 +219,7 @@ export default function DayView({
                                 </div>
 
                                 <div className="min-w-0 flex-1 truncate text-xs text-slate-900 flex items-center gap-2">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-brand-600 shrink-0" aria-hidden="true" />
                                   <span className="font-bold text-slate-900 truncate">
                                     {patientName}
                                   </span>

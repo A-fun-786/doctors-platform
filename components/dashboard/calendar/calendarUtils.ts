@@ -242,7 +242,6 @@ export function getDayStatus(
   if (enabledShifts.length === 0) {
     return { text: "Closed", color: "bg-red-50 text-red-600 border-red-200" };
   }
-
   return { text: "Clinic Open", color: "bg-emerald-50 text-emerald-700 border-emerald-200" };
 }
 
@@ -704,3 +703,36 @@ export function getSlotShiftTheme(time24: string, config?: WorkingHoursConfig, d
 
   return SHIFT_THEME_PALETTES[0];
 }
+
+export interface ResolvedCellEvents {
+  apptEvents: CalendarEvent[];
+  apptEvent?: CalendarEvent;
+  leaveEvents: CalendarEvent[];
+  leaveEvent?: CalendarEvent;
+  blockedEvents: CalendarEvent[];
+  blockedEvent?: CalendarEvent;
+  hasEvents: boolean;
+}
+
+/**
+ * Resolves overlapping cell events for a given calendar slot.
+ * Identifies appointment(s), leave/holiday, or blocked periods cleanly.
+ * Preserves all concurrent appointments in multi-practitioner clinics via apptEvents
+ * while retaining apptEvent (first match) for backward compatibility.
+ */
+export function resolveCellEvents(cellEvents: CalendarEvent[]): ResolvedCellEvents {
+  const apptEvents = cellEvents.filter((ev) => ev.type === "APPOINTMENT");
+  const leaveEvents = cellEvents.filter((ev) => ev.type === "LEAVE" || ev.type === "HOLIDAY");
+  const blockedEvents = cellEvents.filter((ev) => ev.type === "BLOCKED");
+
+  return {
+    apptEvents,
+    apptEvent: apptEvents[0],
+    leaveEvents,
+    leaveEvent: leaveEvents[0],
+    blockedEvents,
+    blockedEvent: blockedEvents[0],
+    hasEvents: cellEvents.length > 0,
+  };
+}
+

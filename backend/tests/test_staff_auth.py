@@ -64,6 +64,7 @@ def doctor_fixture(db_session):
         phone="+919876543210",
         speciality="General Medicine",
         is_active=True,
+        email_verified=True,
         hashed_password=hash_password("DoctorPass123!"),
     )
     db_session.add(doctor)
@@ -1086,8 +1087,13 @@ def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture,
     )
     assert bad_res.status_code == 400
 
-    # Valid PNG magic bytes accepted for Staff A
-    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    # Valid PNG accepted for Staff A
+    import io as _io
+    from PIL import Image
+
+    img_buf = _io.BytesIO()
+    Image.new("RGB", (4, 4), color="green").save(img_buf, format="PNG")
+    png_bytes = img_buf.getvalue()
     upload_res = client.post(
         "/api/v1/auth/avatar",
         files={"file": ("neha.png", png_bytes, "image/png")},

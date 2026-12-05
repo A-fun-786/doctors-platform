@@ -51,6 +51,21 @@ class DoctorProfileUpdateRequest(BaseModel):
     services: Optional[ServicesConfig] = None
     onboarding_completed: Optional[bool] = None
 
+    @field_validator("avatar_url", "app_icon_url", mode="after")
+    @classmethod
+    def validate_safe_asset_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        lowered = cleaned.lower()
+        if lowered.startswith(("https://", "http://")):
+            return cleaned
+        if cleaned.startswith("/") and not cleaned.startswith("//"):
+            return cleaned
+        raise ValueError("Asset URL must be a valid http(s):// URL or a root-relative /path.")
+
 
 class ClinicSettingsResponse(BaseModel):
     """Clinic-centric settings shared across clinic owner and staff members."""
@@ -153,13 +168,18 @@ class AppointmentBookingRequest(BaseModel):
     patient_phone: str = Field(..., min_length=7)
     appointment_date: str
     appointment_time: str
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
     appointment_type: str = "in_clinic"  # "in_clinic" | "video_consultation"
-    staff_id: Optional[uuid.UUID] = None
     notes: Optional[str] = None
+    staff_id: Optional[str] = None
 
 
 class AppointmentBookingResponse(BaseModel):
     booking_id: str
+    appointment_id: Optional[str] = None
+    staff_id: Optional[str] = None
+    staff_name: Optional[str] = None
     status: str
     message: str
     details: Dict[str, Any]

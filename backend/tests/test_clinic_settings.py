@@ -15,6 +15,13 @@ from app.models.tenant import Tenant
 from app.models.staff import StaffMember
 from app.core.security import create_access_token, hash_password
 
+
+def _make_image_bytes(fmt: str = "PNG") -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color="blue").save(buf, format=fmt)
+    return buf.getvalue()
+
 TEST_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
     TEST_DATABASE_URL,
@@ -174,7 +181,7 @@ def test_clinic_logo_upload_is_atomic_and_rejects_svg(client, db_session):
     png_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32), "image/png")},
+        files={"file": ("logo.png", io.BytesIO(_make_image_bytes("PNG")), "image/png")},
     )
     assert png_res.status_code == 200
     logo_url = png_res.json()["clinic_logo_url"]
@@ -246,7 +253,7 @@ def test_clinic_logo_ignores_spoofed_filename_extension(client, db_session):
     res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("evil.svg", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+        files={"file": ("evil.svg", io.BytesIO(_make_image_bytes("PNG")), "image/png")},
     )
     assert res.status_code == 200
     logo_url = res.json()["clinic_logo_url"]
@@ -274,7 +281,7 @@ def test_clinic_logo_rejects_empty_file_and_spoofed_magic_bytes(client, db_sessi
     jpg_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("logo.jpg", io.BytesIO(b"\xff\xd8\xff\xe0" + b"\x00" * 16), "image/jpeg")},
+        files={"file": ("logo.jpg", io.BytesIO(_make_image_bytes("JPEG")), "image/jpeg")},
     )
     assert jpg_res.status_code == 200
     assert jpg_res.json()["clinic_logo_url"].endswith(".jpg")
@@ -282,7 +289,7 @@ def test_clinic_logo_rejects_empty_file_and_spoofed_magic_bytes(client, db_sessi
     webp_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("logo.webp", io.BytesIO(b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 8), "image/webp")},
+        files={"file": ("logo.webp", io.BytesIO(_make_image_bytes("WEBP")), "image/webp")},
     )
     assert webp_res.status_code == 200
     assert webp_res.json()["clinic_logo_url"].endswith(".webp")
@@ -310,20 +317,20 @@ def test_clinic_logo_rejects_oversized_file_and_accepts_parameterized_content_ty
     _, tenant, _, owner_token, _ = _seed_clinic(db_session)
     headers = {"Authorization": f"Bearer {owner_token}"}
 
-    # > 2MB rejected with 400
+    # > 2MB rejected with 413
     oversized = b"\x89PNG\r\n\x1a\n" + b"\x00" * (2 * 1024 * 1024 + 1)
     big_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
         files={"file": ("big.png", io.BytesIO(oversized), "image/png")},
     )
-    assert big_res.status_code == 400
+    assert big_res.status_code == 413
 
     # Parameterized Content-Type accepted
     param_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png; charset=binary")},
+        files={"file": ("logo.png", io.BytesIO(_make_image_bytes("PNG")), "image/png; charset=binary")},
     )
     assert param_res.status_code == 200
     storage_path = param_res.json()["storage_path"]
@@ -479,7 +486,7 @@ def test_normalizing_legacy_logo_path_does_not_delete_active_file_and_resolves_a
     upload_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers,
-        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+        files={"file": ("logo.png", io.BytesIO(_make_image_bytes("PNG")), "image/png")},
     )
     assert upload_res.status_code == 200
     storage_path = upload_res.json()["storage_path"]
@@ -518,7 +525,7 @@ def test_clinic_settings_rejects_cross_tenant_logo_reference(client, db_session,
     upload_res = client.post(
         "/api/v1/doctor/clinic-logo",
         headers=headers_a,
-        files={"file": ("logo.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16), "image/png")},
+        files={"file": ("logo.png", io.BytesIO(_make_image_bytes("PNG")), "image/png")},
     )
     assert upload_res.status_code == 200
     storage_path_a = upload_res.json()["storage_path"]

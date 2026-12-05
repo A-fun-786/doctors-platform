@@ -7,6 +7,7 @@ from app.api.deps import get_current_doctor, require_doctor_owner
 from app.api.routes.auth import save_user_avatar
 from app.core.database import get_db
 from app.core.storage import get_storage, normalize_storage_key, resolve_storage_url
+from app.core.uploads import validate_and_sanitize_image
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
 from app.schemas.profile import (
@@ -16,24 +17,6 @@ from app.schemas.profile import (
     DoctorProfileUpdateRequest,
     ServicesConfig,
 )
-
-ALLOWED_IMAGE_EXTENSIONS: dict[str, str] = {
-    "image/png": ".png",
-    "image/jpeg": ".jpg",
-    "image/webp": ".webp",
-}
-MAX_CLINIC_LOGO_BYTES = 2 * 1024 * 1024
-
-
-def _has_valid_image_signature(header: bytes, content_type: str) -> bool:
-    """Verify file magic bytes match the declared raster image MIME type."""
-    if content_type == "image/png":
-        return header.startswith(b"\x89PNG\r\n\x1a\n")
-    if content_type == "image/jpeg":
-        return header.startswith(b"\xff\xd8\xff")
-    if content_type == "image/webp":
-        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
-    return False
 
 router = APIRouter(prefix="/doctor", tags=["doctor"])
 
@@ -253,45 +236,16 @@ def upload_clinic_logo(
             detail="Clinic workspace not found for this account.",
         )
 
-    content_type = (file.content_type or "").split(";")[0].strip().lower()
-    if content_type not in ALLOWED_IMAGE_EXTENSIONS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file must be a valid raster image (PNG, JPG, or WebP).",
-        )
-
-    file.file.seek(0, 2)
-    size = file.file.tell()
-    file.file.seek(0)
-    if size == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded image file cannot be empty.",
-        )
-    if size > MAX_CLINIC_LOGO_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Image file size must be less than 2MB.",
-        )
-
-    header = file.file.read(12)
-    file.file.seek(0)
-    if not _has_valid_image_signature(header, content_type):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File contents do not match a valid PNG, JPG, or WebP image.",
-        )
+    sanitized_bytes, ext, canonical_mime = validate_and_sanitize_image(file)
 
     storage = get_storage()
-    # Derive extension strictly from validated MIME type rather than untrusted filename
-    ext = ALLOWED_IMAGE_EXTENSIONS[content_type]
     filename = f"clinic_logo_{tenant.id}_{uuid.uuid4().hex[:6]}{ext}"
     storage_path = f"clinic_logos/{filename}"
 
     storage.save_file(
-        file.file,
+        sanitized_bytes,
         destination_path=storage_path,
-        content_type=content_type,
+        content_type=canonical_mime,
     )
     file_url = storage.get_url(storage_path)
 
