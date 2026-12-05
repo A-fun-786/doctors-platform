@@ -2,6 +2,7 @@ import uuid
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
+import structlog
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -85,6 +86,17 @@ def get_current_doctor(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+        request.state.actor_type = "staff"
+        request.state.actor_id = str(staff.id)
+        request.state.actor_role = staff.role
+        request.state.tenant_doctor_id = str(doctor.id)
+        structlog.contextvars.bind_contextvars(
+            actor_type="staff",
+            actor_id=str(staff.id),
+            actor_role=staff.role,
+            tenant_doctor_id=str(doctor.id),
+        )
+
         if staff.must_change_password:
             path = request.url.path.rstrip("/")
             allowed_paths = {
@@ -124,6 +136,17 @@ def get_current_doctor(
             detail="Credentials have changed. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    request.state.actor_type = "doctor"
+    request.state.actor_id = str(doctor.id)
+    request.state.actor_role = "Clinic Admin"
+    request.state.tenant_doctor_id = str(doctor.id)
+    structlog.contextvars.bind_contextvars(
+        actor_type="doctor",
+        actor_id=str(doctor.id),
+        actor_role="Clinic Admin",
+        tenant_doctor_id=str(doctor.id),
+    )
 
     doctor._current_staff = None
     doctor._is_staff = False

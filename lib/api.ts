@@ -404,6 +404,48 @@ export function removeAuthToken(): void {
   localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
 }
 
+export const AUTH_FORBIDDEN_EVENT = "dp:auth-forbidden";
+
+/**
+ * Returns true if a StorageEvent key affects the active authentication token.
+ */
+export function isAuthStorageKey(key: string | null): boolean {
+  return (
+    key === null ||
+    key === TOKEN_STORAGE_KEY ||
+    key === BRAND_CONFIG.storage.legacyAuthTokenKey
+  );
+}
+
+/**
+ * Subscribe to cross-tab authentication token changes via the browser `storage` event.
+ * Returns an unsubscribe cleanup function.
+ */
+export function subscribeToAuthSessionChanges(
+  onSessionChange: (newToken: string | null) => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleStorage = (event: StorageEvent) => {
+    if (!isAuthStorageKey(event.key)) return;
+    onSessionChange(getAuthToken());
+  };
+  window.addEventListener("storage", handleStorage);
+  return () => window.removeEventListener("storage", handleStorage);
+}
+
+/**
+ * Subscribe to authenticated 403 Forbidden API responses so the active shell
+ * can verify whether the stored session changed in another tab.
+ */
+export function subscribeToForbiddenResponses(
+  onForbidden: () => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleForbidden = () => onForbidden();
+  window.addEventListener(AUTH_FORBIDDEN_EVENT, handleForbidden);
+  return () => window.removeEventListener(AUTH_FORBIDDEN_EVENT, handleForbidden);
+}
+
 export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
@@ -533,6 +575,18 @@ export async function apiFetch<T = unknown>(
         { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
         new Error(errorDetail)
       );
+
+      if (
+        requireAuth &&
+        response.status === 403 &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(
+          new CustomEvent(AUTH_FORBIDDEN_EVENT, {
+            detail: { endpoint, status: response.status, message: errorDetail },
+          })
+        );
+      }
 
       throw new ApiError(errorDetail, response.status);
     }

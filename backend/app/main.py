@@ -108,6 +108,11 @@ async def request_lifecycle_middleware(request: Request, call_next):
             "duration_ms": duration_ms,
             "client_ip": client_ip,
         }
+        if hasattr(request.state, "actor_type"):
+            log_data["actor_type"] = request.state.actor_type
+            log_data["actor_id"] = request.state.actor_id
+            log_data["actor_role"] = request.state.actor_role
+            log_data["tenant_doctor_id"] = request.state.tenant_doctor_id
 
         if response.status_code >= 500:
             logger.error("http_request_server_error", **log_data)
