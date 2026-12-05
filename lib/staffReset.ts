@@ -1,5 +1,5 @@
 export const OTP_LENGTH = 6;
-export const STAFF_USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,}$/;
+export const STAFF_USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,}(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?$/;
 export const RATE_LIMIT_MESSAGE =
   "Too many attempts. Ask your clinic admin for a fresh code and try again in a few minutes.";
 
@@ -126,11 +126,11 @@ export function validateStaffResetInput(params: {
   if (!cleanUsername) {
     return "Please enter your Staff User ID.";
   }
-  if (cleanUsername.includes("@")) {
-    return "Staff User ID cannot contain '@'. Enter the User ID assigned by your clinic.";
+  if (cleanUsername.startsWith("@")) {
+    return "Staff User ID cannot start with '@'. Enter the User ID assigned by your clinic.";
   }
   if (!STAFF_USERNAME_REGEX.test(cleanUsername)) {
-    return "Enter a valid Staff User ID (at least 3 characters: letters, numbers, dots, underscores, or hyphens).";
+    return "Enter a valid Staff User ID (e.g. name@clinicname.gosmartclinic.com or your clinic-assigned ID).";
   }
   if (!/^\d{6}$/.test(params.code)) {
     return "Please enter the full 6-digit code from your clinic administrator.";

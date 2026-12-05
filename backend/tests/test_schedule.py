@@ -632,18 +632,29 @@ def test_per_day_working_hours_update_and_slot_generation(client, doctor_a, head
     assert get_res.status_code == 200
     assert get_res.json()["day_schedules"]["6"][0]["end"] == "10:00"
 
-    # Monday 2026-12-07 -> 4 slots (09:00..11:00)
-    mon_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-07", headers=headers_a)
+    def _next_future_weekday(target_weekday: int) -> str:
+        from datetime import date, timedelta
+        today = date.today()
+        days_ahead = (target_weekday - today.weekday()) % 7
+        if days_ahead == 0:
+            days_ahead = 7
+        return (today + timedelta(days=days_ahead)).isoformat()
+
+    # Next future Monday -> 4 slots (09:00..11:00)
+    mon_date = _next_future_weekday(0)
+    mon_slots = client.get(f"/api/v1/doctor/available-slots?date={mon_date}", headers=headers_a)
     assert mon_slots.status_code == 200
     assert len(mon_slots.json()) == 4
 
-    # Saturday 2026-12-05 -> 2 slots (09:00..10:00)
-    sat_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-05", headers=headers_a)
+    # Next future Saturday -> 2 slots (09:00..10:00)
+    sat_date = _next_future_weekday(5)
+    sat_slots = client.get(f"/api/v1/doctor/available-slots?date={sat_date}", headers=headers_a)
     assert sat_slots.status_code == 200
     assert len(sat_slots.json()) == 2
 
-    # Sunday 2026-12-06 -> closed -> 0 slots
-    sun_slots = client.get("/api/v1/doctor/available-slots?date=2026-12-06", headers=headers_a)
+    # Next future Sunday -> closed -> 0 slots
+    sun_date = _next_future_weekday(6)
+    sun_slots = client.get(f"/api/v1/doctor/available-slots?date={sun_date}", headers=headers_a)
     assert sun_slots.status_code == 200
     assert sun_slots.json() == []
 

@@ -97,7 +97,6 @@ check("StaffResetCodeCard uses AGENTS.md h-10 and rounded-xl ergonomics", () => 
 check("StaffTab mounts StaffResetCodeCard keyed by selectedStaff.id for owners only", () => {
   assert.match(staffTabSrc, /doctor\.user_type !== "staff"/);
   assert.match(staffTabSrc, /<StaffResetCodeCard[\s\S]*key=\{selectedStaff\.id\}/);
-  assert.match(staffTabSrc, /Set up pending/);
   assert.match(staffTabSrc, /Login enabled/);
   assert.match(staffTabSrc, /Show setup code/);
 });

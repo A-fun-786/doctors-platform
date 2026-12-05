@@ -142,6 +142,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
   const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
+  const isAddUsernameManualRef = useRef(false);
+  const setAddUsernameManual = (manual: boolean) => {
+    isAddUsernameManualRef.current = manual;
+    setIsAddUsernameManual(manual);
+  };
   const [isGeneratingAddUsername, setIsGeneratingAddUsername] = useState(false);
   const [isGeneratingEditUsername, setIsGeneratingEditUsername] = useState(false);
   const addSuggestSeqRef = useRef(0);
@@ -167,12 +172,12 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     try {
       const res = await suggestStaffUsername(fullName.trim() || "staff");
       if (addSuggestSeqRef.current !== seq) return;
-      if (forceOverwrite || !isAddUsernameManual) {
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
         setStaffForm((prev) => ({ ...prev, username: res.username }));
       }
     } catch {
       if (addSuggestSeqRef.current !== seq) return;
-      if (forceOverwrite || !isAddUsernameManual) {
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
         const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
         if (fallback && !fallback.startsWith("username@")) {
           setStaffForm((prev) => ({ ...prev, username: fallback }));
@@ -305,7 +310,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           : `${created.role} ${created.full_name} added to staff roster.`
       );
       setIsAddStaffOpen(false);
-      setIsAddUsernameManual(false);
+      setAddUsernameManual(false);
 
       if (created.can_login) {
         setCredentialsModal({ staff: created });
@@ -789,7 +794,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                         value={staffForm.username}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setIsAddUsernameManual(val.trim().length > 0);
+                          setAddUsernameManual(val.trim().length > 0);
                           setStaffForm({ ...staffForm, username: val });
                         }}
                         className="flex-1 h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
@@ -798,7 +803,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                         type="button"
                         disabled={isGeneratingAddUsername}
                         onClick={() => {
-                          setIsAddUsernameManual(false);
+                          setAddUsernameManual(false);
                           requestSuggestedAddUsername(staffForm.full_name, true);
                         }}
                         className="h-10 px-3.5 shrink-0 inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all shadow-2xs"

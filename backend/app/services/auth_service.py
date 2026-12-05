@@ -380,6 +380,11 @@ class AuthService:
         # Branch 1: Staff Portal Sign-In (Direct Staff Lookup by User ID)
         # -------------------------------------------------------------
         if portal_type == "staff":
+            if identifier.startswith("@"):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid User ID or password",
+                )
             staff = db.query(StaffMember).filter(
                 func.lower(StaffMember.username) == norm_identifier,
                 StaffMember.can_login.is_(True),

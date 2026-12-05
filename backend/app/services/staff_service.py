@@ -247,7 +247,8 @@ class StaffService:
             self.db.rollback()
             if auto_generated_username:
                 # Concurrent insert may have claimed the generated username; retry with a unique suffix
-                staff.username = f"staff.{uuid.uuid4().hex[:6]}"
+                domain_part = username.split("@", 1)[1] if "@" in username else "clinic.gosmartclinic.com"
+                staff.username = f"staff.{uuid.uuid4().hex[:6]}@{domain_part}"
                 self.db.add(staff)
                 try:
                     self.db.commit()
