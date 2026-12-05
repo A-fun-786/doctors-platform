@@ -220,9 +220,12 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   const [googleScriptError, setGoogleScriptError] = useState(false);
   const [googleRetryCount, setGoogleRetryCount] = useState(0);
   const [resetSuccess, setResetSuccess] = useState(false);
+  const [verifiedRedirecting, setVerifiedRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const googleButtonRef = useRef<HTMLDivElement>(null);
+  const autoVerifiedTokenRef = useRef<string | null>(null);
+  const isVerifyingRef = useRef(false);
   const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
   const pwdValidation = validatePassword(password);
 
@@ -317,6 +320,8 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   }, [googleClientId, mode, step, googleRetryCount]);
 
   const handleVerifyCode = async (codeToVerify?: string) => {
+    if (isVerifyingRef.current || verifiedRedirecting) return;
+
     const rawCode = (codeToVerify || verificationCode).trim();
     const cleanEmail = email.trim();
     if (!rawCode) {
@@ -324,6 +329,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       return;
     }
 
+    isVerifyingRef.current = true;
     try {
       setLoading(true);
       setError(null);
@@ -334,6 +340,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         code: rawCode.length === 6 ? rawCode : undefined,
         token: rawCode.length !== 6 ? rawCode : undefined,
       });
+
+      setVerifiedRedirecting(true);
+      setInfoMessage("Email verified! Redirecting to your clinic workspace...");
 
       logger.info("Auth", "Doctor email successfully verified", {
         doctorId: authData?.doctor?.id,
@@ -346,6 +355,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         router.push("/dashboard");
       }
     } catch (err: unknown) {
+      isVerifyingRef.current = false;
       const errMsg = err instanceof Error ? err.message : "Email verification failed. Please try again.";
       logger.error("Verification failure", err, { email, code: rawCode }, "Auth");
       setError(errMsg);
@@ -354,13 +364,14 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
     }
   };
 
-  // If page loaded in verify mode with an initial token, automatically attempt verification
+  // If page loaded in verify mode with an initial token, automatically attempt verification once per token
   useEffect(() => {
-    if (initialToken && mode === "verify") {
+    if (initialToken && mode === "verify" && autoVerifiedTokenRef.current !== initialToken) {
+      autoVerifiedTokenRef.current = initialToken;
       handleVerifyCode(initialToken);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialToken, mode]);
 
   const handleResend = async () => {
     const cleanEmail = email.trim();
@@ -368,7 +379,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setError("Please enter your email address to resend verification code.");
       return;
     }
-    if (cooldown > 0 || resending) return;
+    if (cooldown > 0 || resending || verifiedRedirecting) return;
 
     try {
       setResending(true);
@@ -376,6 +387,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setInfoMessage(null);
 
       const res = await resendVerificationEmail(cleanEmail);
+      setVerificationCode("");
       setInfoMessage(res.message || "A fresh verification code has been sent to your email.");
       setCooldown(60);
     } catch (err: unknown) {
@@ -546,7 +558,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                   inputMode="numeric"
                   autoFocus
                   required
-                  disabled={loading}
+                  disabled={loading || verifiedRedirecting}
                   value={verificationCode}
                   onChange={(e) => {
                     setVerificationCode(e.target.value);
@@ -559,11 +571,17 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
 
               <button
                 type="submit"
-                disabled={loading || !verificationCode.trim()}
+                disabled={loading || verifiedRedirecting || !verificationCode.trim()}
                 className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-50 cursor-pointer"
               >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Verify & Activate Practice</span>
+                {(loading || verifiedRedirecting) && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {verifiedRedirecting
+                    ? "Verified! Redirecting..."
+                    : loading
+                      ? "Verifying..."
+                      : "Verify & Activate Practice"}
+                </span>
               </button>
             </form>
 
@@ -572,7 +590,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 <span>Didn&apos;t receive the code?</span>
                 <button
                   type="button"
-                  disabled={cooldown > 0 || resending}
+                  disabled={cooldown > 0 || resending || verifiedRedirecting}
                   onClick={handleResend}
                   className="font-medium text-brand-600 hover:text-brand-700 hover:underline disabled:text-slate-400 disabled:no-underline flex items-center gap-1 cursor-pointer"
                 >
@@ -581,18 +599,28 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setStep("auth");
-                  setError(null);
-                  setInfoMessage(null);
-                }}
-                className="text-xs text-slate-500 hover:text-slate-800 transition-colors cursor-pointer inline-flex items-center gap-1 mt-1"
-              >
-                <ArrowLeft className="w-3 h-3" />
-                <span>Change email address</span>
-              </button>
+              <div className="flex items-center gap-4 mt-1">
+                <button
+                  type="button"
+                  disabled={verifiedRedirecting}
+                  onClick={() => {
+                    setStep("auth");
+                    setError(null);
+                    setInfoMessage(null);
+                  }}
+                  className="text-xs text-slate-500 hover:text-slate-800 transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <ArrowLeft className="w-3 h-3" />
+                  <span>Change email address</span>
+                </button>
+
+                <Link
+                  href="/login"
+                  className="text-xs font-medium text-brand-600 hover:text-brand-700 hover:underline"
+                >
+                  Sign in instead
+                </Link>
+              </div>
             </div>
           </div>
         ) : (

@@ -774,11 +774,16 @@ class AuthService:
                 detail="Invalid verification code or token.",
             )
 
-        # Handle already used token
+        # Handle already used or superseded token
         if token_record.used_at is not None:
+            if doctor.email_verified:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Verification token has already been used. Your email is already verified — please sign in.",
+                )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Verification token has already been used.",
+                detail="Verification token has already been used or superseded. Please enter your latest code or request a new one.",
             )
 
         # Ensure expires_at is timezone-aware
