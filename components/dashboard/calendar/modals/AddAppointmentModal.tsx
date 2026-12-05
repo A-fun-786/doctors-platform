@@ -9,6 +9,8 @@ import {
   format12Hour,
   addMinutesToTime,
   findConflictingEvents,
+  formatDateToYYYYMMDD,
+  isSlotInPast,
 } from "../calendarUtils";
 
 interface AddAppointmentModalProps {
@@ -100,6 +102,9 @@ export default function AddAppointmentModal({
   }, [startTime, endTime, existingEvents, staffId]);
 
   const hasConflict = conflicts.length > 0;
+  const now = new Date();
+  const todayStr = formatDateToYYYYMMDD(now);
+  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime, now);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Book Patient Appointment">
@@ -178,6 +183,7 @@ export default function AddAppointmentModal({
           <input
             id="add-appointment-date"
             type="date"
+            min={todayStr}
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="w-full h-10 px-3.5 text-xs border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 font-medium transition-all"
@@ -270,8 +276,27 @@ export default function AddAppointmentModal({
           </div>
         )}
 
+        {/* Past-Date / Elapsed-Slot Warning Banner */}
+        {isPast && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-1 animate-fadeIn">
+            <div className="flex items-start gap-2 text-red-800">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-bold">
+                  {isPastDate ? "Past Date Selected" : "Elapsed Time Slot"}
+                </div>
+                <div className="text-[11px] text-red-700 mt-0.5">
+                  {isPastDate
+                    ? "Cannot create an appointment on a past date. Please choose today or a future date."
+                    : "Cannot create an appointment in an elapsed time slot. Please select a future time slot."}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Success Confirmation when no conflict */}
-        {!hasConflict && startTime && (
+        {!hasConflict && !isPast && startTime && (
           <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50/60 border border-emerald-200/80 p-2 rounded-lg">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
             <span>
@@ -306,7 +331,7 @@ export default function AddAppointmentModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || hasConflict || practitioners.length === 0 || !staffId}
+            disabled={submitting || hasConflict || isPast || practitioners.length === 0 || !staffId}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}

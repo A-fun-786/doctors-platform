@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
 import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
-import { format12Hour, findConflictingEvents } from "../calendarUtils";
+import { format12Hour, findConflictingEvents, isSlotInPast } from "../calendarUtils";
 
 export interface SlotBookingFormData {
   staffId?: string;
@@ -195,11 +195,13 @@ export default function SlotActionModal({
   }, [startTime, endTime, existingEvents, activeTab, staffId]);
 
   const hasConflict = conflicts.length > 0;
+  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime);
 
   // Validation: 5 mandatory fields for booking
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
   const isBookingValid = useMemo(() => {
     return (
+      !isPast &&
       Boolean(staffId) &&
       practitioners.length > 0 &&
       patientName.trim().length >= 1 &&
@@ -213,6 +215,7 @@ export default function SlotActionModal({
       !hasConflict
     );
   }, [
+    isPast,
     staffId,
     practitioners.length,
     patientName,
@@ -326,6 +329,23 @@ export default function SlotActionModal({
                 {conflicts[0].type.toLowerCase()} (
                 {conflicts[0].patient_name || conflicts[0].reason || "occupied"}
                 ). Booking or leave is disabled until the slot is cleared.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Past-Date / Elapsed-Slot Warning Banner (Booking Tab Only) */}
+        {activeTab === "booking" && isPast && (
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-bold">
+                {isPastDate ? "Past Date Selected" : "Elapsed Time Slot"}
+              </p>
+              <p className="text-[11px] text-rose-700 mt-0.5">
+                {isPastDate
+                  ? "Cannot create an appointment on a past date."
+                  : "Cannot create an appointment in an elapsed time slot."}
               </p>
             </div>
           </div>

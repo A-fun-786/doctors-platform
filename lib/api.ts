@@ -573,7 +573,7 @@ export async function apiFetch<T = unknown>(
         "ApiClient",
         `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
         { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
-        new Error(errorDetail)
+        response.status >= 500 ? new Error(errorDetail) : undefined
       );
 
       if (
@@ -606,7 +606,11 @@ export async function apiFetch<T = unknown>(
     return (await response.json()) as T;
   } catch (err: unknown) {
     const durationMs = performance.now() - startTime;
-    if (err instanceof Error && !err.message.includes("Session expired")) {
+    if (
+      err instanceof Error &&
+      !(err instanceof ApiError) &&
+      !err.message.includes("Session expired")
+    ) {
       logger.error(
         "ApiClient",
         `Fetch failure for ${method} ${endpoint}: ${err.message}`,

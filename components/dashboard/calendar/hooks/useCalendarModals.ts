@@ -10,6 +10,8 @@ import { BlockType, SelectedEventState } from "../types";
 import {
   findConflictingEvents,
   isIntervalOverlapping,
+  formatDateToYYYYMMDD,
+  isSlotInPast,
   WorkingHoursConfig,
   getDoctorWorkingHours,
   saveDoctorWorkingHours,
@@ -31,7 +33,7 @@ export function useCalendarModals() {
   const [workingHoursConfig, setWorkingHoursConfig] = useState<WorkingHoursConfig>(getDoctorWorkingHours);
 
   // Common Form states
-  const [modalDate, setModalDate] = useState("2026-10-19");
+  const [modalDate, setModalDate] = useState(() => formatDateToYYYYMMDD(new Date()));
   const [modalStartTime, setModalStartTime] = useState("09:00");
   const [modalEndTime, setModalEndTime] = useState("13:00");
   const [modalSubmitting, setModalSubmitting] = useState(false);
@@ -49,8 +51,8 @@ export function useCalendarModals() {
   // Open modal helpers
 
   const openAddAppointment = useCallback(
-    (date = "2026-10-19", start = "10:00", end = "10:30", staffId = "") => {
-      setModalDate(date);
+    (date?: string, start = "10:00", end = "10:30", staffId = "") => {
+      setModalDate(date || formatDateToYYYYMMDD(new Date()));
       setModalStartTime(start);
       setModalEndTime(end);
       setSelectedStaffId(staffId);
@@ -63,8 +65,8 @@ export function useCalendarModals() {
   );
 
   const openBlockModal = useCallback(
-    (date = "2026-10-19", start = "10:00", end = "13:00") => {
-      setModalDate(date);
+    (date?: string, start = "10:00", end = "13:00") => {
+      setModalDate(date || formatDateToYYYYMMDD(new Date()));
       setModalStartTime(start);
       setModalEndTime(end);
       setBlockType("BLOCKED");
@@ -106,6 +108,16 @@ export function useCalendarModals() {
 
       if (endM <= startM) {
         showToast("Invalid time selection: End time must be after start time.");
+        return;
+      }
+
+      const pastStatus = isSlotInPast(modalDate, modalEndTime);
+      if (pastStatus.isPastDate) {
+        showToast("Cannot create an appointment on a past date.");
+        return;
+      }
+      if (pastStatus.isElapsedSlot) {
+        showToast("Cannot create an appointment in an elapsed time slot.");
         return;
       }
 
@@ -212,6 +224,16 @@ export function useCalendarModals() {
       showToast: (msg: string) => void,
       existingEvents: CalendarEvent[] = []
     ) => {
+      const pastStatus = isSlotInPast(modalDate, modalEndTime);
+      if (pastStatus.isPastDate) {
+        showToast("Cannot create an appointment on a past date.");
+        return;
+      }
+      if (pastStatus.isElapsedSlot) {
+        showToast("Cannot create an appointment in an elapsed time slot.");
+        return;
+      }
+
       const conflicts = findConflictingEvents(modalStartTime, modalEndTime, existingEvents, data.staffId);
       if (conflicts.length > 0) {
         const first = conflicts[0];

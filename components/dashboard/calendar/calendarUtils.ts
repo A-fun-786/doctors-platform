@@ -137,6 +137,42 @@ export function formatDateToYYYYMMDD(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+export interface PastSlotStatus {
+  isPastDate: boolean;
+  isElapsedSlot: boolean;
+  isPast: boolean;
+}
+
+/**
+ * Determine whether a local calendar date or today's slot end time ("HH:MM") has already passed.
+ * Mirrors backend _validate_slot_not_in_past (date < today, or date === today && end_time <= now).
+ */
+export function isSlotInPast(
+  dateStr: string,
+  endTime24?: string,
+  now: Date = new Date()
+): PastSlotStatus {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { isPastDate: false, isElapsedSlot: false, isPast: false };
+  }
+
+  const todayStr = formatDateToYYYYMMDD(now);
+  if (dateStr < todayStr) {
+    return { isPastDate: true, isElapsedSlot: false, isPast: true };
+  }
+
+  if (dateStr === todayStr && endTime24 && /^\d{1,2}:\d{2}$/.test(endTime24)) {
+    const [hStr, mStr] = endTime24.split(":");
+    const endMinutes = Number(hStr) * 60 + Number(mStr);
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    if (endMinutes <= currentMinutes) {
+      return { isPastDate: false, isElapsedSlot: true, isPast: true };
+    }
+  }
+
+  return { isPastDate: false, isElapsedSlot: false, isPast: false };
+}
+
 /**
  * Safely parse a "YYYY-MM-DD" string into a Date at local midnight
  */
