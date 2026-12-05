@@ -25,6 +25,7 @@ const connectSrcList = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: isProd ? ".next" : ".next-dev",
   ...(isProd ? { output: "standalone" } : {}),
   experimental: {
     optimizePackageImports: ["lucide-react"],
