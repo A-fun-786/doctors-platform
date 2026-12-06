@@ -36,6 +36,22 @@ is_production = settings.ENVIRONMENT.lower() == "production"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and graceful shutdown."""
+    if is_production:
+        if settings.STORAGE_BACKEND.lower() == "local":
+            logger.warning(
+                "production_local_storage_active",
+                message="STORAGE_BACKEND is 'local' in production; uploaded files will not persist across ephemeral container restarts.",
+            )
+        if not settings.REDIS_URL or not settings.REDIS_URL.strip():
+            logger.warning(
+                "production_in_memory_cache_active",
+                message="REDIS_URL is not configured; rate limiting and slot cache are isolated per worker process.",
+            )
+        if not settings.SENTRY_DSN or not settings.SENTRY_DSN.strip():
+            logger.warning(
+                "production_sentry_disabled",
+                message="SENTRY_DSN is not configured in production; centralized error tracking is disabled.",
+            )
     yield
     # Graceful shutdown: drain DB engine pool and flush Sentry telemetry
     logger.info("server_shutdown_starting", message="Draining database connection pool and flushing telemetry")

@@ -663,3 +663,56 @@ def test_purge_expired_idempotency_records_respects_batch_size_and_active_rows(a
     remaining = test_db.query(IdempotencyRecord).filter(IdempotencyRecord.doctor_id == doctor.id).all()
     assert len(remaining) == 1
     assert remaining[0].idempotency_key == "active-key"
+
+
+def test_slot_cache_uses_redis_when_configured_and_falls_back(monkeypatch):
+    """Verify slot cache uses Redis when available and gracefully falls back to memory on error."""
+    import uuid
+    from app.core import cache as cache_mod
+
+    store: dict[str, str] = {}
+
+    class FakeRedis:
+        def get(self, k):
+            return store.get(k)
+
+        def setex(self, k, ttl, val):
+            store[k] = val
+
+        def scan_iter(self, match="*", count=100):
+            prefix = match.rstrip("*")
+            return [k for k in list(store.keys()) if k.startswith(prefix)]
+
+        def delete(self, *keys):
+            for k in keys:
+                store.pop(k, None)
+
+    doc_id = uuid.uuid4()
+    query_date = date(2026, 12, 10)
+    slots = [{"start": "09:00", "end": "09:30"}]
+
+    fake = FakeRedis()
+    monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: fake)
+    cache_mod.set_cached_slots(doc_id, query_date, slots)
+    assert cache_mod.get_cached_slots(doc_id, query_date) == slots
+    assert len(store) == 1
+
+    cache_mod.invalidate_slot_cache(doc_id)
+    assert cache_mod.get_cached_slots(doc_id, query_date) is None
+    assert len(store) == 0
+
+    class BrokenRedis:
+        def get(self, k):
+            raise RuntimeError("redis down")
+
+        def setex(self, k, ttl, val):
+            raise RuntimeError("redis down")
+
+        def scan_iter(self, **kwargs):
+            raise RuntimeError("redis down")
+
+    monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: BrokenRedis())
+    cache_mod.set_cached_slots(doc_id, query_date, slots)
+    assert cache_mod.get_cached_slots(doc_id, query_date) == slots
+    cache_mod.invalidate_slot_cache(doc_id)
+    assert cache_mod.get_cached_slots(doc_id, query_date) is None
