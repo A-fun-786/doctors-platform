@@ -17,8 +17,9 @@ from app.schemas.staff import (
     StaffMemberResponse,
     StaffSummaryMetricsResponse,
     StaffResetCodeResponse,
+    StaffSuggestUsernameResponse,
 )
-from app.services.staff_service import StaffService
+from app.services.staff_service import StaffService, generate_unique_staff_username
 
 router = APIRouter(prefix="/staff", tags=["Staff Management"])
 logger = get_logger("staff")
@@ -48,6 +49,29 @@ def get_staff_summary(
 ):
     service = StaffService(db)
     return service.get_summary_metrics(current_doctor.id)
+
+
+@router.get(
+    "/suggest-username",
+    response_model=StaffSuggestUsernameResponse,
+    summary="Generate an available unique Staff User ID from a full name",
+)
+def suggest_staff_username(
+    full_name: str = Query("", max_length=120, description="Staff member full name"),
+    exclude_staff_id: Optional[uuid.UUID] = Query(
+        None, description="Optional staff ID to exclude from collision checks (when editing)"
+    ),
+    current_doctor: Doctor = Depends(require_doctor_owner),
+    db: Session = Depends(get_db),
+):
+    """Return the next available unique Staff User ID derived from the given name."""
+    username = generate_unique_staff_username(
+        db,
+        full_name,
+        doctor_id=current_doctor.id,
+        exclude_staff_id=exclude_staff_id,
+    )
+    return StaffSuggestUsernameResponse(username=username)
 
 
 @router.get(

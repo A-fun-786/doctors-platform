@@ -26,7 +26,7 @@ FORBIDDEN_EMAIL_SUBSTRINGS = ["'", '"', "<", ">", ";", "--", "/*", "*/", "\\"]
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
 
 COMMON_BREACHED_PASSWORDS = {
     "password",
@@ -234,7 +234,7 @@ class EmailLoginRequest(BaseModel):
     def validate_identifier(self) -> "EmailLoginRequest":
         cleaned = self.email.strip().lower()
         if self.portal_type == "staff":
-            if not (3 <= len(cleaned) <= 60 and USERNAME_REGEX.match(cleaned)):
+            if not (3 <= len(cleaned) <= 150 and USERNAME_REGEX.match(cleaned)):
                 raise ValueError("Invalid User ID or password")
         else:
             # Default and Admin portals require a valid RFC-compliant email address

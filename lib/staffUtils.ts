@@ -70,16 +70,32 @@ export function parseSalaryRupeesToPaise(rupeesInput: string | number | null | u
   return Math.round(numeric * 100);
 }
 
-/** Derive a preview staff User ID from a full name while stripping common honorifics. */
-export function derivePreviewUsername(fullName: string): string {
+/** Normalize clinic name or slug into a lowercase alphanumeric domain label. */
+export function sanitizeClinicSlug(clinicName?: string | null, tenantSlug?: string | null): string {
+  const raw = (clinicName || "").trim() || (tenantSlug || "").trim() || "clinic";
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 30);
+  return cleaned || "clinic";
+}
+
+/** Derive a preview staff User ID in `name@clinicname.gosmartclinic.com` format. */
+export function derivePreviewUsername(
+  fullName: string,
+  clinicName?: string | null,
+  tenantSlug?: string | null
+): string {
   const raw = (fullName || "").toLowerCase().trim();
-  if (!raw) return "username";
+  const clinicSlug = sanitizeClinicSlug(clinicName, tenantSlug);
+  const domain = `${clinicSlug}.gosmartclinic.com`;
+  if (!raw) return `username@${domain}`;
   const tokens = raw.match(/[a-z0-9]+/g) || [];
   const filtered = tokens.filter((t) => !HONORIFICS.has(t));
   const parts = filtered.length > 0 ? filtered : tokens;
-  if (parts.length === 0) return "staff";
-  if (parts.length === 1) return parts[0];
-  return `${parts[0]}.${parts[parts.length - 1]}`;
+  if (parts.length === 0) return `staff@${domain}`;
+  const localBase =
+    parts.length === 1
+      ? parts[0].slice(0, 30)
+      : `${parts[0].slice(0, 14)}.${parts[parts.length - 1].slice(0, 14)}`;
+  return `${localBase}@${domain}`;
 }
 
 /** Validate optional email format and return a user-friendly warning or null. */

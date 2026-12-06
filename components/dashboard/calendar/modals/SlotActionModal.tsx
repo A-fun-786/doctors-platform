@@ -116,6 +116,7 @@ export default function SlotActionModal({
           .catch(() => {});
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialPractitioners]);
 
   // Sync activeTab when modal opens with initialTab
