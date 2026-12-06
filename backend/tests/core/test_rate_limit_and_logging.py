@@ -168,3 +168,51 @@ def test_request_logs_include_actor_context_and_clear_after_request(client, db_s
     assert "actor_id" not in health_events[0][2]
 
 
+def test_sentry_scrubs_phi_and_credentials_and_validates_sample_rates():
+    """Verify Sentry hooks strip credentials/PHI and Settings validates sample rates."""
+    import pytest
+    from pydantic import ValidationError
+    from app.core.config import Settings
+    from app.core.sentry import _scrub_event, _scrub_breadcrumb
+
+    event = {
+        "user": {"email": "doc@clinic.com", "ip_address": "1.2.3.4"},
+        "extra": {
+            "patient_name": "Alice Patient",
+            "patient_contact": "+919876543210",
+            "password": "secret",
+            "request_id": "req-123",
+        },
+        "request": {
+            "headers": {"Authorization": "Bearer abc", "X-Request-Id": "req-123"},
+            "data": {"otp": "123456", "slot": "09:00"},
+        },
+        "breadcrumbs": {
+            "values": [
+                {"data": {"phone": "9999999999", "status": 200}},
+            ]
+        },
+    }
+    scrubbed = _scrub_event(event, {})
+    assert "user" not in scrubbed
+    assert scrubbed["extra"]["patient_name"] == "[REDACTED]"
+    assert scrubbed["extra"]["patient_contact"] == "[REDACTED]"
+    assert scrubbed["extra"]["password"] == "[REDACTED]"
+    assert scrubbed["extra"]["request_id"] == "req-123"
+    assert scrubbed["request"]["headers"]["Authorization"] == "[REDACTED]"
+    assert scrubbed["request"]["headers"]["X-Request-Id"] == "req-123"
+    assert scrubbed["request"]["data"]["otp"] == "[REDACTED]"
+    assert scrubbed["request"]["data"]["slot"] == "09:00"
+    assert scrubbed["breadcrumbs"]["values"][0]["data"]["phone"] == "[REDACTED]"
+    assert scrubbed["breadcrumbs"]["values"][0]["data"]["status"] == 200
+
+    crumb = _scrub_breadcrumb({"data": {"email": "a@b.com", "action": "click"}}, {})
+    assert crumb["data"]["email"] == "[REDACTED]"
+    assert crumb["data"]["action"] == "click"
+
+    with pytest.raises(ValidationError, match="Sentry sample rates"):
+        Settings(_env_file=None, SENTRY_TRACES_SAMPLE_RATE=1.5)
+    with pytest.raises(ValidationError, match="Sentry sample rates"):
+        Settings(_env_file=None, SENTRY_PROFILES_SAMPLE_RATE=-0.1)
+
+

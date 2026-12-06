@@ -40,6 +40,8 @@ type LogListener = (entry: LogEntry) => void;
 
 const SENSITIVE_KEYS = new Set([
   "password",
+  "current_password",
+  "new_password",
   "credential",
   "token",
   "access_token",
@@ -47,10 +49,22 @@ const SENSITIVE_KEYS = new Set([
   "authorization",
   "secret",
   "apikey",
+  "api_key",
   "private_key",
   "cookie",
   "credit_card",
   "cvv",
+  "otp",
+  "code",
+  "email",
+  "phone",
+  "patient_name",
+  "patient_contact",
+  "patient_phone",
+  "patient_email",
+  "patient_address",
+  "emergency_contact",
+  "full_name",
 ]);
 
 /**

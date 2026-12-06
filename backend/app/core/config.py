@@ -114,6 +114,13 @@ class Settings(BaseSettings):
             raise ValueError(f"Invalid CLINIC_TIMEZONE '{v}'. Must be a valid IANA timezone.") from exc
         return tz_name
 
+    @field_validator("SENTRY_TRACES_SAMPLE_RATE", "SENTRY_PROFILES_SAMPLE_RATE", mode="after")
+    @classmethod
+    def validate_sentry_sample_rate(cls, v: float) -> float:
+        if not (0.0 <= float(v) <= 1.0):
+            raise ValueError("Sentry sample rates must be between 0.0 and 1.0.")
+        return float(v)
+
     @field_validator("CORS_ORIGINS", mode="after")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
