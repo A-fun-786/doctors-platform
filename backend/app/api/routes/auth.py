@@ -303,11 +303,11 @@ def save_user_avatar(
     file_url = storage.get_url(storage_path)
 
     if is_staff:
-        staff.avatar_url = file_url
+        staff.avatar_url = storage_path
         db.commit()
         db.refresh(staff)
     else:
-        current_doctor.avatar_url = file_url
+        current_doctor.avatar_url = storage_path
         db.commit()
         db.refresh(current_doctor)
 

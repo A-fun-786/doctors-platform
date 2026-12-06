@@ -3,6 +3,7 @@ import uuid
 from datetime import date, datetime
 from typing import Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.core.storage import resolve_storage_url
 from app.models.staff import is_doctor_role
 
 # Core Type Literals
@@ -245,6 +246,11 @@ class StaffMemberResponse(BaseModel):
     token_version: int = 1
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
 
 
 class StaffSelfPasswordChangeRequest(BaseModel):

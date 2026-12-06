@@ -3,6 +3,7 @@ import uuid
 from urllib.parse import unquote, urlparse
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.core.storage import resolve_storage_url
 from app.schemas.auth import validate_email_id
 
 CLINIC_PHONE_REGEX = re.compile(r"^[0-9+()\s-]*$")
@@ -36,6 +37,16 @@ class DoctorProfileResponse(BaseModel):
     clinic_name: Optional[str] = None
     location: Optional[str] = None
     services: ServicesConfig
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
+
+    @field_validator("app_icon_url", mode="after")
+    @classmethod
+    def resolve_app_icon_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="icons/")
 
 
 class DoctorProfileUpdateRequest(BaseModel):
@@ -159,6 +170,11 @@ class PublicDoctorProfileResponse(BaseModel):
     location: Optional[str] = None
     slug: str
     services: ServicesConfig
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
 
 
 class AppointmentBookingRequest(BaseModel):

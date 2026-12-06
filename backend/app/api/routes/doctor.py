@@ -73,9 +73,9 @@ def update_doctor_profile(
     if payload.phone is not None:
         current_doctor.phone = payload.phone.strip()
     if payload.avatar_url is not None:
-        current_doctor.avatar_url = payload.avatar_url.strip()
+        current_doctor.avatar_url = normalize_storage_key(payload.avatar_url.strip(), prefix="avatars/") or ""
     if payload.app_icon_url is not None:
-        current_doctor.app_icon_url = payload.app_icon_url.strip()
+        current_doctor.app_icon_url = normalize_storage_key(payload.app_icon_url.strip(), prefix="icons/") or ""
     if payload.speciality is not None:
         current_doctor.speciality = payload.speciality.strip()
     if payload.bio is not None:

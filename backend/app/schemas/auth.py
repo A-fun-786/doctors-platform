@@ -401,6 +401,11 @@ class DoctorResponse(BaseModel):
     staff_id: Optional[uuid.UUID] = None
     must_change_password: Optional[bool] = False
 
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
+
 
 class AuthResponse(BaseModel):
     """Response returned upon successful authentication / registration."""
@@ -433,3 +438,8 @@ class DoctorMeResponse(BaseModel):
     staff_id: Optional[uuid.UUID] = None
     can_manage_staff: Optional[bool] = True
     must_change_password: Optional[bool] = False
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
