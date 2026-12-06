@@ -117,11 +117,15 @@ describe("Navigation & Mobile/Tablet Shell Architecture", () => {
     assert.ok(source.includes("onOpenDiagnostics?: () => void;"), "onOpenDiagnostics must remain an optional prop in DashboardShellProps");
   });
 
-  test("Settings menu item is registered in DashboardTabId and desktopNavItems", () => {
+  test("Clinic Settings is registered in DashboardTabId and ProfileDropdownMenu (Issue #121)", () => {
     assert.ok(source.includes('| "settings"'), "DashboardTabId must include 'settings'");
     assert.ok(
-      source.includes('{ id: "settings", label: "Settings", icon: Settings }'),
-      "desktopNavItems must include Settings menu item"
+      !source.includes('{ id: "settings", label: "Settings", icon: Settings }'),
+      "Settings must be moved out of desktopNavItems sidebar"
+    );
+    assert.ok(
+      source.includes("Clinic Settings") && source.includes("onClick={onNavigateSettings}"),
+      "ProfileDropdownMenu must include Clinic Settings menu item"
     );
   });
 
