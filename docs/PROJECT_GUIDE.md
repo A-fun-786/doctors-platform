@@ -38,7 +38,7 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `018_add_appointments_doctor_date_status_index`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `019_remove_primary_doctor`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
 
@@ -1280,6 +1280,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Patient Route Alias (`/dr/[slug]`)** | [`app/dr/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dr/%5Bslug%5D/page.tsx) | Re-exports `app/[slug]/page.tsx` |
 | **Frontend API client & type interfaces** | [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) | Types (`ServicesConfig`, `PublicDoctorProfileResponse`, `AppBuildStatusResponse`), API request helpers |
 | **Dashboard APK Builder UI** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | Build trigger button, progress bar, terminal log console, download section |
+| **Dashboard Shell, Header & Profile Identity** | [`components/dashboard/DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | Floating header, sidebar/mobile navigation, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, and `ProfileViewCard` |
 | **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
 | **Calendar Views & Working Hours UI** | [`components/dashboard/CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `DayView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, and `calendarUtils` per-day shift helpers |

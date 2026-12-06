@@ -1,5 +1,5 @@
 export const OTP_LENGTH = 6;
-export const STAFF_USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,}(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?$/;
+export const STAFF_USERNAME_REGEX = /^(?=.{3,}$)[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?$/;
 export const RATE_LIMIT_MESSAGE =
   "Too many attempts. Ask your clinic admin for a fresh code and try again in a few minutes.";
 

@@ -14,7 +14,15 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
-  - Renders a single clickable identity card displaying the clinic logo, clinic name, formatted doctor/staff name, and email that navigates directly to `profile`, followed by a **Sign Out** button.
+  - Uses `resolveProfileIdentity` (`components/dashboard/profileIdentity.ts`) and `<UserAvatar />` (`components/dashboard/UserAvatar.tsx`) to separate personal identity from clinic workspace branding:
+    - **Active Clinic Context Header:** Displays `clinicLogo` and `clinicName`.
+    - **Clickable Personal Profile Identity Card:** Displays `UserAvatar` (personal photo or computed initials), `formattedDoctorName` (`Dr.` prefix only for staff doctors), `designation` (`Clinic Admin` or `<Role>`, with `• <speciality>` when present), and `secondaryIdentifier` (`ID: <username>` for staff or real `email` for admins, filtering out `@staff.clinic` fallback addresses), navigating directly to `profile`.
+    - **Sign Out Button:** Signs the user out of the current session.
+
+## Profile Tab (`components/dashboard/profile/ProfileViewCard.tsx`)
+- Displays `doctor.role` badge (`BadgeCheck`) for staff accounts.
+- Shows **User ID** (`doctor.username`) instead of **Registered Email** for staff when `username` is present, and filters out legacy `@staff.clinic` fallback emails (showing `"Not specified"` when no real email is set).
+- Hides bio and clinical service edit actions for staff accounts.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"` and `doctor.user_type !== "staff"`.
@@ -26,6 +34,6 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - **Contact Override Semantics:**
   - Sending `""` for `clinic_phone` or `clinic_email` explicitly clears the clinic override without falling back to the owner doctor's personal phone/email; `null` restores owner fallback behavior.
 - Renders:
-  - **Settings Header & Section Navigation (`SETTINGS_SECTIONS`):** Extensible section registry containing **Clinic Profile** (`clinic`) and **Working Hours** (`working-hours`).
-  - **Clinic Profile (`components/dashboard/settings/ClinicViewCard.tsx` / `ClinicEditForm.tsx`):** Displays the clinic logo (with `/gosmartclinic-icon.png` fallback on missing or failed image loads), clinic name, an **Edit Clinic Profile** button for clinic owners (`!isStaff`), a 3-column contact & location grid (**Clinic Location**, **Contact Phone**, **Clinic Email**), and **About Clinic**.
-  - **Working Hours (`components/dashboard/settings/WorkingHoursSection.tsx` & `WorkingHoursForm.tsx`):** Fetches clinic working hours via `GET /api/v1/doctor/working-hours` (synced to local cache via `saveDoctorWorkingHours`), displays today's open/closed status badge and active shifts, and lets clinic owners (`!isStaff`) edit per-day schedules (`day_schedules` keyed `'0'`–`'6'`, 30-minute intervals, up to 4 non-overlapping shifts per day, closed-day toggles) persisted via `PUT /api/v1/doctor/working-hours`.
+  - **Settings Header & Section Navigation (`SETTINGS_SECTIONS`):** Compact layout (`space-y-2.5` with `<hr>` dividers) featuring a `Clinic Workspace` badge and an extensible section registry containing **Clinic Profile** (`clinic`) and **Working Hours** (`working-hours`).
+  - **Clinic Profile (`components/dashboard/settings/ClinicViewCard.tsx` / `ClinicEditForm.tsx`):** Header with a `Building2` icon badge, subtle gradient background, and an icon-only Edit button (`Edit3` / `Loader2` spinner while loading) for clinic owners (`!isStaff`). Displays the clinic logo (with `/gosmartclinic-icon.png` fallback on missing or failed image loads), clinic name, a 3-column contact & location grid (**Location**, **Contact Phone**, **Clinic Email** with icon badges), and **About Clinic**.
+  - **Working Hours (`components/dashboard/settings/WorkingHoursSection.tsx` & `WorkingHoursForm.tsx`):** Compact card header with today's open/closed status badge, active shifts, and an icon-only Edit button (`Edit3`) for clinic owners (`!isStaff`). Fetches clinic working hours via `GET /api/v1/doctor/working-hours` (synced to local cache via `saveDoctorWorkingHours`) and lets clinic owners edit per-day schedules (`day_schedules` keyed `'0'`–`'6'`, 30-minute intervals, up to 4 non-overlapping shifts per day, closed-day toggles) persisted via `PUT /api/v1/doctor/working-hours`.

@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request, status
+import io
+import uuid
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor
@@ -6,6 +8,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
+from app.core.storage import get_storage
 from app.models.doctor import Doctor
 from app.schemas.auth import (
     GoogleAuthRequest,
@@ -104,11 +107,11 @@ def get_me(
         return DoctorMeResponse(
             id=staff.id,
             full_name=staff.full_name,
-            email=staff.email or f"{staff.username}@staff.clinic",
+            email=staff.email,
             username=staff.username,
             phone=staff.phone,
-            avatar_url=None,
-            speciality=staff.department,
+            avatar_url=staff.avatar_url,
+            speciality=staff.speciality or staff.department,
             bio=staff.notes,
             onboarding_completed=True,
             auth_provider="email",
@@ -182,3 +185,125 @@ def staff_reset_password_with_code(
         code=payload.code,
         new_password=payload.new_password,
     )
+
+
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
+ALLOWED_AVATAR_TYPES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
+
+
+def _has_valid_avatar_signature(header: bytes, content_type: str) -> bool:
+    """Verify file magic bytes match the declared raster image MIME type."""
+    if content_type == "image/png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return header.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
+
+
+def save_user_avatar(
+    file: UploadFile,
+    current_doctor: Doctor,
+    db: Session,
+) -> dict[str, str]:
+    """Validate, store, and persist a personal avatar image for a staff member or clinic owner."""
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_AVATAR_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file must be a valid image (PNG, JPG, or WebP).",
+        )
+
+    raw_bytes = file.file.read(MAX_AVATAR_BYTES + 1)
+    if len(raw_bytes) > MAX_AVATAR_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Profile image must be 2 MB or smaller.",
+        )
+    if not _has_valid_avatar_signature(raw_bytes[:12], content_type):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File contents do not match the declared image format.",
+        )
+
+    storage = get_storage()
+    ext = ALLOWED_AVATAR_TYPES[content_type]
+    is_staff = getattr(current_doctor, "_is_staff", False)
+    if is_staff:
+        staff = current_doctor._current_staff
+        filename = f"staff_{staff.id}_{uuid.uuid4().hex[:6]}{ext}"
+    else:
+        filename = f"avatar_{current_doctor.id}_{uuid.uuid4().hex[:6]}{ext}"
+    storage_path = f"avatars/{filename}"
+
+    storage.save_file(
+        io.BytesIO(raw_bytes),
+        destination_path=storage_path,
+        content_type=content_type,
+    )
+    file_url = storage.get_url(storage_path)
+
+    if is_staff:
+        staff.avatar_url = file_url
+        db.commit()
+        db.refresh(staff)
+    else:
+        current_doctor.avatar_url = file_url
+        db.commit()
+        db.refresh(current_doctor)
+
+    return {
+        "message": "Profile image updated successfully.",
+        "avatar_url": file_url,
+    }
+
+
+@router.post(
+    "/avatar",
+    status_code=status.HTTP_200_OK,
+    summary="Upload Own Profile Avatar",
+    description="Upload a personal profile image for the authenticated user (staff or clinic admin).",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def upload_my_avatar(
+    request: Request,
+    file: UploadFile = File(...),
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
+    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+
+
+@router.delete(
+    "/avatar",
+    status_code=status.HTTP_200_OK,
+    summary="Remove Own Profile Avatar",
+    description="Clear the personal profile image for the authenticated user (staff or clinic admin).",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def remove_my_avatar(
+    request: Request,
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Clear only the authenticated user's own avatar_url."""
+    if getattr(current_doctor, "_is_staff", False):
+        staff = current_doctor._current_staff
+        staff.avatar_url = None
+        db.commit()
+        db.refresh(staff)
+    else:
+        current_doctor.avatar_url = None
+        db.commit()
+        db.refresh(current_doctor)
+
+    return {
+        "message": "Profile image removed.",
+        "avatar_url": None,
+    }

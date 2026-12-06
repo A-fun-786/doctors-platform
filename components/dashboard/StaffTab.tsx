@@ -43,6 +43,7 @@ import {
   isDoctorRole,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
+import PortalLoginAccessCard from "./PortalLoginAccessCard";
 import { DashboardTabId } from "./DashboardShell";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
 import { validateStaffPhoneValue } from "@/lib/phone";
@@ -719,117 +720,18 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             </div>
 
             {/* Card 3: Portal Login Access & Credentials */}
-            <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
-                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center font-bold shrink-0">
-                  <Key className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Portal Login Access</h3>
-                  <p className="text-[11px] text-slate-500">Configure Staff User ID & credentials for clinic dashboard login</p>
-                </div>
-              </div>
-
-              {/* Tactile iOS-Style Switch Container */}
-              <div className="p-4 bg-slate-50/70 hover:bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between transition-colors">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold border transition-colors ${staffForm.can_login
-                        ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                        : "bg-slate-100 text-slate-500 border-slate-200"
-                      }`}
-                  >
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 text-xs">Grant Portal Login Access</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${staffForm.can_login
-                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : "bg-slate-100 text-slate-500 border-slate-200"
-                          }`}
-                      >
-                        {staffForm.can_login ? "Enabled" : "Disabled"}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 block mt-0.5">
-                      Allow staff member to sign in at /login with their Staff User ID
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={staffForm.can_login}
-                  onClick={() => setStaffForm({ ...staffForm, can_login: !staffForm.can_login })}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${staffForm.can_login ? "bg-brand-600" : "bg-slate-300"
-                    }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${staffForm.can_login ? "translate-x-5" : "translate-x-0"
-                      }`}
-                  />
-                </button>
-              </div>
-
-              {staffForm.can_login ? (
-                <div className="p-4 sm:p-5 rounded-xl bg-slate-50/60 border border-slate-200/80 space-y-4 animate-in fade-in">
-                  <div>
-                    <div className="h-5 flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                        Staff User ID <span className="text-slate-400 font-normal lowercase">(optional)</span>
-                      </label>
-                      <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                        {isGeneratingAddUsername
-                          ? "Checking availability..."
-                          : `Preview: ${staffForm.username ? staffForm.username.trim().toLowerCase() : derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug)}`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder={staffForm.full_name ? derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug) : `e.g. ${derivePreviewUsername("John Doe", doctor.tenant?.clinic_name, doctor.tenant?.slug)}`}
-                        value={staffForm.username}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setAddUsernameManual(val.trim().length > 0);
-                          setStaffForm({ ...staffForm, username: val });
-                        }}
-                        className="flex-1 h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={isGeneratingAddUsername}
-                        onClick={() => {
-                          setAddUsernameManual(false);
-                          requestSuggestedAddUsername(staffForm.full_name, true);
-                        }}
-                        className="h-10 px-3.5 shrink-0 inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all shadow-2xs"
-                        title="Auto-generate unique Staff User ID"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingAddUsername ? "animate-spin" : ""}`} />
-                        <span>Generate</span>
-                      </button>
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Auto-generated from name or leave blank for automatic unique ID (e.g. <span className="font-mono text-slate-700 font-semibold">{derivePreviewUsername(staffForm.full_name, doctor.tenant?.clinic_name, doctor.tenant?.slug)}</span>).
-                    </p>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-1 text-slate-600">
-                    <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>One-Time Code Setup</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Staff will set their own password using a one-time code from you.
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <PortalLoginAccessCard
+              mode="add"
+              canLogin={staffForm.can_login}
+              onToggleCanLogin={(next) =>
+                setStaffForm((prev) => ({ ...prev, can_login: next }))
+              }
+              username={staffForm.username}
+              onUsernameChange={(value) =>
+                setStaffForm((prev) => ({ ...prev, username: value }))
+              }
+              fullName={staffForm.full_name}
+            />
 
             {/* Bottom Unified Actions */}
             <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-3 bg-slate-50/50 p-4 sm:p-5 -mx-4 -mb-4 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
@@ -1236,116 +1138,22 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             </div>
 
             {/* Card 3: Portal Login Access & Credentials */}
-            <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
-                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center font-bold shrink-0">
-                  <Key className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Portal Login Access</h3>
-                  <p className="text-[11px] text-slate-500">Configure Staff User ID & credentials for clinic dashboard login</p>
-                </div>
-              </div>
-
-              {/* Tactile iOS-Style Switch Container */}
-              <div className="p-4 bg-white rounded-xl border border-slate-200/80 flex items-center justify-between transition-colors shadow-2xs">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold border transition-colors ${editingStaff.can_login
-                        ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                        : "bg-slate-100 text-slate-500 border-slate-200"
-                      }`}
-                  >
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 text-xs">Grant Portal Login Access</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${editingStaff.can_login
-                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : "bg-slate-100 text-slate-500 border-slate-200"
-                          }`}
-                      >
-                        {editingStaff.can_login ? "Enabled" : "Disabled"}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-slate-500 block mt-0.5">
-                      Allow staff member to sign in at /login with their Staff User ID
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={editingStaff.can_login}
-                  onClick={() => {
-                    const nextCanLogin = !editingStaff.can_login;
-                    setEditingStaff({ ...editingStaff, can_login: nextCanLogin });
-                    if (nextCanLogin && !editingStaff.username?.trim()) {
-                      requestSuggestedEditUsername(editingStaff.id, editingStaff.full_name);
-                    }
-                  }}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${editingStaff.can_login ? "bg-brand-600" : "bg-slate-300"
-                    }`}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${editingStaff.can_login ? "translate-x-5" : "translate-x-0"
-                      }`}
-                  />
-                </button>
-              </div>
-
-              {editingStaff.can_login ? (
-                <div className="p-4 sm:p-5 rounded-xl bg-white border border-slate-200/80 space-y-4 animate-in fade-in shadow-2xs">
-                  <div>
-                    <div className="h-5 flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                        Staff User ID
-                      </label>
-                      {isGeneratingEditUsername && (
-                        <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
-                          Generating unique ID...
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="e.g. john.doe"
-                        value={editingStaff.username || ""}
-                        onChange={(e) => setEditingStaff({ ...editingStaff, username: e.target.value })}
-                        className="flex-1 h-10 px-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl font-mono text-xs font-semibold text-slate-900 transition-all shadow-2xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={isGeneratingEditUsername}
-                        onClick={() => requestSuggestedEditUsername(editingStaff.id, editingStaff.full_name)}
-                        className="h-10 px-3.5 shrink-0 inline-flex items-center gap-1.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-all shadow-2xs"
-                        title="Auto-generate unique Staff User ID"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingEditUsername ? "animate-spin" : ""}`} />
-                        <span>Generate</span>
-                      </button>
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Unique alphanumeric User ID used to log in at <code className="text-brand-700 font-semibold">/login</code>.
-                    </p>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-slate-600">
-                    <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>One-Time Code Setup</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Staff will set or reset their own password using a one-time code from you.
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <PortalLoginAccessCard
+              mode="edit"
+              canLogin={Boolean(editingStaff.can_login)}
+              onToggleCanLogin={(next) =>
+                setEditingStaff((prev) =>
+                  prev ? { ...prev, can_login: next } : prev
+                )
+              }
+              username={editingStaff.username || ""}
+              onUsernameChange={(value) =>
+                setEditingStaff((prev) =>
+                  prev ? { ...prev, username: value } : prev
+                )
+              }
+              fullName={editingStaff.full_name}
+            />
 
             {/* Bottom Unified Actions */}
             <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-3 bg-slate-50/50 p-4 sm:p-5 -mx-4 -mb-4 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
