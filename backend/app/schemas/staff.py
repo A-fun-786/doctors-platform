@@ -21,18 +21,18 @@ EMAIL_REGEX = re.compile(
 )
 PHONE_ALLOWED_CHARS_REGEX = re.compile(r"^\+?[0-9\s\-().]{7,25}$")
 INDIAN_MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
-USERNAME_ALLOWED_CHARS_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_ALLOWED_CHARS_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
 
 
 def validate_staff_username(val: Optional[str]) -> Optional[str]:
-    """Validate and normalize staff User ID ensuring lowercase alphanumeric format (rejecting '@')."""
+    """Validate and normalize staff User ID (supports name@clinicname.gosmartclinic.com or alphanumeric ID)."""
     if val is None:
         return None
     cleaned = str(val).strip().lower()
     if not cleaned:
         return None
-    if not (3 <= len(cleaned) <= 60 and USERNAME_ALLOWED_CHARS_REGEX.match(cleaned)):
-        raise ValueError("User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.")
+    if not (3 <= len(cleaned) <= 150 and USERNAME_ALLOWED_CHARS_REGEX.match(cleaned)):
+        raise ValueError("User ID must be 3 to 150 characters (e.g. name@clinicname.gosmartclinic.com).")
     return cleaned
 
 
@@ -119,7 +119,7 @@ class StaffMemberCreate(BaseModel):
     notes: Optional[str] = None
 
     # Authentication & Access Control
-    username: Optional[str] = Field(None, min_length=3, max_length=60, description="Optional custom User ID (alphanumeric with dots). If omitted, automatically generated from staff name.")
+    username: Optional[str] = Field(None, min_length=3, max_length=150, description="Optional custom User ID (e.g. name@clinicname.gosmartclinic.com). If omitted, automatically generated from staff name and clinic.")
     can_login: bool = False
 
     @field_validator("full_name", "role", "department", mode="before")
@@ -177,7 +177,7 @@ class StaffMemberUpdate(BaseModel):
     notes: Optional[str] = None
 
     # Authentication & Access Control
-    username: Optional[str] = Field(None, min_length=3, max_length=60)
+    username: Optional[str] = Field(None, min_length=3, max_length=150)
     can_login: Optional[bool] = None
 
     @field_validator("full_name", "role", "department", mode="before")
@@ -269,3 +269,7 @@ class StaffResetCodeResponse(BaseModel):
     code: str
     expires_at: int
     step_seconds: int
+
+
+class StaffSuggestUsernameResponse(BaseModel):
+    username: str

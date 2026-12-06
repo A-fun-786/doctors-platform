@@ -578,12 +578,11 @@ class AuthService:
         # Branch 1: Staff Portal Sign-In (Direct Staff Lookup by User ID)
         # -------------------------------------------------------------
         if portal_type == "staff":
-            if "@" in identifier:
+            if identifier.startswith("@"):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid User ID or password",
                 )
-
             staff = db.query(StaffMember).filter(
                 func.lower(StaffMember.username) == norm_identifier,
                 StaffMember.can_login.is_(True),
@@ -1465,8 +1464,8 @@ class AuthService:
         norm_username = cleaned_username.lower()
         raw_code = code if isinstance(code, str) else ""
 
-        # Issue #69: strictly reject '@' and invalid User ID characters with uniform generic 400
-        if "@" in cleaned_username or not (3 <= len(norm_username) <= 60 and USERNAME_REGEX.match(norm_username)):
+        # Validate User ID format (supports name@clinicname.gosmartclinic.com and alphanumeric IDs)
+        if not (3 <= len(norm_username) <= 150 and USERNAME_REGEX.match(norm_username)):
             verify_staff_reset_code(_DUMMY_STAFF, raw_code)
             logger.warning("staff_reset_password_failed", staff_id=None, success=False)
             raise HTTPException(

@@ -155,7 +155,7 @@ check("Backspace clears current filled box, or moves back from empty box", () =>
 });
 
 // 2. Runtime Validation & Error Tests
-check("validateStaffResetInput enforces username, @ rejection, code, strength, and match", () => {
+check("validateStaffResetInput enforces username, leading @ rejection, code, strength, and match", () => {
   const base = {
     username: "  riya.desk_1-a  ",
     code: "123456",
@@ -166,12 +166,14 @@ check("validateStaffResetInput enforces username, @ rejection, code, strength, a
 
   assert.equal(validateStaffResetInput(base), null);
   assert.match(validateStaffResetInput({ ...base, username: "   " }) ?? "", /enter your Staff User ID/i);
-  assert.match(validateStaffResetInput({ ...base, username: "@riya" }) ?? "", /cannot contain '@'/i);
-  assert.match(
-    validateStaffResetInput({ ...base, username: "riya@clinic.com" }) ?? "",
-    /cannot contain '@'/i
+  assert.match(validateStaffResetInput({ ...base, username: "@riya" }) ?? "", /cannot start with '@'/i);
+  assert.equal(
+    validateStaffResetInput({ ...base, username: "riya@clinic.gosmartclinic.com" }),
+    null
   );
-  assert.match(validateStaffResetInput({ ...base, username: "ab" }) ?? "", /at least 3 characters/i);
+  assert.match(validateStaffResetInput({ ...base, username: "riya@" }) ?? "", /valid Staff User ID/i);
+  assert.match(validateStaffResetInput({ ...base, username: "riya@clinic" }) ?? "", /valid Staff User ID/i);
+  assert.match(validateStaffResetInput({ ...base, username: "ab" }) ?? "", /valid Staff User ID/i);
   assert.match(validateStaffResetInput({ ...base, username: "riya desk" }) ?? "", /valid Staff User ID/i);
   assert.match(validateStaffResetInput({ ...base, username: "riya/1" }) ?? "", /valid Staff User ID/i);
 

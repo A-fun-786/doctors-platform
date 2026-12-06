@@ -155,11 +155,11 @@ export function isValidEmail(email: string): boolean {
   return EMAIL_REGEX.test(email.trim().toLowerCase());
 }
 
-const USERNAME_REGEX = /^[a-zA-Z0-9._-]+$/;
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?$/;
 
 export function isValidStaffUsername(identifier: string): boolean {
   const cleaned = identifier.trim();
-  return !cleaned.includes("@") && cleaned.length >= 3 && cleaned.length <= 60 && USERNAME_REGEX.test(cleaned);
+  return !cleaned.startsWith("@") && cleaned.length >= 3 && cleaned.length <= 150 && USERNAME_REGEX.test(cleaned);
 }
 
 export interface PasswordValidation {
@@ -445,13 +445,16 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         return;
       }
 
-      if (isValidEmail(cleanEmail)) {
+      const lowerClean = cleanEmail.toLowerCase();
+      if (lowerClean.endsWith(".gosmartclinic.com") && isValidStaffUsername(cleanEmail)) {
+        loginPortalType = "staff";
+      } else if (isValidEmail(cleanEmail)) {
         loginPortalType = "admin";
       } else if (isValidStaffUsername(cleanEmail)) {
         loginPortalType = "staff";
       } else {
         logger.warn("Auth", `Validation rejected invalid login identifier: ${cleanEmail}`);
-        setError("Please enter a valid email address or Staff User ID (without @).");
+        setError("Please enter a valid email address or Staff User ID.");
         return;
       }
     }
@@ -716,16 +719,15 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                       if (error) setError(null);
                     }}
                     placeholder={
-                      mode === "register" ? "doctor@example.com" : "doctor@example.com or john.doe"
+                      mode === "register" ? "doctor@example.com" : "doctor@example.com or name@clinic.gosmartclinic.com"
                     }
                     className="w-full h-11 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
                   />
                 </div>
                 {mode === "login" && (
                   <p className="mt-1.5 text-[11px] text-slate-500">
-                    Clinic staff: enter your assigned User ID without{" "}
-                    <span className="font-mono font-semibold text-slate-700">@</span> (e.g.{" "}
-                    <span className="font-mono text-slate-700 font-medium">john.doe</span>).
+                    Clinic staff: enter your assigned User ID (e.g.{" "}
+                    <span className="font-mono text-slate-700 font-medium">name@clinicname.gosmartclinic.com</span>).
                   </p>
                 )}
               </div>
@@ -763,7 +765,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
                     <Link
                       href={
-                        email.trim() && !email.trim().includes("@")
+                        email.trim() && isValidStaffUsername(email.trim())
                           ? `/staff/reset-password?u=${encodeURIComponent(email.trim())}`
                           : "/staff/reset-password"
                       }

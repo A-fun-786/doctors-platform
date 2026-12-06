@@ -138,10 +138,10 @@ it("3.3 test_staff.py includes test_create_and_update_staff_rejects_existing_doc
 // ------------------------------------------------------------------
 // 4. Staff User ID Only Decoupling Checks
 // ------------------------------------------------------------------
-it("4.1 auth_service login_email rejects email addresses in staff portal", () => {
+it("4.1 auth_service login_email rejects leading @ and invalid staff IDs in staff portal", () => {
   assert.ok(
-    authServiceSource.includes('if "@" in identifier:'),
-    "Staff portal must reject email addresses with @"
+    authServiceSource.includes('identifier.startswith("@")'),
+    "Staff portal must reject leading @ in User IDs"
   );
   assert.ok(
     authServiceSource.includes("Invalid User ID or password"),
@@ -164,15 +164,16 @@ it("4.2 auth_service login_email queries staff strictly by username", () => {
 const formPath = path.join(projectRoot, "components", "auth", "EmailAuthForm.tsx");
 const formSource = fs.readFileSync(formPath, "utf-8");
 
-it("4.3 EmailAuthForm rejects invalid staff IDs including email-shaped @ with clean uniform message", () => {
+it("4.3 EmailAuthForm routes domain-qualified Staff User IDs and rejects invalid staff IDs with uniform message", () => {
   assert.ok(
-    formSource.includes("USERNAME_REGEX = /^[a-zA-Z0-9._-]+$/") &&
-      formSource.includes("USERNAME_REGEX.test(cleaned)") &&
-      formSource.includes('!cleaned.includes("@")'),
-    "Form must enforce exact alphanumeric User ID pattern without @"
+    formSource.includes("USERNAME_REGEX = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+)?$/") &&
+      formSource.includes("isValidStaffUsername(cleanEmail)") &&
+      formSource.includes('!cleaned.startsWith("@")') &&
+      formSource.includes('.endsWith(".gosmartclinic.com")'),
+    "Form must support domain-qualified Staff User IDs and reject leading @"
   );
   assert.ok(
-    formSource.includes("Please enter a valid email address or Staff User ID (without @)."),
+    formSource.includes("Please enter a valid email address or Staff User ID."),
     "Form must display uniform invalid identifier error"
   );
 });

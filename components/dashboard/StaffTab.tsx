@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Users,
   Plus,
@@ -39,6 +39,7 @@ import {
   createStaffMember,
   updateStaffMember,
   deleteStaffMember,
+  suggestStaffUsername,
   isDoctorRole,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
@@ -52,6 +53,7 @@ import {
   StaffQuickFilter,
   formatINR,
   parseSalaryRupeesToPaise,
+  derivePreviewUsername,
   getEmailWarning,
   validatePhoneAndEmail as validatePhoneAndEmailHelper,
   computeStaffFilterCounts,
@@ -140,6 +142,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
+  const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
+  const isAddUsernameManualRef = useRef(false);
+  const setAddUsernameManual = (manual: boolean) => {
+    isAddUsernameManualRef.current = manual;
+    setIsAddUsernameManual(manual);
+  };
+  const closeAddStaffForm = () => {
+    setIsAddStaffOpen(false);
+    setAddUsernameManual(false);
+  };
+  const addSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",
     username: "",
@@ -154,6 +167,37 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     notes: "",
     can_login: false,
   });
+
+  const requestSuggestedAddUsername = async (fullName: string, forceOverwrite = false) => {
+    const seq = ++addSuggestSeqRef.current;
+    try {
+      const res = await suggestStaffUsername(fullName.trim() || "staff");
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
+        setStaffForm((prev) => ({ ...prev, username: res.username }));
+      }
+    } catch {
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
+        const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
+        if (fallback && !fallback.startsWith("username@")) {
+          setStaffForm((prev) => ({ ...prev, username: fallback }));
+        }
+      }
+    }
+  };
+
+  // Auto-generate unique Staff User ID in Add Staff when Portal Login Access is enabled
+  useEffect(() => {
+    if (!isAddStaffOpen || !staffForm.can_login || isAddUsernameManual) return;
+    const trimmedName = staffForm.full_name.trim();
+    if (trimmedName.length < 2) return;
+    const timer = setTimeout(() => {
+      requestSuggestedAddUsername(trimmedName, false);
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddStaffOpen, staffForm.can_login, staffForm.full_name, isAddUsernameManual]);
 
   // Auto-dismiss alerts
   useEffect(() => {
@@ -214,8 +258,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (staffForm.username && staffForm.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedAddUsername = staffForm.username.trim();
+    if (trimmedAddUsername && (trimmedAddUsername.length < 3 || trimmedAddUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedAddUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 
@@ -242,6 +287,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           : `${created.role} ${created.full_name} added to staff roster.`
       );
       setIsAddStaffOpen(false);
+      setAddUsernameManual(false);
 
       if (created.can_login) {
         setCredentialsModal({ staff: created });
@@ -304,8 +350,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (editingStaff.username && editingStaff.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedEditUsername = (editingStaff.username || "").trim();
+    if (trimmedEditUsername && (trimmedEditUsername.length < 3 || trimmedEditUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedEditUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 
@@ -400,7 +447,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setIsAddStaffOpen(false)}
+                onClick={closeAddStaffForm}
                 className="p-2 text-slate-500 hover:text-slate-800 hover:bg-white rounded-xl border border-slate-200 shadow-2xs transition-colors cursor-pointer"
                 title="Back to Staff Directory"
               >
@@ -410,7 +457,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsAddStaffOpen(false)}
+                    onClick={closeAddStaffForm}
                     className="text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                   >
                     Staff Directory
@@ -432,7 +479,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <div className="flex items-center gap-2.5 self-end sm:self-auto">
               <button
                 type="button"
-                onClick={() => setIsAddStaffOpen(false)}
+                onClick={closeAddStaffForm}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-colors cursor-pointer"
               >
                 Cancel
@@ -656,17 +703,20 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 setStaffForm((prev) => ({ ...prev, can_login: next }))
               }
               username={staffForm.username}
-              onUsernameChange={(value) =>
-                setStaffForm((prev) => ({ ...prev, username: value }))
-              }
+              onUsernameChange={(value) => {
+                setAddUsernameManual(value.trim().length > 0);
+                setStaffForm((prev) => ({ ...prev, username: value }));
+              }}
               fullName={staffForm.full_name}
+              clinicName={doctor.tenant?.clinic_name}
+              clinicSlug={doctor.tenant?.slug}
             />
 
             {/* Bottom Unified Actions */}
             <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-3 bg-slate-50/50 p-4 sm:p-5 -mx-4 -mb-4 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
               <button
                 type="button"
-                onClick={() => setIsAddStaffOpen(false)}
+                onClick={closeAddStaffForm}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer border border-slate-200/80 bg-white shadow-2xs"
               >
                 Cancel
@@ -1082,6 +1132,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 )
               }
               fullName={editingStaff.full_name}
+              clinicName={doctor.tenant?.clinic_name}
+              clinicSlug={doctor.tenant?.slug}
             />
 
             {/* Bottom Unified Actions */}
@@ -1615,6 +1667,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   type="button"
                   onClick={() => {
                     setStaffFormTouched({});
+                    setAddUsernameManual(false);
                     setIsAddStaffOpen(true);
                   }}
                   className="h-9 inline-flex items-center gap-1.5 px-3.5 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer shrink-0"
