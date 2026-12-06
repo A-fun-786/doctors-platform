@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   LayoutDashboard,
   Calendar,
-  User,
   Smartphone,
   LogOut,
   Menu,
@@ -14,13 +13,23 @@ import {
   ChevronDown,
   ChevronRight,
   Activity,
+  Users,
+  Settings,
 } from "lucide-react";
-import { DoctorMeResponse, DoctorProfileResponse, DEFAULT_DOCTOR_AVATAR } from "@/lib/api";
+import {
+  DoctorMeResponse,
+  DoctorProfileResponse,
+  DEFAULT_CLINIC_LOGO,
+} from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
+import UserAvatar from "./UserAvatar";
+import { resolveProfileIdentity } from "./profileIdentity";
 
 export type DashboardTabId =
   | "overview"
   | "appointment"
+  | "staff"
+  | "settings"
   | "profile"
   | "android";
 
@@ -35,21 +44,37 @@ interface DashboardShellProps {
   children: React.ReactNode;
 }
 
+function handleClinicLogoError(e: React.SyntheticEvent<HTMLImageElement>) {
+  const target = e.currentTarget;
+  target.onerror = null;
+  if (target.getAttribute("src") !== DEFAULT_CLINIC_LOGO) {
+    target.src = DEFAULT_CLINIC_LOGO;
+  }
+}
+
 interface ProfileDropdownMenuProps {
-  avatar: string;
+  clinicLogo: string;
+  clinicName: string;
   formattedDoctorName: string;
-  email: string;
-  speciality: string;
+  designation: string;
+  secondaryIdentifier: string;
+  avatarUrl?: string | null;
+  initials: string;
+  isStaff?: boolean;
   onNavigateProfile: () => void;
   onLogout: () => void;
   className?: string;
 }
 
 function ProfileDropdownMenu({
-  avatar,
+  clinicLogo,
+  clinicName,
   formattedDoctorName,
-  email,
-  speciality,
+  designation,
+  secondaryIdentifier,
+  avatarUrl,
+  initials,
+  isStaff = false,
   onNavigateProfile,
   onLogout,
   className = "w-[268px] mt-2.5",
@@ -58,78 +83,97 @@ function ProfileDropdownMenu({
     <div
       className={`absolute right-0 bg-white/95 backdrop-blur-xl rounded-2xl shadow-xl border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right space-y-1.5 ${className}`}
     >
-      {/* 1. Read-Only Account Identity Info */}
-      <div className="p-2.5 bg-slate-50/90 rounded-xl border border-slate-100 select-text cursor-default">
-        <div className="flex items-center gap-2.5">
-          <div className="relative shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={avatar}
-              alt={formattedDoctorName}
-              className="w-10 h-10 rounded-full border border-slate-200 object-cover shadow-2xs"
-            />
-            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-slate-900 truncate">
-              {formattedDoctorName}
+      {/* 1. Active Clinic Context Header */}
+      <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/70 border border-slate-100">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={clinicLogo}
+          alt={clinicName}
+          className="w-5 h-5 rounded-md border border-slate-200 object-contain bg-white p-0.5 shrink-0"
+          onError={handleClinicLogoError}
+        />
+        <span
+          className="text-[11px] font-semibold text-slate-600 truncate"
+          title={clinicName}
+        >
+          {clinicName}
+        </span>
+      </div>
+
+      {/* 2. Clickable Personal Profile Identity Card (navigates to Profile) */}
+      <button
+        type="button"
+        onClick={onNavigateProfile}
+        aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
+        title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
+        className="w-full p-2.5 bg-slate-50/90 hover:bg-brand-50/80 rounded-xl border border-slate-100 hover:border-brand-200/80 text-left transition-all duration-150 group cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="relative shrink-0">
+              <UserAvatar
+                src={avatarUrl}
+                alt={formattedDoctorName}
+                initials={initials}
+                sizeClass="w-10 h-10"
+                textSizeClass="text-sm"
+                className="border border-slate-200 group-hover:border-brand-300 shadow-2xs transition-colors"
+              />
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
             </div>
-            <div className="text-[11px] text-slate-500 truncate">{email}</div>
-            <div className="text-[10px] text-brand-700 font-semibold truncate mt-0.5">
-              {speciality}
+            <div className="min-w-0 flex-1">
+              <div
+                className="text-xs font-bold text-slate-900 group-hover:text-brand-700 truncate transition-colors"
+                title={formattedDoctorName}
+              >
+                {formattedDoctorName}
+              </div>
+              <div
+                className="text-[11px] text-slate-600 font-medium truncate"
+                title={designation}
+              >
+                {designation}
+              </div>
+              {secondaryIdentifier && (
+                <div
+                  className="text-[10px] text-slate-400 truncate"
+                  title={secondaryIdentifier}
+                >
+                  {secondaryIdentifier}
+                </div>
+              )}
+            </div>
+          </div>
+          <ChevronRight
+            className="w-4 h-4 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-0.5 transition-all shrink-0"
+            aria-hidden="true"
+          />
+        </div>
+      </button>
+
+      <div className="border-t border-slate-100 my-1" />
+
+      {/* 3. Sign Out Action Button */}
+      <button
+        type="button"
+        onClick={onLogout}
+        className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-rose-50 border border-slate-100 hover:border-rose-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:bg-rose-600 group-hover:text-white transition-colors shadow-2xs">
+            <LogOut className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-rose-700 group-hover:text-rose-800 transition-colors">
+              Sign Out
+            </div>
+            <div className="text-[10px] text-rose-500/80 truncate">
+              End your session
             </div>
           </div>
         </div>
-      </div>
-
-      {/* 2. Clickable Actions */}
-      <div className="space-y-1">
-        {/* Admin Profile Action Button */}
-        <button
-          type="button"
-          onClick={onNavigateProfile}
-          className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-brand-50/80 border border-slate-100 hover:border-brand-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 group-hover:bg-brand-600 group-hover:text-white transition-colors shadow-2xs">
-              <User className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-800 group-hover:text-brand-700 transition-colors">
-                Admin Profile
-              </div>
-              <div className="text-[10px] text-slate-500 truncate">
-                Account &amp; clinic settings
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-0.5 transition-all shrink-0 ml-1.5" />
-        </button>
-
-        <div className="border-t border-slate-100 my-1" />
-
-        {/* Sign Out Action Button */}
-        <button
-          type="button"
-          onClick={onLogout}
-          className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-rose-50 border border-slate-100 hover:border-rose-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:bg-rose-600 group-hover:text-white transition-colors shadow-2xs">
-              <LogOut className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-rose-700 group-hover:text-rose-800 transition-colors">
-                Sign Out
-              </div>
-              <div className="text-[10px] text-rose-500/80 truncate">
-                End your session
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-rose-300 group-hover:text-rose-600 group-hover:translate-x-0.5 transition-all shrink-0 ml-1.5" />
-        </button>
-      </div>
+        <ChevronRight className="w-4 h-4 text-rose-300 group-hover:text-rose-600 group-hover:translate-x-0.5 transition-all shrink-0 ml-1.5" />
+      </button>
     </div>
   );
 }
@@ -200,6 +244,9 @@ export default function DashboardShell({
     };
   }, [isProfileMenuOpen]);
 
+  const isStaff = doctor.user_type === "staff";
+  const canManageStaff = doctor.can_manage_staff !== false;
+
   // Desktop sidebar navigation: Android App is excluded
   const desktopNavItems: {
     id: DashboardTabId;
@@ -210,6 +257,14 @@ export default function DashboardShell({
     { id: "appointment", label: "Appointments", icon: Calendar },
   ];
 
+  if (canManageStaff) {
+    desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
+  }
+
+  if (!isStaff) {
+    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  }
+
   // Mobile navigation: Preserves Android App if enabled
   const navItems: {
     id: DashboardTabId;
@@ -217,15 +272,19 @@ export default function DashboardShell({
     icon: React.ComponentType<{ className?: string }>;
   }[] = [...desktopNavItems];
 
-  if (enableAndroidBuild) {
+  if (enableAndroidBuild && !isStaff) {
     navItems.push({ id: "android", label: "Android App", icon: Smartphone });
   }
 
-  const avatar = profile?.avatar_url || doctor.avatar_url || DEFAULT_DOCTOR_AVATAR;
-  const doctorDisplayName = doctor.full_name?.trim() || "Doctor";
-  const formattedDoctorName = doctorDisplayName.toLowerCase().startsWith("dr.")
-    ? doctorDisplayName
-    : `Dr. ${doctorDisplayName}`;
+  const {
+    clinicLogo,
+    clinicName,
+    displayName: formattedDoctorName,
+    designation,
+    initials,
+    avatarUrl,
+    secondaryIdentifier,
+  } = resolveProfileIdentity(doctor, profile);
 
   // Close mobile drawer on Escape key
   useEffect(() => {
@@ -290,14 +349,16 @@ export default function DashboardShell({
               }`}
               aria-expanded={isProfileMenuOpen}
               aria-haspopup="true"
-              aria-label="Doctor profile and session menu"
+              aria-label="Personal profile and clinic session menu"
             >
               <div className="relative shrink-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={avatar}
+                <UserAvatar
+                  src={avatarUrl}
                   alt={formattedDoctorName}
-                  className="w-8 h-8 rounded-full border-2 border-white ring-2 ring-slate-300 object-cover shadow-xs"
+                  initials={initials}
+                  sizeClass="w-8 h-8"
+                  textSizeClass="text-xs"
+                  className="border-2 border-white ring-2 ring-slate-300 shadow-xs"
                 />
                 <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
               </div>
@@ -311,10 +372,14 @@ export default function DashboardShell({
             {/* Mobile Dropdown Popover */}
             {isProfileMenuOpen && (
               <ProfileDropdownMenu
-                avatar={avatar}
+                clinicLogo={clinicLogo}
+                clinicName={clinicName}
                 formattedDoctorName={formattedDoctorName}
-                email={doctor.email}
-                speciality={profile?.speciality || "General Practice"}
+                designation={designation}
+                secondaryIdentifier={secondaryIdentifier}
+                avatarUrl={avatarUrl}
+                initials={initials}
+                isStaff={isStaff}
                 onNavigateProfile={() => {
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
@@ -352,26 +417,34 @@ export default function DashboardShell({
               }`}
               aria-expanded={isProfileMenuOpen}
               aria-haspopup="true"
-              aria-label="Doctor profile and session menu"
+              aria-label="Personal profile and clinic session menu"
             >
-              {/* Doctor Avatar with Active Status Dot */}
+              {/* Personal Avatar with Active Status Dot */}
               <div className="relative shrink-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={avatar}
+                <UserAvatar
+                  src={avatarUrl}
                   alt={formattedDoctorName}
-                  className="w-8 h-8 rounded-full border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 object-cover shadow-xs transition-all"
+                  initials={initials}
+                  sizeClass="w-8 h-8"
+                  textSizeClass="text-xs"
+                  className="border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs transition-all"
                 />
                 <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
               </div>
 
-              {/* Doctor Name & Speciality Text */}
+              {/* Personal Name & Designation Text */}
               <div className="text-left hidden sm:block min-w-0">
-                <p className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[150px] lg:max-w-[200px]">
+                <p
+                  className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[150px] lg:max-w-[200px]"
+                  title={formattedDoctorName}
+                >
                   {formattedDoctorName}
                 </p>
-                <p className="text-[10px] text-slate-500 font-medium leading-tight truncate max-w-[150px] lg:max-w-[200px]">
-                  {profile?.speciality || "Healthcare Practice"}
+                <p
+                  className="text-[10px] text-slate-500 font-medium leading-tight truncate max-w-[150px] lg:max-w-[200px]"
+                  title={designation}
+                >
+                  {designation}
                 </p>
               </div>
 
@@ -386,10 +459,14 @@ export default function DashboardShell({
             {/* Profile Dropdown Popover Menu */}
             {isProfileMenuOpen && (
               <ProfileDropdownMenu
-                avatar={avatar}
+                clinicLogo={clinicLogo}
+                clinicName={clinicName}
                 formattedDoctorName={formattedDoctorName}
-                email={doctor.email}
-                speciality={profile?.speciality || "Healthcare Practice"}
+                designation={designation}
+                secondaryIdentifier={secondaryIdentifier}
+                avatarUrl={avatarUrl}
+                initials={initials}
+                isStaff={isStaff}
                 onNavigateProfile={() => {
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
@@ -438,21 +515,41 @@ export default function DashboardShell({
               </button>
             </div>
 
-            {/* Doctor Info Card */}
-            <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={avatar}
-                alt={doctor.full_name || "Doctor"}
-                className="w-10 h-10 rounded-full border-2 border-brand-200 object-cover shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold text-slate-900 truncate">
-                  {formattedDoctorName}
-                </p>
-                <p className="text-xs text-slate-500 truncate">{doctor.email}</p>
+            {/* Clickable Clinic & Doctor Info Card (navigates to Profile) */}
+            <button
+              type="button"
+              onClick={() => handleTabSelect("profile")}
+              aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
+              title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
+              className="w-full p-4 bg-slate-50/70 hover:bg-brand-50/70 border-b border-slate-100 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={clinicLogo}
+                  alt={clinicName}
+                  className="w-10 h-10 rounded-full border-2 border-brand-200 object-contain bg-white p-0.5 shrink-0"
+                  onError={handleClinicLogoError}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-slate-900 group-hover:text-brand-700 truncate transition-colors" title={clinicName}>
+                    {clinicName}
+                  </p>
+                  <p className="text-xs text-slate-600 font-medium truncate">
+                    {formattedDoctorName}
+                  </p>
+                  {secondaryIdentifier && (
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {secondaryIdentifier}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
+              <ChevronRight
+                className="w-4 h-4 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-0.5 transition-all shrink-0"
+                aria-hidden="true"
+              />
+            </button>
 
             {/* Drawer Navigation Links */}
             <nav className="p-3 flex-1 overflow-y-auto space-y-1 custom-scrollbar">
@@ -601,8 +698,8 @@ export default function DashboardShell({
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
       >
-        <div className="flex items-center justify-around h-15 px-2">
-          {navItems.map((item) => {
+        <div className="flex items-center justify-around h-15 px-1.5">
+          {desktopNavItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -611,7 +708,7 @@ export default function DashboardShell({
                 type="button"
                 onClick={() => onTabChange(item.id)}
                 aria-current={isActive ? "page" : undefined}
-                className={`flex-1 flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition-all relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                   isActive
                     ? "text-brand-700 font-bold"
                     : "text-slate-500 hover:text-slate-800"
@@ -626,7 +723,7 @@ export default function DashboardShell({
                   }`}
                   aria-hidden="true"
                 />
-                <span className="text-[11px] mt-1 tracking-tight truncate max-w-full">
+                <span className="text-[10px] sm:text-[11px] mt-1 tracking-tight truncate max-w-full">
                   {item.label}
                 </span>
               </button>

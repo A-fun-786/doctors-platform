@@ -19,6 +19,7 @@ import {
   Edit3,
   Shield,
   Loader2,
+  Stethoscope,
 } from "lucide-react";
 import {
   CalendarEvent,
@@ -27,6 +28,7 @@ import {
   cancelAppointment,
   AppointmentEntry,
 } from "@/lib/api";
+import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
 import { format12Hour, WorkingHoursConfig } from "../calendarUtils";
 import AppointmentRescheduleForm from "./AppointmentRescheduleForm";
@@ -40,6 +42,8 @@ interface AppointmentDetailsPanelProps {
   showToast?: (msg: string) => void;
   existingEvents?: CalendarEvent[];
   workingHoursConfig?: WorkingHoursConfig;
+  isStaffDoctor?: boolean;
+  canComplete?: boolean;
 }
 
 export default function AppointmentDetailsPanel({
@@ -51,6 +55,8 @@ export default function AppointmentDetailsPanel({
   showToast,
   existingEvents,
   workingHoursConfig,
+  isStaffDoctor = false,
+  canComplete = true,
 }: AppointmentDetailsPanelProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [currentEvent, setCurrentEvent] = useState<CalendarEvent>(initialEvent);
@@ -129,13 +135,15 @@ export default function AppointmentDetailsPanel({
             patient_blood_group: full.patient_blood_group || prev.patient_blood_group,
             patient_address: full.patient_address || prev.patient_address,
             created_at: full.created_at || prev.created_at,
-            reason: full.reason || prev.reason,
-            notes: full.notes || prev.notes,
+            reason: full.reason !== undefined ? (full.reason ?? "") : prev.reason,
+            notes: full.notes !== undefined ? (full.notes ?? "") : prev.notes,
             status: full.status || prev.status,
           }));
         }
       } catch (err) {
-        console.warn("Could not hydrate full appointment details:", err);
+        logger.warn("AppointmentDetailsPanel", "Could not hydrate full appointment details", {
+          error: String(err),
+        });
       } finally {
         if (isMounted) setHydrating(false);
       }
@@ -163,13 +171,17 @@ export default function AppointmentDetailsPanel({
   const handleRescheduleSuccess = (
     newDate: string,
     newStart: string,
-    newEnd: string
+    newEnd: string,
+    newReason?: string,
+    newNotes?: string
   ) => {
     setCurrentDate(newDate);
     setCurrentEvent((prev) => ({
       ...prev,
       start: newStart,
       end: newEnd,
+      reason: newReason !== undefined ? newReason : prev.reason,
+      notes: newNotes !== undefined ? newNotes : prev.notes,
     }));
     setIsEditing(false);
     onRefreshCalendar();
@@ -417,6 +429,16 @@ export default function AppointmentDetailsPanel({
             </span>
           </div>
 
+          <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
+            <span className="text-slate-500 font-medium flex items-center gap-1.5">
+              <Stethoscope className="w-4 h-4 text-blue-600" />
+              <span>Attending Doctor</span>
+            </span>
+            <span className="font-semibold text-slate-800 bg-slate-50 px-2.5 py-0.5 rounded-lg border border-slate-200">
+              {currentEvent.doctor_name || currentEvent.staff_name || "Assigned Doctor"}
+            </span>
+          </div>
+
           {effectivePatientId && (
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
               <span className="text-slate-500 font-medium">Patient ID</span>
@@ -531,43 +553,49 @@ export default function AppointmentDetailsPanel({
             currentEvent.status !== "COMPLETED" &&
             currentEvent.appointment_id && (
               <>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => setShowCancelModal(true)}
-                  className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Cancel Appointment</span>
-                </button>
+                {!isStaffDoctor && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => setShowCancelModal(true)}
+                    className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Cancel Appointment</span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handleComplete}
-                  className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs cursor-pointer"
-                >
-                  {isSubmitting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  ) : (
-                    <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>Mark Completed</span>
-                </button>
+                {canComplete && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleComplete}
+                    className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Mark Completed</span>
+                  </button>
+                )}
               </>
             )}
 
-          {currentEvent.status !== "CANCELLED" && currentEvent.status !== "COMPLETED" && (
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => setIsEditing(true)}
-              className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Edit / Reschedule</span>
-            </button>
-          )}
+          {!isStaffDoctor &&
+            currentEvent.status !== "CANCELLED" &&
+            currentEvent.status !== "COMPLETED" && (
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setIsEditing(true)}
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Edit / Reschedule</span>
+              </button>
+            )}
         </div>
       </div>
 

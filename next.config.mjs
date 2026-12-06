@@ -1,6 +1,15 @@
 const apiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.API_URL || "http://127.0.0.1:8000";
 const isProd = process.env.NODE_ENV === "production";
 const storageDomain = (process.env.NEXT_PUBLIC_STORAGE_DOMAIN || "").trim();
+const mediaOrigin = (() => {
+  const raw = process.env.NEXT_PUBLIC_S3_PUBLIC_DOMAIN || process.env.S3_PUBLIC_CUSTOM_DOMAIN || "";
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return "";
+  }
+})();
 
 const connectSrcList = [
   "'self'",
@@ -16,7 +25,11 @@ const connectSrcList = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: isProd ? ".next" : ".next-dev",
   ...(isProd ? { output: "standalone" } : {}),
+  experimental: {
+    optimizePackageImports: ["lucide-react"],
+  },
   images: {
     remotePatterns: [
       {
@@ -76,7 +89,23 @@ const nextConfig = {
               "default-src 'self'",
               `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://accounts.google.com https://apis.google.com`,
               "style-src 'self' 'unsafe-inline' https://accounts.google.com",
-              `img-src 'self' data: blob: https://lh3.googleusercontent.com https://images.unsplash.com https://*.googleusercontent.com https://flagcdn.com${storageDomain ? ` ${storageDomain}` : ""}`,
+              `img-src ${Array.from(
+                new Set(
+                  [
+                    "'self'",
+                    "data:",
+                    "blob:",
+                    "https://lh3.googleusercontent.com",
+                    "https://images.unsplash.com",
+                    "https://*.googleusercontent.com",
+                    "https://flagcdn.com",
+                    "https://*.amazonaws.com",
+                    "https://*.r2.cloudflarestorage.com",
+                    mediaOrigin,
+                    storageDomain,
+                  ].filter(Boolean)
+                )
+              ).join(" ")}`,
               "font-src 'self' data:",
               `connect-src ${Array.from(new Set(connectSrcList)).join(" ")}`,
               "frame-src 'self' https://accounts.google.com",

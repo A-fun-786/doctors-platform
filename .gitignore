@@ -1,6 +1,7 @@
 # Node / Next.js
 node_modules/
 .next/
+.next-dev/
 out/
 build/
 dist/
@@ -61,6 +62,7 @@ htmlcov/
 *.aab
 backend/builds/
 backend/uploads/
+uploads/
 
 # Local Process Management & Logs
 logs/

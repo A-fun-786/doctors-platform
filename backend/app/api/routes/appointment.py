@@ -1,11 +1,11 @@
 import uuid
 from datetime import date
-from typing import Optional
-from fastapi import APIRouter, Depends, Header, Query, Request, status
+from typing import Optional, List
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor
-from app.core.cache import get_idempotency_result, set_idempotency_result, invalidate_slot_cache
+from app.api.deps import get_current_doctor, is_staff_doctor
+from app.core.cache import invalidate_slot_cache
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -15,6 +15,7 @@ from app.schemas.appointment import (
     AppointmentRescheduleRequest,
     AppointmentResponse,
     AppointmentListResponse,
+    PractitionerResponse,
 )
 from app.services import appointment_service
 
@@ -42,23 +43,44 @@ def create_appointment(
     Verifies slot falls within AVAILABLE schedule and does not overlap exclusions or existing bookings.
     Supports optional Idempotency-Key header to prevent duplicate booking on network retries.
     """
-    cache_key = None
-    if idempotency_key:
-        cache_key = f"idempotency:{current_doctor.id}:{idempotency_key}"
-        cached = get_idempotency_result(cache_key)
-        if cached is not None:
-            return cached
+    # Staff Doctor restriction: cannot book appointments
+    if is_staff_doctor(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff doctors are not permitted to book appointments. Please contact clinic reception.",
+        )
 
-    appointment = appointment_service.create_appointment(
+    response_data, replayed = appointment_service.create_appointment_with_idempotency(
         doctor_id=current_doctor.id,
         payload=payload,
         db=db,
+        idempotency_key=idempotency_key,
+        endpoint="POST:/doctor/appointments",
     )
-    invalidate_slot_cache(current_doctor.id)
-    response_data = AppointmentResponse.model_validate(appointment)
-    if cache_key:
-        set_idempotency_result(cache_key, response_data)
+    if not replayed:
+        invalidate_slot_cache(current_doctor.id)
     return response_data
+
+
+@router.get(
+    "/doctor/practitioners",
+    response_model=List[PractitionerResponse],
+    status_code=status.HTTP_200_OK,
+    summary="List Clinic Practitioners (Doctors & Clinical Specialists)",
+)
+def list_practitioners(
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """
+    List all active staff doctors/practitioners for the clinic.
+    Used by booking modals to select which doctor the appointment is booked under.
+    """
+    practitioners = appointment_service.list_practitioners(
+        doctor_id=current_doctor.id,
+        db=db,
+    )
+    return [PractitionerResponse(**p) for p in practitioners]
 
 
 @router.get(
@@ -70,6 +92,7 @@ def create_appointment(
 def list_appointments(
     request: Request,
     status: Optional[str] = Query(None, description="Filter by status (BOOKED, COMPLETED, CANCELLED)"),
+    staff_id: Optional[uuid.UUID] = Query(None, description="Filter by staff doctor UUID"),
     from_date: Optional[date] = Query(None, alias="from", description="Filter from date"),
     to_date: Optional[date] = Query(None, alias="to", description="Filter to date"),
     page: int = Query(1, ge=1, description="Page number"),
@@ -80,9 +103,20 @@ def list_appointments(
     """
     List appointments for the authenticated doctor with pagination and optional filters.
     """
+    if from_date is not None and to_date is not None and from_date > to_date:
+        raise HTTPException(
+            status_code=400,
+            detail="from date cannot be after to date.",
+        )
+
+    # Staff Doctor restriction: can only view their own bookings
+    if is_staff_doctor(current_doctor):
+        staff_id = current_doctor._current_staff.id
+
     items, total = appointment_service.list_appointments(
         doctor_id=current_doctor.id,
         status_filter=status,
+        staff_id=staff_id,
         from_date=from_date,
         to_date=to_date,
         page=page,
@@ -116,6 +150,14 @@ def get_appointment(
         appointment_id=id,
         db=db,
     )
+
+    # Staff Doctor restriction: can only access their own appointments
+    if is_staff_doctor(current_doctor) and appointment.staff_id != current_doctor._current_staff.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted: You can only view your own appointments.",
+        )
+
     return AppointmentResponse.model_validate(appointment)
 
 
@@ -135,6 +177,13 @@ def cancel_appointment(
     """
     Cancel an existing BOOKED appointment.
     """
+    # Staff Doctor restriction: cannot cancel appointments
+    if is_staff_doctor(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff doctors are not permitted to cancel appointments. Please contact clinic reception.",
+        )
+
     appointment = appointment_service.cancel_appointment(
         doctor_id=current_doctor.id,
         appointment_id=id,
@@ -160,6 +209,31 @@ def complete_appointment(
     """
     Complete an existing BOOKED appointment.
     """
+    # Enforce practitioner RBAC:
+    # 1. Clinic Admin (owner account) cannot complete clinical appointments
+    if not getattr(current_doctor, "_is_staff", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Clinic administrators are not permitted to complete appointments. Only the assigned doctor can mark an appointment completed.",
+        )
+    # 2. Staff members who are NOT doctors (receptionists, nurses, etc.) cannot complete appointments
+    if not is_staff_doctor(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Non-doctor staff members are not permitted to complete appointments.",
+        )
+    # 3. Staff doctors can only complete their own appointments
+    appt = appointment_service.get_appointment(
+        doctor_id=current_doctor.id,
+        appointment_id=id,
+        db=db,
+    )
+    if appt.staff_id != current_doctor._current_staff.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted: You can only complete your own appointments.",
+        )
+
     appointment = appointment_service.complete_appointment(
         doctor_id=current_doctor.id,
         appointment_id=id,
@@ -185,6 +259,13 @@ def reschedule_appointment(
     """
     Reschedule an existing BOOKED appointment to a new date and time slot.
     """
+    # Staff Doctor restriction: cannot reschedule or modify appointments
+    if is_staff_doctor(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff doctors are not permitted to modify or reschedule appointments. Please contact clinic reception.",
+        )
+
     appointment = appointment_service.reschedule_appointment(
         doctor_id=current_doctor.id,
         appointment_id=id,

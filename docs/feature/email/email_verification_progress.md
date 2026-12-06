@@ -610,6 +610,64 @@ None. Automated migration forward/backward execution and schema assertions confi
 - Revert commit: `git revert <commit-sha>`
 - Data implications: Dropping index `ix_evt_doctor_purpose_reset` is non-destructive; no rows or columns are altered or deleted.
 
+---
+
+# Bug Fix: Verification Token Already Used / StrictMode Auto-Verify Guard
+
+## 64. Summary
+Resolved the `HTTP 400 Verification token has already been used.` error triggered during email verification on `/verify-email` and in `EmailAuthForm`. Added `useRef` guards in `components/auth/EmailAuthForm.tsx` to prevent React StrictMode double-execution of the auto-verification `useEffect` and concurrent/duplicate form submissions, locked verification controls during post-verification redirect, and cleared stale codes on resend. Updated `AuthService.verify_email` in `backend/app/services/auth_service.py` to distinguish already-verified replay attempts from superseded tokens while preserving replay defense, and added a regression test in `backend/tests/auth/test_auth_verification.py`.
+
+## 65. Plan Reference
+- **Issue / Bug Report**: Runtime `POST /api/v1/auth/verify-email` `400 Verification token has already been used.` trace from `EmailAuthForm.tsx` (`handleSubmit` -> `handleVerifyCode` -> `verifyEmail`).
+- **Base Commit SHA**: `590619d3c846d89f0499a7d75b4ae8fe32e66de0`
+
+## 66. Changes
+- `components/auth/EmailAuthForm.tsx`: Added `autoVerifiedTokenRef` to run auto-verification at most once per `initialToken`, `isVerifyingRef` and `verifiedRedirecting` state to guard against double-submits and lock UI while redirecting, cleared `verificationCode` in `handleResend`, and added a `Sign in instead` link in the verify footer.
+- `backend/app/services/auth_service.py`: Updated `AuthService.verify_email` when `token_record.used_at is not None` to return actionable `400` messages differentiating already-verified accounts from superseded/invalidated tokens while preserving `"already been used"` wording for replay defense.
+- `backend/tests/auth/test_auth_verification.py`: Updated replay assertion to verify `"already verified"` guidance and added `test_layer2_superseded_token_after_resend_has_actionable_error`.
+- `docs/feature/email/email_verification_progress.md`: Recorded execution summary, decisions, verification results, and rollback instructions.
+
+## 67. Decisions
+- **Decision**: Guard auto-verify and form submission with `useRef` (`autoVerifiedTokenRef`, `isVerifyingRef`) plus `verifiedRedirecting` state in `EmailAuthForm.tsx`.
+  - *Reasoning*: React 18 StrictMode in Next.js dev mode invokes `useEffect` twice on mount while preserving refs across the simulated unmount/remount, and React state (`loading`) alone does not prevent synchronous double-submits within the same render tick or re-clicks during async router navigation.
+  - *Alternatives considered*: Disabling React StrictMode in `next.config.mjs` or making `verify_email` return `200` on token replay. Both rejected: disabling StrictMode hides real bugs, and returning `200` on replay violates single-use token security and existing replay defense tests.
+  - *Consequences*: Strictly single `POST /api/v1/auth/verify-email` per link load or user submit while keeping single-use token security intact.
+- **Decision**: Keep HTTP `400` and `"already been used"` substring in `AuthService.verify_email` while branching detail by `doctor.email_verified`.
+  - *Reasoning*: Preserves security replay defense and existing backend assertions while giving users clear recovery guidance (`please sign in` vs. `use your latest code or request a new one`).
+  - *Alternatives considered*: Adding a new database column (`superseded_at`) on `EmailVerificationToken`. Rejected to avoid a schema migration when `doctor.email_verified` already disambiguates the two states safely.
+  - *Consequences*: Zero database migrations required; clear UX messages for both scenarios.
+
+## 68. Deviations from Plan
+None.
+
+## 69. Assumptions
+- `token_record.used_at` continues to record both verification consumption and supersession/invalidation without requiring a separate migration.
+
+## 70. Verification Results
+- **Baseline**: `396` backend tests passed; `npm test` all suites passed; `npx tsc --noEmit` exit `0`; `npm run lint` exit `0` (2 pre-existing warnings in calendar modals).
+- **Post-change Verification**:
+| Check | Type | Command | Result | Evidence |
+| :--- | :--- | :--- | :--- | :--- |
+| Targeted auth verification tests | `AGENT_EXECUTABLE` | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests/auth/test_auth_verification.py` | `PASS` | `18 passed` (exit code 0) |
+| Full backend suite | `AGENT_EXECUTABLE` | `ALLOW_MOCK_AUTH=true ./backend/.venv/bin/pytest backend/tests` | `PASS` | `397 passed` (exit code 0) |
+| TypeScript typecheck | `AGENT_EXECUTABLE` | `npx tsc --noEmit` | `PASS` | Exit code 0 |
+| ESLint | `AGENT_EXECUTABLE` | `npm run lint` | `PASS` | Exit code 0 (2 pre-existing warnings) |
+| Frontend test suites | `AGENT_EXECUTABLE` | `npm test` | `PASS` | All suites passed (exit code 0) |
+| Production build | `AGENT_EXECUTABLE` | `npm run build` | `PASS` | 13/13 static routes built (exit code 0) |
+
+- **Verdict**: `VERIFIED PENDING MANUAL STEPS` (automated suites pass; interactive browser check on `/verify-email` left to user).
+
+## 71. Manual Steps Pending
+- Open a newly registered doctor's `/verify-email?token=...&email=...` URL in browser DevTools and confirm only one `POST /api/v1/auth/verify-email` (`200 OK`) fires and redirects to `/onboarding`.
+
+## 72. Known Issues and Follow-ups
+None.
+
+## 73. Rollback
+- Revert commit: `git revert <commit-sha>`
+- Database downgrade: None required (no migrations).
+
+
 
 
 

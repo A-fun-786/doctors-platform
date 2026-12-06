@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Request, status
+import io
+import uuid
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor
@@ -6,11 +8,16 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
+from app.core.storage import get_storage
+from app.core.uploads import DEFAULT_MAX_UPLOAD_BYTES, validate_and_sanitize_image
 from app.models.doctor import Doctor
 from app.schemas.auth import (
     GoogleAuthRequest,
     EmailRegisterRequest,
     EmailLoginRequest,
+    ChangePasswordRequest,
+    StaffCodeResetRequest,
+    StaffCodeResetResponse,
     VerifyEmailRequest,
     ResendVerificationRequest,
     VerificationMessageResponse,
@@ -72,8 +79,8 @@ def email_register(
     "/login",
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
-    summary="Doctor Email Login",
-    description="Authenticate an existing doctor with email and password.",
+    summary="Unified Portal Login",
+    description="Authenticate an administrator (via email) or staff member (via clinic-assigned User ID) with password.",
 )
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def email_login(
@@ -86,6 +93,7 @@ def email_login(
         db=db,
         email=payload.email,
         password=payload.password,
+        portal_type=payload.portal_type,
     )
 
 
@@ -175,12 +183,33 @@ def reset_password(
     response_model=DoctorMeResponse,
     status_code=status.HTTP_200_OK,
     summary="Get Current Doctor",
-    description="Retrieve profile and tenant details of the currently authenticated doctor.",
+    description="Retrieve profile and tenant details of the currently authenticated doctor or staff member.",
 )
 def get_me(
     current_doctor: Doctor = Depends(get_current_doctor),
 ) -> DoctorMeResponse:
     """Return currently logged-in doctor profile and workspace tenant."""
+    if getattr(current_doctor, "_is_staff", False):
+        staff = current_doctor._current_staff
+        return DoctorMeResponse(
+            id=staff.id,
+            full_name=staff.full_name,
+            email=staff.email,
+            username=staff.username,
+            phone=staff.phone,
+            avatar_url=staff.avatar_url,
+            speciality=staff.speciality or staff.department,
+            bio=staff.notes,
+            onboarding_completed=True,
+            auth_provider="email",
+            tenant=TenantResponse.model_validate(current_doctor.tenant) if current_doctor.tenant else None,
+            role=staff.role,
+            user_type="staff",
+            staff_id=staff.id,
+            can_manage_staff=False,
+            must_change_password=staff.must_change_password,
+        )
+
     return DoctorMeResponse(
         id=current_doctor.id,
         full_name=current_doctor.full_name,
@@ -194,4 +223,141 @@ def get_me(
         email_verified=current_doctor.email_verified,
         email_verified_at=current_doctor.email_verified_at,
         tenant=TenantResponse.model_validate(current_doctor.tenant) if current_doctor.tenant else None,
+        role="Clinic Admin",
+        user_type="doctor",
+        staff_id=None,
+        can_manage_staff=True,
+        must_change_password=False,
     )
+
+
+@router.post(
+    "/change-password",
+    response_model=AuthResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Change Password",
+    description="Self-service endpoint for staff and doctors to update their account password.",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Update current user password, clear must_change_password, and issue a fresh session."""
+    return auth_service.change_password(
+        db=db,
+        current_doctor=current_doctor,
+        new_password=payload.new_password,
+        current_password=payload.current_password,
+    )
+
+
+@router.post(
+    "/staff/reset-password",
+    response_model=StaffCodeResetResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Set or Reset Staff Password via One-Time Code",
+    description="Public endpoint for staff members to set their initial password or reset a forgotten password using a clinic-issued 6-digit code.",
+)
+@limiter.limit(settings.RATE_LIMIT_STAFF_RESET)
+def staff_reset_password_with_code(
+    request: Request,
+    payload: StaffCodeResetRequest,
+    db: Session = Depends(get_db),
+) -> StaffCodeResetResponse:
+    """Verify a 6-digit clinic reset code and update the staff member's password."""
+    return auth_service.reset_staff_password_with_code(
+        db=db,
+        username=payload.username,
+        code=payload.code,
+        new_password=payload.new_password,
+    )
+
+
+def save_user_avatar(
+    file: UploadFile,
+    current_doctor: Doctor,
+    db: Session,
+) -> dict[str, str]:
+    """Validate, sanitize, store, and persist a personal avatar image for a staff member or clinic owner."""
+    sanitized_bytes, ext, canonical_mime = validate_and_sanitize_image(
+        file, max_bytes=DEFAULT_MAX_UPLOAD_BYTES
+    )
+
+    storage = get_storage()
+    is_staff = getattr(current_doctor, "_is_staff", False)
+    if is_staff:
+        staff = current_doctor._current_staff
+        filename = f"staff_{staff.id}_{uuid.uuid4().hex[:6]}{ext}"
+    else:
+        filename = f"avatar_{current_doctor.id}_{uuid.uuid4().hex[:6]}{ext}"
+    storage_path = f"avatars/{filename}"
+
+    storage.save_file(
+        io.BytesIO(sanitized_bytes),
+        destination_path=storage_path,
+        content_type=canonical_mime,
+    )
+    file_url = storage.get_url(storage_path)
+
+    if is_staff:
+        staff.avatar_url = storage_path
+        db.commit()
+        db.refresh(staff)
+    else:
+        current_doctor.avatar_url = storage_path
+        db.commit()
+        db.refresh(current_doctor)
+
+    return {
+        "message": "Profile image updated successfully.",
+        "avatar_url": file_url,
+    }
+
+
+@router.post(
+    "/avatar",
+    status_code=status.HTTP_200_OK,
+    summary="Upload Own Profile Avatar",
+    description="Upload a personal profile image for the authenticated user (staff or clinic admin).",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def upload_my_avatar(
+    request: Request,
+    file: UploadFile = File(...),
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
+    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+
+
+@router.delete(
+    "/avatar",
+    status_code=status.HTTP_200_OK,
+    summary="Remove Own Profile Avatar",
+    description="Clear the personal profile image for the authenticated user (staff or clinic admin).",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def remove_my_avatar(
+    request: Request,
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Clear only the authenticated user's own avatar_url."""
+    if getattr(current_doctor, "_is_staff", False):
+        staff = current_doctor._current_staff
+        staff.avatar_url = None
+        db.commit()
+        db.refresh(staff)
+    else:
+        current_doctor.avatar_url = None
+        db.commit()
+        db.refresh(current_doctor)
+
+    return {
+        "message": "Profile image removed.",
+        "avatar_url": None,
+    }

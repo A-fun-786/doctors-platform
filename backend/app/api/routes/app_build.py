@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor
+from app.api.deps import get_current_doctor, require_doctor_owner
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
-from app.core.storage import get_storage
+from app.core.storage import get_storage, resolve_storage_url
 from app.core.uploads import validate_and_sanitize_image
 from app.models.doctor import Doctor
 from app.services.app_build_service import (
@@ -64,7 +64,7 @@ def get_app_preview(
         "app_name": identity["app_name"],
         "package_name": identity["package_name"],
         "has_custom_icon": bool(current_doctor.app_icon_url),
-        "app_icon_url": current_doctor.app_icon_url,
+        "app_icon_url": resolve_storage_url(current_doctor.app_icon_url, prefix="icons/"),
         "latest_apk": latest_apk,
         "builds_enabled": get_settings().ENABLE_ANDROID_APK_BUILDS,
     }
@@ -73,7 +73,7 @@ def get_app_preview(
 @router.post("/icon")
 def upload_app_icon(
     file: UploadFile = File(...),
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """Upload a custom 512x512 app launcher icon for the doctor's Android app."""
@@ -90,8 +90,8 @@ def upload_app_icon(
     )
     file_url = storage.get_url(storage_path)
 
-    # Update doctor record
-    current_doctor.app_icon_url = file_url
+    # Update doctor record with canonical storage key (resolved dynamically on read)
+    current_doctor.app_icon_url = storage_path
     db.commit()
     db.refresh(current_doctor)
 
@@ -107,7 +107,7 @@ def upload_app_icon(
 @limiter.limit("3/hour")
 def start_app_build(
     request: Request,
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
 ):
     """Trigger background build of the doctor's personalized Jetpack Compose Android app."""
     if not get_settings().ENABLE_ANDROID_APK_BUILDS:

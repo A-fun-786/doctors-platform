@@ -40,6 +40,8 @@ type LogListener = (entry: LogEntry) => void;
 
 const SENSITIVE_KEYS = new Set([
   "password",
+  "current_password",
+  "new_password",
   "credential",
   "token",
   "access_token",
@@ -47,10 +49,22 @@ const SENSITIVE_KEYS = new Set([
   "authorization",
   "secret",
   "apikey",
+  "api_key",
   "private_key",
   "cookie",
   "credit_card",
   "cvv",
+  "otp",
+  "code",
+  "email",
+  "phone",
+  "patient_name",
+  "patient_contact",
+  "patient_phone",
+  "patient_email",
+  "patient_address",
+  "emergency_contact",
+  "full_name",
 ]);
 
 /**
@@ -404,8 +418,14 @@ class ProductionLogger {
     },
     error?: unknown
   ): LogEntry {
-    const level: LogLevel = error || (meta?.status && meta.status >= 400) ? "ERROR" : "API";
-    return this.write(level, module, message, meta, error, meta?.durationMs);
+    const status = meta?.status;
+    let level: LogLevel = "API";
+    if (status !== undefined && status >= 400 && status < 500) {
+      level = "WARN";
+    } else if (error || (status !== undefined && status >= 500)) {
+      level = "ERROR";
+    }
+    return this.write(level, module, message, meta, level === "ERROR" ? error : undefined, meta?.durationMs);
   }
 
   public warn(module: string, message: string, data?: Record<string, unknown>): LogEntry {

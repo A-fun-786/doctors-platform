@@ -3,12 +3,14 @@ from fastapi import HTTPException
 import pytest
 from pydantic import ValidationError
 
+from app.core import time as clinic_time
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token
 from app.core.time import get_clinic_now
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule
+from app.models.staff import StaffMember
 from app.services import appointment_service, schedule_service
 
 
@@ -21,8 +23,20 @@ def doctor_with_headers(db_session):
         is_active=True,
     )
     db_session.add(doc)
+    db_session.flush()
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Past Guard",
+        phone="+919000000002",
+        role="Doctor",
+        speciality="General Medicine",
+        status="active",
+    )
+    db_session.add(staff)
     db_session.commit()
     db_session.refresh(doc)
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     token = create_access_token(str(doc.id))
     return doc, {"Authorization": f"Bearer {token}"}
 
@@ -45,6 +59,7 @@ def test_create_rejects_past_date_even_with_available_schedule(client, db_sessio
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Backdated Patient",
             "date": past_date.isoformat(),
             "start_time": "10:00:00",
@@ -71,7 +86,7 @@ def test_create_rejects_elapsed_same_day_slot_and_boundary(client, db_session, d
 
     # Clinic clock is 11:00:00 sharp
     monkeypatch.setattr(
-        appointment_service,
+        clinic_time,
         "get_clinic_now",
         lambda now=None: now or datetime(2026, 11, 23, 11, 0, 0),
     )
@@ -81,6 +96,7 @@ def test_create_rejects_elapsed_same_day_slot_and_boundary(client, db_session, d
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Morning Patient",
             "date": today.isoformat(),
             "start_time": "10:00:00",
@@ -95,6 +111,7 @@ def test_create_rejects_elapsed_same_day_slot_and_boundary(client, db_session, d
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Boundary Patient",
             "date": today.isoformat(),
             "start_time": "10:30:00",
@@ -108,6 +125,7 @@ def test_create_rejects_elapsed_same_day_slot_and_boundary(client, db_session, d
         "/api/v1/doctor/appointments",
         headers=headers,
         json={
+            "staff_id": str(doc._test_staff_id),
             "patient_name": "Walk-in Patient",
             "date": today.isoformat(),
             "start_time": "11:00:00",
@@ -132,6 +150,7 @@ def test_reschedule_rejects_past_date_and_elapsed_time(client, db_session, docto
     )
     appt = Appointment(
         doctor_id=doc.id,
+        staff_id=doc._test_staff_id,
         patient_name="Reschedule Guard Patient",
         date=tomorrow,
         start_time=time(10, 0),
@@ -143,7 +162,7 @@ def test_reschedule_rejects_past_date_and_elapsed_time(client, db_session, docto
     db_session.refresh(appt)
 
     monkeypatch.setattr(
-        appointment_service,
+        clinic_time,
         "get_clinic_now",
         lambda now=None: now or datetime(2026, 11, 23, 14, 0, 0),
     )
@@ -217,6 +236,7 @@ def test_clinic_timezone_consistency_between_slots_and_mutations(db_session, doc
             appointment_service.create_appointment(
                 doctor_id=doc.id,
                 payload=AppointmentCreateRequest(
+                    staff_id=doc._test_staff_id,
                     patient_name="TZ Past",
                     date=nov22,
                     start_time=time(9, 0),
@@ -235,6 +255,7 @@ def test_clinic_timezone_consistency_between_slots_and_mutations(db_session, doc
         created = appointment_service.create_appointment(
             doctor_id=doc.id,
             payload=AppointmentCreateRequest(
+                staff_id=doc._test_staff_id,
                 patient_name="TZ Same Evening",
                 date=nov23,
                 start_time=time(21, 30),
@@ -244,6 +265,58 @@ def test_clinic_timezone_consistency_between_slots_and_mutations(db_session, doc
             now=utc_now,
         )
         assert created.date == nov23
+    finally:
+        get_settings.cache_clear()
+
+
+def test_clinic_timezone_utc_midnight_rollover_consistency(client, db_session, doctor_with_headers, monkeypatch):
+    """Verify slot generation and mutation guard share CLINIC_TIMEZONE around UTC midnight."""
+    doc, headers = doctor_with_headers
+    monkeypatch.setenv("CLINIC_TIMEZONE", "Asia/Kolkata")
+    get_settings.cache_clear()
+    try:
+        # 2026-11-21 18:45 UTC == 2026-11-22 00:15 IST (already Nov 22 in clinic timezone)
+        utc_now = datetime(2026, 11, 21, 18, 45, tzinfo=timezone.utc)
+        real_get_clinic_now = clinic_time.get_clinic_now
+        monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: real_get_clinic_now(now or utc_now))
+
+        db_session.add(Schedule(
+            doctor_id=doc.id,
+            date=date(2026, 11, 21),
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+            type="AVAILABLE",
+        ))
+        db_session.commit()
+
+        assert schedule_service.generate_available_slots(doc.id, date(2026, 11, 21), db_session) == []
+        res_old = client.post(
+            "/api/v1/doctor/appointments",
+            headers=headers,
+            json={
+                "staff_id": str(doc._test_staff_id),
+                "patient_name": "Late UTC Patient",
+                "date": "2026-11-21",
+                "start_time": "09:00:00",
+                "end_time": "09:30:00",
+            },
+        )
+        assert res_old.status_code == 400
+
+        slots_today = schedule_service.generate_available_slots(doc.id, date(2026, 11, 22), db_session)
+        assert len(slots_today) > 0
+        res_today = client.post(
+            "/api/v1/doctor/appointments",
+            headers=headers,
+            json={
+                "staff_id": str(doc._test_staff_id),
+                "patient_name": "IST Morning Patient",
+                "date": "2026-11-22",
+                "start_time": "10:00:00",
+                "end_time": "10:30:00",
+            },
+        )
+        assert res_today.status_code == 201
     finally:
         get_settings.cache_clear()
 

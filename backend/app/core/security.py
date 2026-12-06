@@ -1,8 +1,11 @@
 import hashlib
+import hmac
+import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, NamedTuple
+from typing import Optional, Dict, Any, Tuple, Union, NamedTuple
 import jwt
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
@@ -139,9 +142,10 @@ def verify_token_hash(raw_token: str, stored_hash: str) -> bool:
 def create_access_token(
     subject: str,
     expires_delta: Optional[timedelta] = None,
-    token_version: int = 1,
+    token_version: Optional[int] = None,
+    claims: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Create a signed JWT access token for a doctor."""
+    """Create a signed JWT access token for a doctor or staff member."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -149,14 +153,21 @@ def create_access_token(
             minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
-    to_encode = {
+    to_encode: Dict[str, Any] = {
         "sub": str(subject),
         "exp": expire,
         "iat": datetime.now(timezone.utc),
         "jti": str(uuid.uuid4()),
         "type": "access",
-        "tv": int(token_version or 1),
     }
+
+    if token_version is not None:
+        to_encode["token_version"] = int(token_version)
+    elif not (claims and "staff_id" in claims):
+        to_encode["token_version"] = 1
+
+    if claims:
+        to_encode.update(claims)
     
     encoded_jwt = jwt.encode(
         to_encode,
@@ -174,3 +185,45 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         algorithms=[settings.JWT_ALGORITHM],
     )
     return payload
+
+
+_SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
+
+
+def _now() -> float:
+    """Return current Unix epoch seconds (isolated for deterministic testing)."""
+    return time.time()
+
+
+def generate_staff_reset_code(
+    staff_id: Union[uuid.UUID, str],
+    token_version: int,
+    window: int,
+) -> str:
+    """Compute a deterministic 6-digit HMAC-SHA256 code scoped to staff, version, and time window."""
+    key = settings.JWT_SECRET_KEY.encode("utf-8")
+    message = f"staff-reset:{staff_id}:{token_version}:{window}".encode("utf-8")
+    digest = hmac.new(key, message, hashlib.sha256).digest()
+    return str(int.from_bytes(digest, "big") % 1_000_000).zfill(6)
+
+
+def current_reset_code(staff: Any) -> Tuple[str, int]:
+    """Return the active 6-digit reset code and its Unix epoch expiry timestamp."""
+    step = settings.STAFF_RESET_CODE_STEP_SECONDS
+    window = int(_now() // step)
+    expires_at = (window + 1) * step
+    code = generate_staff_reset_code(staff.id, staff.token_version, window)
+    return code, expires_at
+
+
+def verify_staff_reset_code(staff: Any, code: str) -> bool:
+    """Verify a 6-digit reset code in constant time against the current and previous windows."""
+    if not isinstance(code, str) or not _SIX_DIGIT_CODE_RE.fullmatch(code):
+        return False
+    step = settings.STAFF_RESET_CODE_STEP_SECONDS
+    window = int(_now() // step)
+    expected_current = generate_staff_reset_code(staff.id, staff.token_version, window)
+    expected_prev = generate_staff_reset_code(staff.id, staff.token_version, window - 1)
+    matches_current = hmac.compare_digest(code, expected_current)
+    matches_prev = hmac.compare_digest(code, expected_prev)
+    return matches_current or matches_prev

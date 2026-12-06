@@ -4,7 +4,7 @@ from typing import List, Optional, Union
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor, get_active_tenant_by_slug
+from app.api.deps import get_current_doctor, require_doctor_owner, get_active_tenant_by_slug
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -17,7 +17,7 @@ from app.schemas.schedule import (
     AvailableSlotResponse,
     DoctorWorkingHoursUpdate,
     DoctorWorkingHoursResponse,
-    DEFAULT_DOCTOR_WORKING_HOURS,
+    resolve_doctor_working_hours,
 )
 from app.services import schedule_service
 from app.core.cache import get_cached_slots, set_cached_slots, invalidate_slot_cache
@@ -40,7 +40,7 @@ router = APIRouter(tags=["schedule"])
 def create_schedule(
     request: Request,
     payload: Union[ScheduleCreateRequest, List[ScheduleCreateRequest], ScheduleBulkCreateRequest],
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """
@@ -114,7 +114,7 @@ def get_doctor_schedule(
 )
 def delete_doctor_schedule(
     schedule_id: uuid.UUID,
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """
@@ -137,16 +137,19 @@ def delete_doctor_schedule(
 )
 def get_doctor_available_slots(
     date: date = Query(..., description="Query date for available slots"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
     """
-    Generate available 30-minute booking slots for the authenticated doctor.
+    Generate available 30-minute booking slots for the authenticated doctor practice or specific practitioner.
     """
+    clean_staff_id = staff_id.strip() if staff_id and staff_id.strip() else None
     slots = schedule_service.generate_available_slots(
         doctor_id=current_doctor.id,
         query_date=date,
         db=db,
+        staff_id=clean_staff_id,
     )
     return [AvailableSlotResponse(**slot) for slot in slots]
 
@@ -162,17 +165,17 @@ def get_public_available_slots(
     request: Request,
     slug: str,
     date: date = Query(..., description="Query date for available slots"),
-    staff_id: Optional[str] = Query(None, description="Optional practitioner or staff identifier"),
+    staff_id: Optional[str] = Query(None, description="Query slots for specific practitioner (UUID)"),
     db: Session = Depends(get_db),
 ):
     """
-    Public, rate-limited endpoint returning available 30-minute slots for a tenant practice.
-    Employs an in-memory TTL cache to alleviate high-frequency database reads.
-    Supports optional practitioner/staff scoping.
+    Public, rate-limited endpoint returning available 30-minute slots for a tenant practice or specific doctor.
+    Employs an in-memory TTL cache to alleviate high-frequency database reads for clinic-wide queries.
     """
     tenant = get_active_tenant_by_slug(slug, db)
 
-    if staff_id is None:
+    clean_staff_id = staff_id.strip() if staff_id and staff_id.strip() else None
+    if clean_staff_id is None:
         cached_slots = get_cached_slots(tenant.doctor.id, date)
         if cached_slots is not None:
             return [AvailableSlotResponse(**slot) for slot in cached_slots]
@@ -181,9 +184,9 @@ def get_public_available_slots(
         doctor_id=tenant.doctor.id,
         query_date=date,
         db=db,
-        staff_id=staff_id,
+        staff_id=clean_staff_id,
     )
-    if staff_id is None:
+    if clean_staff_id is None:
         set_cached_slots(tenant.doctor.id, date, slots)
     return [AvailableSlotResponse(**slot) for slot in slots]
 
@@ -201,9 +204,9 @@ def get_doctor_working_hours(
     Returns the authenticated doctor's configured recurring shift hours.
     Falls back to system default shifts if unconfigured.
     """
-    if current_doctor.working_hours and "shifts" in current_doctor.working_hours:
-        return DoctorWorkingHoursResponse.model_validate(current_doctor.working_hours)
-    return DoctorWorkingHoursResponse.model_validate(DEFAULT_DOCTOR_WORKING_HOURS)
+    return DoctorWorkingHoursResponse.model_validate(
+        resolve_doctor_working_hours(current_doctor.working_hours)
+    )
 
 
 @router.put(
@@ -216,7 +219,7 @@ def get_doctor_working_hours(
 def update_doctor_working_hours(
     request: Request,
     payload: DoctorWorkingHoursUpdate,
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """

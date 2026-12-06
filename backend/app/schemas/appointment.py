@@ -1,13 +1,14 @@
 import uuid
 from datetime import date, time, datetime
 from typing import Optional, List, Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 AppointmentStatus = Literal["BOOKED", "COMPLETED", "CANCELLED"]
 
 
 class AppointmentCreateRequest(BaseModel):
     """Payload to create an appointment."""
+    staff_id: uuid.UUID
     patient_name: str = Field(..., min_length=1)
     patient_contact: Optional[str] = None
     patient_gender: Optional[str] = None
@@ -19,8 +20,18 @@ class AppointmentCreateRequest(BaseModel):
     date: date
     start_time: time
     end_time: time
-    reason: Optional[str] = None
-    notes: Optional[str] = None
+    reason: Optional[str] = Field(None, max_length=1000)
+    notes: Optional[str] = Field(None, max_length=5000)
+
+    @field_validator("patient_name", mode="before")
+    @classmethod
+    def strip_and_validate_patient_name(cls, v):
+        if v is None:
+            return v
+        cleaned = str(v).strip()
+        if not cleaned:
+            raise ValueError("patient_name must not be blank")
+        return cleaned
 
     @model_validator(mode="after")
     def validate_time_range(self) -> "AppointmentCreateRequest":
@@ -33,9 +44,12 @@ class AppointmentCreateRequest(BaseModel):
 
 class AppointmentRescheduleRequest(BaseModel):
     """Payload to reschedule an existing appointment."""
+    staff_id: Optional[uuid.UUID] = None
     date: date
     start_time: time
     end_time: time
+    reason: Optional[str] = Field(None, max_length=1000)
+    notes: Optional[str] = Field(None, max_length=5000)
 
     @model_validator(mode="after")
     def validate_time_range(self) -> "AppointmentRescheduleRequest":
@@ -50,6 +64,9 @@ class AppointmentResponse(BaseModel):
 
     id: uuid.UUID
     doctor_id: uuid.UUID
+    staff_id: uuid.UUID
+    staff_name: Optional[str] = None
+    doctor_name: Optional[str] = None
     patient_id: Optional[uuid.UUID] = None
     request_id: Optional[uuid.UUID] = None
     patient_name: str
@@ -68,6 +85,15 @@ class AppointmentResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+class PractitionerResponse(BaseModel):
+    """Clinic practitioner (employed/staff doctor or clinical specialist)."""
+    id: uuid.UUID
+    name: str
+    role: str
+    speciality: Optional[str] = None
+    department: Optional[str] = None
 
 
 class AppointmentListResponse(BaseModel):

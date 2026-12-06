@@ -1,6 +1,7 @@
-from datetime import date, time
+from datetime import date, datetime, time
 import pytest
 
+from app.core import time as clinic_time
 from app.core.security import create_access_token
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule
@@ -8,8 +9,14 @@ from app.models.appointment import Appointment
 from app.services.calendar_service import get_doctor_calendar
 
 
+@pytest.fixture(autouse=True)
+def freeze_clinic_now(monkeypatch):
+    monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 10, 1, 8, 0))
+
+
 @pytest.fixture
 def doctor_a(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         email="doctor.a@example.com",
         full_name="Dr. Alice Smith",
@@ -19,6 +26,18 @@ def doctor_a(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Alice Smith",
+        phone="+919000000003",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -70,6 +89,7 @@ def test_4_1_calendar_mixed_event_types(client, db_session, doctor_a, headers_a)
     db_session.add_all(schedules)
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient A",
         date=q_date,
         start_time=time(9, 30),
@@ -126,7 +146,7 @@ def test_4_2_calendar_multiple_days(client, db_session, doctor_a, headers_a):
     d3 = date(2026, 10, 14)
 
     db_session.add(Schedule(doctor_id=doctor_a.id, date=d1, start_time=time(9, 0), end_time=time(11, 0), type="AVAILABLE"))
-    db_session.add(Appointment(doctor_id=doctor_a.id, patient_name="Pat A", date=d1, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
+    db_session.add(Appointment(doctor_id=doctor_a.id, staff_id=doctor_a._test_staff_id, patient_name="Pat A", date=d1, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
     db_session.add(Schedule(doctor_id=doctor_a.id, date=d2, start_time=time(9, 0), end_time=time(10, 0), type="AVAILABLE"))
     db_session.add(Schedule(doctor_id=doctor_a.id, date=d3, start_time=time(0, 0), end_time=time(23, 59), type="HOLIDAY", reason="National Holiday"))
     db_session.commit()
@@ -165,6 +185,7 @@ def test_4_3_cancelled_appointment_in_calendar(client, db_session, doctor_a, hea
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(9, 0), end_time=time(11, 0), type="AVAILABLE"))
     db_session.add(Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Cancelled Pat",
         date=q_date,
         start_time=time(10, 0),
@@ -197,6 +218,7 @@ def test_4_4_completed_appointment_in_calendar(client, db_session, doctor_a, hea
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(9, 0), end_time=time(11, 0), type="AVAILABLE"))
     db_session.add(Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Completed Pat",
         date=q_date,
         start_time=time(10, 0),
@@ -260,8 +282,8 @@ def test_4_8_calendar_event_ordering(client, db_session, doctor_a, headers_a):
     q_date = date(2026, 10, 12)
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"))
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(11, 0), end_time=time(12, 0), type="BLOCKED", reason="Mtg"))
-    db_session.add(Appointment(doctor_id=doctor_a.id, patient_name="Pat 1", date=q_date, start_time=time(10, 0), end_time=time(10, 30), status="BOOKED"))
-    db_session.add(Appointment(doctor_id=doctor_a.id, patient_name="Pat 2", date=q_date, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
+    db_session.add(Appointment(doctor_id=doctor_a.id, staff_id=doctor_a._test_staff_id, patient_name="Pat 1", date=q_date, start_time=time(10, 0), end_time=time(10, 30), status="BOOKED"))
+    db_session.add(Appointment(doctor_id=doctor_a.id, staff_id=doctor_a._test_staff_id, patient_name="Pat 2", date=q_date, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
     db_session.commit()
 
     res = client.get("/api/v1/doctor/calendar?from=2026-10-12&to=2026-10-12", headers=headers_a)
@@ -291,7 +313,7 @@ def test_4_9_multiple_availability_windows(client, db_session, doctor_a, headers
     q_date = date(2026, 10, 12)
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"))
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(16, 0), end_time=time(20, 0), type="AVAILABLE"))
-    db_session.add(Appointment(doctor_id=doctor_a.id, patient_name="Pat 3", date=q_date, start_time=time(16, 30), end_time=time(17, 0), status="BOOKED"))
+    db_session.add(Appointment(doctor_id=doctor_a.id, staff_id=doctor_a._test_staff_id, patient_name="Pat 3", date=q_date, start_time=time(16, 30), end_time=time(17, 0), status="BOOKED"))
     db_session.commit()
 
     res = client.get("/api/v1/doctor/calendar?from=2026-10-12&to=2026-10-12", headers=headers_a)
@@ -329,7 +351,7 @@ def test_4_10_cross_doctor_isolation(client, db_session, doctor_a, headers_a, do
     """
     q_date = date(2026, 10, 12)
     db_session.add(Schedule(doctor_id=doctor_a.id, date=q_date, start_time=time(9, 0), end_time=time(11, 0), type="AVAILABLE"))
-    db_session.add(Appointment(doctor_id=doctor_a.id, patient_name="Pat A", date=q_date, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
+    db_session.add(Appointment(doctor_id=doctor_a.id, staff_id=doctor_a._test_staff_id, patient_name="Pat A", date=q_date, start_time=time(9, 30), end_time=time(10, 0), status="BOOKED"))
     db_session.commit()
 
     res_b = client.get("/api/v1/doctor/calendar?from=2026-10-12&to=2026-10-12", headers=headers_b)

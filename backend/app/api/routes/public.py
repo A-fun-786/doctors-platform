@@ -1,15 +1,15 @@
 import uuid
 from datetime import date, datetime, time, timedelta
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_active_tenant_by_slug
-from app.core.cache import get_idempotency_result, invalidate_slot_cache, set_idempotency_result
+from app.core.cache import invalidate_slot_cache
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
-from app.schemas.appointment import AppointmentCreateRequest
+from app.schemas.appointment import AppointmentCreateRequest, PractitionerResponse
 from app.schemas.profile import (
     AppointmentBookingRequest,
     AppointmentBookingResponse,
@@ -100,6 +100,25 @@ def get_public_doctor_profile(
     )
 
 
+@router.get(
+    "/tenants/{slug}/practitioners",
+    response_model=List[PractitionerResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Public List of Clinic Practitioners",
+)
+def get_public_practitioners(
+    slug: str,
+    db: Session = Depends(get_db),
+) -> List[PractitionerResponse]:
+    """Retrieve active practitioners and specialists available at this practice."""
+    tenant = get_active_tenant_by_slug(slug, db)
+    practitioners = appointment_service.list_practitioners(
+        doctor_id=tenant.doctor.id,
+        db=db,
+    )
+    return [PractitionerResponse(**p) for p in practitioners]
+
+
 @router.post(
     "/tenants/{slug}/appointments",
     response_model=AppointmentBookingResponse,
@@ -128,12 +147,32 @@ def book_public_appointment(
             detail="Appointment booking service is not active for this practice.",
         )
 
-    cache_key = None
-    if idempotency_key and idempotency_key.strip():
-        cache_key = f"public_idempotency:{tenant.doctor.id}:{idempotency_key.strip()}"
-        cached = get_idempotency_result(cache_key)
-        if cached is not None:
-            return cached
+    raw_staff_id = payload.staff_id.strip() if payload.staff_id else ""
+    if raw_staff_id:
+        try:
+            target_staff_id = uuid.UUID(raw_staff_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid practitioner staff ID format: '{raw_staff_id}'. Expected a valid UUID.",
+            ) from exc
+    else:
+        practitioners = appointment_service.list_practitioners(
+            doctor_id=tenant.doctor.id,
+            db=db,
+        )
+        if len(practitioners) == 1:
+            target_staff_id = practitioners[0]["id"]
+        elif len(practitioners) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No active clinical practitioners are currently available for booking at this clinic.",
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This clinic has multiple practitioners. Please specify a practitioner (staff_id) to book.",
+            )
 
     try:
         slot_date = date.fromisoformat(payload.appointment_date.strip())
@@ -158,6 +197,7 @@ def book_public_appointment(
     combined_notes = "\n".join(notes_parts) if notes_parts else None
 
     create_req = AppointmentCreateRequest(
+        staff_id=target_staff_id,
         patient_name=payload.patient_name.strip(),
         patient_contact=payload.patient_phone.strip(),
         date=slot_date,
@@ -167,21 +207,28 @@ def book_public_appointment(
         notes=combined_notes,
     )
 
-    appointment = appointment_service.create_appointment(
+    appointment, replayed = appointment_service.create_appointment_with_idempotency(
         doctor_id=tenant.doctor.id,
         payload=create_req,
         db=db,
+        idempotency_key=idempotency_key,
+        endpoint=f"POST:/public/tenants/{tenant.slug}/appointments",
     )
-    invalidate_slot_cache(tenant.doctor.id)
+    if not replayed:
+        invalidate_slot_cache(tenant.doctor.id)
 
     booking_ref = f"APT-{str(appointment.id).split('-')[0].upper()}"
-    response_data = AppointmentBookingResponse(
+    return AppointmentBookingResponse(
         booking_id=booking_ref,
         appointment_id=str(appointment.id),
+        staff_id=str(appointment.staff_id),
+        staff_name=appointment.staff_name,
         status=appointment.status,
         message=f"Appointment confirmed for {slot_date.isoformat()} at {start_t.strftime('%H:%M')}.",
         details={
             "appointment_id": str(appointment.id),
+            "staff_id": str(appointment.staff_id),
+            "staff_name": appointment.staff_name,
             "patient_name": appointment.patient_name,
             "date": slot_date.isoformat(),
             "start_time": start_t.strftime("%H:%M"),
@@ -189,9 +236,6 @@ def book_public_appointment(
             "appointment_type": payload.appointment_type,
         },
     )
-    if cache_key:
-        set_idempotency_result(cache_key, response_data)
-    return response_data
 
 
 @router.post(

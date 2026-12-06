@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { Loader2, AlertTriangle, Clock, CheckCircle2, User } from "lucide-react";
+import React, { useMemo, useState, useEffect } from "react";
+import { Loader2, AlertTriangle, Clock, CheckCircle2, User, Stethoscope } from "lucide-react";
 import Modal from "@/components/ui/Modal";
-import { CalendarEvent } from "@/lib/api";
+import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
 import { TIME_OPTIONS_30M } from "../constants";
 import {
   format12Hour,
   addMinutesToTime,
   findConflictingEvents,
+  formatDateToYYYYMMDD,
+  isSlotInPast,
 } from "../calendarUtils";
 
 interface AddAppointmentModalProps {
@@ -29,6 +31,9 @@ interface AddAppointmentModalProps {
   submitting: boolean;
   onSubmit: (e: React.FormEvent) => void;
   existingEvents?: CalendarEvent[];
+  selectedStaffId?: string;
+  setSelectedStaffId?: (id: string) => void;
+  practitioners?: Practitioner[];
 }
 
 export default function AddAppointmentModal({
@@ -49,40 +54,110 @@ export default function AddAppointmentModal({
   submitting,
   onSubmit,
   existingEvents = [],
+  selectedStaffId,
+  setSelectedStaffId,
+  practitioners: initialPractitioners,
 }: AddAppointmentModalProps) {
+  const [internalStaffId, setInternalStaffId] = useState<string>("");
+  const [practitioners, setPractitioners] = useState<Practitioner[]>(initialPractitioners || []);
+
+  const staffId = selectedStaffId !== undefined ? selectedStaffId : internalStaffId;
+  const setStaffId = setSelectedStaffId || setInternalStaffId;
+
+  // Load clinic practitioners when modal is opened
+  useEffect(() => {
+    if (isOpen) {
+      if (initialPractitioners && initialPractitioners.length > 0) {
+        setPractitioners(initialPractitioners);
+        if (!staffId) {
+          setStaffId(initialPractitioners[0].id);
+        }
+      } else {
+        getClinicPractitioners()
+          .then((list) => {
+            if (list && list.length > 0) {
+              setPractitioners(list);
+              if (!staffId) {
+                setStaffId(list[0].id);
+              }
+            }
+          })
+          .catch(() => {
+            // Silently fallback if error
+          });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialPractitioners]);
+
   // When start time changes, automatically set end time to exactly +30 minutes
   const handleStartTimeChange = (newStart: string) => {
     setStartTime(newStart);
     setEndTime(addMinutesToTime(newStart, 30));
   };
 
-  // Find any conflicting booked appointments or doctor leaves
+  // Find any conflicting booked appointments or doctor leaves for the selected practitioner
   const conflicts = useMemo(() => {
     if (!startTime || !endTime) return [];
-    return findConflictingEvents(startTime, endTime, existingEvents);
-  }, [startTime, endTime, existingEvents]);
+    return findConflictingEvents(startTime, endTime, existingEvents, staffId);
+  }, [startTime, endTime, existingEvents, staffId]);
 
   const hasConflict = conflicts.length > 0;
-
-
+  const now = new Date();
+  const todayStr = formatDateToYYYYMMDD(now);
+  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime, now);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Book Patient Appointment">
       <form onSubmit={onSubmit} className="mt-4 space-y-4">
+        {/* Attending Doctor / Practitioner Selection */}
+        {practitioners.length > 0 ? (
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <Stethoscope className="w-3.5 h-3.5 text-blue-600" />
+                <span>Doctor / Practitioner *</span>
+              </label>
+              <span className="text-[10px] text-slate-400 font-medium">
+                Multiple doctors can book same slot
+              </span>
+            </div>
+            <select
+              value={staffId}
+              onChange={(e) => setStaffId(e.target.value)}
+              required
+              className="w-full px-3 py-2 text-xs border border-slate-200 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
+            >
+              {practitioners.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} — {p.role}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            <p className="font-semibold">No active doctors in clinic roster</p>
+            <p className="text-[11px] text-amber-700 mt-0.5">
+              Add an active Doctor in the Staff tab before booking appointments.
+            </p>
+          </div>
+        )}
+
         {/* Patient Name */}
         <div>
           <label htmlFor="add-patient-name" className="block text-xs font-semibold text-slate-700 mb-1">
             Patient Full Name *
           </label>
-          <div className="relative">
-            <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
+          <div className="relative flex items-center group">
+            <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" aria-hidden="true" />
             <input
               id="add-patient-name"
               type="text"
               placeholder="e.g. Neha Verma"
               value={patientName}
               onChange={(e) => setPatientName(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="w-full h-10 pl-11 pr-3.5 text-xs border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all font-medium"
               required
             />
           </div>
@@ -99,7 +174,7 @@ export default function AddAppointmentModal({
             placeholder="+91 98765 43210"
             value={patientContact}
             onChange={(e) => setPatientContact(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+            className="w-full h-10 px-3.5 text-xs border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all font-medium"
           />
         </div>
 
@@ -109,9 +184,10 @@ export default function AddAppointmentModal({
           <input
             id="add-appointment-date"
             type="date"
+            min={todayStr}
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium"
+            className="w-full h-10 px-3.5 text-xs border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 font-medium transition-all"
             required
           />
         </div>
@@ -201,8 +277,27 @@ export default function AddAppointmentModal({
           </div>
         )}
 
+        {/* Past-Date / Elapsed-Slot Warning Banner */}
+        {isPast && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-1 animate-fadeIn">
+            <div className="flex items-start gap-2 text-red-800">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs font-bold">
+                  {isPastDate ? "Past Date Selected" : "Elapsed Time Slot"}
+                </div>
+                <div className="text-[11px] text-red-700 mt-0.5">
+                  {isPastDate
+                    ? "Cannot create an appointment on a past date. Please choose today or a future date."
+                    : "Cannot create an appointment in an elapsed time slot. Please select a future time slot."}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Success Confirmation when no conflict */}
-        {!hasConflict && startTime && (
+        {!hasConflict && !isPast && startTime && (
           <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50/60 border border-emerald-200/80 p-2 rounded-lg">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
             <span>
@@ -237,7 +332,7 @@ export default function AddAppointmentModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || hasConflict}
+            disabled={submitting || hasConflict || isPast || practitioners.length === 0 || !staffId}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}

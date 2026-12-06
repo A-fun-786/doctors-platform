@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Calendar,
   User,
@@ -13,12 +13,14 @@ import {
   HeartPulse,
   MapPin,
   Clock,
+  Stethoscope,
 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
-import { CalendarEvent } from "@/lib/api";
-import { format12Hour, findConflictingEvents } from "../calendarUtils";
+import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
+import { format12Hour, findConflictingEvents, isSlotInPast } from "../calendarUtils";
 
 export interface SlotBookingFormData {
+  staffId?: string;
   patientName: string;
   patientContact: string;
   patientGender: string;
@@ -46,6 +48,9 @@ interface SlotActionModalProps {
   onBookPatient: (data: SlotBookingFormData) => Promise<void> | void;
   onMarkLeave: (data: SlotLeaveFormData) => Promise<void> | void;
   existingEvents?: CalendarEvent[];
+  practitioners?: Practitioner[];
+  selectedStaffId?: string;
+  setSelectedStaffId?: (id: string) => void;
 }
 
 const COMMON_VISIT_REASONS = [
@@ -79,8 +84,40 @@ export default function SlotActionModal({
   onBookPatient,
   onMarkLeave,
   existingEvents = [],
+  practitioners: initialPractitioners,
+  selectedStaffId,
+  setSelectedStaffId,
 }: SlotActionModalProps) {
   const [activeTab, setActiveTab] = useState<"booking" | "leave">(initialTab);
+  const [internalStaffId, setInternalStaffId] = useState<string>("");
+  const [practitioners, setPractitioners] = useState<Practitioner[]>(initialPractitioners || []);
+
+  const staffId = selectedStaffId !== undefined ? selectedStaffId : internalStaffId;
+  const setStaffId = setSelectedStaffId || setInternalStaffId;
+
+  // Load clinic practitioners when modal is opened
+  useEffect(() => {
+    if (isOpen) {
+      if (initialPractitioners && initialPractitioners.length > 0) {
+        setPractitioners(initialPractitioners);
+        if (!staffId) {
+          setStaffId(initialPractitioners[0].id);
+        }
+      } else {
+        getClinicPractitioners()
+          .then((list) => {
+            if (list && list.length > 0) {
+              setPractitioners(list);
+              if (!staffId) {
+                setStaffId(list[0].id);
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialPractitioners]);
 
   // Sync activeTab when modal opens with initialTab
   useEffect(() => {
@@ -105,6 +142,30 @@ export default function SlotActionModal({
   // Leave Form State
   const [leaveReason, setLeaveReason] = useState("Personal Leave");
   const [customLeaveReason, setCustomLeaveReason] = useState("");
+
+  const resetForm = useCallback(() => {
+    setInternalStaffId("");
+    setPatientName("");
+    setPatientContact("");
+    setPatientGender("");
+    setPatientAge("");
+    setReason("General Consultation");
+    setCustomReason("");
+    setPatientHeight("");
+    setPatientWeight("");
+    setPatientBloodGroup("");
+    setPatientAddress("");
+    setNotes("");
+    setLeaveReason("Personal Leave");
+    setCustomLeaveReason("");
+  }, []);
+
+  // Reset form state whenever the modal opens or target slot changes so prior patient info never persists
+  useEffect(() => {
+    if (isOpen) {
+      resetForm();
+    }
+  }, [isOpen, date, startTime, endTime, resetForm]);
 
 
   // Formatted date and time strings
@@ -131,15 +192,19 @@ export default function SlotActionModal({
   // Conflict detection with existing events
   const conflicts = useMemo(() => {
     if (!startTime || !endTime) return [];
-    return findConflictingEvents(startTime, endTime, existingEvents);
-  }, [startTime, endTime, existingEvents]);
+    return findConflictingEvents(startTime, endTime, existingEvents, activeTab === "booking" ? staffId : undefined);
+  }, [startTime, endTime, existingEvents, activeTab, staffId]);
 
   const hasConflict = conflicts.length > 0;
+  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime);
 
   // Validation: 5 mandatory fields for booking
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
   const isBookingValid = useMemo(() => {
     return (
+      !isPast &&
+      Boolean(staffId) &&
+      practitioners.length > 0 &&
       patientName.trim().length >= 1 &&
       patientContact.trim().length >= 5 &&
       (patientGender === "Male" || patientGender === "Female" || patientGender === "Other") &&
@@ -151,6 +216,9 @@ export default function SlotActionModal({
       !hasConflict
     );
   }, [
+    isPast,
+    staffId,
+    practitioners.length,
     patientName,
     patientContact,
     patientGender,
@@ -168,6 +236,7 @@ export default function SlotActionModal({
     if (!isBookingValid || submitting) return;
 
     await onBookPatient({
+      staffId: staffId || undefined,
       patientName: patientName.trim(),
       patientContact: patientContact.trim(),
       patientGender,
@@ -266,9 +335,60 @@ export default function SlotActionModal({
           </div>
         )}
 
+        {/* Past-Date / Elapsed-Slot Warning Banner (Booking Tab Only) */}
+        {activeTab === "booking" && isPast && (
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-bold">
+                {isPastDate ? "Past Date Selected" : "Elapsed Time Slot"}
+              </p>
+              <p className="text-[11px] text-rose-700 mt-0.5">
+                {isPastDate
+                  ? "Cannot create an appointment on a past date."
+                  : "Cannot create an appointment in an elapsed time slot."}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* TAB 1: BOOK PATIENT */}
         {activeTab === "booking" && (
           <form onSubmit={handleBookingSubmit} className="space-y-4">
+            {/* Attending Doctor / Specialist Selection */}
+            {practitioners.length > 0 ? (
+              <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Stethoscope className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Attending Doctor / Specialist *</span>
+                  </label>
+                  <span className="text-[10px] text-blue-600 font-medium">
+                    Multiple doctors can book same slot
+                  </span>
+                </div>
+                <select
+                  value={staffId}
+                  onChange={(e) => setStaffId(e.target.value)}
+                  required
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 bg-white rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
+                >
+                  {practitioners.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {p.role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                <p className="font-semibold">No active doctors in clinic roster</p>
+                <p className="text-[11px] text-amber-700 mt-0.5">
+                  Add an active Doctor in the Staff tab before booking appointments.
+                </p>
+              </div>
+            )}
+
             {/* Mandatory Fields Notice */}
             <div className="flex items-center justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">
               <span className="font-semibold text-slate-700">Patient Details</span>
@@ -281,7 +401,8 @@ export default function SlotActionModal({
                 <label htmlFor="slot-patient-name" className="block text-xs font-semibold text-slate-700 mb-1">
                   Patient Full Name <span className="text-rose-500">*</span>
                 </label>
-                <div className="relative">
+                <div className="relative flex items-center group">
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                   <input
                     id="slot-patient-name"
                     type="text"
@@ -289,9 +410,8 @@ export default function SlotActionModal({
                     value={patientName}
                     onChange={(e) => setPatientName(e.target.value)}
                     placeholder="e.g. Neha Verma"
-                    className="w-full text-xs font-medium pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                    className="w-full h-10 text-xs font-medium pl-11 pr-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                   />
-                  <User className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                 </div>
               </div>
 
@@ -299,7 +419,8 @@ export default function SlotActionModal({
                 <label htmlFor="slot-patient-contact" className="block text-xs font-semibold text-slate-700 mb-1">
                   Mobile Number <span className="text-rose-500">*</span>
                 </label>
-                <div className="relative">
+                <div className="relative flex items-center group">
+                  <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                   <input
                     id="slot-patient-contact"
                     type="tel"
@@ -307,9 +428,8 @@ export default function SlotActionModal({
                     value={patientContact}
                     onChange={(e) => setPatientContact(e.target.value)}
                     placeholder="e.g. +91 98765 43210"
-                    className="w-full text-xs font-medium pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                    className="w-full h-10 text-xs font-medium pl-11 pr-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                   />
-                  <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                 </div>
               </div>
             </div>
@@ -325,7 +445,7 @@ export default function SlotActionModal({
                   required
                   value={patientGender}
                   onChange={(e) => setPatientGender(e.target.value)}
-                  className="w-full text-xs font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all cursor-pointer"
+                  className="w-full h-10 text-xs font-medium px-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all cursor-pointer shadow-2xs"
                 >
                   <option value="">Select Gender</option>
                   <option value="Male">Male</option>
@@ -347,7 +467,7 @@ export default function SlotActionModal({
                   value={patientAge}
                   onChange={(e) => setPatientAge(e.target.value)}
                   placeholder="e.g. 28"
-                  className="w-full text-xs font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                  className="w-full h-10 text-xs font-medium px-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                 />
               </div>
             </div>
@@ -361,7 +481,7 @@ export default function SlotActionModal({
                 id="slot-visit-reason"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                className="w-full text-xs font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all cursor-pointer mb-2"
+                className="w-full h-10 text-xs font-medium px-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all cursor-pointer mb-2 shadow-2xs"
               >
                 {COMMON_VISIT_REASONS.map((r) => (
                   <option key={r} value={r}>
@@ -378,7 +498,7 @@ export default function SlotActionModal({
                   value={customReason}
                   onChange={(e) => setCustomReason(e.target.value)}
                   placeholder="Enter specific visit reason"
-                  className="w-full text-xs font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                  className="w-full h-10 text-xs font-medium px-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                 />
               )}
             </div>
@@ -444,16 +564,16 @@ export default function SlotActionModal({
                   <label htmlFor="slot-address" className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Address
                   </label>
-                  <div className="relative">
+                  <div className="relative flex items-center group">
+                    <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
                     <input
                       id="slot-address"
                       type="text"
                       value={patientAddress}
                       onChange={(e) => setPatientAddress(e.target.value)}
                       placeholder="e.g. Flat 402, Green Valley"
-                      className="w-full text-xs font-medium pl-8 pr-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+                      className="w-full h-10 text-xs font-medium pl-11 pr-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                     />
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   </div>
                 </div>
 

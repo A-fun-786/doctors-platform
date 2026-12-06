@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-from app.core.storage import get_storage
+from app.core.storage import get_storage, resolve_storage_url
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
 
@@ -125,7 +125,7 @@ def prepare_project_workspace(
             "{{SPECIALITY}}": _escape_kotlin(doctor.speciality or "Healthcare Practitioner"),
             "{{BIO}}": (doctor.bio or "").replace('"""', '\"\"\"'),
             "{{LOCATION}}": _escape_kotlin(tenant.location if tenant else ""),
-            "{{AVATAR_URL}}": _escape_kotlin(doctor.avatar_url or ""),
+            "{{AVATAR_URL}}": _escape_kotlin(resolve_storage_url(doctor.avatar_url, prefix="avatars/") or ""),
             "{{PHONE}}": _escape_kotlin(doctor.phone or ""),
             "{{EMAIL}}": _escape_kotlin(doctor.email or ""),
             "{{SLUG}}": _escape_kotlin(tenant.slug if tenant else ""),

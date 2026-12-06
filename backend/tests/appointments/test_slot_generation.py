@@ -1,6 +1,7 @@
 from datetime import date, datetime, time
 import pytest
 
+from app.core import time as clinic_time
 from app.core.security import create_access_token
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
@@ -9,8 +10,14 @@ from app.models.tenant import Tenant
 from app.services import schedule_service
 
 
+@pytest.fixture(autouse=True)
+def freeze_clinic_now(monkeypatch):
+    monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 10, 1, 8, 0))
+
+
 @pytest.fixture
 def test_doctor(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         email="doctor.slot@example.com",
         full_name="Dr. Gregory House",
@@ -20,6 +27,18 @@ def test_doctor(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Gregory House",
+        phone="+919000000001",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -55,7 +74,7 @@ def test_2_15_basic_4h_window(db_session, test_doctor):
     ))
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 8
     expected = [
         {"start": "09:00", "end": "09:30"},
@@ -79,7 +98,7 @@ def test_2_16_multiple_available_windows(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 16
     assert slots[0] == {"start": "09:00", "end": "09:30"}
     assert slots[7] == {"start": "12:30", "end": "13:00"}
@@ -96,7 +115,7 @@ def test_2_17_leave_subtraction(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 4
     expected = [
         {"start": "09:00", "end": "09:30"},
@@ -116,7 +135,7 @@ def test_2_18_holiday_full_day(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert slots == []
 
 
@@ -129,7 +148,7 @@ def test_2_19_blocked_window(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 6
     starts = [s["start"] for s in slots]
     assert "11:00" not in starts
@@ -138,11 +157,12 @@ def test_2_19_blocked_window(db_session, test_doctor):
 
 def test_2_20_booked_appointment(db_session, test_doctor):
     """Test 2.20: BOOKED appointment (09:00–13:00 AVAILABLE + BOOKED 10:00–10:30 -> 7 slots)."""
-    q_date = date(2026, 11, 15)
+    q_date = date(2026, 11, 25)
     db_session.add_all([
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="John Doe",
             date=q_date,
             start_time=time(10, 0),
@@ -152,7 +172,7 @@ def test_2_20_booked_appointment(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 7
     starts = [s["start"] for s in slots]
     assert "10:00" not in starts
@@ -165,6 +185,7 @@ def test_2_21_cancelled_appointment(db_session, test_doctor):
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="Jane Doe",
             date=q_date,
             start_time=time(10, 0),
@@ -174,7 +195,7 @@ def test_2_21_cancelled_appointment(db_session, test_doctor):
     ])
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 8
     starts = [s["start"] for s in slots]
     assert "10:00" in starts
@@ -187,6 +208,7 @@ def test_2_22_completed_appointment(db_session, test_doctor):
         Schedule(doctor_id=test_doctor.id, date=q_date, start_time=time(9, 0), end_time=time(13, 0), type="AVAILABLE"),
         Appointment(
             doctor_id=test_doctor.id,
+            staff_id=test_doctor._test_staff_id,
             patient_name="Alice Brown",
             date=q_date,
             start_time=time(10, 0),
@@ -208,7 +230,7 @@ def test_2_23_no_available_schedule(db_session, test_doctor):
     db_session.commit()
 
     q_date = date(2026, 11, 18)
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert slots == []
 
 
@@ -224,7 +246,7 @@ def test_2_24_non_aligned_window(db_session, test_doctor):
     ))
     db_session.commit()
 
-    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 19, 8, 0))
+    slots = schedule_service.generate_available_slots(test_doctor.id, q_date, db_session, now=datetime(2026, 11, 10, 8, 0))
     assert len(slots) == 2
     assert slots == [
         {"start": "09:00", "end": "09:30"},

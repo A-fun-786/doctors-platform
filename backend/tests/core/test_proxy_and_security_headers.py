@@ -206,4 +206,6 @@ def test_proxy_and_tls_artifacts_exist():
     assert "/_next/static/" in default_content
     assert "proxy_pass http://frontend_upstream;" in default_content
     assert "proxy_pass http://backend_upstream;" in default_content
+    assert "'unsafe-eval'" not in default_content
+    assert "'unsafe-eval'" not in caddyfile.read_text()
 

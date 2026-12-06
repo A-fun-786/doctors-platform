@@ -5,14 +5,12 @@ import { Clock } from "lucide-react";
 import { CalendarEvent } from "@/lib/api";
 import { WeekDayItem } from "../types";
 import {
-  TIME_ROWS,
-} from "../constants";
-import {
   format12Hour,
   getTimeRowRange,
   doesEventOverlapSlot,
   getDayStatus,
   getWorkingHoursTimeRows,
+  isSlotWithinWorkingHours,
   WorkingHoursConfig,
   timeToMinutes,
   WorkingHoursShift,
@@ -27,8 +25,8 @@ interface WeekViewProps {
   onSelectDate: (dateStr: string) => void;
   getEventsForDate: (dateStr: string) => CalendarEvent[];
   onEventClick: (event: CalendarEvent, date: string) => void;
-  onQuickAddSlot: (date: string, start: string, end: string) => void;
-  onEmptySlotClick?: (date: string, start: string, end: string) => void;
+  onQuickAddSlot?: (date: string, start: string, end: string, staffId?: string) => void;
+  onEmptySlotClick?: (date: string, start: string, end: string, staffId?: string) => void;
   workingHoursConfig?: WorkingHoursConfig;
 }
 
@@ -191,7 +189,8 @@ export default function WeekView({
                 </span>
               </div>
               {currentWeekDays.map((day) => {
-                const status = getDayStatus(day.dateStr);
+                const dayEvents = getEventsForDate(day.dateStr);
+                const status = getDayStatus(day.dateStr, workingHoursConfig, dayEvents);
                 return (
                   <div
                     key={`status-${day.dateStr}`}
@@ -217,7 +216,16 @@ export default function WeekView({
                   const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
                   const currentSlotStartM = timeToMinutes(slotStart);
                   const currentSlotEndM = timeToMinutes(slotEnd);
-                  const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig);
+                  const firstMatchingDay = currentWeekDays.find((day) =>
+                    isSlotWithinWorkingHours(day.dateStr, slotStart, slotEnd, workingHoursConfig)
+                  );
+                  const rowPrefStyles = getSlotShiftTheme(
+                    slotStart,
+                    workingHoursConfig,
+                    firstMatchingDay
+                      ? new Date(`${firstMatchingDay.dateStr}T12:00:00`).getDay()
+                      : undefined
+                  );
 
                   const isDiscontinuous =
                     prevSlotEndM !== null && currentSlotStartM > prevSlotEndM;
@@ -239,15 +247,15 @@ export default function WeekView({
                     >
                       {/* Left Time Column - Bold Preference-Themed Labels */}
                       <div
-                        className={`p-1.5 border-r border-slate-200 flex items-center justify-end pr-2 select-none relative ${isHour ? prefStyles.timeBg : "bg-slate-50/30"
+                        className={`p-1.5 border-r border-slate-200 flex items-center justify-end pr-2 select-none relative ${isHour ? rowPrefStyles.timeBg : "bg-slate-50/30"
                           }`}
                       >
                         <span
-                          className={`w-1.5 h-1.5 rounded-full absolute left-1.5 ${prefStyles.indicator} opacity-75`}
-                          title={prefStyles.name}
+                          className={`w-1.5 h-1.5 rounded-full absolute left-1.5 ${rowPrefStyles.indicator} opacity-75`}
+                          title={rowPrefStyles.name}
                         />
                         <span
-                          className={`font-mono font-bold tracking-tight text-[11px] whitespace-nowrap ${isHour ? prefStyles.timeText : "text-slate-700"
+                          className={`font-mono font-bold tracking-tight text-[11px] whitespace-nowrap ${isHour ? rowPrefStyles.timeText : "text-slate-700"
                             }`}
                         >
                           {timeRow}
@@ -265,6 +273,17 @@ export default function WeekView({
 
                         // Extract specific event types
                         const { apptEvent, apptEvents, leaveEvent, blockedEvent } = resolveCellEvents(cellEvents);
+                        const isWithinShift = isSlotWithinWorkingHours(
+                          day.dateStr,
+                          slotStart,
+                          slotEnd,
+                          workingHoursConfig
+                        );
+                        const dayPrefStyles = getSlotShiftTheme(
+                          slotStart,
+                          workingHoursConfig,
+                          new Date(`${day.dateStr}T12:00:00`).getDay()
+                        );
 
                         return (
                           <div
@@ -279,7 +298,7 @@ export default function WeekView({
                                   <div
                                     key={evt.appointment_id || evt.id || `${day.dateStr}-${timeRow}-${evt.staff_id || evt.doctor_id || idx}`}
                                     onClick={() => onEventClick(evt, day.dateStr)}
-                                    className={`w-full min-h-[38px] px-2 py-1 rounded-md border text-slate-900 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center group/appt ${prefStyles.apptBorder}`}
+                                    className={`w-full min-h-[38px] px-2 py-1 rounded-md border text-slate-900 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center group/appt ${dayPrefStyles.apptBorder}`}
                                     title={`Appointment: ${evt.patient_name || apptEvent?.patient_name || "Patient"} (${format12Hour(evt.start)} - ${format12Hour(evt.end)})${evt.reason ? ` • ${evt.reason}` : ""}`}
                                   >
                                     <span className="text-[11px] font-bold text-slate-900 truncate w-full">
@@ -310,23 +329,42 @@ export default function WeekView({
                                   {blockedEvent.reason || "Blocked Period"}
                                 </span>
                               </div>
+                            ) : !isWithinShift ? (
+                              /* NON-WORKING / CLOSED DAY SLOT */
+                              <div
+                                className="w-full h-full min-h-[38px] rounded-md bg-slate-100/40 border border-transparent select-none flex items-center justify-center cursor-not-allowed"
+                                title={`Clinic Closed / Outside Shift (${format12Hour(slotStart)} - ${format12Hour(slotEnd)})`}
+                              >
+                                <span className="text-[10px] text-slate-300 font-medium select-none">•</span>
+                              </div>
                             ) : (
                               /* PREFERENCE-COLORED EMPTY SLOT */
                               <button
                                 type="button"
+                                disabled={!onEmptySlotClick && !onQuickAddSlot}
                                 onClick={() => {
                                   if (onEmptySlotClick) {
                                     onEmptySlotClick(day.dateStr, slotStart, slotEnd);
-                                  } else {
+                                  } else if (onQuickAddSlot) {
                                     onQuickAddSlot(day.dateStr, slotStart, slotEnd);
                                   }
                                 }}
-                                className={`w-full h-full min-h-[38px] rounded-md transition-all cursor-pointer flex items-center justify-center group/slot ${prefStyles.emptySlot}`}
-                                title={`Empty Slot (${format12Hour(slotStart)} - ${format12Hour(slotEnd)}) - Click to book`}
+                                className={`w-full h-full min-h-[38px] rounded-md transition-all flex items-center justify-center group/slot ${
+                                  !onEmptySlotClick && !onQuickAddSlot
+                                    ? "cursor-default opacity-40 hover:bg-transparent"
+                                    : `cursor-pointer ${dayPrefStyles.emptySlot}`
+                                }`}
+                                title={
+                                  !onEmptySlotClick && !onQuickAddSlot
+                                    ? `Empty Slot (${format12Hour(slotStart)} - ${format12Hour(slotEnd)})`
+                                    : `Empty Slot (${format12Hour(slotStart)} - ${format12Hour(slotEnd)}) - Click to book`
+                                }
                               >
-                                <span className={`opacity-0 group-hover/slot:opacity-100 text-[11px] font-bold transition-opacity ${prefStyles.plusIcon}`}>
-                                  +
-                                </span>
+                                {(onEmptySlotClick || onQuickAddSlot) && (
+                                  <span className={`opacity-0 group-hover/slot:opacity-100 text-[11px] font-bold transition-opacity ${dayPrefStyles.plusIcon}`}>
+                                    +
+                                  </span>
+                                )}
                               </button>
                             )}
                           </div>

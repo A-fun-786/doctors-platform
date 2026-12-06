@@ -1,6 +1,12 @@
+import re
 import uuid
+from urllib.parse import unquote, urlparse
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.core.storage import resolve_storage_url
+from app.schemas.auth import validate_email_id
+
+CLINIC_PHONE_REGEX = re.compile(r"^[0-9+()\s-]*$")
 
 
 class ServicesConfig(BaseModel):
@@ -32,6 +38,16 @@ class DoctorProfileResponse(BaseModel):
     location: Optional[str] = None
     services: ServicesConfig
 
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
+
+    @field_validator("app_icon_url", mode="after")
+    @classmethod
+    def resolve_app_icon_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="icons/")
+
 
 class DoctorProfileUpdateRequest(BaseModel):
     """Payload to update doctor profile, clinic, and enabled services."""
@@ -62,6 +78,88 @@ class DoctorProfileUpdateRequest(BaseModel):
         raise ValueError("Asset URL must be a valid http(s):// URL or a root-relative /path.")
 
 
+class ClinicSettingsResponse(BaseModel):
+    """Clinic-centric settings shared across clinic owner and staff members."""
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_id: Optional[uuid.UUID] = None
+    tenant_slug: Optional[str] = None
+    clinic_name: Optional[str] = None
+    location: Optional[str] = None
+    clinic_phone: Optional[str] = None
+    clinic_email: Optional[str] = None
+    clinic_bio: Optional[str] = None
+    clinic_logo_url: Optional[str] = None
+    services: ServicesConfig
+
+
+class ClinicSettingsUpdateRequest(BaseModel):
+    """
+    Partial update payload for clinic-centric settings (owner only).
+
+    Note: Sending an empty string ("") for clinic_phone or clinic_email
+    explicitly clears the clinic override without falling back to the owner
+    doctor's personal phone/email, whereas null restores fallback behavior.
+    """
+    clinic_name: Optional[str] = Field(default=None, max_length=255)
+    location: Optional[str] = Field(default=None, max_length=500)
+    clinic_phone: Optional[str] = Field(default=None, max_length=50)
+    clinic_email: Optional[str] = Field(default=None, max_length=255)
+    clinic_bio: Optional[str] = Field(default=None, max_length=500)
+    clinic_logo_url: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("clinic_name")
+    @classmethod
+    def validate_clinic_name_not_blank(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not v.strip():
+            raise ValueError("Clinic name cannot be empty or whitespace.")
+        return v.strip() if v is not None else None
+
+    @field_validator("clinic_phone")
+    @classmethod
+    def validate_clinic_phone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        if not CLINIC_PHONE_REGEX.match(cleaned) or not any(ch.isdigit() for ch in cleaned):
+            raise ValueError("Clinic phone must contain digits and valid phone characters only.")
+        return cleaned
+
+    @field_validator("clinic_email")
+    @classmethod
+    def validate_clinic_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        return validate_email_id(cleaned)
+
+    @field_validator("clinic_logo_url")
+    @classmethod
+    def validate_clinic_logo_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            return ""
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        decoded = unquote(cleaned)
+        if "\\" in decoded or ".." in decoded.split("/"):
+            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        if cleaned.startswith("/uploads/clinic_logos/") and len(cleaned) > len("/uploads/clinic_logos/"):
+            return cleaned
+        if cleaned.startswith("clinic_logos/") and len(cleaned) > len("clinic_logos/"):
+            return cleaned
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc):
+            return cleaned
+        raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+
+
 class PublicDoctorProfileResponse(BaseModel):
     """Sanitized public practice information for the patient-facing webpage."""
     full_name: str
@@ -72,6 +170,11 @@ class PublicDoctorProfileResponse(BaseModel):
     location: Optional[str] = None
     slug: str
     services: ServicesConfig
+
+    @field_validator("avatar_url", mode="after")
+    @classmethod
+    def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return resolve_storage_url(v, prefix="avatars/")
 
 
 class AppointmentBookingRequest(BaseModel):
@@ -91,6 +194,8 @@ class AppointmentBookingRequest(BaseModel):
 class AppointmentBookingResponse(BaseModel):
     booking_id: str
     appointment_id: Optional[str] = None
+    staff_id: Optional[str] = None
+    staff_name: Optional[str] = None
     status: str
     message: str
     details: Dict[str, Any]

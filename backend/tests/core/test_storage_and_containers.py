@@ -177,11 +177,16 @@ def _make_valid_png_bytes(width: int = 32, height: int = 32) -> bytes:
     return buf.getvalue()
 
 
-def test_upload_avatar_and_icon_security_hardening(client, db_session):
+def test_upload_avatar_and_icon_security_hardening(client, db_session, tmp_path, monkeypatch):
     import uuid
     from app.core.security import create_access_token
+    from app.core.storage import LocalStorage
     from app.models.doctor import Doctor
     from app.models.tenant import Tenant
+
+    storage = LocalStorage(base_dir=str(tmp_path))
+    monkeypatch.setattr("app.api.routes.auth.get_storage", lambda: storage)
+    monkeypatch.setattr("app.api.routes.doctor.get_storage", lambda: storage)
 
     doc = Doctor(
         id=uuid.uuid4(),
@@ -242,4 +247,65 @@ def test_upload_avatar_and_icon_security_hardening(client, db_session):
         json={"avatar_url": "javascript:alert(document.domain)"},
     )
     assert res_js.status_code == 422
+
+
+def test_avatar_and_icon_persist_canonical_storage_keys_for_s3(client, db_session, monkeypatch):
+    """Verify avatars and app icons persist canonical storage keys and resolve dynamic URLs on read."""
+    import uuid
+    from app.core.security import create_access_token
+    from app.models.doctor import Doctor
+    from app.models.tenant import Tenant
+
+    class FakeS3Storage:
+        def __init__(self):
+            self.counter = 0
+
+        def save_file(self, file_content, destination_path, content_type=None):
+            return destination_path
+
+        def get_url(self, file_path, expires_in=3600):
+            self.counter += 1
+            return f"https://bucket.example.com/{file_path}?sig={self.counter}"
+
+    fake_s3 = FakeS3Storage()
+    monkeypatch.setattr("app.api.routes.auth.get_storage", lambda: fake_s3)
+    monkeypatch.setattr("app.api.routes.app_build.get_storage", lambda: fake_s3)
+    monkeypatch.setattr("app.core.storage.get_storage", lambda: fake_s3)
+
+    doc = Doctor(
+        id=uuid.uuid4(),
+        email="s3keys@example.com",
+        full_name="Dr. S3 Keys",
+        is_active=True,
+    )
+    db_session.add(doc)
+    db_session.flush()
+    tenant = Tenant(id=uuid.uuid4(), doctor_id=doc.id, slug="dr-s3-keys", status="active")
+    db_session.add(tenant)
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {create_access_token(str(doc.id))}"}
+    valid_png = _make_valid_png_bytes()
+
+    av_res = client.post("/api/v1/auth/avatar", headers=headers, files={"file": ("a.png", valid_png, "image/png")})
+    assert av_res.status_code == 200
+    assert "sig=1" in av_res.json()["avatar_url"]
+
+    icon_res = client.post("/api/v1/doctor/app/icon", headers=headers, files={"file": ("i.png", valid_png, "image/png")})
+    assert icon_res.status_code == 200
+    assert "sig=2" in icon_res.json()["app_icon_url"]
+
+    db_session.refresh(doc)
+    assert doc.avatar_url.startswith("avatars/")
+    assert "sig=" not in doc.avatar_url
+    assert doc.app_icon_url.startswith("icons/")
+    assert "sig=" not in doc.app_icon_url
+
+    me_res = client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["avatar_url"].startswith("https://bucket.example.com/avatars/")
+
+    preview_res = client.get("/api/v1/doctor/app/preview", headers=headers)
+    assert preview_res.status_code == 200
+    assert preview_res.json()["app_icon_url"].startswith("https://bucket.example.com/icons/")
 

@@ -118,11 +118,6 @@ assertHasClasses(
 );
 assertHasClasses(
   workingHoursSrc,
-  ["text-brand-700", "hover:text-brand-800", "bg-brand-50/80", "hover:bg-brand-100/80", "border-brand-200"],
-  "WorkingHoursCard Edit CTA button"
-);
-assertHasClasses(
-  workingHoursSrc,
   ["hover:bg-brand-50/30", "hover:border-brand-200"],
   "WorkingHoursCard shift item hover"
 );

@@ -22,6 +22,10 @@ export interface Tenant {
   slug: string;
   clinic_name?: string | null;
   location?: string | null;
+  clinic_phone?: string | null;
+  clinic_email?: string | null;
+  clinic_bio?: string | null;
+  clinic_logo_url?: string | null;
   service_appointment?: boolean;
   service_video_consultation?: boolean;
   service_medicine_inventory?: boolean;
@@ -31,7 +35,8 @@ export interface Tenant {
 export interface Doctor {
   id: string;
   full_name: string;
-  email: string;
+  email?: string | null;
+  username?: string | null;
   phone?: string | null;
   avatar_url?: string | null;
   speciality?: string | null;
@@ -53,7 +58,8 @@ export interface AuthResponse {
 export interface DoctorMeResponse {
   id: string;
   full_name: string;
-  email: string;
+  email?: string | null;
+  username?: string | null;
   phone?: string | null;
   avatar_url?: string | null;
   speciality?: string | null;
@@ -63,6 +69,11 @@ export interface DoctorMeResponse {
   email_verified_at?: string | null;
   auth_provider: string;
   tenant?: Tenant | null;
+  role?: string;
+  user_type?: "doctor" | "staff";
+  staff_id?: string | null;
+  can_manage_staff?: boolean;
+  must_change_password?: boolean;
 }
 
 export interface DoctorProfileResponse {
@@ -80,6 +91,27 @@ export interface DoctorProfileResponse {
   clinic_name?: string | null;
   location?: string | null;
   services: ServicesConfig;
+}
+
+export interface ClinicSettingsResponse {
+  tenant_id?: string | null;
+  tenant_slug?: string | null;
+  clinic_name?: string | null;
+  location?: string | null;
+  clinic_phone?: string | null;
+  clinic_email?: string | null;
+  clinic_bio?: string | null;
+  clinic_logo_url?: string | null;
+  services: ServicesConfig;
+}
+
+export interface ClinicSettingsUpdateRequest {
+  clinic_name?: string;
+  location?: string;
+  clinic_phone?: string;
+  clinic_email?: string;
+  clinic_bio?: string;
+  clinic_logo_url?: string;
 }
 
 export interface DoctorProfileUpdateRequest {
@@ -213,11 +245,22 @@ export interface WorkingHoursShift {
 export interface DoctorWorkingHoursResponse {
   shifts: WorkingHoursShift[];
   closed_days: number[];
+  day_schedules?: Record<string, WorkingHoursShift[]> | null;
 }
 
 export interface DoctorWorkingHoursUpdatePayload {
   shifts: WorkingHoursShift[];
   closed_days?: number[];
+  day_schedules?: Record<string, WorkingHoursShift[]> | null;
+}
+
+// Practitioner types
+export interface Practitioner {
+  id: string;
+  name: string;
+  role: string;
+  speciality?: string | null;
+  department?: string | null;
 }
 
 // Appointment types
@@ -226,6 +269,9 @@ export type AppointmentStatus = "BOOKED" | "COMPLETED" | "CANCELLED";
 export interface AppointmentEntry {
   id: string;
   doctor_id?: string;
+  staff_id?: string | null;
+  staff_name?: string | null;
+  doctor_name?: string | null;
   patient_id?: string;
   request_id?: string;
   patient_name: string;
@@ -247,6 +293,7 @@ export interface AppointmentEntry {
 }
 
 export interface AppointmentCreatePayload {
+  staff_id: string;
   patient_name: string;
   patient_contact?: string;
   patient_gender?: string;
@@ -263,13 +310,17 @@ export interface AppointmentCreatePayload {
 }
 
 export interface AppointmentReschedulePayload {
+  staff_id?: string | null;
   date: string;
   start_time: string;
   end_time: string;
+  reason?: string | null;
+  notes?: string | null;
 }
 
 export interface AppointmentFilterParams {
   status?: AppointmentStatus | string;
+  staff_id?: string;
   from?: string;
   to?: string;
   page?: number;
@@ -303,7 +354,9 @@ export interface CalendarEvent {
   appointment_id?: string;
   schedule_id?: string;
   doctor_id?: string;
-  staff_id?: string;
+  staff_id?: string | null;
+  staff_name?: string | null;
+  doctor_name?: string | null;
   patient_id?: string;
   patient_email?: string;
   created_at?: string;
@@ -351,10 +404,62 @@ export function removeAuthToken(): void {
   localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
 }
 
+export const AUTH_FORBIDDEN_EVENT = "dp:auth-forbidden";
+
+/**
+ * Returns true if a StorageEvent key affects the active authentication token.
+ */
+export function isAuthStorageKey(key: string | null): boolean {
+  return (
+    key === null ||
+    key === TOKEN_STORAGE_KEY ||
+    key === BRAND_CONFIG.storage.legacyAuthTokenKey
+  );
+}
+
+/**
+ * Subscribe to cross-tab authentication token changes via the browser `storage` event.
+ * Returns an unsubscribe cleanup function.
+ */
+export function subscribeToAuthSessionChanges(
+  onSessionChange: (newToken: string | null) => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleStorage = (event: StorageEvent) => {
+    if (!isAuthStorageKey(event.key)) return;
+    onSessionChange(getAuthToken());
+  };
+  window.addEventListener("storage", handleStorage);
+  return () => window.removeEventListener("storage", handleStorage);
+}
+
+/**
+ * Subscribe to authenticated 403 Forbidden API responses so the active shell
+ * can verify whether the stored session changed in another tab.
+ */
+export function subscribeToForbiddenResponses(
+  onForbidden: () => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handleForbidden = () => onForbidden();
+  window.addEventListener(AUTH_FORBIDDEN_EVENT, handleForbidden);
+  return () => window.removeEventListener(AUTH_FORBIDDEN_EVENT, handleForbidden);
+}
+
 export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
   token?: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
 }
 
 /**
@@ -415,7 +520,7 @@ export async function apiFetch<T = unknown>(
     const durationMs = performance.now() - startTime;
 
     if (!response.ok) {
-      if (requireAuth && (response.status === 401 || response.status === 403)) {
+      if (requireAuth && response.status === 401) {
         removeAuthToken();
         logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
           status: response.status,
@@ -428,7 +533,9 @@ export async function apiFetch<T = unknown>(
       let errorDetail = `Request failed with status ${response.status}`;
       try {
         const errorData = await response.json();
-        if (errorData?.detail) {
+        if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
+          errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
+        } else if (errorData?.detail) {
           if (typeof errorData.detail === "string") {
             errorDetail = errorData.detail;
           } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
@@ -466,10 +573,22 @@ export async function apiFetch<T = unknown>(
         "ApiClient",
         `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
         { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
-        new Error(errorDetail)
+        response.status >= 500 ? new Error(errorDetail) : undefined
       );
 
-      throw new Error(errorDetail);
+      if (
+        requireAuth &&
+        response.status === 403 &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(
+          new CustomEvent(AUTH_FORBIDDEN_EVENT, {
+            detail: { endpoint, status: response.status, message: errorDetail },
+          })
+        );
+      }
+
+      throw new ApiError(errorDetail, response.status);
     }
 
     logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
@@ -487,7 +606,11 @@ export async function apiFetch<T = unknown>(
     return (await response.json()) as T;
   } catch (err: unknown) {
     const durationMs = performance.now() - startTime;
-    if (err instanceof Error && !err.message.includes("Session expired")) {
+    if (
+      err instanceof Error &&
+      !(err instanceof ApiError) &&
+      !err.message.includes("Session expired")
+    ) {
       logger.error(
         "ApiClient",
         `Fetch failure for ${method} ${endpoint}: ${err.message}`,
@@ -661,11 +784,12 @@ export async function resetPassword(
  */
 export async function loginWithEmail(
   email: string,
-  password: string
+  password: string,
+  portalType?: "admin" | "staff"
 ): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, portal_type: portalType }),
   });
   setAuthToken(data.access_token);
   return data;
@@ -679,6 +803,51 @@ export async function getCurrentDoctor(token?: string): Promise<DoctorMeResponse
     method: "GET",
     requireAuth: true,
     token,
+  });
+}
+
+export interface ChangePasswordPayload {
+  new_password: string;
+  current_password?: string;
+}
+
+export interface StaffCodeResetRequest {
+  username: string;
+  code: string;
+  new_password: string;
+}
+
+export interface StaffCodeResetResponse {
+  detail: string;
+}
+
+/**
+ * Self-service password change for authenticated staff or doctors.
+ * Clears must_change_password and updates stored session token.
+ */
+export async function changePassword(
+  payload: ChangePasswordPayload
+): Promise<AuthResponse> {
+  const data = await apiFetch<AuthResponse>("/api/v1/auth/change-password", {
+    method: "POST",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+  if (data?.access_token) {
+    setAuthToken(data.access_token);
+  }
+  return data;
+}
+
+/**
+ * Public self-service staff password setup/reset using clinic-issued 6-digit code.
+ */
+export async function resetStaffPasswordWithCode(
+  payload: StaffCodeResetRequest
+): Promise<StaffCodeResetResponse> {
+  return apiFetch<StaffCodeResetResponse>("/api/v1/auth/staff/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -702,6 +871,46 @@ export async function updateDoctorProfile(
     method: "PUT",
     requireAuth: true,
     body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Retrieve clinic-centric settings shared across clinic owner and staff members.
+ */
+export async function getClinicSettings(): Promise<ClinicSettingsResponse> {
+  return apiFetch<ClinicSettingsResponse>("/api/v1/doctor/clinic-settings", {
+    method: "GET",
+    requireAuth: true,
+    cache: "no-store",
+  });
+}
+
+/**
+ * Update clinic-centric settings (owner only) without mutating doctor personal bio or onboarding.
+ */
+export async function updateClinicSettings(
+  payload: ClinicSettingsUpdateRequest
+): Promise<ClinicSettingsResponse> {
+  return apiFetch<ClinicSettingsResponse>("/api/v1/doctor/clinic-settings", {
+    method: "PUT",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Upload a clinic logo image (returns URL without committing until clinic settings are saved).
+ */
+export async function uploadClinicLogo(
+  file: File
+): Promise<{ message: string; clinic_logo_url: string; storage_path?: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return apiFetch<{ message: string; clinic_logo_url: string; storage_path?: string }>("/api/v1/doctor/clinic-logo", {
+    method: "POST",
+    requireAuth: true,
+    body: formData,
   });
 }
 
@@ -826,30 +1035,54 @@ export async function deleteDoctorSchedule(id: string): Promise<void> {
 }
 
 /**
- * Generate available 30-minute booking slots for the authenticated doctor on a specific date.
+ * Generate available 30-minute booking slots for the authenticated doctor practice or specific practitioner on a specific date.
  */
-export async function getDoctorAvailableSlots(date: string): Promise<AvailableSlot[]> {
-  return apiFetch<AvailableSlot[]>(`/api/v1/doctor/available-slots?date=${encodeURIComponent(date)}`, {
+export async function getDoctorAvailableSlots(
+  date: string,
+  staffId?: string | null
+): Promise<AvailableSlot[]> {
+  const params = new URLSearchParams({ date });
+  if (staffId) params.set("staff_id", staffId);
+  return apiFetch<AvailableSlot[]>(`/api/v1/doctor/available-slots?${params.toString()}`, {
     method: "GET",
     requireAuth: true,
   });
 }
 
 /**
- * Retrieve public available booking slots for a tenant practice by slug on a specific date.
- * Optionally filter by staff/practitioner identifier.
+ * Retrieve public available booking slots for a tenant practice by slug on a specific date, optionally for a specific practitioner.
  */
 export async function getPublicAvailableSlots(
   slug: string,
   date: string,
-  staffId?: string
+  staffId?: string | null
 ): Promise<AvailableSlot[]> {
-  const queryParams = new URLSearchParams({ date });
-  if (staffId) {
-    queryParams.set("staff_id", staffId);
-  }
+  const params = new URLSearchParams({ date });
+  if (staffId) params.set("staff_id", staffId);
   return apiFetch<AvailableSlot[]>(
-    `/api/v1/public/tenants/${encodeURIComponent(slug)}/available-slots?${queryParams.toString()}`,
+    `/api/v1/public/tenants/${encodeURIComponent(slug)}/available-slots?${params.toString()}`,
+    {
+      method: "GET",
+    }
+  );
+}
+
+/**
+ * Retrieve clinic practitioners (active Staff Doctors/Specialists) for the authenticated clinic.
+ */
+export async function getClinicPractitioners(): Promise<Practitioner[]> {
+  return apiFetch<Practitioner[]>("/api/v1/doctor/practitioners", {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+/**
+ * Retrieve public clinic practitioners (Doctors & Specialists) for patient appointment booking.
+ */
+export async function getPublicPractitioners(slug: string): Promise<Practitioner[]> {
+  return apiFetch<Practitioner[]>(
+    `/api/v1/public/tenants/${encodeURIComponent(slug)}/practitioners`,
     {
       method: "GET",
     }
@@ -904,6 +1137,7 @@ export async function getDoctorAppointments(
 ): Promise<AppointmentListResponse> {
   const params = new URLSearchParams();
   if (filters?.status) params.set("status", filters.status);
+  if (filters?.staff_id) params.set("staff_id", filters.staff_id);
   if (filters?.from) params.set("from", filters.from);
   if (filters?.to) params.set("to", filters.to);
   if (filters?.page) params.set("page", String(filters.page));
@@ -970,12 +1204,16 @@ export async function rescheduleAppointment(
  */
 export async function getDoctorCalendar(
   from: string,
-  to: string
+  to: string,
+  staffId?: string | null
 ): Promise<DoctorCalendarResponse> {
   const params = new URLSearchParams({
     from,
     to,
   });
+  if (staffId && staffId !== "ALL") {
+    params.set("staff_id", staffId);
+  }
 
   return apiFetch<DoctorCalendarResponse>(`/api/v1/doctor/calendar?${params.toString()}`, {
     method: "GET",
@@ -1050,6 +1288,30 @@ export async function uploadDoctorAvatar(file: File): Promise<{ message: string;
 }
 
 /**
+ * Upload a personal profile image for the authenticated user (staff or clinic admin).
+ */
+export async function uploadMyAvatar(file: File): Promise<{ message: string; avatar_url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return apiFetch<{ message: string; avatar_url: string }>("/api/v1/auth/avatar", {
+    method: "POST",
+    requireAuth: true,
+    body: formData,
+  });
+}
+
+/**
+ * Remove the personal profile image for the authenticated user (staff or clinic admin).
+ */
+export async function removeMyAvatar(): Promise<{ message: string; avatar_url: string | null }> {
+  return apiFetch<{ message: string; avatar_url: string | null }>("/api/v1/auth/avatar", {
+    method: "DELETE",
+    requireAuth: true,
+  });
+}
+
+/**
  * Trigger background build of doctor's native Android app APK.
  */
 export async function triggerAppBuild(): Promise<AppBuildStartResponse> {
@@ -1087,3 +1349,183 @@ export async function getAppBuildLogs(taskId: string): Promise<{ task_id: string
 }
 
 
+
+// ==========================================
+// Manage Staff (Roster & Personnel Directory)
+// ==========================================
+
+export interface StaffMember {
+  id: string;
+  doctor_id: string;
+  full_name: string;
+  username?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  role: string;
+  speciality?: string | null;
+  department: string;
+  employment_type: string;
+  status: string;
+  joining_date: string;
+  base_salary_paise?: number | null;
+  emergency_contact?: string | null;
+  notes?: string | null;
+  can_login?: boolean;
+  has_password?: boolean;
+  must_change_password?: boolean;
+  last_login_at?: string | null;
+  token_version?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StaffMemberCreatePayload {
+  full_name: string;
+  username?: string;
+  email?: string | null;
+  phone?: string | null;
+  role: string;
+  speciality?: string;
+  department?: string;
+  employment_type?: string;
+  status?: string;
+  joining_date?: string;
+  base_salary_paise: number;
+  emergency_contact?: string;
+  notes?: string;
+  can_login?: boolean;
+}
+
+export const DOCTOR_ROLE_KEYWORDS = [
+  "doctor",
+  "physician",
+  "specialist",
+  "consultant",
+  "surgeon",
+  "pediatrician",
+  "cardiologist",
+  "dermatologist",
+  "gynecologist",
+  "orthopedic",
+  "neurologist",
+  "dentist",
+  "practitioner",
+  "resident",
+  "fellow",
+] as const;
+
+export const NON_DOCTOR_ROLE_KEYWORDS = [
+  "assistant",
+  "technician",
+  "nurse",
+  "receptionist",
+  "pharmacist",
+  "billing",
+  "admin",
+  "clerk",
+  "attendant",
+] as const;
+
+/**
+ * Canonical practitioner classifier matching backend is_doctor_role() in app.models.staff.
+ * Returns true if the role string represents a medical doctor/practitioner.
+ * Excludes support personnel (nurses, assistants, technicians, etc.) even if their role
+ * contains clinical keywords.
+ */
+export function isDoctorRole(role?: string | null): boolean {
+  if (!role) return false;
+  const r = role.trim().toLowerCase();
+  if (NON_DOCTOR_ROLE_KEYWORDS.some((kw) => r.includes(kw))) {
+    return false;
+  }
+  return DOCTOR_ROLE_KEYWORDS.some((kw) => r.includes(kw));
+}
+
+export interface StaffMemberUpdatePayload {
+  full_name?: string;
+  username?: string;
+  email?: string | null;
+  phone?: string | null;
+  role?: string;
+  speciality?: string | null;
+  department?: string;
+  employment_type?: string;
+  status?: string;
+  joining_date?: string;
+  base_salary_paise?: number | null;
+  emergency_contact?: string;
+  notes?: string;
+  can_login?: boolean;
+}
+
+export interface StaffResetCodeResponse {
+  code: string;
+  expires_at: number;
+  step_seconds: number;
+}
+
+export async function listStaff(params?: {
+  department?: string;
+  role?: string;
+  status?: string;
+  search?: string;
+}): Promise<StaffMember[]> {
+  const query = new URLSearchParams();
+  if (params?.department) query.set("department", params.department);
+  if (params?.role) query.set("role", params.role);
+  if (params?.status) query.set("status", params.status);
+  if (params?.search) query.set("search", params.search);
+  const qs = query.toString();
+  return apiFetch<StaffMember[]>(`/api/v1/staff${qs ? `?${qs}` : ""}`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function createStaffMember(payload: StaffMemberCreatePayload): Promise<StaffMember> {
+  return apiFetch<StaffMember>("/api/v1/staff", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function updateStaffMember(
+  staffId: string,
+  payload: StaffMemberUpdatePayload
+): Promise<StaffMember> {
+  return apiFetch<StaffMember>(`/api/v1/staff/${encodeURIComponent(staffId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function getStaffResetCode(staffId: string): Promise<StaffResetCodeResponse> {
+  return apiFetch<StaffResetCodeResponse>(`/api/v1/staff/${encodeURIComponent(staffId)}/reset-code`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function suggestStaffUsername(
+  fullName: string,
+  excludeStaffId?: string
+): Promise<{ username: string }> {
+  const query = new URLSearchParams();
+  query.set("full_name", fullName);
+  if (excludeStaffId) query.set("exclude_staff_id", excludeStaffId);
+  return apiFetch<{ username: string }>(`/api/v1/staff/suggest-username?${query.toString()}`, {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function deleteStaffMember(staffId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/staff/${encodeURIComponent(staffId)}`, {
+    method: "DELETE",
+    requireAuth: true,
+  });
+}

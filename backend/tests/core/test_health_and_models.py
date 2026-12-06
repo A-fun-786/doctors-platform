@@ -239,6 +239,7 @@ def test_production_settings_validation(monkeypatch):
     assert prod.ENVIRONMENT == "production"
     assert prod.EMAIL_BACKEND == "resend"
     assert prod.FRONTEND_URL == "https://doctors-platform-eight.vercel.app"
+    assert prod.REQUIRE_EMAIL_VERIFICATION is True
 
     # Explicit localhost FRONTEND_URL in production must fail
     with pytest.raises(ValidationError, match="FRONTEND_URL cannot point to localhost"):

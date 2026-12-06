@@ -8,6 +8,8 @@ import {
   getTimeRowRange,
   doesEventOverlapSlot,
   getWorkingHoursTimeRows,
+  getDayStatus,
+  isSlotWithinWorkingHours,
   WorkingHoursConfig,
   WorkingHoursShift,
   timeToMinutes,
@@ -22,9 +24,9 @@ interface DayViewProps {
   selectedDate: string;
   events: CalendarEvent[];
   workingHoursConfig?: WorkingHoursConfig;
-  onBookPatient?: () => void;
+  onBookPatient?: (staffId?: string) => void;
   onEventClick: (event: CalendarEvent, date: string) => void;
-  onEmptySlotClick?: (date: string, start: string, end: string) => void;
+  onEmptySlotClick?: (date: string, start: string, end: string, staffId?: string) => void;
 }
 
 export default function DayView({
@@ -40,18 +42,26 @@ export default function DayView({
     (e) => e.type === "LEAVE" || e.type === "HOLIDAY"
   ).length;
 
+  // Evaluate overall day status (Holiday > Full-day Leave > Weekly Closed Day > No Shifts > Open)
+  const dayStatus = useMemo(
+    () => getDayStatus(selectedDate, workingHoursConfig, events),
+    [selectedDate, workingHoursConfig, events]
+  );
   // Only show working hours slots (active shifts) or slots that contain scheduled events
+  const dayIndex = new Date(`${selectedDate}T00:00:00`).getDay();
   const workingTimeRows = useMemo(() => {
-    return getWorkingHoursTimeRows(workingHoursConfig, events);
-  }, [workingHoursConfig, events]);
-
-  // Calculate unbooked empty 30-minute slots count within active working shifts
+    return getWorkingHoursTimeRows(workingHoursConfig, events, dayIndex);
+  }, [workingHoursConfig, events, dayIndex]);
+  // Calculate unbooked empty 30-minute slots count within active working shifts and open days
   const emptySlotsCount = useMemo(() => {
     return workingTimeRows.filter((timeRow) => {
       const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
+      if (!isSlotWithinWorkingHours(selectedDate, slotStart, slotEnd, workingHoursConfig)) {
+        return false;
+      }
       return !events.some((ev) => doesEventOverlapSlot(ev, slotStart, slotEnd));
     }).length;
-  }, [workingTimeRows, events]);
+  }, [workingTimeRows, events, selectedDate, workingHoursConfig]);
 
   const activeShifts = (workingHoursConfig || DEFAULT_WORKING_HOURS).shifts.filter(
     (s: WorkingHoursShift) => s.enabled
@@ -94,13 +104,22 @@ export default function DayView({
 
       <div className="p-3.5 sm:p-5 md:p-6 space-y-4 sm:space-y-5">
         {/* Header */}
-        <div className="pb-4 border-b border-slate-100">
-          <h3 className="text-base font-bold text-slate-900">
-            Day Schedule — {selectedDate}
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Operational 30-minute stream with schedule-divided borders and clean UI.
-          </p>
+        <div className="pb-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Day Schedule — {selectedDate}
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Operational 30-minute stream with schedule-divided borders and clean UI.
+            </p>
+          </div>
+          {dayStatus.text !== "Clinic Open" && (
+            <span
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border shrink-0 ${dayStatus.color}`}
+            >
+              {dayStatus.text}
+            </span>
+          )}
         </div>
 
         {/* Summary KPI Cards */}
@@ -153,7 +172,7 @@ export default function DayView({
               let prevShiftName: string | null = null;
               return workingTimeRows.map((timeRow, rowIndex) => {
                 const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
-                const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig);
+                const prefStyles = getSlotShiftTheme(slotStart, workingHoursConfig, dayIndex);
 
                 // Subtle pure thin line divider on schedule transition (no timing/badge text)
                 const isShiftChange =
@@ -173,9 +192,9 @@ export default function DayView({
                   doesEventOverlapSlot(ev, slotStart, slotEnd)
                 );
 
-                const { apptEvent, apptEvents, leaveEvent, blockedEvent } = resolveCellEvents(cellEvents);
+                const { apptEvents, leaveEvent, blockedEvent } = resolveCellEvents(cellEvents);
 
-                // 1. Booked Patient Appointment (Clean: only Name & Visit Reason)
+                // 1. Booked Patient Appointments (Supports multi-doctor concurrent bookings)
                 if (apptEvents && apptEvents.length > 0) {
                   return (
                     <React.Fragment key={timeRow}>
@@ -184,6 +203,7 @@ export default function DayView({
                         {apptEvents.map((event, idx) => {
                           const patientName = event.patient_name || "Patient";
                           const reason = event.reason || "General Visit";
+                          const docName = event.doctor_name || event.staff_name || "Assigned Doctor";
 
                           return (
                             <div
@@ -205,6 +225,9 @@ export default function DayView({
                                   </span>
                                   <span className="text-slate-500 font-normal truncate">
                                     {" — "}{reason}
+                                  </span>
+                                  <span className="ml-auto shrink-0 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full">
+                                    {docName}
                                   </span>
                                 </div>
                               </div>
@@ -292,7 +315,38 @@ export default function DayView({
                   );
                 }
 
-                // 4. Clean Empty Slot (Schedule-colored border, zero text clutter)
+                const isWithinShift = isSlotWithinWorkingHours(
+                  selectedDate,
+                  slotStart,
+                  slotEnd,
+                  workingHoursConfig
+                );
+
+                // 4. Non-Working / Closed Day Slot (non-clickable)
+                if (!isWithinShift) {
+                  return (
+                    <React.Fragment key={timeRow}>
+                      {shiftDivider}
+                      <div
+                        className="p-2.5 sm:p-3.5 rounded-xl border border-slate-200/70 bg-slate-100/60 flex items-center justify-between gap-2 sm:gap-3 cursor-not-allowed select-none opacity-75"
+                        title={`Clinic Closed / Outside Working Hours (${format12Hour(slotStart)} – ${format12Hour(slotEnd)})`}
+                        aria-disabled="true"
+                      >
+                        <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
+                          <div className="font-mono text-[11px] sm:text-xs font-medium text-slate-400 whitespace-nowrap">
+                            {format12Hour(slotStart)} – {format12Hour(slotEnd)}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                          Closed
+                        </span>
+                      </div>
+                    </React.Fragment>
+                  );
+                }
+
+                // 5. Clean Empty Slot (Schedule-colored border, zero text clutter)
+                const isBookable = Boolean(onEmptySlotClick || onBookPatient);
                 return (
                   <React.Fragment key={timeRow}>
                     {shiftDivider}
@@ -304,7 +358,9 @@ export default function DayView({
                           onBookPatient();
                         }
                       }}
-                      className={`p-2.5 sm:p-3.5 rounded-xl transition-all flex items-center justify-between gap-2 sm:gap-3 cursor-pointer hover:shadow-xs group ${prefStyles.emptyCard}`}
+                      className={`p-2.5 sm:p-3.5 rounded-xl transition-all flex items-center justify-between gap-2 sm:gap-3 group ${
+                        isBookable ? `cursor-pointer hover:shadow-xs ${prefStyles.emptyCard}` : "cursor-default opacity-50 bg-slate-50/50 border border-slate-200"
+                      }`}
                     >
                       <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
                         <div
@@ -315,11 +371,13 @@ export default function DayView({
                       </div>
 
                       {/* Clean Minimal Hover Action Icon */}
-                      <div
-                        className={`opacity-0 group-hover:opacity-100 flex items-center justify-center w-6 h-6 rounded-md bg-white border transition-all shadow-2xs ${prefStyles.plusBtn}`}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </div>
+                      {isBookable && (
+                        <div
+                          className={`opacity-0 group-hover:opacity-100 flex items-center justify-center w-6 h-6 rounded-md bg-white border transition-all shadow-2xs ${prefStyles.plusBtn}`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </div>
+                      )}
                     </div>
                   </React.Fragment>
                 );
