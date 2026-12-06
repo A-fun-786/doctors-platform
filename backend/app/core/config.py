@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform"
     )
+    DB_POOL_SIZE: int = 3
+    DB_MAX_OVERFLOW: int = 5
     CORS_ORIGINS: Union[List[str], str] = "http://localhost:3000"
 
     # Authentication & Security
