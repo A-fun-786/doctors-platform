@@ -61,7 +61,9 @@ interface ProfileDropdownMenuProps {
   avatarUrl?: string | null;
   initials: string;
   isStaff?: boolean;
+  isSettingsActive?: boolean;
   onNavigateProfile: () => void;
+  onNavigateSettings?: () => void;
   onLogout: () => void;
   className?: string;
 }
@@ -75,7 +77,9 @@ function ProfileDropdownMenu({
   avatarUrl,
   initials,
   isStaff = false,
+  isSettingsActive = false,
   onNavigateProfile,
+  onNavigateSettings,
   onLogout,
   className = "w-[268px] mt-2.5",
 }: ProfileDropdownMenuProps) {
@@ -104,7 +108,7 @@ function ProfileDropdownMenu({
       <button
         type="button"
         onClick={onNavigateProfile}
-        aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
+        aria-label={isStaff ? "Open My Profile" : "Open Admin Profile"}
         title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
         className="w-full p-2.5 bg-slate-50/90 hover:bg-brand-50/80 rounded-xl border border-slate-100 hover:border-brand-200/80 text-left transition-all duration-150 group cursor-pointer shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
@@ -153,7 +157,49 @@ function ProfileDropdownMenu({
 
       <div className="border-t border-slate-100 my-1" />
 
-      {/* 3. Sign Out Action Button */}
+      {/* 3. Owner-only Clinic Settings Action Button */}
+      {!isStaff && onNavigateSettings && (
+        <button
+          type="button"
+          onClick={onNavigateSettings}
+          aria-current={isSettingsActive ? "page" : undefined}
+          className={`w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer border shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+            isSettingsActive
+              ? "bg-brand-50 border-brand-200 text-brand-800"
+              : "border-slate-100 hover:bg-brand-50/70 hover:border-brand-200/80"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors shadow-2xs ${
+                isSettingsActive
+                  ? "bg-brand-600 text-white"
+                  : "bg-slate-100 text-slate-600 group-hover:bg-brand-600 group-hover:text-white"
+              }`}
+            >
+              <Settings className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 group-hover:text-brand-700 transition-colors">
+                Clinic Settings
+              </div>
+              <div className="text-[10px] text-slate-500 truncate">
+                Clinic profile &amp; working hours
+              </div>
+            </div>
+          </div>
+          <ChevronRight
+            className={`w-4 h-4 transition-all shrink-0 ml-1.5 ${
+              isSettingsActive
+                ? "text-brand-600"
+                : "text-slate-300 group-hover:text-brand-600 group-hover:translate-x-0.5"
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+      )}
+
+      {/* 4. Sign Out Action Button */}
       <button
         type="button"
         onClick={onLogout}
@@ -261,10 +307,6 @@ export default function DashboardShell({
 
   if (canManageStaff) {
     desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
-  }
-
-  if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
   }
 
   // Mobile navigation: Preserves Android App if enabled
@@ -382,10 +424,19 @@ export default function DashboardShell({
                 avatarUrl={avatarUrl}
                 initials={initials}
                 isStaff={isStaff}
+                isSettingsActive={activeTab === "settings"}
                 onNavigateProfile={() => {
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
                 }}
+                onNavigateSettings={
+                  !isStaff
+                    ? () => {
+                        setIsProfileMenuOpen(false);
+                        onTabChange("settings");
+                      }
+                    : undefined
+                }
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
                   onLogout();
@@ -469,10 +520,19 @@ export default function DashboardShell({
                 avatarUrl={avatarUrl}
                 initials={initials}
                 isStaff={isStaff}
+                isSettingsActive={activeTab === "settings"}
                 onNavigateProfile={() => {
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
                 }}
+                onNavigateSettings={
+                  !isStaff
+                    ? () => {
+                        setIsProfileMenuOpen(false);
+                        onTabChange("settings");
+                      }
+                    : undefined
+                }
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
                   onLogout();

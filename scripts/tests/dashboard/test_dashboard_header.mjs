@@ -237,6 +237,25 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
       "Mobile drawer identity card must navigate to profile on click"
     );
   });
+
+  test("ProfileDropdownMenu renders Clinic Settings for owners and removes Settings from sidebar (Issue #121)", () => {
+    const startIdx = dashboardShellSrc.indexOf("function ProfileDropdownMenu(");
+    const endIdx = dashboardShellSrc.indexOf("export default function DashboardShell(");
+    const dropdownSrc = dashboardShellSrc.slice(startIdx, endIdx);
+
+    assert.ok(
+      dropdownSrc.includes("Clinic Settings") && dropdownSrc.includes("onClick={onNavigateSettings}"),
+      "ProfileDropdownMenu must render Clinic Settings button calling onNavigateSettings"
+    );
+    assert.ok(
+      dropdownSrc.includes("!isStaff && onNavigateSettings"),
+      "ProfileDropdownMenu must gate Clinic Settings behind !isStaff"
+    );
+    assert.ok(
+      !dashboardShellSrc.includes('desktopNavItems.push({ id: "settings"'),
+      "Settings must not be pushed to desktopNavItems sidebar"
+    );
+  });
 });
 
 // ============================================================================
