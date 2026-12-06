@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Users,
   Plus,
@@ -39,6 +39,7 @@ import {
   createStaffMember,
   updateStaffMember,
   deleteStaffMember,
+  suggestStaffUsername,
   isDoctorRole,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
@@ -52,6 +53,7 @@ import {
   StaffQuickFilter,
   formatINR,
   parseSalaryRupeesToPaise,
+  derivePreviewUsername,
   getEmailWarning,
   validatePhoneAndEmail as validatePhoneAndEmailHelper,
   computeStaffFilterCounts,
@@ -140,6 +142,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Form states: New Staff
   const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
+  const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
+  const isAddUsernameManualRef = useRef(false);
+  const setAddUsernameManual = (manual: boolean) => {
+    isAddUsernameManualRef.current = manual;
+    setIsAddUsernameManual(manual);
+  };
+  const [isGeneratingAddUsername, setIsGeneratingAddUsername] = useState(false);
+  const [isGeneratingEditUsername, setIsGeneratingEditUsername] = useState(false);
+  const addSuggestSeqRef = useRef(0);
+  const editSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",
     username: "",
@@ -154,6 +166,62 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     notes: "",
     can_login: false,
   });
+
+  const requestSuggestedAddUsername = async (fullName: string, forceOverwrite = false) => {
+    const seq = ++addSuggestSeqRef.current;
+    setIsGeneratingAddUsername(true);
+    try {
+      const res = await suggestStaffUsername(fullName.trim() || "staff");
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
+        setStaffForm((prev) => ({ ...prev, username: res.username }));
+      }
+    } catch {
+      if (addSuggestSeqRef.current !== seq) return;
+      if (forceOverwrite || !isAddUsernameManualRef.current) {
+        const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
+        if (fallback && !fallback.startsWith("username@")) {
+          setStaffForm((prev) => ({ ...prev, username: fallback }));
+        }
+      }
+    } finally {
+      if (addSuggestSeqRef.current === seq) {
+        setIsGeneratingAddUsername(false);
+      }
+    }
+  };
+
+  const requestSuggestedEditUsername = async (staffId: string, fullName: string) => {
+    const seq = ++editSuggestSeqRef.current;
+    setIsGeneratingEditUsername(true);
+    try {
+      const res = await suggestStaffUsername(fullName.trim() || "staff", staffId);
+      if (editSuggestSeqRef.current !== seq) return;
+      setEditingStaff((prev) => (prev && prev.id === staffId ? { ...prev, username: res.username } : prev));
+    } catch {
+      if (editSuggestSeqRef.current !== seq) return;
+      const fallback = derivePreviewUsername(fullName, doctor.tenant?.clinic_name, doctor.tenant?.slug);
+      if (fallback && !fallback.startsWith("username@")) {
+        setEditingStaff((prev) => (prev && prev.id === staffId ? { ...prev, username: fallback } : prev));
+      }
+    } finally {
+      if (editSuggestSeqRef.current === seq) {
+        setIsGeneratingEditUsername(false);
+      }
+    }
+  };
+
+  // Auto-generate unique Staff User ID in Add Staff when Portal Login Access is enabled
+  useEffect(() => {
+    if (!isAddStaffOpen || !staffForm.can_login || isAddUsernameManual) return;
+    const trimmedName = staffForm.full_name.trim();
+    if (trimmedName.length < 2) return;
+    const timer = setTimeout(() => {
+      requestSuggestedAddUsername(trimmedName, false);
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddStaffOpen, staffForm.can_login, staffForm.full_name, isAddUsernameManual]);
 
   // Auto-dismiss alerts
   useEffect(() => {
@@ -214,8 +282,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (staffForm.username && staffForm.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedAddUsername = staffForm.username.trim();
+    if (trimmedAddUsername && (trimmedAddUsername.length < 3 || trimmedAddUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedAddUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 
@@ -242,6 +311,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           : `${created.role} ${created.full_name} added to staff roster.`
       );
       setIsAddStaffOpen(false);
+      setAddUsernameManual(false);
 
       if (created.can_login) {
         setCredentialsModal({ staff: created });
@@ -304,8 +374,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       return;
     }
 
-    if (editingStaff.username && editingStaff.username.includes("@")) {
-      setErrorMsg("Staff User ID cannot contain '@'. Enter only letters, numbers, dots, and hyphens.");
+    const trimmedEditUsername = (editingStaff.username || "").trim();
+    if (trimmedEditUsername && (trimmedEditUsername.length < 3 || trimmedEditUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedEditUsername))) {
+      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
       return;
     }
 

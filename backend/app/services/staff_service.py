@@ -7,7 +7,9 @@ from sqlalchemy import select, func, and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.models.doctor import Doctor
+from app.models.tenant import Tenant
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.appointment import Appointment
 from app.repositories.staff_repository import StaffRepository
@@ -17,93 +19,96 @@ from app.schemas.staff import (
     StaffSummaryMetricsResponse,
 )
 
+logger = get_logger("staff_service")
+
 HONORIFICS = {
     "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
     "prof", "prof.", "nurse", "sister", "brother"
 }
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+$")
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
 
 
-def generate_username_candidates(full_name: str) -> List[str]:
+def sanitize_clinic_slug(clinic_name: Optional[str], tenant_slug: Optional[str] = None) -> str:
+    """Normalize clinic name (or tenant slug) into a compact lowercase alphanumeric domain label."""
+    raw = (clinic_name or "").strip() or (tenant_slug or "").strip() or "clinic"
+    cleaned = re.sub(r"[^a-z0-9]+", "", raw.lower())[:30]
+    return cleaned or "clinic"
+
+
+def generate_username_candidates(
+    full_name: str,
+    clinic_name: Optional[str] = None,
+    tenant_slug: Optional[str] = None,
+) -> List[str]:
     """
-    Generate candidate staff User IDs derived from the staff member's full name.
-    Follows name-derived alphanumeric patterns (e.g., John Doe ->
-    john.doe, j.doe, john.d, johndoe, jdoe, johnd,
-    then minimal numbers like j1.doe, john.d1, j2.doe, john.d2).
+    Generate candidate staff User IDs using Issue #108 format:
+    Default: name@clinicname.gosmartclinic.com
+    On collision within clinic: name1@clinicname.gosmartclinic.com, name2@clinicname.gosmartclinic.com, ...
+    Guarantees every candidate is 3-150 chars and matches USERNAME_REGEX.
     """
-    raw_tokens = re.findall(r"[a-zA-Z0-9]+", full_name.lower())
+    raw_tokens = re.findall(r"[a-zA-Z0-9]+", (full_name or "").lower())
     tokens = [t for t in raw_tokens if t not in HONORIFICS]
     if not tokens:
         tokens = raw_tokens or ["staff"]
 
-    candidates: List[str] = []
-
     if len(tokens) == 1:
-        base = tokens[0]
-        candidates.append(base)
-        for i in range(1, 100):
-            candidates.append(f"{base}{i}")
-        return candidates
+        local_base = tokens[0][:30]
+    else:
+        local_base = f"{tokens[0][:14]}.{tokens[-1][:14]}"
 
-    first = tokens[0]
-    last = tokens[-1]
-    f_init = first[0]
-    l_init = last[0]
+    clinic_slug = sanitize_clinic_slug(clinic_name, tenant_slug)
+    domain = f"{clinic_slug}.gosmartclinic.com"
 
-    # Priority 1: Pure name patterns without numbers
-    candidates.append(f"{first}.{last}")
-    candidates.append(f"{f_init}.{last}")
-    candidates.append(f"{first}.{l_init}")
-    candidates.append(f"{first}{last}")
-    candidates.append(f"{f_init}{last}")
-    candidates.append(f"{first}{l_init}")
+    raw_candidates: List[str] = [f"{local_base}@{domain}"]
+    for i in range(1, 200):
+        raw_candidates.append(f"{local_base}{i}@{domain}")
 
-    # For 3 or more tokens (e.g. John Robert Doe)
-    if len(tokens) >= 3:
-        candidates.append(f"{tokens[0]}.{tokens[1]}.{tokens[2]}")
-        candidates.append(f"{tokens[0][0]}.{tokens[1][0]}.{tokens[2]}")
-
-    # Priority 2: Minimal numeric patterns matching specification:
-    # j1.doe, john.d1, j2.doe, john.d2...
-    for i in range(1, 100):
-        candidates.append(f"{f_init}{i}.{last}")
-        candidates.append(f"{first}.{l_init}{i}")
-        candidates.append(f"{first}.{last}{i}")
-        candidates.append(f"{first}{i}.{last}")
-        candidates.append(f"{f_init}{last}{i}")
-
-    # Deduplicate preserving priority order
     seen = set()
-    ordered = []
-    for c in candidates:
-        if c not in seen:
+    ordered: List[str] = []
+    for c in raw_candidates:
+        if 3 <= len(c) <= 150 and USERNAME_REGEX.match(c) and c not in seen:
             seen.add(c)
             ordered.append(c)
     return ordered
 
 
-def generate_unique_staff_username(db: Session, full_name: str) -> str:
+def generate_unique_staff_username(
+    db: Session,
+    full_name: str,
+    doctor_id: Optional[uuid.UUID] = None,
+    exclude_staff_id: Optional[uuid.UUID] = None,
+    clinic_name: Optional[str] = None,
+    tenant_slug: Optional[str] = None,
+) -> str:
     """
-    Generate the next available unique User ID for a staff member.
-    Queries database in batches of candidate names to minimize DB roundtrips (O(1) roundtrip for typical case).
+    Generate the next available unique User ID for a staff member in the format
+    name@clinicname.gosmartclinic.com (with incremental numbers on collision).
     """
-    candidates = generate_username_candidates(full_name)
+    if clinic_name is None and tenant_slug is None and doctor_id is not None:
+        tenant = db.scalar(select(Tenant).where(Tenant.doctor_id == doctor_id))
+        if tenant:
+            clinic_name = tenant.clinic_name
+            tenant_slug = tenant.slug
+
+    candidates = generate_username_candidates(
+        full_name, clinic_name=clinic_name, tenant_slug=tenant_slug
+    )
     chunk_size = 50
     for i in range(0, len(candidates), chunk_size):
         chunk = candidates[i : i + chunk_size]
         chunk_lowers = [c.lower() for c in chunk]
-        existing = set(
-            db.scalars(
-                select(func.lower(StaffMember.username)).where(
-                    func.lower(StaffMember.username).in_(chunk_lowers)
-                )
-            ).all()
+        stmt = select(func.lower(StaffMember.username)).where(
+            func.lower(StaffMember.username).in_(chunk_lowers)
         )
+        if exclude_staff_id is not None:
+            stmt = stmt.where(StaffMember.id != exclude_staff_id)
+        existing = set(db.scalars(stmt).all())
         for candidate in chunk:
             if candidate.lower() not in existing:
                 return candidate
 
-    return f"staff.{uuid.uuid4().hex[:6]}"
+    clinic_slug = sanitize_clinic_slug(clinic_name, tenant_slug)
+    return f"staff.{uuid.uuid4().hex[:6]}@{clinic_slug}.gosmartclinic.com"
 
 
 def _escape_like(value: str) -> str:
@@ -168,12 +173,13 @@ class StaffService:
         email = data.email.strip().lower() if data.email else None
 
         # User ID assignment & uniqueness validation
+        auto_generated_username = False
         if data.username and data.username.strip():
             username = data.username.strip().lower()
-            if not (3 <= len(username) <= 60 and USERNAME_REGEX.match(username)):
+            if not (3 <= len(username) <= 150 and USERNAME_REGEX.match(username)):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.",
+                    detail="User ID must be between 3 and 150 characters (e.g. name@clinicname.gosmartclinic.com).",
                 )
             existing_user = self.db.scalar(
                 select(StaffMember).where(func.lower(StaffMember.username) == username)
@@ -184,7 +190,10 @@ class StaffService:
                     detail="A staff member with this User ID already exists",
                 )
         else:
-            username = generate_unique_staff_username(self.db, data.full_name)
+            auto_generated_username = True
+            username = generate_unique_staff_username(
+                self.db, data.full_name, doctor_id=doctor_id
+            )
 
         # Validate email uniqueness against any active login-enabled staff account or doctor
         if email:
@@ -234,11 +243,35 @@ class StaffService:
         try:
             self.db.commit()
             self.db.refresh(staff)
-        except IntegrityError:
+        except IntegrityError as exc:
             self.db.rollback()
+            if auto_generated_username:
+                # Concurrent insert may have claimed the generated username; retry with a unique suffix
+                domain_part = username.split("@", 1)[1] if "@" in username else "clinic.gosmartclinic.com"
+                staff.username = f"staff.{uuid.uuid4().hex[:6]}@{domain_part}"
+                self.db.add(staff)
+                try:
+                    self.db.commit()
+                    self.db.refresh(staff)
+                    return staff
+                except IntegrityError as retry_exc:
+                    exc = retry_exc
+                    self.db.rollback()
+            err_msg = str(getattr(exc, "orig", exc)).lower()
+            logger.warning("IntegrityError in create_staff for doctor_id=%s: %s", doctor_id, err_msg)
+            is_unique = (
+                "unique" in err_msg
+                or "duplicate" in err_msg
+                or "uq_staff_" in err_msg
+            )
+            detail = (
+                "A database conflict occurred while creating the staff record (duplicate User ID or email)."
+                if is_unique
+                else "A database constraint prevented creating the staff record. Please verify required fields and database migrations."
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="A database conflict occurred while creating the staff record (duplicate User ID or email).",
+                detail=detail,
             )
         return staff
 
@@ -256,10 +289,10 @@ class StaffService:
             new_username = update_dict.pop("username")
             if new_username:
                 new_username = new_username.strip().lower()
-                if not (3 <= len(new_username) <= 60 and USERNAME_REGEX.match(new_username)):
+                if not (3 <= len(new_username) <= 150 and USERNAME_REGEX.match(new_username)):
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="User ID must be between 3 and 60 alphanumeric characters (dots, underscores, and hyphens allowed). Do not include '@'.",
+                        detail="User ID must be between 3 and 150 characters (e.g. name@clinicname.gosmartclinic.com).",
                     )
                 existing = self.db.scalar(
                     select(StaffMember).where(
@@ -282,9 +315,15 @@ class StaffService:
         should_bump_token_version = False
         if "can_login" in update_dict and update_dict["can_login"] is True:
             if not staff.username:
-                staff.username = generate_unique_staff_username(self.db, staff.full_name)
+                staff.username = generate_unique_staff_username(
+                    self.db, staff.full_name, doctor_id=staff.doctor_id, exclude_staff_id=staff.id
+                )
         elif was_can_login and "can_login" in update_dict and update_dict["can_login"] is False:
             should_bump_token_version = True
+        elif staff.can_login and not staff.username:
+            staff.username = generate_unique_staff_username(
+                self.db, staff.full_name, doctor_id=staff.doctor_id, exclude_staff_id=staff.id
+            )
 
         if (
             was_active
@@ -346,8 +385,10 @@ class StaffService:
         try:
             self.db.commit()
             self.db.refresh(staff)
-        except IntegrityError:
+        except IntegrityError as exc:
             self.db.rollback()
+            err_msg = str(getattr(exc, "orig", exc)).lower()
+            logger.warning("IntegrityError in update_staff for staff_id=%s: %s", staff_id, err_msg)
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A database conflict occurred while updating the staff record.",

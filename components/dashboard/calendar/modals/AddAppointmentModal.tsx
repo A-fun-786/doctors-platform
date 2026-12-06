@@ -85,6 +85,7 @@ export default function AddAppointmentModal({
           });
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialPractitioners]);
 
   // When start time changes, automatically set end time to exactly +30 minutes
