@@ -971,7 +971,7 @@
 
 ---
 
-## 26. PR #59 Review Fixes: DayView Closed-Day Enforcement, Forward Migration `014`, and Clinic Logo Fallback Hardening
+## 26. PR #59 / #70 Review Fixes: DayView Closed-Day Enforcement, Forward Migration `014`, and Clinic Logo Fallback Hardening
 
 - **Affected Files**:
   - `components/dashboard/calendar/views/DayView.tsx`
@@ -988,12 +988,10 @@
      - Added a header status badge when `dayStatus.text !== "Clinic Open"`.
   2. **Forward Migration for Legacy `closed_days` (`009` + `014`)**:
      - Restored historical migration `009_add_working_hours_to_doctor.py` to its original `closed_days: [0]` definition.
-     - Added forward migration `014_align_doctor_working_hours_closed_days.py` (revising `013_add_token_version_to_doctors`) to migrate existing `doctors.working_hours` rows from legacy `[0]` or legacy ISO Sunday `[6]` to `[]` while preserving custom closed days (with bidirectional `downgrade()`).
+     - Added forward migration `014_align_doctor_working_hours_closed_days.py` (revising `013_add_token_version_to_doctors`, aligned with `016` during the `feat/staff-management` merge) to migrate existing `doctors.working_hours` rows from legacy `[0]` to `[]` while preserving Saturday `[6]` and custom closed days (with an intentional no-op `downgrade()`).
   3. **Clinic Logo Fallback & `onError` Loop Prevention (`DashboardShell.tsx`)**:
-     - Removed `profile?.avatar_url` and `doctor.avatar_url` fallbacks from `clinicLogo` so personal avatars are never displayed as the clinic logo when `app_icon_url` is unset; `clinicLogo` now falls back directly to `DEFAULT_CLINIC_LOGO`.
+     - Removed `profile?.avatar_url` and `doctor.avatar_url` fallbacks from `clinicLogo` so personal avatars are never displayed as the clinic logo when `clinic_logo_url` / `app_icon_url` are unset; `clinicLogo` falls back directly to `DEFAULT_CLINIC_LOGO`.
      - Extracted shared `handleClinicLogoError` helper that clears `target.onerror = null` and checks `target.getAttribute("src") !== DEFAULT_CLINIC_LOGO` to prevent infinite `onError` loops.
 - **Verification**:
   - Updated `scripts/tests/calendar/test_calendar_utils.mjs`, `scripts/tests/dashboard/test_dashboard_header.mjs`, and `backend/tests/appointments/test_working_hours_engine.py` (`test_alembic_migration_014_aligns_legacy_closed_days`).
-  - `npm test` (`test_calendar_utils.mjs` 41/41, `test_calendar_no_demo_fallback.mjs` 11/11, `test_calendar_sidebar_theme.mjs` 100%, `test_onboarding_hardening.mjs` 24/24, `test_dashboard_header.mjs` 18/18): 🟢 PASS
-  - `npm run lint`: 🟢 PASS (0 errors, 0 warnings)
-  - `pytest tests/appointments/test_working_hours_engine.py`: 🟢 PASS (27/27 passed)
+  - `npm test`, `npm run lint`, and `pytest backend/tests/appointments/test_working_hours_engine.py` all pass.

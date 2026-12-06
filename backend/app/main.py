@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -17,6 +18,7 @@ except ImportError:
 
 from app.api.router import api_router
 from app.core.config import get_settings
+from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging, get_logger
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler, get_client_ip
 from app.core.sentry import init_sentry
@@ -60,10 +62,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Attach SlowAPI Limiter state and error handler
+# Attach SlowAPI Limiter state, centralized exception handlers, and middleware
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+register_exception_handlers(app)
 app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # CORS middleware configuration
 app.add_middleware(
@@ -72,6 +76,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] if is_production else ["*"],
     allow_headers=["*"],
+    expose_headers=["X-Total-Count", "X-Request-Id"],
 )
 
 
@@ -103,6 +108,11 @@ async def request_lifecycle_middleware(request: Request, call_next):
             "duration_ms": duration_ms,
             "client_ip": client_ip,
         }
+        if hasattr(request.state, "actor_type"):
+            log_data["actor_type"] = request.state.actor_type
+            log_data["actor_id"] = request.state.actor_id
+            log_data["actor_role"] = request.state.actor_role
+            log_data["tenant_doctor_id"] = request.state.tenant_doctor_id
 
         if response.status_code >= 500:
             logger.error("http_request_server_error", **log_data)

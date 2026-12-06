@@ -2,26 +2,22 @@ import uuid
 from datetime import date, datetime, time
 import pytest
 
+from app.core import time as clinic_time
 from app.core.security import create_access_token
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.tenant import Tenant
-from app.services import appointment_service
 
 
 @pytest.fixture(autouse=True)
-def _pin_clinic_clock(monkeypatch):
-    """Pin clinic clock before 2026-10-12 fixture dates so lifecycle tests stay time-independent."""
-    monkeypatch.setattr(
-        appointment_service,
-        "get_clinic_now",
-        lambda now=None: now or datetime(2026, 10, 1, 8, 0),
-    )
+def freeze_clinic_now(monkeypatch):
+    monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 10, 1, 8, 0))
 
 
 @pytest.fixture
 def doctor_a(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         email="doctor.a@example.com",
         full_name="Dr. Alice Smith",
@@ -31,6 +27,30 @@ def doctor_a(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Alice Smith",
+        phone="+919000000001",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+        can_login=True,
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
+    staff_token = create_access_token(
+        subject=str(staff.id),
+        claims={
+            "doctor_id": str(doc.id),
+            "user_type": "staff",
+            "role": "Doctor",
+            "staff_id": str(staff.id),
+            "token_version": staff.token_version,
+        },
+    )
+    doc._test_staff_headers = {"Authorization": f"Bearer {staff_token}"}
     return doc
 
 
@@ -42,6 +62,7 @@ def headers_a(doctor_a):
 
 @pytest.fixture
 def doctor_b(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         email="doctor.b@example.com",
         full_name="Dr. Bob Jones",
@@ -51,6 +72,19 @@ def doctor_b(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Bob Jones",
+        phone="+919000000002",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+        can_login=True,
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -97,6 +131,7 @@ def test_3_1_create_appointment_valid_slot(client, db_session, doctor_a, headers
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -126,6 +161,7 @@ def test_3_2_create_with_optional_fields(client, db_session, doctor_a, headers_a
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "patient_contact": "9876543210",
             "date": "2026-10-12",
@@ -157,6 +193,7 @@ def test_3_3_create_outside_available_window(client, db_session, doctor_a, heade
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "14:00:00",
@@ -189,6 +226,7 @@ def test_3_4_create_during_leave_period(client, db_session, doctor_a, headers_a)
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "10:30:00",
@@ -221,6 +259,7 @@ def test_3_5_create_during_holiday(client, db_session, doctor_a, headers_a):
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "09:00:00",
@@ -253,6 +292,7 @@ def test_3_6_create_during_blocked_period(client, db_session, doctor_a, headers_
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "11:00:00",
@@ -271,6 +311,7 @@ def test_3_7_create_with_no_schedule(client, db_session, doctor_a, headers_a):
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient A",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -278,7 +319,10 @@ def test_3_7_create_with_no_schedule(client, db_session, doctor_a, headers_a):
         },
     )
     assert res.status_code == 400
-    assert "No AVAILABLE schedule window for this date" in res.json()["detail"]
+    assert (
+        "No AVAILABLE schedule window for this date" in res.json()["detail"]
+        or "Slot does not fall within doctor's working hours" in res.json()["detail"]
+    )
 
 
 def test_3_8_missing_patient_name(client, db_session, doctor_a, headers_a):
@@ -318,6 +362,7 @@ def test_3_9_duplicate_slot_same_doctor(client, db_session, doctor_a, headers_a)
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient 1",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -331,6 +376,7 @@ def test_3_9_duplicate_slot_same_doctor(client, db_session, doctor_a, headers_a)
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient 2",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -345,6 +391,7 @@ def test_3_10_same_slot_different_doctor(client, db_session, doctor_a, doctor_b,
     # Doctor A has booked slot at 10:00
     apt_a = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient A",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -367,6 +414,7 @@ def test_3_10_same_slot_different_doctor(client, db_session, doctor_a, doctor_b,
         "/api/v1/doctor/appointments",
         headers=headers_b,
         json={
+            "staff_id": str(doctor_b._test_staff_id),
             "patient_name": "Patient B",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -387,6 +435,7 @@ def test_3_11_slot_freed_after_cancellation(client, db_session, doctor_a, header
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient 1",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -410,6 +459,7 @@ def test_3_11_slot_freed_after_cancellation(client, db_session, doctor_a, header
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Patient 2",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -428,6 +478,7 @@ def test_3_11_slot_freed_after_cancellation(client, db_session, doctor_a, header
 def test_3_12_cancel_booked_appointment(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -446,6 +497,7 @@ def test_3_12_cancel_booked_appointment(client, db_session, doctor_a, headers_a)
 def test_3_13_cancel_already_cancelled(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -464,6 +516,7 @@ def test_3_13_cancel_already_cancelled(client, db_session, doctor_a, headers_a):
 def test_3_14_cancel_completed_appointment(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -482,6 +535,7 @@ def test_3_14_cancel_completed_appointment(client, db_session, doctor_a, headers
 def test_3_15_complete_booked_appointment(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -492,7 +546,7 @@ def test_3_15_complete_booked_appointment(client, db_session, doctor_a, headers_
     db_session.commit()
     db_session.refresh(apt)
 
-    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=headers_a)
+    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=doctor_a._test_staff_headers)
     assert res.status_code == 200
     assert res.json()["status"] == "COMPLETED"
 
@@ -500,6 +554,7 @@ def test_3_15_complete_booked_appointment(client, db_session, doctor_a, headers_
 def test_3_16_complete_already_completed(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -510,7 +565,7 @@ def test_3_16_complete_already_completed(client, db_session, doctor_a, headers_a
     db_session.commit()
     db_session.refresh(apt)
 
-    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=headers_a)
+    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=doctor_a._test_staff_headers)
     assert res.status_code == 400
     assert "Appointment already completed" in res.json()["detail"]
 
@@ -518,6 +573,7 @@ def test_3_16_complete_already_completed(client, db_session, doctor_a, headers_a
 def test_3_17_complete_cancelled_appointment(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -528,7 +584,7 @@ def test_3_17_complete_cancelled_appointment(client, db_session, doctor_a, heade
     db_session.commit()
     db_session.refresh(apt)
 
-    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=headers_a)
+    res = client.post(f"/api/v1/doctor/appointments/{apt.id}/complete", headers=doctor_a._test_staff_headers)
     assert res.status_code == 400
     assert "Cancelled appointments cannot be completed" in res.json()["detail"]
 
@@ -547,6 +603,7 @@ def test_3_18_reschedule_to_valid_new_slot(client, db_session, doctor_a, headers
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -577,6 +634,7 @@ def test_3_18_reschedule_to_valid_new_slot(client, db_session, doctor_a, headers
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "New Patient",
             "date": "2026-10-12",
             "start_time": "10:00:00",
@@ -584,6 +642,88 @@ def test_3_18_reschedule_to_valid_new_slot(client, db_session, doctor_a, headers
         },
     )
     assert res2.status_code == 201
+
+
+def test_reschedule_persists_reason_and_notes(client, db_session, doctor_a, headers_a):
+    """Asserts that reschedule requests persist edits to reason and notes (Issue #32)."""
+    sched = Schedule(
+        doctor_id=doctor_a.id,
+        date=date(2026, 10, 15),
+        start_time=time(9, 0),
+        end_time=time(13, 0),
+        type="AVAILABLE",
+    )
+    apt = Appointment(
+        doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
+        patient_name="Reason Test Patient",
+        date=date(2026, 10, 15),
+        start_time=time(10, 0),
+        end_time=time(10, 30),
+        reason="Initial General Checkup",
+        notes="Patient reports mild cough.",
+        status="BOOKED",
+    )
+    db_session.add_all([sched, apt])
+    db_session.commit()
+    db_session.refresh(apt)
+
+    # 1. Reschedule and update reason and notes
+    res = client.patch(
+        f"/api/v1/doctor/appointments/{apt.id}",
+        headers=headers_a,
+        json={
+            "date": "2026-10-15",
+            "start_time": "11:00:00",
+            "end_time": "11:30:00",
+            "reason": "Follow-up Specialist Consultation",
+            "notes": "Cough worsened; ordered chest X-ray.",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["start_time"] == "11:00:00"
+    assert data["end_time"] == "11:30:00"
+    assert data["reason"] == "Follow-up Specialist Consultation"
+    assert data["notes"] == "Cough worsened; ordered chest X-ray."
+
+    # Verify directly in DB
+    db_session.expire_all()
+    persisted = db_session.query(Appointment).filter(Appointment.id == apt.id).first()
+    assert persisted.reason == "Follow-up Specialist Consultation"
+    assert persisted.notes == "Cough worsened; ordered chest X-ray."
+
+    # 2. Reschedule slot again WITHOUT specifying reason/notes -> preserves existing
+    res2 = client.patch(
+        f"/api/v1/doctor/appointments/{apt.id}",
+        headers=headers_a,
+        json={
+            "date": "2026-10-15",
+            "start_time": "11:30:00",
+            "end_time": "12:00:00",
+        },
+    )
+    assert res2.status_code == 200
+    data2 = res2.json()
+    assert data2["start_time"] == "11:30:00"
+    assert data2["reason"] == "Follow-up Specialist Consultation"
+    assert data2["notes"] == "Cough worsened; ordered chest X-ray."
+
+    # 3. Explicitly update/clear notes
+    res3 = client.patch(
+        f"/api/v1/doctor/appointments/{apt.id}",
+        headers=headers_a,
+        json={
+            "date": "2026-10-15",
+            "start_time": "11:30:00",
+            "end_time": "12:00:00",
+            "notes": None,
+        },
+    )
+    assert res3.status_code == 200
+    data3 = res3.json()
+    assert data3["notes"] is None
+    assert data3["reason"] == "Follow-up Specialist Consultation"
 
 
 def test_3_19_reschedule_to_occupied_slot(client, db_session, doctor_a, headers_a):
@@ -596,6 +736,7 @@ def test_3_19_reschedule_to_occupied_slot(client, db_session, doctor_a, headers_
     )
     apt1 = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient 1",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -604,6 +745,7 @@ def test_3_19_reschedule_to_occupied_slot(client, db_session, doctor_a, headers_
     )
     apt2 = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient 2",
         date=date(2026, 10, 12),
         start_time=time(11, 0),
@@ -644,6 +786,7 @@ def test_3_20_reschedule_to_different_date(client, db_session, doctor_a, headers
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -678,6 +821,7 @@ def test_3_21_reschedule_cancelled_appointment(client, db_session, doctor_a, hea
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -718,6 +862,7 @@ def test_3_22_reschedule_to_leave_period(client, db_session, doctor_a, headers_a
     )
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -750,6 +895,7 @@ def test_3_23_to_3_25_list_and_filters(client, db_session, doctor_a, headers_a):
     appointments = [
         Appointment(
             doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
             patient_name="Patient 1",
             date=date(2026, 10, 12),
             start_time=time(9, 0),
@@ -758,6 +904,7 @@ def test_3_23_to_3_25_list_and_filters(client, db_session, doctor_a, headers_a):
         ),
         Appointment(
             doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
             patient_name="Patient 2",
             date=date(2026, 10, 12),
             start_time=time(10, 0),
@@ -766,6 +913,7 @@ def test_3_23_to_3_25_list_and_filters(client, db_session, doctor_a, headers_a):
         ),
         Appointment(
             doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
             patient_name="Patient 3",
             date=date(2026, 10, 14),
             start_time=time(11, 0),
@@ -774,6 +922,7 @@ def test_3_23_to_3_25_list_and_filters(client, db_session, doctor_a, headers_a):
         ),
         Appointment(
             doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
             patient_name="Patient 4",
             date=date(2026, 10, 14),
             start_time=time(12, 0),
@@ -782,6 +931,7 @@ def test_3_23_to_3_25_list_and_filters(client, db_session, doctor_a, headers_a):
         ),
         Appointment(
             doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
             patient_name="Patient 5",
             date=date(2026, 10, 18),
             start_time=time(9, 0),
@@ -827,6 +977,7 @@ def test_3_26_pagination_page_2(client, db_session, doctor_a, headers_a):
         appointments.append(
             Appointment(
                 doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
                 patient_name=f"Patient {day}",
                 date=date(2026, 10, (day % 28) + 1),
                 start_time=time(9, 0),
@@ -849,6 +1000,7 @@ def test_3_26_pagination_page_2(client, db_session, doctor_a, headers_a):
 def test_3_27_get_single_appointment(client, db_session, doctor_a, headers_a):
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient Single",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -877,6 +1029,7 @@ def test_3_29_get_another_doctors_appointment(client, db_session, doctor_a, doct
     # Apt belongs to doctor_a
     apt = Appointment(
         doctor_id=doctor_a.id,
+        staff_id=doctor_a._test_staff_id,
         patient_name="Patient Private",
         date=date(2026, 10, 12),
         start_time=time(10, 0),
@@ -897,7 +1050,7 @@ def test_3_29_get_another_doctors_appointment(client, db_session, doctor_a, doct
 # 3.30 – 3.32: Public Booking & Experimental Stub Boundary Tests
 # ==============================================================================
 
-def test_3_30_public_appointment_booking_persists(client, tenant_a, db_session):
+def test_3_30_public_appointment_booking_persists(client, tenant_a, doctor_a, db_session):
     from datetime import timedelta
     target_date = date.today() + timedelta(days=14)
     if target_date.weekday() == 6:
@@ -906,6 +1059,7 @@ def test_3_30_public_appointment_booking_persists(client, tenant_a, db_session):
     res = client.post(
         f"/api/v1/public/tenants/{tenant_a.slug}/appointments",
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Test Patient",
             "patient_phone": "+1234567890",
             "appointment_date": target_date.isoformat(),
@@ -919,7 +1073,7 @@ def test_3_30_public_appointment_booking_persists(client, tenant_a, db_session):
     assert data["status"] == "BOOKED"
 
 
-def test_3_31_medicine_order_stub_gated_by_default(client, tenant_a, monkeypatch):
+def test_3_31_medicine_order_stub_gated_by_default(client, tenant_a, doctor_a, monkeypatch):
     from app.core.config import get_settings
     res_disabled = client.post(
         f"/api/v1/public/tenants/{tenant_a.slug}/medicine-orders",
@@ -936,6 +1090,7 @@ def test_3_31_medicine_order_stub_gated_by_default(client, tenant_a, monkeypatch
     res = client.post(
         f"/api/v1/public/tenants/{tenant_a.slug}/medicine-orders",
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Test Patient",
             "patient_phone": "+1234567890",
             "delivery_address": "123 Main Street",
@@ -948,7 +1103,7 @@ def test_3_31_medicine_order_stub_gated_by_default(client, tenant_a, monkeypatch
     assert data["order_id"].startswith("MED-")
 
 
-def test_3_32_report_upload_stub_gated_by_default(client, tenant_a, monkeypatch):
+def test_3_32_report_upload_stub_gated_by_default(client, tenant_a, doctor_a, monkeypatch):
     from app.core.config import get_settings
     res_disabled = client.post(
         f"/api/v1/public/tenants/{tenant_a.slug}/reports",
@@ -965,6 +1120,7 @@ def test_3_32_report_upload_stub_gated_by_default(client, tenant_a, monkeypatch)
     res = client.post(
         f"/api/v1/public/tenants/{tenant_a.slug}/reports",
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Test Patient",
             "patient_phone": "+1234567890",
             "report_type": "Blood Test",
@@ -991,6 +1147,7 @@ def test_3_33_create_appointment_with_patient_details(client, headers_a, db_sess
     db_session.commit()
 
     payload = {
+        "staff_id": str(doctor_a._test_staff_id),
         "patient_name": "Neha Verma",
         "patient_contact": "+91 98765 43210",
         "patient_gender": "Female",
@@ -1038,12 +1195,13 @@ def test_3_33_create_appointment_with_patient_details(client, headers_a, db_sess
     assert appt_event["patient_blood_group"] == "B+"
 
 
-def test_3_34_create_appointment_invalid_gender(client, headers_a, db_session, tenant_a):
+def test_3_34_create_appointment_invalid_gender(client, headers_a, db_session, tenant_a, doctor_a):
     """Test validation reject for invalid gender value."""
     res = client.post(
         "/api/v1/doctor/appointments",
         headers=headers_a,
         json={
+            "staff_id": str(doctor_a._test_staff_id),
             "patient_name": "Test",
             "patient_gender": "Alien",
             "date": "2026-10-20",

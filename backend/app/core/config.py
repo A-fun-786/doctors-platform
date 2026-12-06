@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import List, Union
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -49,8 +50,16 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_GOOGLE: str = "10/minute"
     RATE_LIMIT_SCHEDULE: str = "30/minute"
     RATE_LIMIT_APPOINTMENT: str = "20/minute"
+    RATE_LIMIT_STAFF_RESET: str = "5/minute"
     TRUSTED_PROXY_COUNT: int = 0
     REDIS_URL: str = ""
+
+    # Staff Password Reset Codes
+    STAFF_RESET_CODE_STEP_SECONDS: int = 300
+    STAFF_RESET_MAX_FAILS: str = "5/15 minutes"
+
+    # Idempotency
+    IDEMPOTENCY_TTL_SECONDS: int = 86400
 
     # Observability & Monitoring (Sentry & Structlog)
     SENTRY_DSN: str = ""
@@ -95,8 +104,6 @@ class Settings(BaseSettings):
     @field_validator("CLINIC_TIMEZONE", mode="after")
     @classmethod
     def validate_clinic_timezone(cls, v: str) -> str:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
         tz_name = (v or "").strip()
         try:
             ZoneInfo(tz_name)
@@ -105,7 +112,6 @@ class Settings(BaseSettings):
         return tz_name
 
     @field_validator("CORS_ORIGINS", mode="after")
-
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
         if isinstance(v, str):

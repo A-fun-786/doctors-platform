@@ -1,14 +1,15 @@
 import uuid
 from datetime import date, time, datetime
-from typing import List, Optional, Tuple, Dict
+from typing import List, Optional, Tuple, Dict, Union
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.time import get_clinic_timezone
+from app.core import time as clinic_time
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
-from app.schemas.schedule import ScheduleCreateRequest, resolve_doctor_working_hours
+from app.models.staff import StaffMember, is_doctor_role
+from app.schemas.schedule import ScheduleCreateRequest, get_shifts_for_day, resolve_doctor_working_hours
 
 
 def _time_to_minutes(t: time) -> int:
@@ -150,8 +151,8 @@ def generate_available_slots(
     doctor_id: uuid.UUID,
     query_date: date,
     db: Session,
+    staff_id: Optional[Union[uuid.UUID, str]] = None,
     now: Optional[datetime] = None,
-    staff_id: Optional[str] = None,
 ) -> List[Dict[str, str]]:
     """
     Deterministic 30-minute slot generation engine:
@@ -159,12 +160,62 @@ def generate_available_slots(
     2. Shift Fallback: If no AVAILABLE records exist and doctor has working_hours:
        - Check query_date against closed_days (Schema standard: Sun=0, Mon=1 ... Sat=6).
        - Slice enabled shifts into 30m slots.
-    3. Past-Slot Guard: If query_date == date.today(), filter out candidate intervals
-       where end_time <= datetime.now().time().
-    4. Exclusions: Subtract LEAVE, HOLIDAY, BLOCKED schedule windows.
-    5. Subtract occupied appointments (BOOKED, COMPLETED).
-    6. Return deduplicated, sorted available slots.
+    3. Past-Slot Guard: Return [] if query_date is in the past; if query_date == clinic today,
+       filter out candidate intervals where end_time <= clinic_now.time().
+    4. Multi-Doctor Capacity & Exclusions:
+       - Subtract clinic-wide HOLIDAY, LEAVE, and BLOCKED schedules.
+       - If specific staff doctor requested: subtract their occupied appointments.
+       - If clinic-wide query (staff_id is None):
+         - Total clinic capacity = active staff doctors (returns [] if 0).
+         - At each slot, count booked staff doctors; if booked < total capacity, slot is available.
+    5. Return deduplicated, sorted available slots.
     """
+    # Step 0: Practitioner validation
+    target_staff: Optional[StaffMember] = None
+
+    if staff_id is not None and str(staff_id).strip() != "":
+        clean_staff = str(staff_id).strip()
+        try:
+            target_staff_uuid = uuid.UUID(clean_staff) if isinstance(clean_staff, str) else clean_staff
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid practitioner staff ID format: '{clean_staff}'. Expected a valid UUID.",
+            )
+
+        target_staff = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.id == target_staff_uuid,
+                StaffMember.doctor_id == doctor_id,
+            )
+            .first()
+        )
+        if not target_staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected staff doctor was not found in this practice.",
+            )
+
+        if not is_doctor_role(target_staff.role):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Staff member {target_staff.full_name} ({target_staff.role}) is not a clinical doctor.",
+            )
+
+        if target_staff.status == "on_leave":
+            return []
+
+        if target_staff.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Staff doctor {target_staff.full_name} is {target_staff.status} and cannot accept appointments.",
+            )
+
+    current_dt = clinic_time.get_clinic_now(now)
+    if query_date < current_dt.date():
+        return []
+
     available_schedules = (
         db.query(Schedule)
         .filter(
@@ -193,13 +244,10 @@ def generate_available_slots(
         if doctor:
             working_hours = resolve_doctor_working_hours(doctor.working_hours)
 
-            closed_days = working_hours.get("closed_days", [])
             # Evaluate closed days using schema standard convention (0=Sun, 1=Mon, ..., 6=Sat)
             day_index = (query_date.weekday() + 1) % 7
-            is_closed = day_index in closed_days
-            if not is_closed:
-                shifts = working_hours.get("shifts", [])
-                for shift in shifts:
+            shifts = get_shifts_for_day(working_hours, day_index)
+            for shift in shifts:
                     if shift.get("enabled", True):
                         start_h, start_m = map(int, shift["start"].split(":"))
                         end_h, end_m = map(int, shift["end"].split(":"))
@@ -215,13 +263,6 @@ def generate_available_slots(
 
     # Step C: Past-Slot Guard
     # If query_date is today, filter out candidate intervals where end_time <= now.time()
-    clinic_tz = get_clinic_timezone()
-    if now is None:
-        current_dt = datetime.now(clinic_tz)
-    elif now.tzinfo is not None:
-        current_dt = now.astimezone(clinic_tz)
-    else:
-        current_dt = now
     if query_date == current_dt.date():
         curr_time = current_dt.time()
         filtered_candidates: List[Tuple[int, int]] = []
@@ -234,8 +275,9 @@ def generate_available_slots(
     if not candidate_slots:
         return []
 
-    # Step D: Exclusion windows (LEAVE, HOLIDAY, BLOCKED)
-    exclusions = (
+    # Step D: Exclusions & Active Appointments
+    # Query clinic schedules for query_date
+    all_schedules = (
         db.query(Schedule)
         .filter(
             Schedule.doctor_id == doctor_id,
@@ -245,16 +287,12 @@ def generate_available_slots(
         .all()
     )
 
-    exclusion_intervals: List[Tuple[int, int]] = []
-    for excl in exclusions:
-        e_start = _time_to_minutes(excl.start_time)
-        e_end = _time_to_minutes(excl.end_time)
-        # Full-day holiday check (e.g. 23:59 covers through end of day)
-        if excl.end_time >= time(23, 59):
-            e_end = 24 * 60
-        exclusion_intervals.append((e_start, e_end))
+    # Check clinic-wide holiday
+    has_holiday = any(s.type == "HOLIDAY" for s in all_schedules)
+    if has_holiday:
+        return []
 
-    # Step E: Occupied Appointments (BOOKED, COMPLETED)
+    # Query active appointments for query_date
     appointments = (
         db.query(Appointment)
         .filter(
@@ -264,35 +302,84 @@ def generate_available_slots(
         )
         .all()
     )
-    for apt in appointments:
-        a_start = _time_to_minutes(apt.start_time)
-        a_end = _time_to_minutes(apt.end_time)
-        if apt.end_time >= time(23, 59):
-            a_end = 24 * 60
-        exclusion_intervals.append((a_start, a_end))
 
-    # Step F: Intersection & Subtraction
-    valid_slots: List[Dict[str, str]] = []
-    # Deduplicate candidate slots if any duplicate windows existed
+    # Clinic-wide leave/block intervals (apply to all practitioners)
+    clinic_exclusions: List[Tuple[int, int]] = []
+    for s in all_schedules:
+        if s.type in ("LEAVE", "BLOCKED"):
+            s_st = _time_to_minutes(s.start_time)
+            s_en = 24 * 60 if s.end_time >= time(23, 59) else _time_to_minutes(s.end_time)
+            clinic_exclusions.append((s_st, s_en))
+
+    # Handle specific practitioner slot generation
+    if target_staff is not None:
+        blocked_intervals: List[Tuple[int, int]] = list(clinic_exclusions)
+        for apt in appointments:
+            if apt.staff_id == target_staff.id:
+                a_st = _time_to_minutes(apt.start_time)
+                a_en = 24 * 60 if apt.end_time >= time(23, 59) else _time_to_minutes(apt.end_time)
+                blocked_intervals.append((a_st, a_en))
+
+        valid_slots: List[Dict[str, str]] = []
+        seen_slots = set()
+        for s_start, s_end in candidate_slots:
+            if (s_start, s_end) in seen_slots:
+                continue
+            seen_slots.add((s_start, s_end))
+
+            is_blocked = any(s_start < b_end and s_end > b_start for b_start, b_end in blocked_intervals)
+            if not is_blocked:
+                valid_slots.append({
+                    "start": _minutes_to_time_str(s_start),
+                    "end": _minutes_to_time_str(s_end),
+                })
+        valid_slots.sort(key=lambda s: s["start"])
+        return valid_slots
+
+    # Multi-Doctor Capacity (staff_id is None):
+    # Total active doctor capacity = active staff doctors (no implicit primary doctor)
+    staff_members = (
+        db.query(StaffMember)
+        .filter(
+            StaffMember.doctor_id == doctor_id,
+            StaffMember.status == "active",
+        )
+        .all()
+    )
+    active_staff_docs = [s for s in staff_members if is_doctor_role(s.role)]
+    total_capacity = len(active_staff_docs)
+    if total_capacity == 0:
+        return []
+
+    valid_slots = []
     seen_slots = set()
     for s_start, s_end in candidate_slots:
         if (s_start, s_end) in seen_slots:
             continue
         seen_slots.add((s_start, s_end))
 
-        # Check overlap with any exclusion
-        is_blocked = False
-        for e_start, e_end in exclusion_intervals:
-            if s_start < e_end and s_end > e_start:
-                is_blocked = True
-                break
+        # Clinic-wide LEAVE/BLOCKED blocks all capacity
+        if any(s_start < l_en and s_end > l_st for l_st, l_en in clinic_exclusions):
+            continue
 
-        if not is_blocked:
+        # Count unavailable staff doctors during this interval
+        unavailable_count = 0
+        for s in active_staff_docs:
+            staff_booked = any(
+                apt.staff_id == s.id
+                and s_start < (_time_to_minutes(apt.end_time) if apt.end_time < time(23, 59) else 1440)
+                and s_end > _time_to_minutes(apt.start_time)
+                for apt in appointments
+            )
+            if staff_booked:
+                unavailable_count += 1
+
+        # If at least one doctor is free, slot is available!
+        if unavailable_count < total_capacity:
             valid_slots.append({
                 "start": _minutes_to_time_str(s_start),
                 "end": _minutes_to_time_str(s_end),
             })
 
-    # Step G: Sort by start
     valid_slots.sort(key=lambda s: s["start"])
     return valid_slots

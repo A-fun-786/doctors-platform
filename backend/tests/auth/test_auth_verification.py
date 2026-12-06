@@ -340,10 +340,49 @@ def test_layer2_token_expiration_and_replay_prevention(client, db_session, memor
     ok_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": otp})
     assert ok_res.status_code == 200
 
-    # 3. Replay defense: second attempt returns 400
+    # 3. Replay defense: second attempt returns 400 with clear already-verified guidance
     replay_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": otp})
     assert replay_res.status_code == 400
     assert "already been used" in replay_res.json()["detail"].lower()
+    assert "already verified" in replay_res.json()["detail"].lower()
+
+
+def test_layer2_superseded_token_after_resend_has_actionable_error(client, db_session, memory_email_backend):
+    """
+    Submitting an older OTP after resend returns 400 indicating the token was superseded,
+    while the newly issued OTP still verifies successfully.
+    """
+    client.post("/api/v1/auth/register", json={
+        "email": "dr.superseded@clinic.org",
+        "password": "SecurePassword2026!",
+        "full_name": "Dr. Superseded Check",
+    })
+    doc = db_session.query(Doctor).filter(Doctor.email == "dr.superseded@clinic.org").first()
+    first_otp = _extract_otp_from_outbox(memory_email_backend)
+
+    # Bypass 60s resend cooldown in DB
+    past_time = datetime.now(timezone.utc) - timedelta(seconds=65)
+    for tok in db_session.query(EmailVerificationToken).filter(EmailVerificationToken.doctor_id == doc.id).all():
+        tok.created_at = past_time
+        tok.sent_at = past_time
+    db_session.commit()
+
+    resend_res = client.post("/api/v1/auth/resend-verification", json={"email": doc.email})
+    assert resend_res.status_code == 200
+    second_otp = _extract_otp_from_outbox(memory_email_backend)
+    assert second_otp != first_otp
+
+    # Old OTP returns superseded message
+    old_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": first_otp})
+    assert old_res.status_code == 400
+    old_detail = old_res.json()["detail"].lower()
+    assert "already been used" in old_detail
+    assert "superseded" in old_detail
+
+    # Latest OTP still succeeds
+    new_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": second_otp})
+    assert new_res.status_code == 200
+    assert new_res.json()["doctor"]["email_verified"] is True
 
 
 def test_layer2_brute_force_and_rate_limiting(client, db_session, memory_email_backend):

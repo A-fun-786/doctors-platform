@@ -22,6 +22,9 @@ The objective of productionizing the Doctors Platform is to transform the applic
 | **Phase 6** | Password Hashing Migration & CI/CD Pipeline | ✅ Completed | Items 12, 15 |
 | **Phase 7** | Live OAuth Provisioning & Production Sync | ✅ Completed | Google Cloud, Railway, Vercel |
 | **Phase 8** | Post-Deployment Bug Fixes & Operational Hardening | ✅ Completed | CSP, OAuth GSI, Rewrites, Avatar API |
+| **Phase 9** | Clinic-Centric Settings, Storage Hardening & Media CSP | ✅ Completed | Migration 017, Clinic Logo API, Buffered Upload |
+| **Phase 10** | Database Pooling, Auth/Staff Hardening & Edge-Case Validation | ✅ Completed | `database.py`, `deps.py`, `staff_service.py`, `test_edge_cases.py` |
+| **Phase 11** | Backend Architecture, Reliability & Phone Validation Hardening | ✅ Completed | Exceptions, Repositories, Transactions, Migration 018, Phone/Input Validation |
 
 
 ---
@@ -373,10 +376,86 @@ The objective of productionizing the Doctors Platform is to transform the applic
   - Updated `dashboard/page.tsx` and `onboarding/page.tsx` to upload image files to storage upon selection and persist only clean storage URLs (`/uploads/avatars/...`).
 - **Verification:** Executed live multipart upload to Railway origin returning clean `/uploads/avatars/...` URL, and verified retrieval through Vercel edge proxy.
 
+---
+### Phase 11: Backend Architecture, Reliability & Phone Validation Hardening
 
+#### 1. Centralized Exception Handling & Structured Error Responses
+- **Files:** `backend/app/core/exceptions.py`, `backend/app/main.py`
+- **Measures Taken:**
+  - Introduced a domain exception hierarchy (`AppException`, `BadRequestException`, `UnauthorizedException`, `ForbiddenException`, `NotFoundException`, `ConflictException`).
+  - Registered centralized FastAPI handlers via `register_exception_handlers(app)` for `AppException`, `RequestValidationError` (422), `IntegrityError` (409), and `SQLAlchemyError` (500).
+  - Standardized JSON error payloads (`detail`, `error_code`, `request_id`) and propagated the `X-Request-Id` response header for request tracing.
 
+#### 2. Database Session Rollback Safety & Atomic Transactions
+- **File:** `backend/app/core/database.py`
+- **Measures Taken:**
+  - Updated `get_db()` to automatically call `db.rollback()` on unhandled exceptions before closing the session.
+  - Added the `transactional(db)` context manager for explicit atomic commit/rollback boundaries.
 
+#### 3. Repository Layer, Safe Search Escaping & Pagination
+- **Files:** `backend/app/repositories/base.py`, `backend/app/repositories/staff_repository.py`, `backend/app/repositories/appointment_repository.py`, `backend/app/services/staff_service.py`, `backend/app/api/routes/staff.py`
+- **Measures Taken:**
+  - Added `BaseRepository[ModelType]` and `escape_ilike()` to escape SQL `LIKE`/`ILIKE` wildcards (`%`, `_`, `\`) in user search terms.
+  - Implemented `StaffRepository` and `AppointmentRepository` for tenant-isolated queries, eager loading (`joinedload`), and offset/limit pagination.
+  - Refactored `StaffService` to delegate queries to `StaffRepository` (with optional dependency injection) and added optional `page`/`page_size` query parameters plus the `X-Total-Count` response header to `GET /api/v1/staff`.
 
+#### 4. Query Performance, Validation & Default Location Hardening
+- **Files:** `backend/app/models/appointment.py`, `backend/app/api/routes/appointment.py`, `backend/app/schemas/appointment.py`, `backend/app/schemas/staff.py`, `backend/app/models/tenant.py`, `app/onboarding/page.tsx`, `components/dashboard/ProfileTab.tsx`, `lib/phone.ts`, `components/ui/CountryPhoneInput.tsx`, `components/dashboard/StaffTab.tsx`
+- **Measures Taken:**
+  - Added composite index `ix_appointments_doctor_date_status` on `(doctor_id, date, status)` in `Appointment`.
+  - Validated `from_date <= to_date` on `GET /api/v1/appointments` (returning `400 Bad Request` when inverted) and non-blank `patient_name` on `AppointmentCreateRequest`.
+  - Standardized default clinic `location` to `"India"` in `Tenant`, `app/onboarding/page.tsx`, and `ProfileTab.tsx`.
+  - Hardened staff phone validation (Issue #75): `validate_staff_phone` enforces 10-digit Indian mobile numbers (`^[6-9]\d{9}$`) and rejects repeated local digits across 1–4 digit international country codes; `parsePhoneWithCountry` respects explicit dial-code whitespace boundaries; `CountryPhoneInput` tracks `lastEmittedValueRef`; and `StaffTab` resets `staffFormTouched` on modal open/submit.
 
+#### 5. Automated Verification
+- **Files:** `backend/tests/test_professional_practices_edge_cases.py`, `backend/tests/test_scalability_and_best_practices.py`, `scripts/test_issue75_staff_phone_validation.mjs`, `package.json`
+- **Measures Taken:**
+  - Added backend test suites covering centralized exception handlers, transaction rollback, repository isolation/escaping, pagination, date-range validation, and query-count/index scalability.
+  - Added `test:issue75` (`scripts/test_issue75_staff_phone_validation.mjs`) to `npm test`.
 
+### Phase 9: Clinic-Centric Settings, Storage Hardening & Media CSP
 
+#### 1. Tenant-Level Clinic Settings Schema & Migration
+- **Files:** [`backend/alembic/versions/017_add_clinic_settings_to_tenants.py`](../backend/alembic/versions/017_add_clinic_settings_to_tenants.py), [`backend/app/models/tenant.py`](../backend/app/models/tenant.py), [`backend/app/schemas/profile.py`](../backend/app/schemas/profile.py), [`backend/app/schemas/auth.py`](../backend/app/schemas/auth.py)
+- **Detail:**
+  - Added `clinic_phone`, `clinic_email`, `clinic_bio`, and `clinic_logo_url` columns to `tenants` via Alembic migration `017_add_clinic_settings_to_tenants`.
+  - Added `ClinicSettingsResponse` and `ClinicSettingsUpdateRequest` with explicit-clear (`""`) vs. owner-fallback (`None`) semantics for `clinic_phone` and `clinic_email`, plus URL/key validation for `clinic_logo_url`.
+  - Updated `TenantResponse` in `auth.py` to resolve `clinic_logo_url` through `resolve_storage_url`.
+
+#### 2. Hardened Clinic Logo Upload & Storage Key Lifecycle
+- **Files:** [`backend/app/api/routes/doctor.py`](../backend/app/api/routes/doctor.py), [`backend/app/core/storage.py`](../backend/app/core/storage.py)
+- **Detail:**
+  - Added `GET /api/v1/doctor/clinic-settings` (accessible to clinic owners and staff) and owner-only `PUT /api/v1/doctor/clinic-settings` + `POST /api/v1/doctor/clinic-logo` (`require_doctor_owner`).
+  - Enforced 2MB max file size, empty-file rejection, strict raster MIME whitelist (`image/png`, `image/jpeg`, `image/webp`), magic-byte header verification (`_has_valid_image_signature`), and MIME-derived file extensions.
+  - Added `normalize_storage_key` and `resolve_storage_url` in `storage.py` so `tenants.clinic_logo_url` stores normalized storage keys and deletes superseded `clinic_logos/` files on replacement or removal.
+
+#### 3. Buffered Frontend Upload & Media CSP Configuration
+- **Files:** [`hooks/useBufferedImageUpload.ts`](../hooks/useBufferedImageUpload.ts), [`components/ui/ImageUploader.tsx`](../components/ui/ImageUploader.tsx), [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx), [`next.config.mjs`](../next.config.mjs)
+- **Detail:**
+  - Created `useBufferedImageUpload` and `ImageUploader` to preview selected logos locally via `URL.createObjectURL` and defer `POST /api/v1/doctor/clinic-logo` until explicit form submission, preventing orphaned uploads on cancel.
+  - Expanded `img-src` in `next.config.mjs` CSP to include `blob:`, `https://*.amazonaws.com`, `https://*.r2.cloudflarestorage.com`, and dynamic `mediaOrigin` derived from `NEXT_PUBLIC_S3_PUBLIC_DOMAIN` / `S3_PUBLIC_CUSTOM_DOMAIN`.
+- **Verification:** Added [`backend/tests/test_clinic_settings.py`](../backend/tests/test_clinic_settings.py) covering owner/staff RBAC, logo validation, storage key normalization, old-logo cleanup, and contact override semantics.
+
+---
+
+### Phase 10: Database Pooling, Auth/Staff Hardening & Edge-Case Validation
+
+#### 1. Connection Pooling & Resilient Session Lifecycle
+- **File:** [`backend/app/core/database.py`](../backend/app/core/database.py)
+- **Detail:**
+  - Configured SQLAlchemy `create_engine` with `pool_pre_ping=True`, `pool_size=3`, `max_overflow=5`, and `pool_recycle=300` so stale connections are transparently recycled without issuing an extra `SELECT 1` per request.
+  - Added `create_session_with_retry()` decorated with `tenacity` (`stop_after_attempt(3)`, exponential backoff on `OperationalError`), and ensured `get_db()` rolls back on exceptions and always closes the session in `finally`.
+
+#### 2. Strict JWT Claims & Mandatory Password Change Enforcement
+- **File:** [`backend/app/api/deps.py`](../backend/app/api/deps.py)
+- **Detail:**
+  - Restricted `user_type` strictly to `"doctor"` or `"staff"` and rejected missing, boolean, or non-integer `token_version` claims on staff JWTs (`401 Unauthorized`).
+  - Enforced `must_change_password` in `get_current_doctor`: staff with pending password changes are blocked with `403 Forbidden` on all routes except `/api/v1/auth/change-password` and `/api/v1/auth/me`.
+
+#### 3. Input Validation & SQL Wildcard Escaping
+- **Files:** [`backend/app/schemas/staff.py`](../backend/app/schemas/staff.py), [`backend/app/services/staff_service.py`](../backend/app/services/staff_service.py), [`backend/app/schemas/appointment.py`](../backend/app/schemas/appointment.py)
+- **Detail:**
+  - Added `validate_non_blank_text` on `StaffMemberCreate` / `StaffMemberUpdate` (`full_name`, `role`, `department`) and strict `validate_staff_username` rejecting `@` and invalid characters.
+  - Added `_escape_like()` with `escape="\\"` in `StaffService.list_staff` to prevent `%`, `_`, and `\` from acting as unintended SQL `ILIKE` wildcards in `department`, `role`, and `search` filters.
+  - Hardened `AppointmentCreateRequest` and `AppointmentRescheduleRequest` to reject whitespace-only `patient_name`, enforce `patient_age` (`0..130`), `patient_gender` (`Male`/`Female`/`Other`), `reason` (`<=1000`), `notes` (`<=5000`), and `end_time > start_time`.
+- **Verification:** Added edge-case tests in [`backend/tests/test_edge_cases.py`](../backend/tests/test_edge_cases.py), [`backend/tests/test_appointment_overlap.py`](../backend/tests/test_appointment_overlap.py), and [`backend/tests/test_clinic_settings.py`](../backend/tests/test_clinic_settings.py).

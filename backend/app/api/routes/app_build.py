@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor
+from app.api.deps import get_current_doctor, require_doctor_owner
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -73,7 +73,7 @@ def get_app_preview(
 @router.post("/icon")
 def upload_app_icon(
     file: UploadFile = File(...),
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """Upload a custom 512x512 app launcher icon for the doctor's Android app."""
@@ -107,7 +107,7 @@ def upload_app_icon(
 @limiter.limit("3/hour")
 def start_app_build(
     request: Request,
-    current_doctor: Doctor = Depends(get_current_doctor),
+    current_doctor: Doctor = Depends(require_doctor_owner),
 ):
     """Trigger background build of the doctor's personalized Jetpack Compose Android app."""
     if not get_settings().ENABLE_ANDROID_APK_BUILDS:

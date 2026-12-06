@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from typing import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
@@ -45,10 +46,27 @@ def create_session_with_retry() -> Session:
 
 
 def get_db() -> Generator[Session, None, None]:
-    """Dependency that provides a database session and ensures closure."""
+    """Dependency that provides a database session, rolls back on error, and ensures closure."""
     db = create_session_with_retry()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+
+@contextmanager
+def transactional(db: Session) -> Generator[Session, None, None]:
+    """
+    Context manager for explicit atomic database transactions.
+    Commits on clean exit and rolls back immediately on any exception.
+    """
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 

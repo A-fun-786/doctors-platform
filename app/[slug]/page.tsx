@@ -26,9 +26,11 @@ import {
 } from "lucide-react";
 import {
   getPublicDoctorProfile,
+  getPublicPractitioners,
   uploadPublicReport,
   orderPublicMedicine,
   PublicDoctorProfileResponse,
+  Practitioner,
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
 import AppointmentBookingForm from "@/components/public-booking/AppointmentBookingForm";
@@ -48,6 +50,7 @@ export default function PatientDoctorPage() {
   };
 
   const [doctor, setDoctor] = useState<PublicDoctorProfileResponse | null>(null);
+  const [practitioners, setPractitioners] = useState<Practitioner[] | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -77,8 +80,18 @@ export default function PatientDoctorPage() {
         setLoading(true);
         setNotFound(false);
         setErrorMessage(null);
-        const data = await getPublicDoctorProfile(slug);
-        setDoctor(data);
+        const [profileRes, practitionersRes] = await Promise.allSettled([
+          getPublicDoctorProfile(slug),
+          getPublicPractitioners(slug),
+        ]);
+        if (profileRes.status === "fulfilled") {
+          setDoctor(profileRes.value);
+        } else {
+          throw profileRes.reason;
+        }
+        if (practitionersRes.status === "fulfilled") {
+          setPractitioners(practitionersRes.value || []);
+        }
       } catch (err: unknown) {
         if (err instanceof Error && err.message.toLowerCase().includes("not found")) {
           setNotFound(true);
@@ -612,6 +625,7 @@ export default function PatientDoctorPage() {
             doctor={doctor}
             slug={slug}
             consultationType="in_clinic"
+            practitioners={practitioners}
             onReturnHome={() => navigateToTab("home")}
           />
         )}
@@ -622,6 +636,7 @@ export default function PatientDoctorPage() {
             doctor={doctor}
             slug={slug}
             consultationType="video_consultation"
+            practitioners={practitioners}
             onReturnHome={() => navigateToTab("home")}
           />
         )}

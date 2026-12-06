@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Calendar,
   Video,
@@ -12,12 +12,15 @@ import {
   MapPin,
   ArrowLeft,
   AlertCircle,
+  Users,
 } from "lucide-react";
 import {
   PublicDoctorProfileResponse,
   AvailableSlot,
+  Practitioner,
   bookPublicAppointment,
   getPublicAvailableSlots,
+  getPublicPractitioners,
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
 import { format12Hour, formatDateToYYYYMMDD } from "@/components/dashboard/calendar/calendarUtils";
@@ -26,6 +29,13 @@ import Toast from "@/components/ui/Toast";
 import TimeSlotPicker from "./TimeSlotPicker";
 import BookingConfirmationCard from "./BookingConfirmationCard";
 
+function generateAttemptIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `booking-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+}
+
 export interface AppointmentBookingFormProps {
   doctor: PublicDoctorProfileResponse;
   slug: string;
@@ -33,6 +43,7 @@ export interface AppointmentBookingFormProps {
   onReturnHome: () => void;
   staffId?: string;
   staff_id?: string;
+  practitioners?: Practitioner[];
 }
 
 export default function AppointmentBookingForm({
@@ -42,10 +53,17 @@ export default function AppointmentBookingForm({
   onReturnHome,
   staffId,
   staff_id,
+  practitioners: initialPractitioners,
 }: AppointmentBookingFormProps) {
   const activeStaffId = staffId || staff_id;
   const isInClinic = consultationType === "in_clinic";
 
+  const [practitionersList, setPractitionersList] = useState<Practitioner[] | null>(
+    initialPractitioners ?? null
+  );
+  const [practitionersLoading, setPractitionersLoading] = useState<boolean>(
+    !activeStaffId && initialPractitioners === undefined
+  );
   const [date, setDate] = useState("");
   const [selectedSlot, setSelectedSlot] = useState("");
   const [availableSlots, setAvailableSlots] = useState<AvailableSlot[]>([]);
@@ -59,6 +77,60 @@ export default function AppointmentBookingForm({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successBookingId, setSuccessBookingId] = useState<string | null>(null);
 
+  const idempotencyKeyRef = useRef<string | null>(null);
+  const resetIdempotencyKey = () => {
+    idempotencyKeyRef.current = null;
+  };
+
+  useEffect(() => {
+    if (initialPractitioners !== undefined) {
+      setPractitionersList(initialPractitioners);
+      setPractitionersLoading(false);
+    }
+  }, [initialPractitioners]);
+
+  useEffect(() => {
+    if (activeStaffId || initialPractitioners !== undefined || !slug) {
+      setPractitionersLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+    setPractitionersLoading(true);
+    getPublicPractitioners(slug)
+      .then((list) => {
+        if (isMounted) {
+          setPractitionersList(list || []);
+        }
+      })
+      .catch((err) => {
+        logger.warn("PublicBooking", "Could not fetch clinic practitioners", {
+          slug,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        if (isMounted) {
+          setPractitionersList(null);
+        }
+      })
+      .finally(() => {
+        if (isMounted) setPractitionersLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [slug, activeStaffId, initialPractitioners]);
+
+  const resolvedStaffId =
+    activeStaffId ||
+    (practitionersList && practitionersList.length === 1 ? practitionersList[0].id : undefined);
+  const isMultiDoctorPending = Boolean(
+    !activeStaffId && practitionersList && practitionersList.length > 1
+  );
+  const hasNoPractitioners = Boolean(
+    !activeStaffId && practitionersList && practitionersList.length === 0
+  );
+
   // Set default date to tomorrow in local YYYY-MM-DD format (avoids UTC drift)
   useEffect(() => {
     const tomorrow = new Date();
@@ -66,12 +138,17 @@ export default function AppointmentBookingForm({
     setDate(formatDateToYYYYMMDD(tomorrow));
   }, []);
 
+  // Reset attempt idempotency key when target practice/practitioner/mode changes
+  useEffect(() => {
+    resetIdempotencyKey();
+  }, [slug, consultationType, resolvedStaffId]);
+
   // Today in local YYYY-MM-DD format to prevent past-date selection
   const minDate = formatDateToYYYYMMDD(new Date());
 
   // Load available slots dynamically on date or practitioner change
   useEffect(() => {
-    if (!slug || !date) {
+    if (!slug || !date || practitionersLoading || isMultiDoctorPending || hasNoPractitioners) {
       setAvailableSlots([]);
       setSelectedSlot("");
       return;
@@ -80,7 +157,7 @@ export default function AppointmentBookingForm({
     setSlotsLoading(true);
     setErrorMessage(null);
 
-    getPublicAvailableSlots(slug, date, activeStaffId)
+    getPublicAvailableSlots(slug, date, resolvedStaffId)
       .then((slots) => {
         if (isMounted) {
           const list = slots || [];
@@ -97,7 +174,7 @@ export default function AppointmentBookingForm({
           "PublicBooking",
           `Failed to load ${consultationType} available slots`,
           err,
-          { slug, date, consultationType, staffId: activeStaffId }
+          { slug, date, consultationType, staffId: resolvedStaffId }
         );
         if (isMounted) {
           setAvailableSlots([]);
@@ -112,11 +189,11 @@ export default function AppointmentBookingForm({
     return () => {
       isMounted = false;
     };
-  }, [slug, date, consultationType, activeStaffId]);
+  }, [slug, date, consultationType, resolvedStaffId, practitionersLoading, isMultiDoctorPending, hasNoPractitioners]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!doctor) return;
+    if (!doctor || isMultiDoctorPending || hasNoPractitioners) return;
 
     if (!selectedSlot) {
       setErrorMessage("Please select an available time slot before confirming.");
@@ -132,13 +209,16 @@ export default function AppointmentBookingForm({
         date,
         selectedSlot,
         patientName,
-        staffId: activeStaffId,
+        staffId: resolvedStaffId,
       });
 
       const matchedSlot = availableSlots.find(
         (s) => format12Hour(s.start) === selectedSlot || s.start === selectedSlot
       );
-      const idempotencyKey = `${slug}:${date}:${matchedSlot?.start || selectedSlot}:${patientPhone.trim()}`;
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current = generateAttemptIdempotencyKey();
+      }
+      const idempotencyKey = idempotencyKeyRef.current;
 
       const res = await bookPublicAppointment(
         slug,
@@ -151,7 +231,7 @@ export default function AppointmentBookingForm({
           ...(matchedSlot ? { start_time: matchedSlot.start, end_time: matchedSlot.end } : {}),
           appointment_type: consultationType,
           notes: notes,
-          ...(activeStaffId ? { staff_id: activeStaffId } : {}),
+          ...(resolvedStaffId ? { staff_id: resolvedStaffId } : {}),
         },
         idempotencyKey
       );
@@ -172,7 +252,7 @@ export default function AppointmentBookingForm({
         date,
         selectedSlot,
         consultationType,
-        staffId: activeStaffId,
+        staffId: resolvedStaffId,
       });
     } finally {
       setSubmitting(false);
@@ -180,6 +260,7 @@ export default function AppointmentBookingForm({
   };
 
   const handleReset = () => {
+    resetIdempotencyKey();
     setSuccessBookingId(null);
     setPatientName("");
     setPatientEmail("");
@@ -281,6 +362,55 @@ export default function AppointmentBookingForm({
               onReset={handleReset}
               onReturnHome={onReturnHome}
             />
+          ) : practitionersLoading ? (
+            <div className="p-8 flex items-center justify-center gap-2 text-sm text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+              <span>Checking clinic availability...</span>
+            </div>
+          ) : isMultiDoctorPending ? (
+            <div className="p-6 sm:p-8 space-y-4">
+              <div className="p-5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3">
+                <Users className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1.5 text-sm">
+                  <p className="font-bold">Doctor selection required for online booking</p>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    This clinic has {practitionersList?.length} active practitioners. Online doctor selection is coming soon — please contact the clinic directly to schedule your visit with your preferred doctor.
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onReturnHome}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Practice Home</span>
+                </button>
+              </div>
+            </div>
+          ) : hasNoPractitioners ? (
+            <div className="p-6 sm:p-8 space-y-4">
+              <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                <div className="space-y-1.5 text-sm">
+                  <p className="font-bold">Online booking temporarily unavailable</p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    No active doctors are currently accepting online bookings at this clinic. Please contact the clinic directly.
+                  </p>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={onReturnHome}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Practice Home</span>
+                </button>
+              </div>
+            </div>
           ) : (
             <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-6">
               {/* Inline Error Alert Banner */}
@@ -311,6 +441,7 @@ export default function AppointmentBookingForm({
               <TimeSlotPicker
                 selectedDate={date}
                 onDateChange={(newDate) => {
+                  resetIdempotencyKey();
                   setDate(newDate);
                   if (errorMessage) setErrorMessage(null);
                 }}
@@ -318,6 +449,7 @@ export default function AppointmentBookingForm({
                 slotsLoading={slotsLoading}
                 selectedSlot={selectedSlot}
                 onSelectSlot={(newSlot) => {
+                  resetIdempotencyKey();
                   setSelectedSlot(newSlot);
                   if (errorMessage) setErrorMessage(null);
                 }}
@@ -345,6 +477,7 @@ export default function AppointmentBookingForm({
                       required
                       value={patientName}
                       onChange={(e) => {
+                        resetIdempotencyKey();
                         setPatientName(e.target.value);
                         if (errorMessage) setErrorMessage(null);
                       }}
@@ -369,6 +502,7 @@ export default function AppointmentBookingForm({
                       required
                       value={patientPhone}
                       onChange={(e) => {
+                        resetIdempotencyKey();
                         setPatientPhone(e.target.value);
                         if (errorMessage) setErrorMessage(null);
                       }}
@@ -393,6 +527,7 @@ export default function AppointmentBookingForm({
                       required
                       value={patientEmail}
                       onChange={(e) => {
+                        resetIdempotencyKey();
                         setPatientEmail(e.target.value);
                         if (errorMessage) setErrorMessage(null);
                       }}
@@ -415,6 +550,7 @@ export default function AppointmentBookingForm({
                   rows={2}
                   value={notes}
                   onChange={(e) => {
+                    resetIdempotencyKey();
                     setNotes(e.target.value);
                     if (errorMessage) setErrorMessage(null);
                   }}

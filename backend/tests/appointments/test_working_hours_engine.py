@@ -4,27 +4,24 @@ import pytest
 from alembic.config import Config
 from alembic import command
 
+from app.core import time as clinic_time
 from app.core.security import create_access_token
 from app.core.cache import set_cached_slots, get_cached_slots
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
-from app.services import appointment_service, schedule_service
+from app.services import schedule_service
 from datetime import date, time, datetime
 
 
 @pytest.fixture(autouse=True)
-def _pin_clinic_clock(monkeypatch):
-    """Pin clinic clock before Nov/Dec 2026 fixture dates so weekday tests stay time-independent."""
-    monkeypatch.setattr(
-        appointment_service,
-        "get_clinic_now",
-        lambda now=None: now or datetime(2026, 11, 1, 8, 0),
-    )
+def freeze_clinic_now(monkeypatch):
+    monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or datetime(2026, 10, 1, 8, 0))
 
 
 @pytest.fixture
 def test_doctor(db_session):
+    from app.models.staff import StaffMember
     doc = Doctor(
         id=uuid.uuid4(),
         email="working_hours_doc@example.com",
@@ -35,6 +32,18 @@ def test_doctor(db_session):
     db_session.add(doc)
     db_session.commit()
     db_session.refresh(doc)
+    staff = StaffMember(
+        doctor_id=doc.id,
+        full_name="Dr. Shift Specialist",
+        phone="+919000000004",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+    )
+    db_session.add(staff)
+    db_session.commit()
+    db_session.refresh(staff)
+    doc._test_staff_id = staff.id
     return doc
 
 
@@ -385,7 +394,7 @@ def test_4_precedence_explicit_available_wins(db_session, test_doctor):
     }
     db_session.add(test_doctor)
 
-    target_date = date(2026, 11, 5)  # Thursday
+    target_date = date(2026, 11, 12)  # Future Thursday to avoid past-slot time-of-day filtering
     # Add an explicit one-off AVAILABLE window 08:00 - 09:00 (2 slots)
     explicit_schedule = Schedule(
         doctor_id=test_doctor.id,
@@ -481,6 +490,7 @@ def test_shift_slot_generation_with_leave_and_appointment_exclusions(db_session,
     # Patient has a booked appointment at 10:00 - 10:30
     apt = Appointment(
         doctor_id=test_doctor.id,
+        staff_id=test_doctor._test_staff_id,
         date=q_date,
         start_time=time(10, 0),
         end_time=time(10, 30),
@@ -547,6 +557,7 @@ def test_booking_directly_within_working_hours_without_schedule_succeeds(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Direct Booking Patient",
             "patient_contact": "+91 99999 88888",
             "date": "2026-11-04",
@@ -582,6 +593,7 @@ def test_booking_outside_working_hours_rejected(client, auth_headers, test_docto
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Break Time Patient",
             "date": "2026-11-04",
             "start_time": "14:00:00",
@@ -610,6 +622,7 @@ def test_booking_on_closed_day_rejected(client, auth_headers, test_doctor, db_se
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -658,6 +671,7 @@ def test_booking_during_leave_rejected_and_cancellation_restores_booking(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Conference Blocked Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -676,6 +690,7 @@ def test_booking_during_leave_rejected_and_cancellation_restores_booking(client,
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Restored Slot Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -706,6 +721,7 @@ def test_reschedule_within_working_hours_succeeds(client, auth_headers, test_doc
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Reschedule Patient",
             "date": "2026-11-04",
             "start_time": "10:00:00",
@@ -761,6 +777,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Default Shift Patient",
             "date": "2026-12-02",
             "start_time": "10:00:00",
@@ -774,6 +791,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Patient",
             "date": "2026-11-29",
             "start_time": "10:00:00",
@@ -797,6 +815,7 @@ def test_booking_and_slots_with_null_working_hours_uses_default(client, auth_hea
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Blocked Patient",
             "date": "2026-11-29",
             "start_time": "10:00:00",
@@ -844,6 +863,7 @@ def test_saturday_closed_leaves_sunday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Saturday Rejected Patient",
             "date": "2026-11-07",
             "start_time": "10:00:00",
@@ -862,6 +882,7 @@ def test_saturday_closed_leaves_sunday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Accepted Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -897,6 +918,7 @@ def test_sunday_closed_leaves_saturday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Sunday Blocked Patient",
             "date": "2026-11-08",
             "start_time": "10:00:00",
@@ -915,6 +937,7 @@ def test_sunday_closed_leaves_saturday_open_for_booking(client, auth_headers, te
         "/api/v1/doctor/appointments",
         headers=auth_headers,
         json={
+            "staff_id": str(test_doctor._test_staff_id),
             "patient_name": "Saturday Accepted Patient",
             "date": "2026-11-07",
             "start_time": "10:00:00",
@@ -929,9 +952,9 @@ def test_sunday_closed_leaves_saturday_open_for_booking(client, auth_headers, te
 def test_alembic_migration_014_aligns_legacy_closed_days(tmp_path):
     """
     Forward migration 014_align_doctor_working_hours_closed_days must:
-    - Convert legacy default closed_days=[0] and legacy ISO Sunday [6] to []
-    - Preserve custom closed_days such as [3] (Wednesday)
-    - Support downgrade back to [0] for rows with []
+    - Convert legacy default closed_days=[0] to []
+    - Preserve intentional Saturday [6], Wednesday [3], and open-7-days []
+    - Leave [] untouched on downgrade so intentional 7-day schedules are not overwritten
     """
     import json as _json
     import os
@@ -952,7 +975,7 @@ def test_alembic_migration_014_aligns_legacy_closed_days(tmp_path):
 
     conn = sqlite3.connect(db_file)
     try:
-        for doc_id, closed in [("d1", [0]), ("d2", [6]), ("d3", [3])]:
+        for doc_id, closed in [("d1", [0]), ("d2", [6]), ("d3", [3]), ("d4", [])]:
             wh = _json.dumps({"shifts": [], "closed_days": closed})
             conn.execute(
                 "INSERT INTO doctors (id, email, full_name, is_active, working_hours) "
@@ -970,21 +993,19 @@ def test_alembic_migration_014_aligns_legacy_closed_days(tmp_path):
     try:
         rows = dict(conn.execute("SELECT id, working_hours FROM doctors").fetchall())
         assert _json.loads(rows["d1"])["closed_days"] == []
-        assert _json.loads(rows["d2"])["closed_days"] == []
+        assert _json.loads(rows["d2"])["closed_days"] == [6]
         assert _json.loads(rows["d3"])["closed_days"] == [3]
+        assert _json.loads(rows["d4"])["closed_days"] == []
     finally:
         conn.close()
 
-    # Verify downgrade
+    # Verify downgrade does not overwrite intentional [] back to [0]
     command.downgrade(alembic_cfg, "013_add_token_version_to_doctors")
     conn = sqlite3.connect(db_file)
     try:
         rows = dict(conn.execute("SELECT id, working_hours FROM doctors").fetchall())
-        assert _json.loads(rows["d1"])["closed_days"] == [0]
+        assert _json.loads(rows["d4"])["closed_days"] == []
+        assert _json.loads(rows["d2"])["closed_days"] == [6]
         assert _json.loads(rows["d3"])["closed_days"] == [3]
     finally:
         conn.close()
-
-
-
-

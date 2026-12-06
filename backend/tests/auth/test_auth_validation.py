@@ -285,6 +285,8 @@ def test_jwt_access_token_claims():
     uuid.UUID(payload["jti"])
     assert "exp" in payload
     assert "iat" in payload
+    assert isinstance(payload.get("token_version"), int)
+    assert "tv" not in payload
 
 
 def test_dummy_bcrypt_hash_constant_time():

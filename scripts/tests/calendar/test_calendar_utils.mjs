@@ -383,11 +383,10 @@ describe("Editable Working Hours & Clinical Notes", () => {
     assert.ok(formatted.includes("[Notes] Routine follow-up required"));
   });
 
-  test("useCalendarModals integrates slot action modal and editable working hours", () => {
+  test("useCalendarModals integrates slot action modal and read-only working hours", () => {
     assert.ok(hookSource.includes("openSlotActionModal"), "Must expose openSlotActionModal");
     assert.ok(hookSource.includes("handleSlotBookingSubmit"), "Must expose handleSlotBookingSubmit");
     assert.ok(hookSource.includes("handleSlotLeaveSubmit"), "Must expose handleSlotLeaveSubmit");
-    assert.ok(hookSource.includes("openEditWorkingHours"), "Must expose openEditWorkingHours");
     assert.ok(hookSource.includes("workingHoursConfig"), "Must expose workingHoursConfig");
   });
 });

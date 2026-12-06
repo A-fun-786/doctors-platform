@@ -3,21 +3,41 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { Activity, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
 import {
+  getAuthToken,
   getCurrentDoctor,
   getDoctorProfile,
   removeAuthToken,
+  subscribeToAuthSessionChanges,
+  subscribeToForbiddenResponses,
+  ClinicSettingsResponse,
   DoctorMeResponse,
   DoctorProfileResponse,
 } from "@/lib/api";
 import DashboardShell, { DashboardTabId } from "@/components/dashboard/DashboardShell";
 import OverviewTab from "@/components/dashboard/OverviewTab";
-import CalendarTab from "@/components/dashboard/CalendarTab";
-import ProfileTab from "@/components/dashboard/ProfileTab";
-import AndroidAppTab from "@/components/dashboard/AndroidAppTab";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
+import Toast from "@/components/ui/Toast";
 import { logger } from "@/lib/logger";
+
+const TabLoader = () => (
+  <div className="flex items-center justify-center py-16 text-slate-500 text-sm gap-2">
+    <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+    <span>Loading view...</span>
+  </div>
+);
+
+const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
+const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
+const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
+const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
+const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
+const MandatoryChangePasswordModal = dynamic(
+  () => import("@/components/auth/MandatoryChangePasswordModal"),
+  { loading: TabLoader }
+);
 
 const ENABLE_ANDROID_BUILD = process.env.NEXT_PUBLIC_ENABLE_ANDROID_BUILD === "true";
 
@@ -27,47 +47,176 @@ export default function DashboardPage() {
   const [profile, setProfile] = useState<DoctorProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<DashboardTabId>("overview");
+  const [sessionToast, setSessionToast] = useState<string | null>(null);
+  const activeTokenRef = React.useRef<string | null>(null);
+  const doctorRef = React.useRef<DoctorMeResponse | null>(null);
+  const syncInFlightRef = React.useRef<Promise<void> | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showSessionToast = React.useCallback((message: string) => {
+    setSessionToast(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setSessionToast(null);
+    }, 5000);
+  }, []);
 
   useEffect(() => {
-    async function loadDoctor() {
-      try {
-        const [meData, profileData] = await Promise.all([
-          getCurrentDoctor(),
-          getDoctorProfile().catch(() => null),
-        ]);
-        setDoctor(meData);
-        if (profileData) {
-          setProfile(profileData);
-        }
-
-        // Attach doctor & tenant identity to production logger
-        logger.setUserContext({
-          userId: meData.id,
-          email: meData.email,
-          tenantSlug: meData.tenant?.slug || undefined,
-          role: "doctor",
-        });
-
-        logger.info("Dashboard", "Doctor portal initialized successfully", {
-          doctorId: meData.id,
-          email: meData.email,
-          tenantSlug: meData.tenant?.slug,
-          onboardingCompleted: meData.onboarding_completed,
-        });
-      } catch (err: unknown) {
-        logger.warn("Dashboard", "Failed to verify session, redirecting to login", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        router.replace("/login");
-      } finally {
-        setLoading(false);
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
       }
-    }
+    };
+  }, []);
 
-    loadDoctor();
-  }, [router]);
+  const loadDoctor = React.useCallback(
+    async (reason: "initial" | "storage" | "visibility" | "forbidden" = "initial") => {
+      if (syncInFlightRef.current) {
+        return syncInFlightRef.current;
+      }
+
+      const task = (async () => {
+        try {
+          const currentToken = getAuthToken();
+          if (!currentToken) {
+            activeTokenRef.current = null;
+            doctorRef.current = null;
+            router.replace("/login");
+            return;
+          }
+
+          const meData = await getCurrentDoctor();
+          activeTokenRef.current = currentToken;
+          const prevDoctor = doctorRef.current;
+          const actorChanged = Boolean(
+            prevDoctor &&
+              (prevDoctor.id !== meData.id ||
+                prevDoctor.user_type !== meData.user_type ||
+                prevDoctor.role !== meData.role)
+          );
+
+          doctorRef.current = meData;
+          setDoctor(meData);
+
+          if (actorChanged) {
+            logger.warn("Dashboard", "Cross-tab session change detected", {
+              reason,
+              prevActorType: prevDoctor?.user_type,
+              nextActorType: meData.user_type,
+            });
+            setProfile(null);
+            setActiveTab("overview");
+            showSessionToast(
+              "Session updated in another tab. Dashboard synced to your active account."
+            );
+          }
+
+          // Attach doctor & tenant identity to production logger
+          logger.setUserContext({
+            userId: meData.id,
+            email: meData.email || undefined,
+            tenantSlug: meData.tenant?.slug || undefined,
+            role: meData.user_type === "staff" ? "staff" : "doctor",
+          });
+
+          // If password change is required, hold portal loading until password is set
+          if (meData.must_change_password) {
+            logger.info("Dashboard", "Staff member must change password before loading portal", {
+              userId: meData.id,
+            });
+            return;
+          }
+
+          // Only load clinic doctor profile for non-staff doctor owners (non-blocking so OverviewTab mounts immediately)
+          if (meData.user_type !== "staff") {
+            getDoctorProfile()
+              .then((profileData) => {
+                if (profileData && doctorRef.current?.id === meData.id) {
+                  setProfile(profileData);
+                }
+              })
+              .catch(() => null);
+          } else {
+            setProfile(null);
+          }
+
+          logger.info("Dashboard", "Doctor portal initialized successfully", {
+            doctorId: meData.id,
+            email: meData.email || undefined,
+            tenantSlug: meData.tenant?.slug,
+            onboardingCompleted: meData.onboarding_completed,
+          });
+        } catch (err: unknown) {
+          logger.warn("Dashboard", "Failed to verify session, redirecting to login", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          activeTokenRef.current = null;
+          doctorRef.current = null;
+          router.replace("/login");
+        } finally {
+          setLoading(false);
+          syncInFlightRef.current = null;
+        }
+      })();
+
+      syncInFlightRef.current = task;
+      return task;
+    },
+    [router, showSessionToast]
+  );
+
+  useEffect(() => {
+    void loadDoctor("initial");
+  }, [loadDoctor]);
+
+  useEffect(() => {
+    const unsubscribeStorage = subscribeToAuthSessionChanges((newToken) => {
+      if (!newToken) {
+        logger.warn("Dashboard", "Auth token cleared in another tab, redirecting to login");
+        activeTokenRef.current = null;
+        doctorRef.current = null;
+        router.replace("/login");
+        return;
+      }
+      if (newToken !== activeTokenRef.current) {
+        void loadDoctor("storage");
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const latestToken = getAuthToken();
+      if (!latestToken) {
+        if (doctorRef.current) {
+          activeTokenRef.current = null;
+          doctorRef.current = null;
+          router.replace("/login");
+        }
+        return;
+      }
+      if (latestToken !== activeTokenRef.current) {
+        void loadDoctor("visibility");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const unsubscribeForbidden = subscribeToForbiddenResponses(() => {
+      void loadDoctor("forbidden");
+    });
+
+    return () => {
+      unsubscribeStorage();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      unsubscribeForbidden();
+    };
+  }, [loadDoctor, router]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
+    if (newTab === "settings" && doctor?.user_type === "staff") {
+      return;
+    }
     if (newTab !== activeTab) {
       logger.action("Dashboard", `Tab changed to "${newTab}"`, {
         from: activeTab,
@@ -77,11 +226,100 @@ export default function DashboardPage() {
     }
   };
 
+  const handleClinicSettingsUpdated = React.useCallback(
+    (updated: ClinicSettingsResponse) => {
+      logger.action("Dashboard", "Clinic settings updated in UI state", {
+        clinicName: updated.clinic_name,
+      });
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              clinic_name: updated.clinic_name,
+              location: updated.location,
+            }
+          : prev
+      );
+      setDoctor((prev) =>
+        prev
+          ? {
+              ...prev,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
+                    clinic_phone: updated.clinic_phone,
+                    clinic_email: updated.clinic_email,
+                    clinic_bio: updated.clinic_bio,
+                    clinic_logo_url: updated.clinic_logo_url,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleProfileUpdated = React.useCallback(
+    (updated: DoctorProfileResponse) => {
+      logger.action("Dashboard", "Doctor profile updated in UI state", {
+        fullName: updated.full_name,
+      });
+      setProfile(updated);
+      setDoctor((prev) =>
+        prev
+          ? {
+              ...prev,
+              full_name: updated.full_name,
+              phone: updated.phone,
+              avatar_url: updated.avatar_url,
+              tenant: prev.tenant
+                ? {
+                    ...prev.tenant,
+                    clinic_name: updated.clinic_name,
+                    location: updated.location,
+                    service_appointment: updated.services.appointment,
+                    service_video_consultation:
+                      updated.services.video_consultation,
+                    service_medicine_inventory:
+                      updated.services.medicine_inventory,
+                    service_lab_reports: updated.services.lab_reports,
+                  }
+                : prev.tenant,
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleAvatarUpdated = React.useCallback(
+    (newAvatarUrl: string | null) => {
+      setDoctor((prev) => (prev ? { ...prev, avatar_url: newAvatarUrl } : prev));
+      setProfile((prev) =>
+        prev && doctor?.user_type !== "staff"
+          ? { ...prev, avatar_url: newAvatarUrl }
+          : prev
+      );
+    },
+    [doctor?.user_type]
+  );
+
   const handleLogout = () => {
     logger.action("Dashboard", "Doctor initiated logout", {
       doctorId: doctor?.id,
       email: doctor?.email,
     });
+    activeTokenRef.current = null;
+    doctorRef.current = null;
     removeAuthToken();
     router.replace("/login");
   };
@@ -106,6 +344,19 @@ export default function DashboardPage() {
     return null;
   }
 
+  // Security Gate: If password change is required, do NOT render clinical dashboard into the DOM
+  if (doctor.must_change_password) {
+    return (
+      <MandatoryChangePasswordModal
+        doctor={doctor}
+        onSuccess={() => {
+          setDoctor((prev) => (prev ? { ...prev, must_change_password: false } : null));
+          loadDoctor();
+        }}
+      />
+    );
+  }
+
   return (
     <DashboardShell
       doctor={doctor}
@@ -115,9 +366,10 @@ export default function DashboardPage() {
       onLogout={handleLogout}
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
     >
+      <Toast message={sessionToast} type="info" />
       <div className="space-y-6">
-        {/* Incomplete Onboarding Alert Banner */}
-        {!doctor.onboarding_completed && (
+        {/* Incomplete Onboarding Alert Banner (Doctors only) */}
+        {!doctor.onboarding_completed && doctor.user_type !== "staff" && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
@@ -147,7 +399,7 @@ export default function DashboardPage() {
 
         {/* Tab Views wrapped in modular ErrorBoundary */}
         <ErrorBoundary
-          key={activeTab}
+          key={`${activeTab}:${doctor.user_type || "doctor"}:${doctor.id}`}
           moduleName={`Tab:${activeTab}`}
           fallbackTitle={`${activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Error`}
           fallbackMessage="An unexpected error occurred in this section. You can try refreshing the tab or view diagnostic logs."
@@ -160,26 +412,24 @@ export default function DashboardPage() {
             <CalendarTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
+          {activeTab === "staff" && (
+            <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
+          )}
+
+          {activeTab === "settings" && doctor.user_type !== "staff" && (
+            <SettingsTab
+              doctor={doctor}
+              profile={profile}
+              onClinicSettingsUpdated={handleClinicSettingsUpdated}
+            />
+          )}
+
           {activeTab === "profile" && (
             <ProfileTab
               doctor={doctor}
               initialProfile={profile}
-              onProfileUpdated={(updated) => {
-                logger.action("Dashboard", "Doctor profile updated in UI state", {
-                  fullName: updated.full_name,
-                });
-                setProfile(updated);
-                setDoctor((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        full_name: updated.full_name,
-                        phone: updated.phone,
-                        avatar_url: updated.avatar_url,
-                      }
-                    : prev
-                );
-              }}
+              onProfileUpdated={handleProfileUpdated}
+              onAvatarUpdated={handleAvatarUpdated}
             />
           )}
 

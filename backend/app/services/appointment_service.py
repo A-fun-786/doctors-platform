@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import date, datetime, time
 from typing import List, Optional, Tuple
@@ -5,15 +6,21 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.time import get_clinic_now
+from app.core import time as clinic_time
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
+from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
+from app.repositories.appointment_repository import AppointmentRepository
 from app.schemas.appointment import (
     AppointmentCreateRequest,
     AppointmentRescheduleRequest,
+    AppointmentResponse,
 )
-from app.schemas.schedule import resolve_doctor_working_hours
+from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
+from app.services import idempotency_service
+
+logger = logging.getLogger(__name__)
 
 
 def _time_to_minutes(t: time) -> int:
@@ -23,20 +30,22 @@ def _time_to_minutes(t: time) -> int:
 def _validate_slot_not_in_past(
     slot_date: date,
     end_time: time,
+    is_reschedule: bool = False,
     now: Optional[datetime] = None,
 ) -> None:
-    """Reject slots on past dates or elapsed same-day intervals in clinic timezone."""
-    current_dt = get_clinic_now(now)
-    today = current_dt.date()
-    if slot_date < today:
+    """Reject appointments on past dates or today's already-elapsed time slots in clinic timezone."""
+    current_dt = clinic_time.get_clinic_now(now)
+    action = "reschedule an appointment to" if is_reschedule else "create an appointment on"
+    if slot_date < current_dt.date():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot book or reschedule an appointment in the past",
+            detail=f"Cannot {action} a past date",
         )
-    if slot_date == today and end_time <= current_dt.time():
+    if slot_date == current_dt.date() and end_time <= current_dt.time():
+        slot_action = "reschedule an appointment to" if is_reschedule else "create an appointment in"
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot book or reschedule an appointment for an elapsed time slot",
+            detail=f"Cannot {slot_action} an elapsed time slot",
         )
 
 
@@ -47,14 +56,19 @@ def _validate_slot_against_schedule(
     end_time: time,
     db: Session,
     is_reschedule: bool = False,
+    staff_id: Optional[uuid.UUID] = None,
     now: Optional[datetime] = None,
 ) -> None:
     """
     Validate that [start_time, end_time) is not in the past, falls cleanly within
     an AVAILABLE window, and does not overlap any LEAVE, HOLIDAY, or BLOCKED period.
     """
-    _validate_slot_not_in_past(slot_date=slot_date, end_time=end_time, now=now)
-
+    _validate_slot_not_in_past(
+        slot_date=slot_date,
+        end_time=end_time,
+        is_reschedule=is_reschedule,
+        now=now,
+    )
     s_start = _time_to_minutes(start_time)
     s_end = _time_to_minutes(end_time)
 
@@ -93,12 +107,6 @@ def _validate_slot_against_schedule(
             )
 
         working_hours = resolve_doctor_working_hours(doctor.working_hours)
-        shifts = working_hours.get("shifts", [])
-        if not shifts:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No AVAILABLE schedule window for this date",
-            )
 
         closed_days = working_hours.get("closed_days", [])
         # Evaluate closed days using schema standard convention (0=Sun, 1=Mon, ..., 6=Sat)
@@ -110,6 +118,12 @@ def _validate_slot_against_schedule(
                 detail="Clinic is closed on this date",
             )
 
+        shifts = get_shifts_for_day(working_hours, day_index)
+        if not shifts:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No AVAILABLE schedule window for this date",
+            )
         in_shift_window = False
         for shift in shifts:
             if shift.get("enabled", True):
@@ -127,13 +141,14 @@ def _validate_slot_against_schedule(
                 detail="Slot does not fall within doctor's working hours",
             )
 
-    # 2. Check exclusions: LEAVE, HOLIDAY, BLOCKED
+    # 2. Check exclusions: LEAVE, HOLIDAY, BLOCKED (all apply clinic-wide)
+    exclusion_types = ["LEAVE", "HOLIDAY", "BLOCKED"]
     exclusions = (
         db.query(Schedule)
         .filter(
             Schedule.doctor_id == doctor_id,
             Schedule.date == slot_date,
-            Schedule.type.in_(["LEAVE", "HOLIDAY", "BLOCKED"]),
+            Schedule.type.in_(exclusion_types),
         )
         .all()
     )
@@ -163,19 +178,45 @@ def _validate_slot_against_schedule(
                 )
 
 
-def create_appointment(
+def _stage_appointment(
     doctor_id: uuid.UUID,
     payload: AppointmentCreateRequest,
     db: Session,
     now: Optional[datetime] = None,
 ) -> Appointment:
     """
-    Create a new appointment:
-    - Validate slot is not in the past, schedule availability, and absence of exclusions
-    - Validate slot is not already BOOKED
-    - Insert with status = BOOKED
-    - Catch race-condition IntegrityError from unique index and return 409
+    Validate appointment constraints and stage a new Appointment on the session
+    without committing.
     """
+    staff = (
+        db.query(StaffMember)
+        .filter(
+            StaffMember.id == payload.staff_id,
+            StaffMember.doctor_id == doctor_id,
+        )
+        .first()
+    )
+    if not staff:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected staff doctor was not found",
+        )
+    if staff.status == "on_leave":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Dr. {staff.full_name} is currently on leave",
+        )
+    if staff.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff member is {staff.status} and cannot accept appointments",
+        )
+    if not is_doctor_role(staff.role):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Staff member {staff.full_name} is not a clinical practitioner",
+        )
+
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
         slot_date=payload.date,
@@ -183,28 +224,32 @@ def create_appointment(
         end_time=payload.end_time,
         db=db,
         is_reschedule=False,
+        staff_id=payload.staff_id,
         now=now,
     )
 
-    # Check existing BOOKED appointment at same slot
+    # Check existing active appointment overlapping with requested interval for THIS doctor
     existing = (
         db.query(Appointment)
         .filter(
             Appointment.doctor_id == doctor_id,
+            Appointment.staff_id == payload.staff_id,
             Appointment.date == payload.date,
-            Appointment.start_time == payload.start_time,
-            Appointment.status == "BOOKED",
+            Appointment.status != "CANCELLED",
+            Appointment.start_time < payload.end_time,
+            Appointment.end_time > payload.start_time,
         )
         .first()
     )
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Slot already booked",
+            detail=f"Slot already booked for {staff.full_name}",
         )
 
     appointment = Appointment(
         doctor_id=doctor_id,
+        staff_id=payload.staff_id,
         patient_id=uuid.uuid4(),
         patient_name=payload.patient_name,
         patient_contact=payload.patient_contact,
@@ -222,6 +267,29 @@ def create_appointment(
         status="BOOKED",
     )
     db.add(appointment)
+    return appointment
+
+
+def create_appointment(
+    doctor_id: uuid.UUID,
+    payload: AppointmentCreateRequest,
+    db: Session,
+    now: Optional[datetime] = None,
+) -> Appointment:
+    """
+    Create a new appointment:
+    - Validate staff_id belongs to doctor tenant if provided and doctor is active
+    - Validate schedule availability and absence of exclusions
+    - Validate slot is not already BOOKED for this specific doctor
+    - Insert with status = BOOKED
+    - Catch race-condition IntegrityError from unique index and return 409
+    """
+    appointment = _stage_appointment(
+        doctor_id=doctor_id,
+        payload=payload,
+        db=db,
+        now=now,
+    )
     try:
         db.commit()
         db.refresh(appointment)
@@ -230,8 +298,117 @@ def create_appointment(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Slot already booked",
+            detail="Slot already booked for this doctor",
         )
+
+
+def create_appointment_with_idempotency(
+    doctor_id: uuid.UUID,
+    payload: AppointmentCreateRequest,
+    db: Session,
+    idempotency_key: Optional[str] = None,
+    endpoint: str = "POST:/doctor/appointments",
+    now: Optional[datetime] = None,
+) -> Tuple[AppointmentResponse, bool]:
+    """
+    Create an appointment with optional DB-backed Idempotency-Key enforcement.
+    Returns (AppointmentResponse, replayed) where replayed=True when an existing
+    matching idempotency record was returned.
+    """
+    normalized_key = idempotency_service.normalize_idempotency_key(idempotency_key)
+    if normalized_key is None:
+        appointment = create_appointment(
+            doctor_id=doctor_id,
+            payload=payload,
+            db=db,
+            now=now,
+        )
+        return AppointmentResponse.model_validate(appointment), False
+
+    request_hash = idempotency_service.compute_request_hash(payload)
+
+    existing_record = idempotency_service.lookup_idempotency_record(
+        db=db,
+        doctor_id=doctor_id,
+        endpoint=endpoint,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        now=now,
+    )
+    if existing_record is not None:
+        return AppointmentResponse.model_validate(existing_record.response_body), True
+
+    # Claim the idempotency slot before checking/inserting the appointment so
+    # concurrent transactions serialize on the unique index instead of racing.
+    record = idempotency_service.build_idempotency_record(
+        doctor_id=doctor_id,
+        endpoint=endpoint,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        status_code=status.HTTP_201_CREATED,
+        now=now,
+    )
+    db.add(record)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing_record = idempotency_service.lookup_idempotency_record(
+            db=db,
+            doctor_id=doctor_id,
+            endpoint=endpoint,
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+        )
+        if existing_record is not None:
+            return AppointmentResponse.model_validate(existing_record.response_body), True
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Concurrent request conflict for Idempotency-Key; please retry",
+        )
+
+    try:
+        appointment = _stage_appointment(
+            doctor_id=doctor_id,
+            payload=payload,
+            db=db,
+            now=now,
+        )
+        db.flush()
+        db.refresh(appointment)
+        response_data = AppointmentResponse.model_validate(appointment)
+        record.appointment_id = appointment.id
+        record.response_body = response_data.model_dump(mode="json")
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        existing_record = idempotency_service.lookup_idempotency_record(
+            db=db,
+            doctor_id=doctor_id,
+            endpoint=endpoint,
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+        )
+        if existing_record is not None:
+            return AppointmentResponse.model_validate(existing_record.response_body), True
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Slot already booked for this doctor",
+        )
+
+    try:
+        if idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now) > 0:
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("Best-effort idempotency record purge failed", exc_info=True)
+
+    return response_data, False
 
 
 def cancel_appointment(
@@ -331,7 +508,7 @@ def reschedule_appointment(
     Reschedule an existing appointment:
     - Verify doctor ownership and status == BOOKED
     - Validate new slot is not in the past, availability, and exclusion absence
-    - Verify new slot is not occupied by another BOOKED appointment
+    - Verify new slot is not occupied by another BOOKED appointment for target doctor
     - Update date, start_time, end_time while status remains BOOKED
     """
     appointment = (
@@ -351,6 +528,27 @@ def reschedule_appointment(
             detail="Only BOOKED appointments can be rescheduled",
         )
 
+    target_staff_id = payload.staff_id if payload.staff_id is not None else appointment.staff_id
+    if payload.staff_id is not None and payload.staff_id != appointment.staff_id:
+        staff = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.id == payload.staff_id,
+                StaffMember.doctor_id == doctor_id,
+            )
+            .first()
+        )
+        if not staff or staff.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected staff doctor is not available",
+            )
+        if not is_doctor_role(staff.role):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected staff member is not a clinical practitioner",
+            )
+
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
         slot_date=payload.date,
@@ -358,6 +556,7 @@ def reschedule_appointment(
         end_time=payload.end_time,
         db=db,
         is_reschedule=True,
+        staff_id=target_staff_id,
         now=now,
     )
 
@@ -365,9 +564,11 @@ def reschedule_appointment(
         db.query(Appointment)
         .filter(
             Appointment.doctor_id == doctor_id,
+            Appointment.staff_id == target_staff_id,
             Appointment.date == payload.date,
-            Appointment.start_time == payload.start_time,
-            Appointment.status == "BOOKED",
+            Appointment.status != "CANCELLED",
+            Appointment.start_time < payload.end_time,
+            Appointment.end_time > payload.start_time,
             Appointment.id != appointment_id,
         )
         .first()
@@ -375,12 +576,18 @@ def reschedule_appointment(
     if conflict:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Target slot already occupied",
+            detail="Target slot already occupied for this doctor",
         )
 
     appointment.date = payload.date
     appointment.start_time = payload.start_time
     appointment.end_time = payload.end_time
+    if payload.staff_id is not None:
+        appointment.staff_id = payload.staff_id
+    if "reason" in payload.model_fields_set:
+        appointment.reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
+    if "notes" in payload.model_fields_set:
+        appointment.notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
     try:
         db.commit()
         db.refresh(appointment)
@@ -389,7 +596,7 @@ def reschedule_appointment(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Target slot already occupied",
+            detail="Target slot already occupied for this doctor",
         )
 
 
@@ -401,12 +608,8 @@ def get_appointment(
     """
     Retrieve single appointment verifying doctor ownership.
     """
-    appointment = (
-        db.query(Appointment)
-        .filter(Appointment.id == appointment_id)
-        .first()
-    )
-    if not appointment or appointment.doctor_id != doctor_id:
+    appointment = AppointmentRepository(db).get_for_doctor(doctor_id, appointment_id)
+    if not appointment:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Appointment not found",
@@ -422,23 +625,49 @@ def list_appointments(
     page: int,
     page_size: int,
     db: Session,
+    staff_id: Optional[uuid.UUID] = None,
 ) -> Tuple[List[Appointment], int]:
     """
-    Retrieve paginated appointments for doctor with optional status and date filters.
+    Retrieve paginated appointments for doctor with optional status, date, and staff filters.
     """
-    query = db.query(Appointment).filter(Appointment.doctor_id == doctor_id)
+    return AppointmentRepository(db).list_for_doctor(
+        doctor_id=doctor_id,
+        status_filter=status_filter,
+        staff_id=staff_id,
+        from_date=from_date,
+        to_date=to_date,
+        page=page,
+        page_size=page_size,
+    )
 
-    if status_filter is not None:
-        query = query.filter(Appointment.status == status_filter)
-    if from_date is not None:
-        query = query.filter(Appointment.date >= from_date)
-    if to_date is not None:
-        query = query.filter(Appointment.date <= to_date)
 
-    query = query.order_by(Appointment.date.asc(), Appointment.start_time.asc())
-    total = query.count()
+def list_practitioners(
+    doctor_id: uuid.UUID,
+    db: Session,
+) -> List[dict]:
+    """
+    List all active staff doctors/practitioners available for appointments in the clinic.
+    Clinic Admin accounts are not listed as practitioners.
+    """
+    staff_members = (
+        db.query(StaffMember)
+        .filter(
+            StaffMember.doctor_id == doctor_id,
+            StaffMember.status == "active",
+        )
+        .order_by(StaffMember.full_name.asc())
+        .all()
+    )
 
-    offset = (page - 1) * page_size
-    items = query.offset(offset).limit(page_size).all()
+    practitioners: List[dict] = []
+    for s in staff_members:
+        if s.is_doctor:
+            practitioners.append({
+                "id": s.id,
+                "name": s.full_name,
+                "role": s.role,
+                "speciality": s.speciality or s.role,
+                "department": s.department,
+            })
 
-    return items, total
+    return practitioners
