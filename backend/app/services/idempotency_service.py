@@ -169,12 +169,13 @@ def maybe_purge_expired_idempotency_records(
 ) -> int:
     """Run a throttled batched purge of expired idempotency records at most once per interval."""
     global _last_purge_monotonic
-    monotonic_now = time.monotonic()
     with _purge_lock:
+        monotonic_now = time.monotonic()
         if (
             _last_purge_monotonic is not None
             and (monotonic_now - _last_purge_monotonic) < min_interval_seconds
         ):
             return 0
-        _last_purge_monotonic = monotonic_now
-    return purge_expired_idempotency_records(db=db, now=now, batch_size=batch_size)
+        deleted = purge_expired_idempotency_records(db=db, now=now, batch_size=batch_size)
+        _last_purge_monotonic = time.monotonic()
+        return deleted

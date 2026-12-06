@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import date, datetime, time
 from typing import List, Optional, Tuple
@@ -18,6 +19,8 @@ from app.schemas.appointment import (
 )
 from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
+
+logger = logging.getLogger(__name__)
 
 
 def _time_to_minutes(t: time) -> int:
@@ -377,9 +380,7 @@ def create_appointment_with_idempotency(
         response_data = AppointmentResponse.model_validate(appointment)
         record.appointment_id = appointment.id
         record.response_body = response_data.model_dump(mode="json")
-        idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now)
         db.commit()
-        return response_data, False
     except HTTPException:
         db.rollback()
         raise
@@ -399,6 +400,15 @@ def create_appointment_with_idempotency(
             status_code=status.HTTP_409_CONFLICT,
             detail="Slot already booked for this doctor",
         )
+
+    try:
+        if idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now) > 0:
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.warning("Best-effort idempotency record purge failed", exc_info=True)
+
+    return response_data, False
 
 
 def cancel_appointment(
