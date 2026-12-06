@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
-from app.models.staff import StaffMember, is_doctor_role
+from app.models.staff import StaffMember
 from app.models.tenant import Tenant
 
 # HTTP Bearer token extractor

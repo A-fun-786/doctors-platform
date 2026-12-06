@@ -14,7 +14,6 @@ from app.models.base import Base
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
 from app.models.staff import StaffMember
-from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.services import schedule_service
 

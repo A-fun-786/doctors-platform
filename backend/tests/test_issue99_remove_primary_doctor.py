@@ -14,7 +14,6 @@ from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models.appointment import Appointment
 from app.models.base import Base
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule

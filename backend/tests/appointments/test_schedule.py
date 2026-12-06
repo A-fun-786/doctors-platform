@@ -502,12 +502,13 @@ def test_available_slots_returns_empty_when_staff_doctor_on_leave(client, doctor
 def test_available_slots_accepts_valid_staff_doctor(client, doctor_a, headers_a, db_session):
     """GET /doctor/available-slots returns valid slots for active staff doctor."""
     _, doc = _create_staff_and_headers(db_session, doctor_a, role="General Physician")
+    future_date = (date.today() + timedelta(days=7)).isoformat()
 
     client.post("/api/v1/doctor/schedule", json={
-        "date": "2026-12-06", "start_time": "10:00:00", "end_time": "11:00:00", "type": "AVAILABLE"
+        "date": future_date, "start_time": "10:00:00", "end_time": "11:00:00", "type": "AVAILABLE"
     }, headers=headers_a)
 
-    res = client.get(f"/api/v1/doctor/available-slots?date=2026-12-06&staff_id={doc.id}", headers=headers_a)
+    res = client.get(f"/api/v1/doctor/available-slots?date={future_date}&staff_id={doc.id}", headers=headers_a)
     assert res.status_code == 200
     slots = res.json()
     assert len(slots) == 2

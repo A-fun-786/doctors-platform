@@ -377,6 +377,7 @@ def create_appointment_with_idempotency(
         response_data = AppointmentResponse.model_validate(appointment)
         record.appointment_id = appointment.id
         record.response_body = response_data.model_dump(mode="json")
+        idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now)
         db.commit()
         return response_data, False
     except HTTPException:

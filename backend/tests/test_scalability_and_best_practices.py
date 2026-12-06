@@ -1,6 +1,8 @@
 """
 Scalability, query-bound, caching, and maintainability best-practice tests.
 """
+import concurrent.futures
+import uuid
 from datetime import date, datetime, time, timedelta
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core import time as clinic_time
-from app.core.cache import clear_all_caches, get_cached_slots
+from app.core.cache import clear_all_caches, get_cached_slots, invalidate_slot_cache, set_cached_slots
 from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.core.security import create_access_token
@@ -395,4 +397,24 @@ def test_staff_reset_password_edge_cases(client, db_session):
         headers=owner_headers,
     )
     assert missing_res.status_code == 404
+
+
+def test_slot_cache_thread_safety_under_concurrent_rw_and_invalidation():
+    """Verify concurrent reads, writes, and doctor-scoped invalidations do not raise RuntimeError."""
+    doctor_ids = [uuid.uuid4() for _ in range(8)]
+    dates = [date(2026, 12, 1) + timedelta(days=i) for i in range(15)]
+
+    def worker(worker_idx: int) -> None:
+        for step in range(80):
+            doc_id = doctor_ids[(worker_idx + step) % len(doctor_ids)]
+            q_date = dates[step % len(dates)]
+            set_cached_slots(doc_id, q_date, [{"start": "09:00", "end": "09:30"}])
+            _ = get_cached_slots(doc_id, q_date)
+            if step % 3 == 0:
+                invalidate_slot_cache(doc_id)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(worker, i) for i in range(8)]
+        for f in futures:
+            f.result()
 

@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -13,6 +15,11 @@ from app.core.config import get_settings
 from app.models.idempotency import IdempotencyRecord
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 255
+DEFAULT_PURGE_BATCH_SIZE = 100
+DEFAULT_PURGE_INTERVAL_SECONDS = 300.0
+
+_purge_lock = threading.Lock()
+_last_purge_monotonic: Optional[float] = None
 
 
 def _utc_now(now: Optional[datetime] = None) -> datetime:
@@ -123,3 +130,51 @@ def build_idempotency_record(
         appointment_id=None,
         expires_at=current_time + timedelta(seconds=ttl),
     )
+
+
+def purge_expired_idempotency_records(
+    db: Session,
+    now: Optional[datetime] = None,
+    batch_size: int = DEFAULT_PURGE_BATCH_SIZE,
+) -> int:
+    """Delete up to ``batch_size`` expired idempotency records using the expires_at index."""
+    if batch_size <= 0:
+        return 0
+    current_time = _utc_now(now)
+    expired_ids = [
+        row[0]
+        for row in (
+            db.query(IdempotencyRecord.id)
+            .filter(IdempotencyRecord.expires_at <= current_time)
+            .limit(batch_size)
+            .all()
+        )
+    ]
+    if not expired_ids:
+        return 0
+    deleted = (
+        db.query(IdempotencyRecord)
+        .filter(IdempotencyRecord.id.in_(expired_ids))
+        .delete(synchronize_session=False)
+    )
+    db.flush()
+    return int(deleted)
+
+
+def maybe_purge_expired_idempotency_records(
+    db: Session,
+    now: Optional[datetime] = None,
+    min_interval_seconds: float = DEFAULT_PURGE_INTERVAL_SECONDS,
+    batch_size: int = DEFAULT_PURGE_BATCH_SIZE,
+) -> int:
+    """Run a throttled batched purge of expired idempotency records at most once per interval."""
+    global _last_purge_monotonic
+    monotonic_now = time.monotonic()
+    with _purge_lock:
+        if (
+            _last_purge_monotonic is not None
+            and (monotonic_now - _last_purge_monotonic) < min_interval_seconds
+        ):
+            return 0
+        _last_purge_monotonic = monotonic_now
+    return purge_expired_idempotency_records(db=db, now=now, batch_size=batch_size)

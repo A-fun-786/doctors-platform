@@ -3,7 +3,7 @@ import uuid
 from datetime import date
 from typing import List, Optional
 from fastapi import HTTPException, status
-from sqlalchemy import select, func, and_, or_
+from sqlalchemy import select, func, and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 

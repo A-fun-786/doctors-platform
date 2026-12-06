@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import date, datetime
-from typing import Optional, List, Literal
+from typing import Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.models.staff import is_doctor_role
 

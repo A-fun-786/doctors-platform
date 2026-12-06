@@ -1,6 +1,6 @@
 import io
 import uuid
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor

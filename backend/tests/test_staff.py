@@ -13,7 +13,6 @@ from app.main import app
 from app.models.base import Base
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
-from app.models.staff import StaffMember
 from app.models.appointment import Appointment
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
@@ -881,7 +880,6 @@ def test_case_insensitive_username_uniqueness_enforced(client, test_doctor_and_a
     )
     assert res1.status_code == 201
     assert res1.json()["username"] == "johndoe"
-    staff1_id = res1.json()["id"]
 
     # 2. Attempt to create another staff with lowercase johndoe
     res2 = client.post(

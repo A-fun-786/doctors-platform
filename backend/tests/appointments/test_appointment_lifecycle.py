@@ -8,7 +8,6 @@ from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.tenant import Tenant
-from app.services import appointment_service
 
 
 @pytest.fixture(autouse=True)

@@ -10,7 +10,7 @@ from app.core.cache import set_cached_slots, get_cached_slots
 from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
-from app.services import appointment_service, schedule_service
+from app.services import schedule_service
 from datetime import date, time, datetime
 
 

@@ -13,8 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.exc import OperationalError
 
 from app.core import time as clinic_time
 from app.core.database import Base, create_session_with_retry
@@ -612,3 +611,55 @@ def test_jwt_uses_token_version_claim_and_uploads_sanitize_images(client, auth_d
         files={"file": ("bad.png", io.BytesIO(b"\x89PNG\r\n\x1a\ncorrupted"), "image/png")},
     )
     assert fake_logo.status_code == 400
+
+
+def test_purge_expired_idempotency_records_respects_batch_size_and_active_rows(auth_doctor, test_db):
+    """Verify expired idempotency rows are deleted in bounded batches while active rows survive."""
+    from datetime import datetime, timedelta, timezone
+
+    doctor, _, _ = auth_doctor
+    base_time = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+
+    for idx in range(3):
+        rec = idempotency_service.build_idempotency_record(
+            doctor_id=doctor.id,
+            endpoint="public_book",
+            idempotency_key=f"expired-key-{idx}",
+            request_hash="hash-expired",
+            ttl_seconds=60,
+            now=base_time - timedelta(minutes=10),
+        )
+        test_db.add(rec)
+
+    active_rec = idempotency_service.build_idempotency_record(
+        doctor_id=doctor.id,
+        endpoint="public_book",
+        idempotency_key="active-key",
+        request_hash="hash-active",
+        ttl_seconds=3600,
+        now=base_time,
+    )
+    test_db.add(active_rec)
+    test_db.commit()
+
+    # First batch deletes at most 2 expired rows
+    deleted_batch_1 = idempotency_service.purge_expired_idempotency_records(
+        db=test_db,
+        now=base_time,
+        batch_size=2,
+    )
+    test_db.commit()
+    assert deleted_batch_1 == 2
+
+    # Second batch deletes the remaining 1 expired row
+    deleted_batch_2 = idempotency_service.purge_expired_idempotency_records(
+        db=test_db,
+        now=base_time,
+        batch_size=2,
+    )
+    test_db.commit()
+    assert deleted_batch_2 == 1
+
+    remaining = test_db.query(IdempotencyRecord).filter(IdempotencyRecord.doctor_id == doctor.id).all()
+    assert len(remaining) == 1
+    assert remaining[0].idempotency_key == "active-key"

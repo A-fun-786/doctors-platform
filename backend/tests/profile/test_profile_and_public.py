@@ -9,9 +9,10 @@ from app.core.security import create_access_token
 
 def test_doctor_profile_flow_and_public_sync(client, db_session, monkeypatch):
     # 1. Seed doctor and tenant
-    future_date = (date.today() + timedelta(days=7)).isoformat()
-    while (date.today() + timedelta(days=7)).weekday() == 6:
-        future_date = (date.today() + timedelta(days=8)).isoformat()
+    target_date = date.today() + timedelta(days=7)
+    if target_date.weekday() == 6:
+        target_date += timedelta(days=1)
+    future_date = target_date.isoformat()
     doctor = Doctor(
         email="dr.khan@example.com",
         full_name="Dr. Ahmed Khan",

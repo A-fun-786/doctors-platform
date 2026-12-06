@@ -177,7 +177,6 @@ def update_clinic_settings(
         if tenant.clinic_logo_url
         else None
     )
-    tenant_logo_prefix = f"clinic_logos/clinic_logo_{tenant.id}_"
     fields_set = payload.model_fields_set
     if "clinic_name" in fields_set:
         if payload.clinic_name is None:

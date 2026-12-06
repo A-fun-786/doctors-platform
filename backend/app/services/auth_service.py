@@ -8,7 +8,7 @@ from typing import Optional
 from urllib.parse import quote
 from fastapi import HTTPException, status
 from limits import parse as parse_rate_limit
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
