@@ -483,11 +483,24 @@ class AuthService:
                 detail="Staff account is inactive. Please contact your clinic administrator.",
             )
 
+        login_fail_item = parse_rate_limit(settings.STAFF_LOGIN_MAX_FAILS)
+        login_key_id = staff.username.lower() if staff.username else str(staff.id)
+        login_fail_key = f"staff-login-fail:{login_key_id}"
+        if not limiter._limiter.test(login_fail_item, login_fail_key):
+            logger.warning("staff_login_locked", staff_id=str(staff.id), success=False)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is temporarily locked due to repeated failed login attempts. Please try again later.",
+            )
+
         if not staff.hashed_password or not verify_password(password, staff.hashed_password):
+            limiter._limiter.hit(login_fail_item, login_fail_key)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid User ID or password",
             )
+
+        limiter._limiter.clear(login_fail_item, login_fail_key)
 
         clinic_doctor = staff.doctor or db.query(Doctor).filter(Doctor.id == staff.doctor_id).first()
         if not clinic_doctor or not clinic_doctor.is_active:
@@ -1576,6 +1589,8 @@ class AuthService:
         db.expire(staff)
 
         limiter._limiter.clear(fail_limit_item, fail_key)
+        login_fail_item = parse_rate_limit(settings.STAFF_LOGIN_MAX_FAILS)
+        limiter._limiter.clear(login_fail_item, f"staff-login-fail:{norm_username}")
         logger.info(
             "staff_reset_password_succeeded",
             staff_id=str(staff.id),

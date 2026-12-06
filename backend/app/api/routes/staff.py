@@ -133,9 +133,11 @@ def get_staff_reset_code(
         )
 
     settings = get_settings()
-    # Clinic owner issuing a fresh code clears any prior per-User-ID brute-force lockout
+    # Clinic owner issuing a fresh code clears any prior per-User-ID brute-force lockouts
     fail_limit_item = parse_rate_limit(settings.STAFF_RESET_MAX_FAILS)
     limiter._limiter.clear(fail_limit_item, f"staff-reset-fail:{staff.username.lower()}")
+    login_fail_item = parse_rate_limit(settings.STAFF_LOGIN_MAX_FAILS)
+    limiter._limiter.clear(login_fail_item, f"staff-login-fail:{staff.username.lower()}")
     code, expires_at = current_reset_code(staff)
     response.headers["Cache-Control"] = "no-store"
     logger.info(

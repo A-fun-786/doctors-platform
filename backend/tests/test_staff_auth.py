@@ -1129,3 +1129,62 @@ def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture,
     assert me_a_after.json()["avatar_url"] is None
 
 
+def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, doctor_fixture):
+    """Repeated failed staff login attempts lock the account across IPs and clear on reset code issuance."""
+    doctor, owner_headers = doctor_fixture
+    staff_res = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Lockout Staff",
+            "role": "Receptionist",
+            "department": "Front Desk",
+            "phone": "+919876543210",
+            "can_login": True,
+            "username": "lockout.staff",
+        },
+        headers=owner_headers,
+    )
+    assert staff_res.status_code == 201
+    staff_id = staff_res.json()["id"]
+
+    code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=owner_headers)
+    assert code_res.status_code == 200
+    reset_res = client.post(
+        "/api/v1/auth/staff/reset-password",
+        json={
+            "username": "lockout.staff",
+            "code": code_res.json()["code"],
+            "new_password": "StrongStaff@123",
+        },
+    )
+    assert reset_res.status_code == 200
+
+    # 5 failed login attempts from distinct IPs trigger per-account lockout on 6th attempt
+    for i in range(5):
+        res = client.post(
+            "/api/v1/auth/login",
+            json={"email": "lockout.staff", "password": "WrongPassword@1", "portal_type": "staff"},
+            headers={"X-Forwarded-For": f"198.51.100.{i + 10}"},
+        )
+        assert res.status_code == 401
+
+    locked_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "lockout.staff", "password": "StrongStaff@123", "portal_type": "staff"},
+        headers={"X-Forwarded-For": "198.51.100.99"},
+    )
+    assert locked_res.status_code == 403
+    assert "temporarily locked" in locked_res.json()["detail"].lower()
+
+    # Clinic owner issuing a fresh reset code unlocks the staff account
+    unlock_code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=owner_headers)
+    assert unlock_code_res.status_code == 200
+
+    ok_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "lockout.staff", "password": "StrongStaff@123", "portal_type": "staff"},
+        headers={"X-Forwarded-For": "198.51.100.100"},
+    )
+    assert ok_res.status_code == 200
+
+

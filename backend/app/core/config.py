@@ -56,9 +56,10 @@ class Settings(BaseSettings):
     TRUSTED_PROXY_COUNT: int = 0
     REDIS_URL: str = ""
 
-    # Staff Password Reset Codes
+    # Staff Password Reset Codes & Login Lockout
     STAFF_RESET_CODE_STEP_SECONDS: int = 300
     STAFF_RESET_MAX_FAILS: str = "5/15 minutes"
+    STAFF_LOGIN_MAX_FAILS: str = "5/15 minutes"
 
     # Idempotency
     IDEMPOTENCY_TTL_SECONDS: int = 86400
@@ -186,6 +187,9 @@ class Settings(BaseSettings):
 
             if "TRUSTED_PROXY_COUNT" not in self.model_fields_set and self.TRUSTED_PROXY_COUNT == 0:
                 self.TRUSTED_PROXY_COUNT = 1
+
+            if "REQUIRE_EMAIL_VERIFICATION" not in self.model_fields_set:
+                self.REQUIRE_EMAIL_VERIFICATION = True
 
             sender = self.EMAIL_FROM.strip() if self.EMAIL_FROM else ""
             from email.utils import parseaddr
