@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import vm from "node:vm";
 import ts from "typescript";
 
 const root = process.cwd();
