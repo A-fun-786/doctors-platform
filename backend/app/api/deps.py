@@ -49,7 +49,7 @@ def get_current_doctor(
     if user_type == "staff":
         staff = (
             db.query(StaffMember)
-            .options(joinedload(StaffMember.doctor))
+            .options(joinedload(StaffMember.doctor).joinedload(Doctor.tenant))
             .filter(StaffMember.id == user_id)
             .first()
         )
@@ -115,7 +115,12 @@ def get_current_doctor(
         return doctor
 
     # Handle Doctor Owner authentication
-    doctor = db.query(Doctor).filter(Doctor.id == user_id).first()
+    doctor = (
+        db.query(Doctor)
+        .options(joinedload(Doctor.tenant))
+        .filter(Doctor.id == user_id)
+        .first()
+    )
     if doctor is None:
         raise credentials_exception
     if not doctor.is_active:

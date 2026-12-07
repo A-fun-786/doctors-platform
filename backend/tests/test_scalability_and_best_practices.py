@@ -418,3 +418,59 @@ def test_slot_cache_thread_safety_under_concurrent_rw_and_invalidation():
         for f in futures:
             f.result()
 
+
+def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
+    """Ensure a 31-day calendar request executes a bounded O(1) number of SQL queries."""
+    doctor, _, staff_doctors, headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=2,
+    )
+    start_day = date(2026, 11, 1)
+    for offset in range(31):
+        d = start_day + timedelta(days=offset)
+        db_session.add(
+            Schedule(
+                doctor_id=doctor.id,
+                date=d,
+                start_time=time(9, 0),
+                end_time=time(11, 0),
+                type="AVAILABLE",
+            )
+        )
+        db_session.add(
+            Appointment(
+                doctor_id=doctor.id,
+                staff_id=staff_doctors[0].id,
+                patient_id=uuid.uuid4(),
+                patient_name=f"Cal Patient {offset}",
+                date=d,
+                start_time=time(9, 0),
+                end_time=time(9, 30),
+                status="BOOKED",
+            )
+        )
+    db_session.commit()
+
+    query_count = 0
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_queries)
+    try:
+        res = client.get(
+            "/api/v1/doctor/calendar?from=2026-11-01&to=2026-12-01",
+            headers=headers,
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_queries)
+
+    assert res.status_code == 200
+    dates = res.json()["dates"]
+    assert len(dates) == 31
+    assert query_count <= 8, f"Expected O(1) bounded calendar queries (<= 8), got {query_count}"
+
+
