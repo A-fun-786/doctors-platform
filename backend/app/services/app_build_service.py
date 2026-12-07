@@ -266,7 +266,6 @@ def run_gradle_build(build_id: str, workspace_path: Path, identity: Dict[str, st
             with _LOCK:
                 _BUILD_TASKS[build_id]["status"] = "failed"
                 _BUILD_TASKS[build_id]["error"] = f"Gradle compilation exited with code {proc.returncode}.\n{last_log}"
-                _BUILD_TASKS[build_id]["workspace_path"] = str(workspace_path)
 
     except subprocess.TimeoutExpired:
         with _LOCK:
@@ -276,6 +275,9 @@ def run_gradle_build(build_id: str, workspace_path: Path, identity: Dict[str, st
         with _LOCK:
             _BUILD_TASKS[build_id]["status"] = "failed"
             _BUILD_TASKS[build_id]["error"] = str(e)
+    finally:
+        if workspace_path.exists():
+            shutil.rmtree(workspace_path, ignore_errors=True)
 
 
 def get_build_logs(build_id: str) -> str:

@@ -180,3 +180,59 @@ def test_app_build_routes(client, db_session, monkeypatch):
     )
     assert res_other_logs.status_code == 404
 
+
+def test_run_gradle_build_cleans_workspace_on_success_and_failure(tmp_path, monkeypatch):
+    """Verify run_gradle_build always removes workspace_path in finally (success, failure, timeout)."""
+    import subprocess
+    from unittest.mock import MagicMock
+    from app.services import app_build_service
+
+    apks_dir = tmp_path / "apks"
+    logs_dir = tmp_path / "logs"
+    apks_dir.mkdir()
+    logs_dir.mkdir()
+    monkeypatch.setattr(app_build_service, "APKS_DIR", apks_dir)
+    monkeypatch.setattr(app_build_service, "LOGS_DIR", logs_dir)
+
+    identity = {
+        "app_name": "Test Clinic",
+        "package_name": "com.docspace.test.clinic",
+        "clinic_segment": "testclinic",
+    }
+
+    # 1. Success path copies APK and removes workspace
+    ws_ok = tmp_path / "ws_ok"
+    apk_out = ws_ok / "app" / "build" / "outputs" / "apk" / "release"
+    apk_out.mkdir(parents=True)
+    (apk_out / "app-release.apk").write_bytes(b"dummy-apk")
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=0))
+        app_build_service.run_gradle_build("build-ok-1234", ws_ok, identity)
+
+    assert not ws_ok.exists()
+    assert (apks_dir / "testclinic_build-ok.apk").exists()
+
+    # 2. Failure path removes workspace
+    ws_fail = tmp_path / "ws_fail"
+    ws_fail.mkdir()
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=1))
+        app_build_service.run_gradle_build("build-fail-1234", ws_fail, identity)
+
+    assert not ws_fail.exists()
+
+    # 3. Timeout path removes workspace
+    ws_timeout = tmp_path / "ws_timeout"
+    ws_timeout.mkdir()
+
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="./gradlew", timeout=300)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", raise_timeout)
+        app_build_service.run_gradle_build("build-timeout-1234", ws_timeout, identity)
+
+    assert not ws_timeout.exists()
+
+
