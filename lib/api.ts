@@ -450,6 +450,62 @@ export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
   token?: string;
+  timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
+}
+
+const DEFAULT_GET_TIMEOUT_MS = 10_000;
+const DEFAULT_MUTATION_TIMEOUT_MS = 20_000;
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const callerSignal = init.signal;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new Error("Request timed out. Please check your connection and try again.");
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+  }
 }
 
 export class ApiError extends Error {
@@ -470,10 +526,25 @@ export async function apiFetch<T = unknown>(
   endpoint: string,
   options: ApiFetchOptions = {}
 ): Promise<T> {
-  const { requireAuth = false, token, headers = {}, ...customInit } = options;
+  const {
+    requireAuth = false,
+    token,
+    headers = {},
+    timeoutMs,
+    retries,
+    retryDelayMs,
+    ...customInit
+  } = options;
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const method = (customInit.method || "GET").toUpperCase();
   const url = endpoint.startsWith("http") ? endpoint : `${API_URL}${endpoint}`;
+  const effectiveTimeoutMs =
+    timeoutMs ??
+    (method === "GET" || method === "HEAD"
+      ? DEFAULT_GET_TIMEOUT_MS
+      : DEFAULT_MUTATION_TIMEOUT_MS);
+  const maxRetries = method === "GET" ? (retries ?? 2) : 0;
+  const baseRetryDelayMs = retryDelayMs ?? 250;
 
   const requestHeaders: Record<string, string> = {
     "X-Request-ID": requestId,
@@ -511,15 +582,46 @@ export async function apiFetch<T = unknown>(
   });
 
   try {
-    const response = await fetch(url, {
-      ...customInit,
-      body,
-      headers: requestHeaders,
-    });
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        const jitter = Math.floor(Math.random() * 100);
+        const backoff = Math.min(2000, baseRetryDelayMs * 2 ** (attempt - 1)) + jitter;
+        await delay(backoff);
+        if (customInit.signal?.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+      }
 
-    const durationMs = performance.now() - startTime;
+      let response: Response;
+      try {
+        response = await fetchWithTimeout(
+          url,
+          {
+            ...customInit,
+            body,
+            headers: requestHeaders,
+          },
+          effectiveTimeoutMs
+        );
+      } catch (fetchErr: unknown) {
+        if (attempt < maxRetries && !customInit.signal?.aborted) {
+          continue;
+        }
+        throw fetchErr;
+      }
 
-    if (!response.ok) {
+      const durationMs = performance.now() - startTime;
+
+      if (
+        !response.ok &&
+        RETRYABLE_STATUS_CODES.has(response.status) &&
+        attempt < maxRetries &&
+        !customInit.signal?.aborted
+      ) {
+        continue;
+      }
+
+      if (!response.ok) {
       if (requireAuth && response.status === 401) {
         removeAuthToken();
         logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
@@ -599,11 +701,14 @@ export async function apiFetch<T = unknown>(
       requestId,
     });
 
-    if (response.status === 204) {
-      return undefined as unknown as T;
+      if (response.status === 204) {
+        return undefined as unknown as T;
+      }
+
+      return (await response.json()) as T;
     }
 
-    return (await response.json()) as T;
+    throw new Error("Request failed after maximum retry attempts");
   } catch (err: unknown) {
     const durationMs = performance.now() - startTime;
     if (
