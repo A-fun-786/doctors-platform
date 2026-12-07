@@ -13,22 +13,21 @@ def get_client_ip(request: Request) -> str:
     """
     Extract the client IP address considering trusted reverse proxy headers
     (X-Forwarded-For, X-Real-IP), falling back to request.client.host.
-    When TRUSTED_PROXY_COUNT > 0 (default 1 in production), selects the rightmost
-    untrusted hop to prevent client X-Forwarded-For spoofing.
+    Proxy headers are only honored when TRUSTED_PROXY_COUNT > 0 (default 1 in
+    production), selecting the rightmost untrusted hop to prevent header spoofing.
     """
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        hops = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
-        if hops:
-            trusted_count = int(getattr(get_settings(), "TRUSTED_PROXY_COUNT", 0) or 0)
-            if trusted_count > 0:
+    trusted_count = int(getattr(get_settings(), "TRUSTED_PROXY_COUNT", 0) or 0)
+    if trusted_count > 0:
+        forwarded_for = request.headers.get("X-Forwarded-For")
+        if forwarded_for:
+            hops = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
+            if hops:
                 idx = max(0, len(hops) - trusted_count)
                 return hops[idx]
-            return hops[0]
 
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip and real_ip.strip():
-        return real_ip.strip()
+        real_ip = request.headers.get("X-Real-IP")
+        if real_ip and real_ip.strip():
+            return real_ip.strip()
 
     if request.client and request.client.host:
         return request.client.host
@@ -41,6 +40,7 @@ limiter = Limiter(
     key_func=get_client_ip,
     default_limits=[settings.RATE_LIMIT_GLOBAL],
     storage_uri=settings.REDIS_URL.strip() if settings.REDIS_URL and settings.REDIS_URL.strip() else "memory://",
+    strategy="moving-window",
 )
 
 
