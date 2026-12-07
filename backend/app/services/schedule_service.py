@@ -22,6 +22,17 @@ def _minutes_to_time_str(m: int) -> str:
     return f"{hours:02d}:{minutes:02d}"
 
 
+def lock_doctor_for_scheduling(db: Session, doctor_id: uuid.UUID) -> None:
+    """
+    Serialize schedule mutations and appointment bookings per clinic on PostgreSQL
+    using SELECT ... FOR UPDATE on the parent Doctor row to prevent TOCTOU races.
+    No-op on SQLite where database-level write locking already serializes writers.
+    """
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.query(Doctor.id).filter(Doctor.id == doctor_id).with_for_update().first()
+
+
 def create_schedule_entries(
     doctor_id: uuid.UUID,
     entries: List[ScheduleCreateRequest],
@@ -31,6 +42,7 @@ def create_schedule_entries(
     Create one or more schedule entries for a doctor.
     Validates time range and rejects overlapping AVAILABLE windows.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     available_by_date: Dict[date, List[ScheduleCreateRequest]] = {}
 
     for entry in entries:
@@ -131,6 +143,7 @@ def delete_schedule_entry(
     Delete a single schedule entry belonging to the doctor.
     Raises 404 if not found or owned by another doctor.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     record = (
         db.query(Schedule)
         .filter(Schedule.id == schedule_id)

@@ -555,3 +555,22 @@ def test_database_trigger_blocks_raw_overlapping_update(db_session, clinic_setup
     db_session.rollback()
 
     assert "Slot overlap detected" in str(exc_info.value)
+
+
+def test_lock_doctor_for_scheduling_uses_for_update_on_postgres():
+    """On PostgreSQL, lock_doctor_for_scheduling issues SELECT ... FOR UPDATE on Doctor."""
+    from unittest.mock import MagicMock
+    from app.services.schedule_service import lock_doctor_for_scheduling
+
+    mock_db = MagicMock()
+    mock_bind = MagicMock()
+    mock_bind.dialect.name = "postgresql"
+    mock_db.get_bind.return_value = mock_bind
+
+    doc_id = uuid.uuid4()
+    lock_doctor_for_scheduling(mock_db, doc_id)
+
+    mock_db.query.assert_called_once_with(Doctor.id)
+    mock_db.query.return_value.filter.return_value.with_for_update.assert_called_once_with()
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.assert_called_once_with()
+

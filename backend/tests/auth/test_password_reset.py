@@ -638,3 +638,26 @@ def test_reset_password_email_delivery_failure_503(db_session):
         assert len(tokens) == 0
     finally:
         email_service.set_backend(prev_backend)
+
+
+def test_increment_doctor_failed_attempts_is_atomic(db_session):
+    """Atomic SQL increment preserves DB counter even if in-memory instance attribute is stale."""
+    from sqlalchemy import update as sql_update
+    from app.services.auth_service import _increment_doctor_failed_attempts
+
+    doc = create_test_doctor(db_session)
+    assert doc.failed_login_attempts == 0
+
+    # Simulate another concurrent request updating DB to 3 without refreshing `doc`
+    db_session.execute(
+        sql_update(Doctor).where(Doctor.id == doc.id).values(failed_login_attempts=3),
+        execution_options={"synchronize_session": False},
+    )
+    db_session.flush()
+    assert doc.failed_login_attempts == 0  # stale in-memory value
+
+    # Atomic SQL update must increment 3 -> 4, not 0 -> 1
+    assert _increment_doctor_failed_attempts(db_session, doc) == 4
+    assert doc.failed_login_attempts == 4
+    assert _increment_doctor_failed_attempts(db_session, doc) == 5
+

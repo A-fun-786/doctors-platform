@@ -51,6 +51,17 @@ _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
 _DUMMY_STAFF = SimpleNamespace(id=uuid.UUID(int=0), token_version=0)
 
 
+def _increment_doctor_failed_attempts(db: Session, doctor: Doctor) -> int:
+    """Atomically increment Doctor.failed_login_attempts in SQL and return the updated count."""
+    db.query(Doctor).filter(Doctor.id == doctor.id).update(
+        {Doctor.failed_login_attempts: func.coalesce(Doctor.failed_login_attempts, 0) + 1},
+        synchronize_session="fetch",
+    )
+    db.flush()
+    db.refresh(doctor, attribute_names=["failed_login_attempts"])
+    return int(doctor.failed_login_attempts or 0)
+
+
 def slugify(text: str) -> str:
     """Generate a URL-friendly slug from text."""
     # Convert to lowercase and replace accents/special characters
@@ -641,8 +652,8 @@ class AuthService:
             )
 
         if not verify_password(password, doctor.hashed_password):
-            doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-            if doctor.failed_login_attempts >= 5:
+            attempts = _increment_doctor_failed_attempts(db, doctor)
+            if attempts >= 5:
                 doctor.locked_until = now + timedelta(minutes=15)
             db.commit()
             raise HTTPException(
@@ -768,8 +779,8 @@ class AuthService:
         # Handle invalid token or mismatched doctor
         if not token_record or not doctor:
             if doctor:
-                doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-                if doctor.failed_login_attempts >= 5:
+                attempts = _increment_doctor_failed_attempts(db, doctor)
+                if attempts >= 5:
                     db.query(EmailVerificationToken).filter(
                         EmailVerificationToken.doctor_id == doctor.id,
                         EmailVerificationToken.purpose == "email_verification",
@@ -1199,8 +1210,8 @@ class AuthService:
         # Handle invalid token or mismatched doctor (brute-force protection)
         if not token_record or not doctor:
             if doctor:
-                doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-                if doctor.failed_login_attempts >= 5:
+                attempts = _increment_doctor_failed_attempts(db, doctor)
+                if attempts >= 5:
                     db.query(EmailVerificationToken).filter(
                         EmailVerificationToken.doctor_id == doctor.id,
                         EmailVerificationToken.purpose == "password_reset",

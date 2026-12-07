@@ -19,6 +19,7 @@ from app.schemas.appointment import (
 )
 from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
+from app.services.schedule_service import lock_doctor_for_scheduling
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +189,7 @@ def _stage_appointment(
     Validate appointment constraints and stage a new Appointment on the session
     without committing.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     staff = (
         db.query(StaffMember)
         .filter(
@@ -216,6 +218,8 @@ def _stage_appointment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Staff member {staff.full_name} is not a clinical practitioner",
         )
+
+    lock_doctor_for_scheduling(db, doctor_id)
 
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
@@ -548,6 +552,8 @@ def reschedule_appointment(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Selected staff member is not a clinical practitioner",
             )
+
+    lock_doctor_for_scheduling(db, doctor_id)
 
     _validate_slot_against_schedule(
         doctor_id=doctor_id,

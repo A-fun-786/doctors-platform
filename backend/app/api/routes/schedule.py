@@ -226,6 +226,7 @@ def update_doctor_working_hours(
     Update recurring shift schedule and closed days for the authenticated doctor.
     Enforces time constraints, 30m intervals, shift count limit (<= 4), and invalidates slot cache.
     """
+    schedule_service.lock_doctor_for_scheduling(db, current_doctor.id)
     working_hours_dict = payload.model_dump()
     current_doctor.working_hours = working_hours_dict
     db.add(current_doctor)
