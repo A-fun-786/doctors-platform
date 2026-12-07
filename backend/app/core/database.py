@@ -2,8 +2,6 @@ from contextlib import contextmanager
 from typing import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
-from sqlalchemy.exc import OperationalError
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 from app.core.config import get_settings
 
 from app.models.base import Base
@@ -34,14 +32,11 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
 
 
-@retry(
-    reraise=True,
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=0.1, min=0.1, max=1.0),
-    retry=retry_if_exception_type(OperationalError),
-)
 def create_session_with_retry() -> Session:
-    """Create a database session (connection health is verified on checkout via pool_pre_ping=True)."""
+    """
+    Create a database session.
+    Connection liveness is checked on pool checkout via engine `pool_pre_ping=True`.
+    """
     return SessionLocal()
 
 

@@ -550,22 +550,18 @@ def test_public_slot_caching_and_invalidation(client, auth_doctor, test_db):
     assert len(slots2) == 4
 
 
-def test_database_retry_mechanism():
-    """Verify create_session_with_retry retries on transient OperationalError."""
-    attempt_count = 0
-
-    def mock_session():
-        nonlocal attempt_count
-        attempt_count += 1
-        if attempt_count < 3:
-            raise OperationalError("transient failure", params=None, orig=Exception("DB reset"))
-        mock_sess = MagicMock()
-        return mock_sess
-
-    with patch("app.core.database.SessionLocal", side_effect=mock_session):
+def test_database_pool_pre_ping_and_session_creation():
+    """Verify database engine uses pool_pre_ping=True and create_session_with_retry creates a clean session."""
+    from app.core.database import engine
+    assert engine.pool._pre_ping is True
+    assert not hasattr(create_session_with_retry, "retry"), (
+        "create_session_with_retry must not wrap lazy SessionLocal() in a misleading no-op retry"
+    )
+    mock_sess = MagicMock()
+    with patch("app.core.database.SessionLocal", return_value=mock_sess) as mock_factory:
         sess = create_session_with_retry()
-        assert sess is not None
-        assert attempt_count == 3
+        assert sess is mock_sess
+        mock_factory.assert_called_once_with()
 
 
 def test_jwt_uses_token_version_claim_and_uploads_sanitize_images(client, auth_doctor, tmp_path, monkeypatch):
