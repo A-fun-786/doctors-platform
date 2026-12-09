@@ -574,3 +574,48 @@ def test_lock_doctor_for_scheduling_uses_for_update_on_postgres():
     mock_db.query.return_value.filter.return_value.with_for_update.assert_called_once_with()
     mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.assert_called_once_with()
 
+
+def test_lock_doctor_for_scheduling_noop_on_sqlite_and_called_once_per_booking(
+    db_session, clinic_setup, monkeypatch
+):
+    """Verify lock helper is a no-op on SQLite and invoked once per _stage_appointment."""
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from app.schemas.appointment import AppointmentCreateRequest
+    from app.services import appointment_service
+    from app.services.schedule_service import lock_doctor_for_scheduling
+
+    mock_sqlite_db = MagicMock()
+    mock_sqlite_bind = MagicMock()
+    mock_sqlite_bind.dialect.name = "sqlite"
+    mock_sqlite_db.get_bind.return_value = mock_sqlite_bind
+    lock_doctor_for_scheduling(mock_sqlite_db, uuid.uuid4())
+    mock_sqlite_db.query.assert_not_called()
+
+    lock_calls = []
+    orig_lock = appointment_service.lock_doctor_for_scheduling
+
+    def spy_lock(db, doctor_id):
+        lock_calls.append(doctor_id)
+        return orig_lock(db, doctor_id)
+
+    monkeypatch.setattr(appointment_service, "lock_doctor_for_scheduling", spy_lock)
+
+    doctor = clinic_setup["doctor"]
+    staff_a = clinic_setup["staff"]
+    booking_date = date.today() + timedelta(days=5)
+    payload = AppointmentCreateRequest(
+        patient_name="Lock Spy Patient",
+        date=booking_date,
+        start_time=time(10, 0),
+        end_time=time(10, 30),
+        staff_id=staff_a.id,
+    )
+    appointment_service.create_appointment(
+        doctor_id=doctor.id,
+        payload=payload,
+        db=db_session,
+        now=datetime.combine(booking_date - timedelta(days=1), time(9, 0), tzinfo=timezone.utc),
+    )
+    assert lock_calls == [doctor.id], f"Expected exactly 1 scheduling lock call, got {len(lock_calls)}"
+

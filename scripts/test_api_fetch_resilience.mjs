@@ -129,11 +129,111 @@ async function runTests() {
         /Request timed out/
       );
     });
+
+    await testCase("Caller AbortSignal aborts without retrying or misreporting timeout", async () => {
+      let calls = 0;
+      const callerController = new AbortController();
+
+      globalThis.fetch = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          calls++;
+          init.signal.addEventListener("abort", () => {
+            reject(new DOMException("Caller cancelled", "AbortError"));
+          });
+        });
+
+      setTimeout(() => callerController.abort(), 15);
+
+      await assert.rejects(
+        () =>
+          api.apiFetch("/api/v1/health", {
+            method: "GET",
+            signal: callerController.signal,
+            timeoutMs: 5000,
+            retries: 2,
+            retryDelayMs: 5,
+          }),
+        (err) => err.name === "AbortError" && !/Request timed out/.test(err.message)
+      );
+      assert.equal(calls, 1);
+    });
+
+    await testCase("GET retries transient network errors and succeeds", async () => {
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls++;
+        if (calls === 1) {
+          throw new TypeError("fetch failed");
+        }
+        return new Response(JSON.stringify({ recovered: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      const res = await api.apiFetch("/api/v1/health", {
+        method: "GET",
+        retryDelayMs: 0,
+      });
+      assert.deepEqual(res, { recovered: true });
+      assert.equal(calls, 2);
+    });
+
+    await testCase("GET exhausting retries on 503 throws ApiError(503)", async () => {
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls++;
+        return new Response(JSON.stringify({ detail: "Still unavailable" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      await assert.rejects(
+        () =>
+          api.apiFetch("/api/v1/health", {
+            method: "GET",
+            retries: 2,
+            retryDelayMs: 0,
+          }),
+        (err) => err instanceof api.ApiError && err.status === 503
+      );
+      assert.equal(calls, 3);
+    });
+
+    await testCase("Caller AbortSignal cancels immediately during retry backoff", async () => {
+      let calls = 0;
+      const callerController = new AbortController();
+
+      globalThis.fetch = async () => {
+        calls++;
+        setTimeout(() => callerController.abort(), 15);
+        return new Response(JSON.stringify({ detail: "Upstream unavailable" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      const started = performance.now();
+      await assert.rejects(
+        () =>
+          api.apiFetch("/api/v1/health", {
+            method: "GET",
+            signal: callerController.signal,
+            retries: 2,
+            retryDelayMs: 2000,
+          }),
+        (err) => err.name === "AbortError"
+      );
+      const elapsed = performance.now() - started;
+      assert.equal(calls, 1);
+      assert.ok(elapsed < 500, `Expected immediate backoff abort, took ${elapsed}ms`);
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
 
-  console.log(`Scorecard: ${passed}/3 checks passed`);
+  console.log(`Scorecard: ${passed}/7 checks passed`);
 }
 
 runTests();

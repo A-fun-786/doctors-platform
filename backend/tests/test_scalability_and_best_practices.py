@@ -420,14 +420,15 @@ def test_slot_cache_thread_safety_under_concurrent_rw_and_invalidation():
 
 
 def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
-    """Ensure a 31-day calendar request executes a bounded O(1) number of SQL queries."""
+    """Ensure a 31-day future calendar request executes O(1) SQL queries and computes accurate slots."""
     doctor, _, staff_doctors, headers = _seed_practice_with_appointments(
         db_session,
         booked_count=0,
         completed_count=0,
         staff_count=2,
     )
-    start_day = date(2026, 11, 1)
+    start_day = date.today() + timedelta(days=1)
+    end_day = start_day + timedelta(days=30)
     for offset in range(31):
         d = start_day + timedelta(days=offset)
         db_session.add(
@@ -459,10 +460,11 @@ def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
         nonlocal query_count
         query_count += 1
 
+    # 1. Clinic-wide calendar (staff_id omitted): 2 active staff doctors, 1 booked at 09:00 -> 4 available slots/day
     event.listen(test_engine, "before_cursor_execute", count_queries)
     try:
         res = client.get(
-            "/api/v1/doctor/calendar?from=2026-11-01&to=2026-12-01",
+            f"/api/v1/doctor/calendar?from={start_day.isoformat()}&to={end_day.isoformat()}",
             headers=headers,
         )
     finally:
@@ -472,5 +474,34 @@ def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
     dates = res.json()["dates"]
     assert len(dates) == 31
     assert query_count <= 8, f"Expected O(1) bounded calendar queries (<= 8), got {query_count}"
+    for day_entry in dates:
+        avail = [ev["start"] for ev in day_entry["events"] if ev["type"] == "AVAILABLE"]
+        assert avail == ["09:00", "09:30", "10:00", "10:30"]
+
+    # 2. Specific practitioner calendar (staff_id provided): staff_doctors[0] is booked at 09:00 -> 3 available slots/day
+    staff_query_count = 0
+
+    def count_staff_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal staff_query_count
+        staff_query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_staff_queries)
+    try:
+        res_staff = client.get(
+            f"/api/v1/doctor/calendar?from={start_day.isoformat()}&to={end_day.isoformat()}&staff_id={staff_doctors[0].id}",
+            headers=headers,
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_staff_queries)
+
+    assert res_staff.status_code == 200
+    staff_dates = res_staff.json()["dates"]
+    assert len(staff_dates) == 31
+    assert staff_query_count <= 8, (
+        f"Expected O(1) bounded staff calendar queries (<= 8), got {staff_query_count}"
+    )
+    for day_entry in staff_dates:
+        avail = [ev["start"] for ev in day_entry["events"] if ev["type"] == "AVAILABLE"]
+        assert avail == ["09:30", "10:00", "10:30"]
 
 

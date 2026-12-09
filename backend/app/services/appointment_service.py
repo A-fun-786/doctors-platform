@@ -219,8 +219,6 @@ def _stage_appointment(
             detail=f"Staff member {staff.full_name} is not a clinical practitioner",
         )
 
-    lock_doctor_for_scheduling(db, doctor_id)
-
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
         slot_date=payload.date,

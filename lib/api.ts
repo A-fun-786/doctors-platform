@@ -459,8 +459,25 @@ const DEFAULT_GET_TIMEOUT_MS = 10_000;
 const DEFAULT_MUTATION_TIMEOUT_MS = 20_000;
 const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
 }
 
 async function fetchWithTimeout(
@@ -543,8 +560,8 @@ export async function apiFetch<T = unknown>(
     (method === "GET" || method === "HEAD"
       ? DEFAULT_GET_TIMEOUT_MS
       : DEFAULT_MUTATION_TIMEOUT_MS);
-  const maxRetries = method === "GET" ? (retries ?? 2) : 0;
-  const baseRetryDelayMs = retryDelayMs ?? 250;
+  const maxRetries = method === "GET" ? Math.max(0, retries ?? 2) : 0;
+  const baseRetryDelayMs = Math.max(0, retryDelayMs ?? 250);
 
   const requestHeaders: Record<string, string> = {
     "X-Request-ID": requestId,
@@ -584,12 +601,10 @@ export async function apiFetch<T = unknown>(
   try {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (attempt > 0) {
-        const jitter = Math.floor(Math.random() * 100);
+        const maxJitter = Math.min(100, baseRetryDelayMs);
+        const jitter = maxJitter > 0 ? Math.floor(Math.random() * maxJitter) : 0;
         const backoff = Math.min(2000, baseRetryDelayMs * 2 ** (attempt - 1)) + jitter;
-        await delay(backoff);
-        if (customInit.signal?.aborted) {
-          throw new DOMException("The operation was aborted.", "AbortError");
-        }
+        await delay(backoff, customInit.signal);
       }
 
       let response: Response;
@@ -605,6 +620,11 @@ export async function apiFetch<T = unknown>(
         );
       } catch (fetchErr: unknown) {
         if (attempt < maxRetries && !customInit.signal?.aborted) {
+          logger.warn("ApiClient", `Retrying ${method} ${endpoint} after network/timeout error`, {
+            attempt: attempt + 1,
+            maxRetries,
+            requestId,
+          });
           continue;
         }
         throw fetchErr;
@@ -618,88 +638,95 @@ export async function apiFetch<T = unknown>(
         attempt < maxRetries &&
         !customInit.signal?.aborted
       ) {
+        void response.body?.cancel().catch(() => {});
+        logger.warn("ApiClient", `Retrying ${method} ${endpoint} after HTTP ${response.status}`, {
+          attempt: attempt + 1,
+          maxRetries,
+          status: response.status,
+          requestId,
+        });
         continue;
       }
 
       if (!response.ok) {
-      if (requireAuth && response.status === 401) {
-        removeAuthToken();
-        logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
-          status: response.status,
-          durationMs,
-          requestId,
-        });
-        throw new Error("Session expired. Please log in again.");
-      }
+        if (requireAuth && response.status === 401) {
+          removeAuthToken();
+          logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
+            status: response.status,
+            durationMs,
+            requestId,
+          });
+          throw new Error("Session expired. Please log in again.");
+        }
 
-      let errorDetail = `Request failed with status ${response.status}`;
-      try {
-        const errorData = await response.json();
-        if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
-          errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
-        } else if (errorData?.detail) {
-          if (typeof errorData.detail === "string") {
-            errorDetail = errorData.detail;
-          } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
-            const firstErr = errorData.detail[0];
-            errorDetail = firstErr?.msg
-              ? firstErr.msg.replace(/^Value error,\s*/i, "")
-              : JSON.stringify(errorData.detail);
-          } else {
-            errorDetail = JSON.stringify(errorData.detail);
+        let errorDetail = `Request failed with status ${response.status}`;
+        try {
+          const errorData = await response.json();
+          if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
+            errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
+          } else if (errorData?.detail) {
+            if (typeof errorData.detail === "string") {
+              errorDetail = errorData.detail;
+            } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
+              const firstErr = errorData.detail[0];
+              errorDetail = firstErr?.msg
+                ? firstErr.msg.replace(/^Value error,\s*/i, "")
+                : JSON.stringify(errorData.detail);
+            } else {
+              errorDetail = JSON.stringify(errorData.detail);
+            }
+          } else if (errorData?.error && typeof errorData.error === "string") {
+            errorDetail = errorData.error;
           }
-        } else if (errorData?.error && typeof errorData.error === "string") {
-          errorDetail = errorData.error;
+        } catch {
+          // Fallback to generic message
         }
-      } catch {
-        // Fallback to generic message
-      }
 
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After") || response.headers.get("retry-after");
-        let cooldownMsg = "";
-        if (retryAfter) {
-          const seconds = parseInt(retryAfter, 10);
-          if (!isNaN(seconds) && seconds > 0) {
-            cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
+        if (response.status === 429) {
+          const retryAfter = response.headers.get("Retry-After") || response.headers.get("retry-after");
+          let cooldownMsg = "";
+          if (retryAfter) {
+            const seconds = parseInt(retryAfter, 10);
+            if (!isNaN(seconds) && seconds > 0) {
+              cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
+            }
+          }
+          if (errorDetail.startsWith("Request failed with status 429")) {
+            errorDetail = cooldownMsg || "Too many requests. Please wait a moment before trying again.";
+          } else if (cooldownMsg && !errorDetail.toLowerCase().includes("wait") && !errorDetail.toLowerCase().includes("second")) {
+            errorDetail = `${errorDetail}. ${cooldownMsg}`;
           }
         }
-        if (errorDetail.startsWith("Request failed with status 429")) {
-          errorDetail = cooldownMsg || "Too many requests. Please wait a moment before trying again.";
-        } else if (cooldownMsg && !errorDetail.toLowerCase().includes("wait") && !errorDetail.toLowerCase().includes("second")) {
-          errorDetail = `${errorDetail}. ${cooldownMsg}`;
-        }
-      }
 
-      logger.api(
-        "ApiClient",
-        `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
-        { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
-        response.status >= 500 ? new Error(errorDetail) : undefined
-      );
-
-      if (
-        requireAuth &&
-        response.status === 403 &&
-        typeof window !== "undefined"
-      ) {
-        window.dispatchEvent(
-          new CustomEvent(AUTH_FORBIDDEN_EVENT, {
-            detail: { endpoint, status: response.status, message: errorDetail },
-          })
+        logger.api(
+          "ApiClient",
+          `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
+          { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
+          response.status >= 500 ? new Error(errorDetail) : undefined
         );
+
+        if (
+          requireAuth &&
+          response.status === 403 &&
+          typeof window !== "undefined"
+        ) {
+          window.dispatchEvent(
+            new CustomEvent(AUTH_FORBIDDEN_EVENT, {
+              detail: { endpoint, status: response.status, message: errorDetail },
+            })
+          );
+        }
+
+        throw new ApiError(errorDetail, response.status);
       }
 
-      throw new ApiError(errorDetail, response.status);
-    }
-
-    logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
-      method,
-      url: endpoint,
-      status: response.status,
-      durationMs,
-      requestId,
-    });
+      logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
+        method,
+        url: endpoint,
+        status: response.status,
+        durationMs,
+        requestId,
+      });
 
       if (response.status === 204) {
         return undefined as unknown as T;

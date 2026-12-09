@@ -75,102 +75,107 @@ def prepare_project_workspace(
         ignore=shutil.ignore_patterns(".gradle", ".idea", ".kotlin", "build", "*.dex", "*.class"),
     )
 
-    # 2. Inject values into app/build.gradle.kts
-    app_gradle_file = target_workspace / "app" / "build.gradle.kts"
-    if app_gradle_file.exists():
-        content = app_gradle_file.read_text(encoding="utf-8")
-        content = content.replace("{{PACKAGE_NAME}}", identity["package_name"])
-        app_gradle_file.write_text(content, encoding="utf-8")
+    try:
+        # 2. Inject values into app/build.gradle.kts
+        app_gradle_file = target_workspace / "app" / "build.gradle.kts"
+        if app_gradle_file.exists():
+            content = app_gradle_file.read_text(encoding="utf-8")
+            content = content.replace("{{PACKAGE_NAME}}", identity["package_name"])
+            app_gradle_file.write_text(content, encoding="utf-8")
 
-    # 3. Inject app_name into strings.xml
-    strings_file = target_workspace / "app" / "src" / "main" / "res" / "values" / "strings.xml"
-    if strings_file.exists():
-        content = strings_file.read_text(encoding="utf-8")
-        safe_app_name = (
-            identity["app_name"]
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("'", "\\'")
-            .replace('"', '\\"')
+        # 3. Inject app_name into strings.xml
+        strings_file = target_workspace / "app" / "src" / "main" / "res" / "values" / "strings.xml"
+        if strings_file.exists():
+            content = strings_file.read_text(encoding="utf-8")
+            safe_app_name = (
+                identity["app_name"]
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("'", "\\'")
+                .replace('"', '\\"')
+            )
+            content = content.replace("{{APP_NAME}}", safe_app_name)
+            strings_file.write_text(content, encoding="utf-8")
+
+        # 4. Inject DoctorConfig.kt
+        config_file = (
+            target_workspace
+            / "app"
+            / "src"
+            / "main"
+            / "kotlin"
+            / "com"
+            / "docspace"
+            / "template"
+            / "config"
+            / "DoctorConfig.kt"
         )
-        content = content.replace("{{APP_NAME}}", safe_app_name)
-        strings_file.write_text(content, encoding="utf-8")
+        if config_file.exists():
+            content = config_file.read_text(encoding="utf-8")
 
-    # 4. Inject DoctorConfig.kt
-    config_file = (
-        target_workspace
-        / "app"
-        / "src"
-        / "main"
-        / "kotlin"
-        / "com"
-        / "docspace"
-        / "template"
-        / "config"
-        / "DoctorConfig.kt"
-    )
-    if config_file.exists():
-        content = config_file.read_text(encoding="utf-8")
+            def _escape_kotlin(s: Optional[str]) -> str:
+                if not s:
+                    return ""
+                return s.replace("\\", "\\\\").replace('"', '\\"')
 
-        def _escape_kotlin(s: Optional[str]) -> str:
-            if not s:
-                return ""
-            return s.replace("\\", "\\\\").replace('"', '\\"')
+            services = tenant if tenant else None
+            replacements = {
+                "{{DOCTOR_NAME}}": _escape_kotlin(doctor.full_name),
+                "{{CLINIC_NAME}}": _escape_kotlin(tenant.clinic_name if tenant else ""),
+                "{{SPECIALITY}}": _escape_kotlin(doctor.speciality or "Healthcare Practitioner"),
+                "{{BIO}}": (doctor.bio or "").replace('"""', '\"\"\"'),
+                "{{LOCATION}}": _escape_kotlin(tenant.location if tenant else ""),
+                "{{AVATAR_URL}}": _escape_kotlin(resolve_storage_url(doctor.avatar_url, prefix="avatars/") or ""),
+                "{{PHONE}}": _escape_kotlin(doctor.phone or ""),
+                "{{EMAIL}}": _escape_kotlin(doctor.email or ""),
+                "{{SLUG}}": _escape_kotlin(tenant.slug if tenant else ""),
+                "{{SERVICE_APPOINTMENT}}": "true" if (services and services.service_appointment) else "false",
+                "{{SERVICE_VIDEO_CONSULTATION}}": "true" if (services and services.service_video_consultation) else "false",
+                "{{SERVICE_MEDICINE_INVENTORY}}": "true" if (services and services.service_medicine_inventory) else "false",
+                "{{SERVICE_LAB_REPORTS}}": "true" if (services and services.service_lab_reports) else "false",
+            }
 
-        services = tenant if tenant else None
-        replacements = {
-            "{{DOCTOR_NAME}}": _escape_kotlin(doctor.full_name),
-            "{{CLINIC_NAME}}": _escape_kotlin(tenant.clinic_name if tenant else ""),
-            "{{SPECIALITY}}": _escape_kotlin(doctor.speciality or "Healthcare Practitioner"),
-            "{{BIO}}": (doctor.bio or "").replace('"""', '\"\"\"'),
-            "{{LOCATION}}": _escape_kotlin(tenant.location if tenant else ""),
-            "{{AVATAR_URL}}": _escape_kotlin(resolve_storage_url(doctor.avatar_url, prefix="avatars/") or ""),
-            "{{PHONE}}": _escape_kotlin(doctor.phone or ""),
-            "{{EMAIL}}": _escape_kotlin(doctor.email or ""),
-            "{{SLUG}}": _escape_kotlin(tenant.slug if tenant else ""),
-            "{{SERVICE_APPOINTMENT}}": "true" if (services and services.service_appointment) else "false",
-            "{{SERVICE_VIDEO_CONSULTATION}}": "true" if (services and services.service_video_consultation) else "false",
-            "{{SERVICE_MEDICINE_INVENTORY}}": "true" if (services and services.service_medicine_inventory) else "false",
-            "{{SERVICE_LAB_REPORTS}}": "true" if (services and services.service_lab_reports) else "false",
-        }
+            for placeholder, value in replacements.items():
+                content = content.replace(placeholder, value)
 
-        for placeholder, value in replacements.items():
-            content = content.replace(placeholder, value)
+            config_file.write_text(content, encoding="utf-8")
 
-        config_file.write_text(content, encoding="utf-8")
-
-    # 5. Handle Custom App Icon if available, or auto-apply default clinic logo
-    icon_to_use = custom_icon_path or doctor.app_icon_url
-    dest_icon = target_workspace / "app" / "src" / "main" / "res" / "drawable" / "custom_icon.png"
-    if icon_to_use:
-        try:
-            dest_icon.parent.mkdir(parents=True, exist_ok=True)
-            public_dir = (WORKSPACE_ROOT / "public").resolve()
-            public_icon = (public_dir / icon_to_use.lstrip("/")).resolve()
-            if Path(icon_to_use).is_file():
-                shutil.copy2(icon_to_use, dest_icon)
-            elif public_icon.is_relative_to(public_dir) and public_icon.is_file():
-                # Built-in public default logo (e.g. /emblem-only.png)
-                shutil.copy2(public_icon, dest_icon)
-            else:
-                # Resolve via storage abstraction (stripping /uploads/ prefix if present)
-                clean_key = icon_to_use.split("?")[0].replace("/uploads/", "").lstrip("/")
-                storage = get_storage()
-                data, _ = storage.get_file(clean_key)
-                with open(dest_icon, "wb") as f:
-                    f.write(data)
-        except Exception as e:
-            print(f"Warning: Could not copy custom icon: {e}")
-    else:
-        # Auto-apply default logo if no icon or image was uploaded
-        default_emblem = WORKSPACE_ROOT / "public" / "emblem-only.png"
-        if default_emblem.is_file():
+        # 5. Handle Custom App Icon if available, or auto-apply default clinic logo
+        icon_to_use = custom_icon_path or doctor.app_icon_url
+        dest_icon = target_workspace / "app" / "src" / "main" / "res" / "drawable" / "custom_icon.png"
+        if icon_to_use:
             try:
                 dest_icon.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(default_emblem, dest_icon)
+                public_dir = (WORKSPACE_ROOT / "public").resolve()
+                public_icon = (public_dir / icon_to_use.lstrip("/")).resolve()
+                if Path(icon_to_use).is_file():
+                    shutil.copy2(icon_to_use, dest_icon)
+                elif public_icon.is_relative_to(public_dir) and public_icon.is_file():
+                    # Built-in public default logo (e.g. /emblem-only.png)
+                    shutil.copy2(public_icon, dest_icon)
+                else:
+                    # Resolve via storage abstraction (stripping /uploads/ prefix if present)
+                    clean_key = icon_to_use.split("?")[0].replace("/uploads/", "").lstrip("/")
+                    storage = get_storage()
+                    data, _ = storage.get_file(clean_key)
+                    with open(dest_icon, "wb") as f:
+                        f.write(data)
             except Exception as e:
-                print(f"Warning: Could not copy default clinic emblem: {e}")
+                print(f"Warning: Could not copy custom icon: {e}")
+        else:
+            # Auto-apply default logo if no icon or image was uploaded
+            default_emblem = WORKSPACE_ROOT / "public" / "emblem-only.png"
+            if default_emblem.is_file():
+                try:
+                    dest_icon.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(default_emblem, dest_icon)
+                except Exception as e:
+                    print(f"Warning: Could not copy default clinic emblem: {e}")
+    except Exception:
+        if target_workspace.exists():
+            shutil.rmtree(target_workspace, ignore_errors=True)
+        raise
 
     return target_workspace
 
@@ -321,7 +326,12 @@ def trigger_app_build(
         args=(build_id, workspace_path, identity),
         daemon=True,
     )
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        if workspace_path.exists():
+            shutil.rmtree(workspace_path, ignore_errors=True)
+        raise
 
     return _BUILD_TASKS[build_id]
 

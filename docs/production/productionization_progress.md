@@ -457,5 +457,24 @@ The objective of productionizing the Doctors Platform is to transform the applic
 - **Detail:**
   - Added `validate_non_blank_text` on `StaffMemberCreate` / `StaffMemberUpdate` (`full_name`, `role`, `department`) and strict `validate_staff_username` rejecting `@` and invalid characters.
   - Added `_escape_like()` with `escape="\\"` in `StaffService.list_staff` to prevent `%`, `_`, and `\` from acting as unintended SQL `ILIKE` wildcards in `department`, `role`, and `search` filters.
-  - Hardened `AppointmentCreateRequest` and `AppointmentRescheduleRequest` to reject whitespace-only `patient_name`, enforce `patient_age` (`0..130`), `patient_gender` (`Male`/`Female`/`Other`), `reason` (`<=1000`), `notes` (`<=5000`), and `end_time > start_time`.
+  - Hardened `AppointmentCreateRequest` and `AppointmentRescheduleRequest` validation to reject whitespace-only `patient_name`, enforce `patient_age` (`0..130`), `patient_gender` (`Male`/`Female`/`Other`), `reason` (`<=1000`), `notes` (`<=5000`), and `end_time > start_time`.
 - **Verification:** Added edge-case tests in [`backend/tests/test_edge_cases.py`](../backend/tests/test_edge_cases.py), [`backend/tests/test_appointment_overlap.py`](../backend/tests/test_appointment_overlap.py), and [`backend/tests/test_clinic_settings.py`](../backend/tests/test_clinic_settings.py).
+
+---
+
+### Phase 11: Architecture Milestone Hardening (`#87`, `#88`, `#90`, `#91`, `#93`, `#94`, `#95`, `#101`)
+
+Full details and verification records are maintained in [`architecture_hardening_log.md`](./architecture_hardening_log.md).
+
+#### 1. Calendar Query Scalability & Eager-Loaded Auth Context (`#87`)
+- **Files:** [`backend/app/services/schedule_service.py`](../../backend/app/services/schedule_service.py), [`backend/app/services/calendar_service.py`](../../backend/app/services/calendar_service.py), [`backend/app/api/routes/calendar.py`](../../backend/app/api/routes/calendar.py), [`backend/app/api/deps.py`](../../backend/app/api/deps.py)
+- **Detail:** Preloaded `Doctor`, `StaffMember`, active staff doctors, `Schedule`, and `Appointment` collections in `get_doctor_calendar()` and forwarded them to `generate_available_slots()` with tenant and active-status guards, reducing a 31-day calendar request to `<= 8` SQL queries (`O(1)`). Eager-loaded `Doctor.tenant` in `get_current_doctor()`.
+
+#### 2. Concurrency Locks, Atomic Lockouts & Session Lifecycle (`#90`, `#91`)
+- **Files:** [`backend/app/services/schedule_service.py`](../../backend/app/services/schedule_service.py), [`backend/app/services/appointment_service.py`](../../backend/app/services/appointment_service.py), [`backend/app/api/routes/schedule.py`](../../backend/app/api/routes/schedule.py), [`backend/app/services/auth_service.py`](../../backend/app/services/auth_service.py), [`backend/app/core/database.py`](../../backend/app/core/database.py)
+- **Detail:** Added `lock_doctor_for_scheduling()` (`SELECT ... FOR UPDATE` on PostgreSQL) across booking, rescheduling, schedule create/delete, and working-hours updates to close schedule-vs-booking TOCTOU races. Replaced read-modify-write `failed_login_attempts` updates with atomic SQL `_increment_doctor_failed_attempts()`. Removed the misleading `@retry` decorator from lazy `create_session_with_retry()` in `database.py` in favor of `pool_pre_ping=True`.
+
+#### 3. Rate Limiter, APK Workspace Cleanup, Docker/CI & `apiFetch` Resilience (`#88`, `#93`, `#94`, `#95`, `#101`)
+- **Files:** [`backend/app/core/rate_limit.py`](../../backend/app/core/rate_limit.py), [`backend/app/services/app_build_service.py`](../../backend/app/services/app_build_service.py), [`backend/Dockerfile`](../../backend/Dockerfile), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`lib/api.ts`](../../lib/api.ts), [`scripts/test_api_fetch_resilience.mjs`](../../scripts/test_api_fetch_resilience.mjs)
+- **Detail:** Switched SlowAPI to `moving-window` and restricted `X-Forwarded-For` / `X-Real-IP` trust to `TRUSTED_PROXY_COUNT > 0`. Added `finally` cleanup in `run_gradle_build()` and pre-thread error cleanup in `app_build_service.py`. Updated Docker `HEALTHCHECK` to `/api/v1/health/database` (`timeout=4`), added `--workers ${UVICORN_WORKERS:-1}`, and added `production` branch triggers in `ci.yml`. Hardened `apiFetch()` with `AbortController` timeouts and bounded abort-aware `GET`-only retries.
+

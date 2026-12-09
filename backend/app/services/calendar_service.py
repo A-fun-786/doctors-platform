@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.models.appointment import Appointment
+from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.staff import StaffMember, is_doctor_role
 from app.services.schedule_service import generate_available_slots
@@ -16,6 +17,7 @@ def get_doctor_calendar(
     to_date: date,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
+    doctor: Optional[Doctor] = None,
 ) -> Dict[str, Any]:
     """
     Composes schedules and appointments into a unified, time-ordered calendar view.
@@ -115,6 +117,7 @@ def get_doctor_calendar(
                 staff_id=str(staff_id) if staff_id else None,
                 preloaded_schedules=day_schedules,
                 preloaded_appointments=day_appointments,
+                preloaded_doctor=doctor,
                 preloaded_active_staff_doctors=preloaded_active_staff_doctors,
                 preloaded_target_staff=preloaded_target_staff,
             )

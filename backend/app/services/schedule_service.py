@@ -201,7 +201,11 @@ def generate_available_slots(
                 detail=f"Invalid practitioner staff ID format: '{clean_staff}'. Expected a valid UUID.",
             )
 
-        if preloaded_target_staff is not None and preloaded_target_staff.id == target_staff_uuid:
+        if (
+            preloaded_target_staff is not None
+            and preloaded_target_staff.id == target_staff_uuid
+            and preloaded_target_staff.doctor_id == doctor_id
+        ):
             target_staff = preloaded_target_staff
         else:
             target_staff = (
@@ -330,7 +334,9 @@ def generate_available_slots(
 
     # Query active appointments for query_date
     if preloaded_appointments is not None:
-        appointments = preloaded_appointments
+        appointments = [
+            a for a in preloaded_appointments if a.status in ("BOOKED", "COMPLETED")
+        ]
     else:
         appointments = (
             db.query(Appointment)

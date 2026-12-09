@@ -200,39 +200,48 @@ def test_run_gradle_build_cleans_workspace_on_success_and_failure(tmp_path, monk
         "clinic_segment": "testclinic",
     }
 
-    # 1. Success path copies APK and removes workspace
-    ws_ok = tmp_path / "ws_ok"
-    apk_out = ws_ok / "app" / "build" / "outputs" / "apk" / "release"
-    apk_out.mkdir(parents=True)
-    (apk_out / "app-release.apk").write_bytes(b"dummy-apk")
+    try:
+        # 1. Success path copies APK and removes workspace
+        ws_ok = tmp_path / "ws_ok"
+        apk_out = ws_ok / "app" / "build" / "outputs" / "apk" / "release"
+        apk_out.mkdir(parents=True)
+        (apk_out / "app-release.apk").write_bytes(b"dummy-apk")
 
-    with monkeypatch.context() as m:
-        m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=0))
-        app_build_service.run_gradle_build("build-ok-1234", ws_ok, identity)
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=0))
+            app_build_service.run_gradle_build("build-ok-1234", ws_ok, identity)
 
-    assert not ws_ok.exists()
-    assert (apks_dir / "testclinic_build-ok.apk").exists()
+        assert not ws_ok.exists()
+        assert (apks_dir / "testclinic_build-ok.apk").exists()
+        assert app_build_service._BUILD_TASKS["build-ok-1234"]["status"] == "completed"
 
-    # 2. Failure path removes workspace
-    ws_fail = tmp_path / "ws_fail"
-    ws_fail.mkdir()
-    with monkeypatch.context() as m:
-        m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=1))
-        app_build_service.run_gradle_build("build-fail-1234", ws_fail, identity)
+        # 2. Failure path removes workspace and does not record stale workspace_path
+        ws_fail = tmp_path / "ws_fail"
+        ws_fail.mkdir()
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", lambda *a, **kw: MagicMock(returncode=1))
+            app_build_service.run_gradle_build("build-fail-1234", ws_fail, identity)
 
-    assert not ws_fail.exists()
+        assert not ws_fail.exists()
+        assert app_build_service._BUILD_TASKS["build-fail-1234"]["status"] == "failed"
+        assert "workspace_path" not in app_build_service._BUILD_TASKS["build-fail-1234"]
+        assert (logs_dir / "build-fail-1234.log").exists()
 
-    # 3. Timeout path removes workspace
-    ws_timeout = tmp_path / "ws_timeout"
-    ws_timeout.mkdir()
+        # 3. Timeout path removes workspace
+        ws_timeout = tmp_path / "ws_timeout"
+        ws_timeout.mkdir()
 
-    def raise_timeout(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd="./gradlew", timeout=300)
+        def raise_timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired(cmd="./gradlew", timeout=300)
 
-    with monkeypatch.context() as m:
-        m.setattr(subprocess, "run", raise_timeout)
-        app_build_service.run_gradle_build("build-timeout-1234", ws_timeout, identity)
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", raise_timeout)
+            app_build_service.run_gradle_build("build-timeout-1234", ws_timeout, identity)
 
-    assert not ws_timeout.exists()
+        assert not ws_timeout.exists()
+        assert app_build_service._BUILD_TASKS["build-timeout-1234"]["status"] == "failed"
+    finally:
+        for bid in ("build-ok-1234", "build-fail-1234", "build-timeout-1234"):
+            app_build_service._BUILD_TASKS.pop(bid, None)
 
 
