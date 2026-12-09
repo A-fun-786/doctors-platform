@@ -3,7 +3,7 @@ Scalability, query-bound, caching, and maintainability best-practice tests.
 """
 import concurrent.futures
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
@@ -31,6 +31,7 @@ from app.models.doctor import Doctor
 from app.models.schedule import Schedule
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
+from app.models.verification_token import EmailVerificationToken
 
 TEST_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
@@ -889,5 +890,311 @@ def test_invalidate_slug_cache_none_clears_redis_and_memory_in_o1(monkeypatch):
     invalidate_slug_cache(None)
     assert store.get("slug_ver:global") == "1"
     assert get_cached_tenant_slug("clinic-b") is None
+
+
+def test_keyset_cursor_pagination_no_duplicates_or_skips(client, db_session):
+    """
+    Phase 3 (#87 S5): Keyset cursor pagination across appointments sharing identical
+    (date, start_time) across multiple staff doctors must produce zero duplicates or skips
+    and avoid OFFSET scans when `cursor` is provided.
+    """
+    doctor, _, staff_doctors, headers = _seed_practice_with_appointments(
+        db_session, booked_count=0, completed_count=0, staff_count=1
+    )
+    extra_staff = [
+        StaffMember(
+            doctor_id=doctor.id,
+            full_name=f"Dr. TieBreaker {idx}",
+            email=None,
+            phone=f"+9199000002{idx:02d}",
+            role="Doctor",
+            speciality="General Physician",
+            department="Clinical",
+            employment_type="full_time",
+            status="active",
+            joining_date=date(2026, 1, 1),
+            base_salary_paise=100000,
+        )
+        for idx in range(4)
+    ]
+    db_session.add_all(extra_staff)
+    db_session.flush()
+    all_staff = staff_doctors + extra_staff
+
+    # Seed 5 appointments sharing the EXACT same (date, start_time) plus 4 across later slots/dates
+    day_one = date(2026, 10, 12)
+    day_two = date(2026, 10, 13)
+    created_ids = []
+    for idx, staff_doc in enumerate(all_staff):
+        appt = Appointment(
+            doctor_id=doctor.id,
+            staff_id=staff_doc.id,
+            patient_name=f"SameSlot-{idx}",
+            date=day_one,
+            start_time=time(10, 0),
+            end_time=time(10, 30),
+            status="BOOKED",
+        )
+        db_session.add(appt)
+        db_session.flush()
+        created_ids.append(str(appt.id))
+
+    for idx in range(4):
+        appt = Appointment(
+            doctor_id=doctor.id,
+            staff_id=all_staff[0].id,
+            patient_name=f"LaterSlot-{idx}",
+            date=day_one if idx < 2 else day_two,
+            start_time=time(11 + idx, 0),
+            end_time=time(11 + idx, 30),
+            status="BOOKED",
+        )
+        db_session.add(appt)
+        db_session.flush()
+        created_ids.append(str(appt.id))
+    db_session.commit()
+
+    # Fetch full list as ground truth (9 total)
+    full_res = client.get("/api/v1/doctor/appointments?page=1&page_size=50", headers=headers)
+    assert full_res.status_code == 200
+    full_body = full_res.json()
+    assert full_body["total"] == 9
+    assert full_body["has_more"] is False
+    assert full_body["next_cursor"] is None
+    expected_ids = [item["id"] for item in full_body["items"]]
+    assert len(expected_ids) == 9
+
+    # Walk pages of size 2 using keyset cursor (even with page=99); assert OFFSET parameter is 0 and keyset predicate is used
+    captured_queries = []
+
+    def capture_sql(conn, cursor, statement, parameters, context, executemany):
+        captured_queries.append((statement.upper(), parameters))
+
+    collected_ids = []
+    cursor = None
+    page_calls = 0
+    while True:
+        url = "/api/v1/doctor/appointments?page=99&page_size=2" if cursor is not None else "/api/v1/doctor/appointments?page=1&page_size=2"
+        if cursor is not None:
+            url += f"&cursor={cursor}"
+            captured_queries.clear()
+            event.listen(test_engine, "before_cursor_execute", capture_sql)
+        try:
+            res = client.get(url, headers=headers)
+        finally:
+            if cursor is not None:
+                event.remove(test_engine, "before_cursor_execute", capture_sql)
+                appt_queries = [
+                    (stmt, params)
+                    for stmt, params in captured_queries
+                    if "FROM APPOINTMENTS" in stmt and "COUNT(" not in stmt
+                ]
+                assert len(appt_queries) == 1
+                stmt_sql, stmt_params = appt_queries[0]
+                assert "APPOINTMENTS.ID >" in stmt_sql
+                # SQLite dialect renders `LIMIT ? OFFSET ?` with offset=0 when .offset() is omitted
+                if "OFFSET" in stmt_sql:
+                    assert stmt_params[-1] == 0, f"Expected offset=0 with cursor, got params={stmt_params}"
+
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total"] == 9
+        collected_ids.extend(item["id"] for item in body["items"])
+        page_calls += 1
+        if not body["has_more"]:
+            assert body["next_cursor"] is None
+            break
+        assert body["next_cursor"] is not None
+        cursor = body["next_cursor"]
+        assert page_calls <= 10
+
+    assert page_calls == 5
+    assert collected_ids == expected_ids
+
+
+def test_invalid_appointment_cursor_returns_400(client, db_session):
+    """Phase 3 (#87 S5): Malformed or tampered pagination cursors return 400 Bad Request."""
+    import base64
+    import json
+
+    _, _, _, headers = _seed_practice_with_appointments(db_session, booked_count=2, completed_count=0)
+
+    valid_cursor_payload = base64.urlsafe_b64encode(
+        json.dumps({"d": "2026-10-01", "t": "09:00:00", "id": str(uuid.uuid4())}).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    bad_cursors = [
+        "not-valid-base64!!!",
+        f"{valid_cursor_payload}!!",
+        f"{valid_cursor_payload}=",
+        base64.urlsafe_b64encode(b"not-json").decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(json.dumps({"d": "2026-10-01"}).encode("utf-8")).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"d": "bad-date", "t": "09:00:00", "id": str(uuid.uuid4())}).encode("utf-8")
+        ).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"d": "2026-10-01", "t": "25:99:00", "id": str(uuid.uuid4())}).encode("utf-8")
+        ).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"d": "2026-10-01", "t": "09:00:00+05:30", "id": str(uuid.uuid4())}).encode("utf-8")
+        ).decode("ascii").rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"d": "2026-10-01", "t": "09:00:00", "id": "not-a-uuid"}).encode("utf-8")
+        ).decode("ascii").rstrip("="),
+        "a" * 600,
+    ]
+    for bad in bad_cursors:
+        res = client.get(f"/api/v1/doctor/appointments?cursor={bad}", headers=headers)
+        assert res.status_code == 400, f"Expected 400 for cursor={bad!r}, got {res.status_code}"
+
+
+def test_purge_expired_verification_tokens_batch_and_active_safety(db_session):
+    """
+    Phase 3 (#87 S5): purge_expired_verification_tokens deletes only expired tokens up to
+    batch_size while preserving active and grace-period tokens, and maybe_purge throttles calls.
+    """
+    from app.services import auth_service
+
+    doctor, _, _, _ = _seed_practice_with_appointments(db_session, booked_count=0, completed_count=0)
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+
+    # 3 clearly expired tokens, 1 just-expired token within 5m grace, 1 boundary (expires_at == now), 2 active tokens
+    expired_old = [
+        EmailVerificationToken(
+            doctor_id=doctor.id,
+            token_hash=f"old-exp-{i}",
+            purpose="email_verification",
+            expires_at=now - timedelta(hours=2 + i),
+        )
+        for i in range(3)
+    ]
+    recent_expired = EmailVerificationToken(
+        doctor_id=doctor.id,
+        token_hash="recent-exp",
+        purpose="password_reset",
+        expires_at=now - timedelta(seconds=30),
+    )
+    boundary_token = EmailVerificationToken(
+        doctor_id=doctor.id,
+        token_hash="boundary-now",
+        purpose="email_verification",
+        expires_at=now,
+    )
+    active_tokens = [
+        EmailVerificationToken(
+            doctor_id=doctor.id,
+            token_hash=f"active-{i}",
+            purpose="password_reset",
+            expires_at=now + timedelta(minutes=15 + i),
+        )
+        for i in range(2)
+    ]
+    db_session.add_all(expired_old + [recent_expired, boundary_token] + active_tokens)
+    db_session.commit()
+
+    # Negative grace_period must be rejected
+    with pytest.raises(ValueError):
+        auth_service.purge_expired_verification_tokens(db_session, now=now, grace_period=-1)
+
+    # With 60s grace period and batch_size=2, only 2 of the 3 old expired tokens are deleted
+    deleted_batch_1 = auth_service.purge_expired_verification_tokens(
+        db_session,
+        now=now,
+        batch_size=2,
+        grace_period=timedelta(seconds=60),
+    )
+    db_session.commit()
+    assert deleted_batch_1 == 2
+
+    remaining_hashes = {t.token_hash for t in db_session.query(EmailVerificationToken).all()}
+    assert "recent-exp" in remaining_hashes
+    assert "boundary-now" in remaining_hashes
+    assert {"active-0", "active-1"}.issubset(remaining_hashes)
+
+    # Next batch with 60s grace removes the 3rd old expired token, still leaving recent_expired & boundary & active
+    deleted_batch_2 = auth_service.purge_expired_verification_tokens(
+        db_session,
+        now=now,
+        batch_size=10,
+        grace_period=timedelta(seconds=60),
+    )
+    db_session.commit()
+    assert deleted_batch_2 == 1
+
+    # Throttled maybe_purge_expired_verification_tokens runs once, then skips within interval
+    auth_service._last_token_purge_monotonic = None
+    first_auto = auth_service.maybe_purge_expired_verification_tokens(
+        db_session,
+        now=now,
+        min_interval_seconds=300.0,
+        batch_size=500,
+    )
+    db_session.commit()
+    assert first_auto == 1  # recent-exp deleted (expires_at < now)
+
+    second_auto = auth_service.maybe_purge_expired_verification_tokens(
+        db_session,
+        now=now + timedelta(hours=1),
+        min_interval_seconds=300.0,
+        batch_size=500,
+    )
+    assert second_auto == 0  # throttled
+
+    final_hashes = {t.token_hash for t in db_session.query(EmailVerificationToken).all()}
+    assert final_hashes == {"boundary-now", "active-0", "active-1"}
+
+
+def test_database_pool_and_connect_timeout_settings():
+    """Phase 3 (#90 / #87 S3): Verify DB_POOL_TIMEOUT and DB_CONNECT_TIMEOUT defaults exist."""
+    from app.core.config import Settings
+
+    s = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/testdb",
+    )
+    assert s.DB_POOL_TIMEOUT == 10
+    assert s.DB_CONNECT_TIMEOUT == 5
+
+
+def test_best_effort_token_purge_savepoint_preserves_outer_transaction(db_session, monkeypatch):
+    """
+    Phase 3 QA F-01 regression: _best_effort_purge_verification_tokens runs inside a
+    SAVEPOINT (begin_nested) so a SQL/DB failure during purge rolls back only the savepoint
+    and never aborts or breaks the outer transaction (e.g. verify_email / reset_password).
+    """
+    from sqlalchemy import text
+    from app.core.security import hash_token
+    from app.services import auth_service
+
+    doctor, _, _, _ = _seed_practice_with_appointments(db_session, booked_count=0, completed_count=0)
+    doctor.email_verified = False
+    otp = "123456"
+    now = datetime.now(timezone.utc)
+    token_row = EmailVerificationToken(
+        doctor_id=doctor.id,
+        token_hash=hash_token(otp),
+        purpose="email_verification",
+        expires_at=now + timedelta(minutes=15),
+    )
+    db_session.add(token_row)
+    db_session.commit()
+
+    # Simulate a failing SQL statement inside purge_expired_verification_tokens
+    def failing_purge(*args, **kwargs):
+        db_session.execute(text("SELECT * FROM non_existent_table_for_savepoint_test"))
+
+    auth_service._last_token_purge_monotonic = None
+    monkeypatch.setattr(auth_service, "purge_expired_verification_tokens", failing_purge)
+
+    res = auth_service.AuthService.verify_email(
+        db=db_session,
+        raw_code_or_token=otp,
+        email=doctor.email,
+    )
+    assert res.doctor.email_verified is True
+
+    db_session.refresh(doctor)
+    assert doctor.email_verified is True
+
+
 
 

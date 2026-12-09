@@ -630,19 +630,27 @@ def list_appointments(
     page_size: int,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
-) -> Tuple[List[Appointment], int]:
+    cursor: Optional[str] = None,
+) -> Tuple[List[Appointment], int, Optional[str], bool]:
     """
-    Retrieve paginated appointments for doctor with optional status, date, and staff filters.
+    Retrieve paginated appointments for doctor with optional status, date, staff, and cursor filters.
     """
-    return AppointmentRepository(db).list_for_doctor(
-        doctor_id=doctor_id,
-        status_filter=status_filter,
-        staff_id=staff_id,
-        from_date=from_date,
-        to_date=to_date,
-        page=page,
-        page_size=page_size,
-    )
+    try:
+        return AppointmentRepository(db).list_for_doctor_paginated(
+            doctor_id=doctor_id,
+            status_filter=status_filter,
+            staff_id=staff_id,
+            from_date=from_date,
+            to_date=to_date,
+            page=page,
+            page_size=page_size,
+            cursor=cursor,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid pagination cursor.",
+        ) from exc
 
 
 def list_practitioners(

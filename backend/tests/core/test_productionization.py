@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.exc import OperationalError
 
 from app.core import time as clinic_time
 from app.core.database import Base, create_session_with_retry

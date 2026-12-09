@@ -185,6 +185,10 @@ flowchart LR
 |---|---|---|
 | `ENVIRONMENT` | `production` | Enables production security policies & strict validation |
 | `DATABASE_URL` | `postgresql+psycopg://<user>:<redacted>@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require` | Connection to Neon PostgreSQL (PgBouncer `-pooler` endpoint recommended) |
+| `DB_POOL_SIZE` | `10` | SQLAlchemy persistent pool size per worker (recommended with Neon `-pooler`) |
+| `DB_MAX_OVERFLOW` | `10` | SQLAlchemy burst overflow connections per worker (recommended with Neon `-pooler`) |
+| `DB_POOL_TIMEOUT` | `10` | Fail-fast pool checkout timeout (seconds) to avoid worker stalls |
+| `DB_CONNECT_TIMEOUT` | `5` | PostgreSQL TCP/handshake connect timeout (seconds) for Neon cold-start/network resilience |
 | `JWT_SECRET_KEY` | `<64-hex-char-secret>` (`openssl rand -hex 32`) | HS256 JWT signature generation |
 | `ALLOW_MOCK_AUTH` | `false` | Disables developer backdoors |
 | `CORS_ORIGINS` | `["https://doctors-platform-eight.vercel.app"]` | Strict CORS whitelist |

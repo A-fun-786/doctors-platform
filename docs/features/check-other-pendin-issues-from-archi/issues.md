@@ -1,3 +1,3 @@
 # Feature Issues: check other pendin issues from architecture m...
 
-_No open issues._
+- [DEFERRED] [LOW] `[feat:check-other-pendin-issues-from-archi:190be0b6]` (Phase 3): test_populated_postgres_migration_chain_and_gist_constraint still skips locally because PostgreSQL/Docker is not installed and TEST_DATABASE_URL is unset; Fixer Round 2 added test_postgres_offline_ddl_generation_027_and_downgrade (passed) to verify PostgreSQL offline DDL for migration 027 upgrade/downgrade locally, while live PostgreSQL execution runs in GitHub Actions CI.

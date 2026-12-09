@@ -61,6 +61,7 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+          alembic check
 
       - name: Run Backend Pytest Suite with Coverage
         env:

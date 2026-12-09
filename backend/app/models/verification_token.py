@@ -48,6 +48,8 @@ class EmailVerificationToken(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_email_verification_tokens_doctor_purpose", "doctor_id", "purpose"),
         Index("ix_email_verification_tokens_token_hash", "token_hash"),
+        Index("ix_email_verification_tokens_expires_at", "expires_at"),
+        Index("ix_evt_doctor_purpose_expires", "doctor_id", "purpose", "expires_at"),
         Index(
             "ix_evt_doctor_purpose_reset",
             "doctor_id",

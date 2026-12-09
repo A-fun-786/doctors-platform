@@ -1,10 +1,12 @@
 import copy
 import re
 import secrets
+import threading
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Union
 from urllib.parse import quote
 from fastapi import BackgroundTasks, HTTPException, status
 from limits import parse as parse_rate_limit
@@ -50,6 +52,90 @@ settings = get_settings()
 logger = get_logger("auth_service")
 _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
 _DUMMY_STAFF = SimpleNamespace(id=uuid.UUID(int=0), token_version=0)
+
+DEFAULT_TOKEN_PURGE_BATCH_SIZE = 500
+DEFAULT_TOKEN_PURGE_INTERVAL_SECONDS = 300.0
+_token_purge_lock = threading.Lock()
+_last_token_purge_monotonic: Optional[float] = None
+
+
+def _utc_now(now: Optional[datetime] = None) -> datetime:
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now
+
+
+def purge_expired_verification_tokens(
+    db: Session,
+    now: Optional[datetime] = None,
+    batch_size: int = DEFAULT_TOKEN_PURGE_BATCH_SIZE,
+    grace_period: Union[timedelta, int, float] = timedelta(0),
+) -> int:
+    """Delete up to ``batch_size`` expired verification/reset tokens strictly older than ``now - grace_period``."""
+    if batch_size <= 0:
+        return 0
+    grace = grace_period if isinstance(grace_period, timedelta) else timedelta(seconds=grace_period)
+    if grace < timedelta(0):
+        raise ValueError("grace_period must be non-negative")
+
+    cutoff = _utc_now(now) - grace
+    expired_ids = [
+        row[0]
+        for row in (
+            db.query(EmailVerificationToken.id)
+            .filter(EmailVerificationToken.expires_at < cutoff)
+            .order_by(EmailVerificationToken.expires_at.asc())
+            .limit(batch_size)
+            .all()
+        )
+    ]
+    if not expired_ids:
+        return 0
+
+    deleted = (
+        db.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.id.in_(expired_ids))
+        .delete(synchronize_session=False)
+    )
+    db.flush()
+    return int(deleted)
+
+
+def maybe_purge_expired_verification_tokens(
+    db: Session,
+    now: Optional[datetime] = None,
+    min_interval_seconds: float = DEFAULT_TOKEN_PURGE_INTERVAL_SECONDS,
+    batch_size: int = DEFAULT_TOKEN_PURGE_BATCH_SIZE,
+    grace_period: Union[timedelta, int, float] = timedelta(0),
+) -> int:
+    """Run a throttled batched purge of expired verification tokens at most once per interval."""
+    global _last_token_purge_monotonic
+    with _token_purge_lock:
+        monotonic_now = time.monotonic()
+        if (
+            _last_token_purge_monotonic is not None
+            and (monotonic_now - _last_token_purge_monotonic) < min_interval_seconds
+        ):
+            return 0
+        deleted = purge_expired_verification_tokens(
+            db=db,
+            now=now,
+            batch_size=batch_size,
+            grace_period=grace_period,
+        )
+        _last_token_purge_monotonic = time.monotonic()
+        return deleted
+
+
+def _best_effort_purge_verification_tokens(db: Session, now: datetime) -> None:
+    """Run throttled token purge inside a SAVEPOINT so SQL failures never abort the outer transaction."""
+    try:
+        with db.begin_nested():
+            maybe_purge_expired_verification_tokens(db=db, now=now)
+    except Exception:
+        logger.warning("Best-effort verification token purge failed", exc_info=True)
 
 
 def _open_background_session(db_bind: Any = None) -> Session:
@@ -134,6 +220,8 @@ def _record_post_dispatch_token_state(
                 {"failed_login_attempts": 0},
                 synchronize_session=False,
             )
+
+        _best_effort_purge_verification_tokens(bg_db, send_time)
 
         bg_db.commit()
     except Exception as exc:
@@ -1083,6 +1171,7 @@ class AuthService:
         doctor.email_verified_at = now
         doctor.failed_login_attempts = 0
         doctor.locked_until = None
+        _best_effort_purge_verification_tokens(db, now)
         db.commit()
         db.refresh(doctor)
 
@@ -1648,6 +1737,8 @@ class AuthService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Reset token has already been used.",
             )
+
+        _best_effort_purge_verification_tokens(db, now)
 
         db.commit()
         db.refresh(doctor)

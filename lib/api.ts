@@ -326,6 +326,7 @@ export interface AppointmentFilterParams {
   to?: string;
   page?: number;
   page_size?: number;
+  cursor?: string;
 }
 
 export interface AppointmentListResponse {
@@ -333,6 +334,8 @@ export interface AppointmentListResponse {
   page: number;
   page_size: number;
   total: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
 }
 
 // Calendar types
@@ -1275,6 +1278,7 @@ export async function getDoctorAppointments(
   if (filters?.to) params.set("to", filters.to);
   if (filters?.page) params.set("page", String(filters.page));
   if (filters?.page_size) params.set("page_size", String(filters.page_size));
+  if (filters?.cursor) params.set("cursor", filters.cursor);
 
   const queryStr = params.toString() ? `?${params.toString()}` : "";
   return apiFetch<AppointmentListResponse>(`/api/v1/doctor/appointments${queryStr}`, {
