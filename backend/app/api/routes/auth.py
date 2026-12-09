@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFi
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor
+from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.logging import get_logger
@@ -343,12 +344,18 @@ def save_user_avatar(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def upload_my_avatar(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
     """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
-    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    res = save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
+    return res
 
 
 @router.delete(
@@ -360,6 +367,7 @@ def upload_my_avatar(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def remove_my_avatar(
     request: Request,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -373,6 +381,11 @@ def remove_my_avatar(
         current_doctor.avatar_url = None
         db.commit()
         db.refresh(current_doctor)
+
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
 
     return {
         "message": "Profile image removed.",

@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_RESEND_VERIFICATION: str = "3/minute"
     RATE_LIMIT_PASSWORD_RESET: str = "3/minute"
     FRONTEND_URL: str = "http://localhost:3000"
+    FRONTEND_REVALIDATE_URL: str = ""
+    REVALIDATE_SECRET: str = ""
 
     # Feature Flags (Safe Production Boundaries)
     ENABLE_EXPERIMENTAL_CLINICAL_SERVICES: bool = False

@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 from typing import List, Optional, Union
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_active_tenant_by_slug
@@ -20,7 +20,14 @@ from app.schemas.schedule import (
     resolve_doctor_working_hours,
 )
 from app.services import schedule_service
-from app.core.cache import get_cached_slots, set_cached_slots, invalidate_slot_cache
+from app.core.cache import (
+    get_cached_slots,
+    get_cached_tenant_slug,
+    get_slot_cache_version,
+    invalidate_slot_cache,
+    set_cached_slots,
+    set_cached_tenant_slug,
+)
 from app.core.logging import get_logger
 
 settings = get_settings()
@@ -170,24 +177,51 @@ def get_public_available_slots(
 ):
     """
     Public, rate-limited endpoint returning available 30-minute slots for a tenant practice or specific doctor.
-    Employs an in-memory TTL cache to alleviate high-frequency database reads for clinic-wide queries.
+    Validates staff_id UUID syntax before touching caches or DB, resolves tenant via slug cache,
+    and caches valid 200 slot lists (both clinic-wide and per-practitioner) using O(1) versioned keys.
     """
-    tenant = get_active_tenant_by_slug(slug, db)
-
     clean_staff_id = staff_id.strip() if staff_id and staff_id.strip() else None
-    if clean_staff_id is None:
-        cached_slots = get_cached_slots(tenant.doctor.id, date)
-        if cached_slots is not None:
-            return [AvailableSlotResponse(**slot) for slot in cached_slots]
+    parsed_staff_uuid: Optional[uuid.UUID] = None
+    if clean_staff_id is not None:
+        try:
+            parsed_staff_uuid = uuid.UUID(clean_staff_id)
+        except (ValueError, AttributeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid practitioner staff ID format: '{clean_staff_id}'. Expected a valid UUID.",
+            ) from exc
 
+    slug_entry = get_cached_tenant_slug(slug)
+    if slug_entry is not None:
+        if not slug_entry.get("is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Doctor practice with link '{slug}' was not found.",
+            )
+        doctor_id = uuid.UUID(slug_entry["doctor_id"])
+    else:
+        tenant = get_active_tenant_by_slug(slug, db)
+        doctor_id = tenant.doctor.id
+        set_cached_tenant_slug(tenant.slug, doctor_id=doctor_id, is_active=True)
+
+    cached_slots = get_cached_slots(doctor_id, date, staff_id=parsed_staff_uuid)
+    if cached_slots is not None:
+        return [AvailableSlotResponse(**slot) for slot in cached_slots]
+
+    expected_version = get_slot_cache_version(doctor_id)
     slots = schedule_service.generate_available_slots(
-        doctor_id=tenant.doctor.id,
+        doctor_id=doctor_id,
         query_date=date,
         db=db,
-        staff_id=clean_staff_id,
+        staff_id=parsed_staff_uuid,
     )
-    if clean_staff_id is None:
-        set_cached_slots(tenant.doctor.id, date, slots)
+    set_cached_slots(
+        doctor_id,
+        date,
+        slots,
+        staff_id=parsed_staff_uuid,
+        expected_version=expected_version,
+    )
     return [AvailableSlotResponse(**slot) for slot in slots]
 
 

@@ -662,49 +662,70 @@ def test_purge_expired_idempotency_records_respects_batch_size_and_active_rows(a
 
 
 def test_slot_cache_uses_redis_when_configured_and_falls_back(monkeypatch):
-    """Verify slot cache uses Redis when available and gracefully falls back to memory on error."""
+    """Verify O(1) versioned slot cache uses Redis INCR when available and falls back to memory on error."""
     import uuid
     from app.core import cache as cache_mod
 
     store: dict[str, str] = {}
+    scan_calls = 0
 
     class FakeRedis:
         def get(self, k):
             return store.get(k)
 
+        def mget(self, keys):
+            return [store.get(k) for k in keys]
+
         def setex(self, k, ttl, val):
             store[k] = val
 
-        def scan_iter(self, match="*", count=100):
-            prefix = match.rstrip("*")
-            return [k for k in list(store.keys()) if k.startswith(prefix)]
+        def incr(self, k):
+            nxt = int(store.get(k, "0")) + 1
+            store[k] = str(nxt)
+            return nxt
 
         def delete(self, *keys):
             for k in keys:
                 store.pop(k, None)
 
+        def scan_iter(self, match="*", count=100):
+            nonlocal scan_calls
+            scan_calls += 1
+            raise AssertionError("O(1) versioned slot cache invalidation must not invoke Redis SCAN")
+
     doc_id = uuid.uuid4()
+    staff_id = uuid.uuid4()
     query_date = date(2026, 12, 10)
     slots = [{"start": "09:00", "end": "09:30"}]
+    staff_slots = [{"start": "09:30", "end": "10:00"}]
 
     fake = FakeRedis()
     monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: fake)
     cache_mod.set_cached_slots(doc_id, query_date, slots)
+    cache_mod.set_cached_slots(doc_id, query_date, staff_slots, staff_id=staff_id)
     assert cache_mod.get_cached_slots(doc_id, query_date) == slots
-    assert len(store) == 1
+    assert cache_mod.get_cached_slots(doc_id, query_date, staff_id=staff_id) == staff_slots
 
     cache_mod.invalidate_slot_cache(doc_id)
+    assert scan_calls == 0
+    assert store.get(f"slot_ver:{doc_id}") == "1"
     assert cache_mod.get_cached_slots(doc_id, query_date) is None
-    assert len(store) == 0
+    assert cache_mod.get_cached_slots(doc_id, query_date, staff_id=staff_id) is None
 
     class BrokenRedis:
         def get(self, k):
             raise RuntimeError("redis down")
 
+        def mget(self, keys):
+            raise RuntimeError("redis down")
+
         def setex(self, k, ttl, val):
             raise RuntimeError("redis down")
 
-        def scan_iter(self, **kwargs):
+        def incr(self, k):
+            raise RuntimeError("redis down")
+
+        def delete(self, *keys):
             raise RuntimeError("redis down")
 
     monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: BrokenRedis())

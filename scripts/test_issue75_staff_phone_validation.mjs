@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import ts from "typescript";
+
+const require = createRequire(import.meta.url);
 
 const root = process.cwd();
 const phoneLib = fs.readFileSync(path.join(root, "lib/phone.ts"), "utf8");
@@ -70,8 +73,9 @@ check("CountryPhoneInput provides SVG flag (flag-icons), syncs external state, a
   assert(countryFlag.includes("flag-icons/css/flag-icons.min.css"));
   assert(countryFlag.includes("fi fi-${code}"));
   assert(staffTab.includes("setStaffFormTouched({})"));
+  const flagIconsDir = path.dirname(require.resolve("flag-icons/package.json"));
   for (const country of COUNTRY_DIAL_CODES) {
-    const svgPath = path.join(root, "node_modules/flag-icons/flags/4x3", `${country.iso.toLowerCase()}.svg`);
+    const svgPath = path.join(flagIconsDir, "flags/4x3", `${country.iso.toLowerCase()}.svg`);
     assert(fs.existsSync(svgPath), `Missing flag-icons SVG for ${country.iso}`);
   }
 });

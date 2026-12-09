@@ -11,7 +11,16 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core import time as clinic_time
-from app.core.cache import clear_all_caches, get_cached_slots, invalidate_slot_cache, set_cached_slots
+from app.core.cache import (
+    clear_all_caches,
+    get_cached_slots,
+    get_cached_tenant_slug,
+    get_slot_cache_version,
+    invalidate_slot_cache,
+    invalidate_slug_cache,
+    set_cached_slots,
+    set_cached_tenant_slug,
+)
 from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.core.security import create_access_token
@@ -503,5 +512,382 @@ def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
     for day_entry in staff_dates:
         avail = [ev["start"] for ev in day_entry["events"] if ev["type"] == "AVAILABLE"]
         assert avail == ["09:30", "10:00", "10:30"]
+
+
+def test_public_slot_cache_hits_zero_db_queries_for_clinic_and_staff(client, db_session):
+    """Warm GET /public/tenants/{slug}/available-slots executes 0 SQL queries on cache hit (clinic & staff)."""
+    doctor, tenant, staff_doctors, _ = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=1,
+    )
+    target_date = date(2026, 10, 12)
+    staff_doc = staff_doctors[0]
+    db_session.add(
+        Schedule(
+            doctor_id=doctor.id,
+            type="AVAILABLE",
+            date=target_date,
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+        )
+    )
+    db_session.commit()
+
+    # 1. Warm clinic-wide slot cache + slug cache
+    res1 = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert res1.status_code == 200
+    assert len(res1.json()) == 2
+
+    clinic_hit_queries = 0
+
+    def count_clinic_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal clinic_hit_queries
+        clinic_hit_queries += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_clinic_queries)
+    try:
+        res1_hit = client.get(
+            f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}"
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_clinic_queries)
+
+    assert res1_hit.status_code == 200
+    assert res1_hit.json() == res1.json()
+    assert clinic_hit_queries == 0, f"Expected 0 SQL queries on warm clinic slot hit, got {clinic_hit_queries}"
+
+    # 2. Warm practitioner-specific slot cache
+    res2 = client.get(
+        f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}&staff_id={staff_doc.id}"
+    )
+    assert res2.status_code == 200
+    assert len(res2.json()) == 2
+
+    staff_hit_queries = 0
+
+    def count_staff_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal staff_hit_queries
+        staff_hit_queries += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_staff_queries)
+    try:
+        res2_hit = client.get(
+            f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}&staff_id={staff_doc.id}"
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_staff_queries)
+
+    assert res2_hit.status_code == 200
+    assert res2_hit.json() == res2.json()
+    assert staff_hit_queries == 0, f"Expected 0 SQL queries on warm staff slot hit, got {staff_hit_queries}"
+
+    # 3. Unknown valid UUID returns 404 and is never cached
+    unknown_staff_id = uuid.uuid4()
+    res_missing = client.get(
+        f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}&staff_id={unknown_staff_id}"
+    )
+    assert res_missing.status_code == 404
+    assert get_cached_slots(doctor.id, target_date, staff_id=unknown_staff_id) is None
+
+
+def test_public_slot_cache_rejects_malformed_staff_id_without_db_or_cache(client, db_session, monkeypatch):
+    """Malformed ?staff_id=bad-id returns 400 with 0 DB queries and 0 cache reads/writes."""
+    from app.api.routes import schedule as schedule_route
+
+    cache_ops = []
+    monkeypatch.setattr(
+        schedule_route,
+        "get_cached_tenant_slug",
+        lambda *a, **kw: cache_ops.append("get_slug") or None,
+    )
+    monkeypatch.setattr(
+        schedule_route,
+        "get_cached_slots",
+        lambda *a, **kw: cache_ops.append("get_slots") or None,
+    )
+    monkeypatch.setattr(
+        schedule_route,
+        "set_cached_slots",
+        lambda *a, **kw: cache_ops.append("set_slots"),
+    )
+
+    query_count = 0
+
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", count_queries)
+    try:
+        res = client.get("/api/v1/public/tenants/nonexistent-clinic/available-slots?date=2026-10-12&staff_id=bad-id")
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_queries)
+
+    assert res.status_code == 400
+    assert "Invalid practitioner staff ID format" in res.json()["detail"]
+    assert query_count == 0
+    assert cache_ops == []
+
+
+def test_versioned_slot_cache_invalidation_o1_across_staff_and_clinic(monkeypatch):
+    """invalidate_slot_cache bumps version counter in O(1) without SCAN and invalidates clinic + staff keys."""
+    from app.core import cache as cache_mod
+
+    store: dict[str, str] = {}
+    incr_calls: list[str] = []
+
+    class FakeRedis:
+        def get(self, k):
+            return store.get(k)
+
+        def mget(self, keys):
+            return [store.get(k) for k in keys]
+
+        def setex(self, k, ttl, val):
+            store[k] = val
+
+        def incr(self, k):
+            incr_calls.append(k)
+            nxt = int(store.get(k, "0")) + 1
+            store[k] = str(nxt)
+            return nxt
+
+        def scan_iter(self, **kwargs):
+            raise AssertionError("SCAN must not be called for O(1) slot invalidation")
+
+        def delete(self, *keys):
+            raise AssertionError("DEL must not be called for O(1) slot invalidation")
+
+    monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: FakeRedis())
+
+    doc_a = uuid.uuid4()
+    doc_b = uuid.uuid4()
+    staff_a1 = uuid.uuid4()
+    q_date = date(2026, 12, 15)
+
+    set_cached_slots(doc_a, q_date, [{"start": "09:00", "end": "09:30"}])
+    set_cached_slots(doc_a, q_date, [{"start": "09:30", "end": "10:00"}], staff_id=staff_a1)
+    set_cached_slots(doc_b, q_date, [{"start": "10:00", "end": "10:30"}])
+
+    assert get_slot_cache_version(doc_a) == (0, 0)
+    invalidate_slot_cache(doc_a)
+    assert get_slot_cache_version(doc_a) == (0, 1)
+    assert incr_calls == [f"slot_ver:{doc_a}"]
+
+    # Doctor A's clinic-wide & practitioner keys miss immediately; Doctor B remains cached
+    assert get_cached_slots(doc_a, q_date) is None
+    assert get_cached_slots(doc_a, q_date, staff_id=staff_a1) is None
+    assert get_cached_slots(doc_b, q_date) == [{"start": "10:00", "end": "10:30"}]
+
+    # Global epoch invalidation clears Doctor B in O(1)
+    invalidate_slot_cache(None)
+    assert get_slot_cache_version(doc_b) == (1, 0)
+    assert get_cached_slots(doc_b, q_date) is None
+
+
+def test_slug_cache_invalidated_on_clinic_settings_update(client, db_session, monkeypatch):
+    """Clinic settings update invalidates slug cache and triggers best-effort ISR revalidation."""
+    from app.core import cache as cache_mod
+
+    doctor, tenant, _, headers = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=1,
+    )
+    target_date = date(2026, 10, 12)
+    db_session.add(
+        Schedule(
+            doctor_id=doctor.id,
+            type="AVAILABLE",
+            date=target_date,
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+        )
+    )
+    db_session.commit()
+
+    # Warm slug cache via public slot endpoint
+    warm_res = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert warm_res.status_code == 200
+    slug_cached = get_cached_tenant_slug(tenant.slug)
+    assert slug_cached == {"doctor_id": str(doctor.id), "is_active": True}
+
+    revalidated_calls = []
+
+    class FakeSettings:
+        FRONTEND_REVALIDATE_URL = "https://clinic.example.com"
+        REVALIDATE_SECRET = "super-secret-token"
+        REDIS_URL = ""
+
+    class FakeHttpxClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            revalidated_calls.append({"url": url, "json": json, "headers": headers})
+
+            class Resp:
+                status_code = 200
+
+            return Resp()
+
+    monkeypatch.setattr(cache_mod, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(cache_mod.httpx, "Client", FakeHttpxClient)
+
+    update_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=headers,
+        json={"clinic_name": "Updated Precision Clinic"},
+    )
+    assert update_res.status_code == 200
+    assert get_cached_tenant_slug(tenant.slug) is None
+    assert revalidated_calls == [
+        {
+            "url": "https://clinic.example.com/api/revalidate",
+            "json": {"slug": tenant.slug},
+            "headers": {"x-revalidate-secret": "super-secret-token"},
+        }
+    ]
+
+    # Creating a staff practitioner also triggers ISR revalidation
+    staff_res = client.post(
+        "/api/v1/staff",
+        headers=headers,
+        json={"full_name": "Dr. New Specialist", "phone": "+919876543288", "role": "Doctor"},
+    )
+    assert staff_res.status_code == 201
+    assert len(revalidated_calls) == 2
+
+
+def test_slot_cache_skips_stale_write_when_version_changes_during_db_query(client, db_session, monkeypatch):
+    """
+    QA-P2-01: Concurrent invalidation during generate_available_slots must prevent
+    set_cached_slots from storing pre-mutation slots under the new version.
+    """
+    from app.services import schedule_service
+
+    doctor, tenant, staff_doctors, _ = _seed_practice_with_appointments(
+        db_session,
+        booked_count=0,
+        completed_count=0,
+        staff_count=1,
+    )
+    target_date = date(2026, 10, 12)
+    db_session.add(
+        Schedule(
+            doctor_id=doctor.id,
+            type="AVAILABLE",
+            date=target_date,
+            start_time=time(9, 0),
+            end_time=time(10, 0),
+        )
+    )
+    db_session.commit()
+
+    orig_generate = schedule_service.generate_available_slots
+    simulated_race_fired = False
+
+    def racing_generate_available_slots(*args, **kwargs):
+        nonlocal simulated_race_fired
+        res = orig_generate(*args, **kwargs)
+        if not simulated_race_fired:
+            simulated_race_fired = True
+            # Simulate a concurrent booking committing & invalidating while DB read ran:
+            db_session.add(
+                Appointment(
+                    doctor_id=doctor.id,
+                    staff_id=staff_doctors[0].id,
+                    patient_id=uuid.uuid4(),
+                    patient_name="Concurrent Patient",
+                    date=target_date,
+                    start_time=time(9, 0),
+                    end_time=time(9, 30),
+                    status="BOOKED",
+                )
+            )
+            db_session.commit()
+            invalidate_slot_cache(doctor.id)
+        return res
+
+    monkeypatch.setattr(schedule_service, "generate_available_slots", racing_generate_available_slots)
+
+    # Request 1 observes pre-booking slots, but must NOT poison the post-invalidation cache version
+    res1 = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert res1.status_code == 200
+    assert len(res1.json()) == 2
+    assert get_slot_cache_version(doctor.id) == (0, 1)
+    assert get_cached_slots(doctor.id, target_date) is None
+
+    # Request 2 recomputes fresh slots (only 09:30) and caches them under version (0, 1)
+    res2 = client.get(f"/api/v1/public/tenants/{tenant.slug}/available-slots?date={target_date.isoformat()}")
+    assert res2.status_code == 200
+    assert [s["start"] for s in res2.json()] == ["09:30"]
+    assert get_cached_slots(doctor.id, target_date) == [{"start": "09:30", "end": "10:00"}]
+
+    # Direct unit check: set_cached_slots returns False when expected_version mismatches
+    assert set_cached_slots(
+        doctor.id,
+        target_date,
+        [{"start": "09:00", "end": "09:30"}],
+        expected_version=(0, 0),
+    ) is False
+    assert get_cached_slots(doctor.id, target_date) == [{"start": "09:30", "end": "10:00"}]
+
+
+def test_invalidate_slug_cache_none_clears_redis_and_memory_in_o1(monkeypatch):
+    """
+    QA-P2-02: invalidate_slug_cache(None) clears both Redis and in-memory slug entries in O(1)
+    via global slug epoch without Redis SCAN.
+    """
+    from app.core import cache as cache_mod
+
+    store: dict[str, str] = {}
+
+    class FakeRedis:
+        def get(self, k):
+            return store.get(k)
+
+        def setex(self, k, ttl, val):
+            store[k] = val
+
+        def incr(self, k):
+            nxt = int(store.get(k, "0")) + 1
+            store[k] = str(nxt)
+            return nxt
+
+        def delete(self, *keys):
+            for k in keys:
+                store.pop(k, None)
+
+        def scan_iter(self, **kwargs):
+            raise AssertionError("SCAN must not be called for O(1) global slug invalidation")
+
+    monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: FakeRedis())
+
+    doc_a = uuid.uuid4()
+    doc_b = uuid.uuid4()
+    set_cached_tenant_slug("clinic-a", doc_a, is_active=True)
+    set_cached_tenant_slug("clinic-b", doc_b, is_active=True)
+    assert get_cached_tenant_slug("clinic-a") == {"doctor_id": str(doc_a), "is_active": True}
+    assert get_cached_tenant_slug("clinic-b") == {"doctor_id": str(doc_b), "is_active": True}
+
+    # Explicit single-slug invalidation removes only clinic-a
+    invalidate_slug_cache("clinic-a")
+    assert get_cached_tenant_slug("clinic-a") is None
+    assert get_cached_tenant_slug("clinic-b") == {"doctor_id": str(doc_b), "is_active": True}
+
+    # Global invalidation (slug=None) bumps Redis slug_ver:global in O(1) and misses clinic-b
+    invalidate_slug_cache(None)
+    assert store.get("slug_ver:global") == "1"
+    assert get_cached_tenant_slug("clinic-b") is None
 
 

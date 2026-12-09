@@ -1,11 +1,11 @@
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from limits import parse as parse_rate_limit
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_db
-from app.core.cache import invalidate_slot_cache
+from app.core.cache import invalidate_slot_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -115,12 +115,16 @@ def list_staff(
 )
 def create_staff(
     payload: StaffMemberCreate,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     service = StaffService(db)
     created = service.create_staff(current_doctor.id, payload)
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return created
 
 
@@ -203,6 +207,7 @@ def get_staff_member(
 def update_staff_member(
     staff_id: uuid.UUID,
     payload: StaffMemberUpdate,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
@@ -211,6 +216,9 @@ def update_staff_member(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return updated
 
 
@@ -221,6 +229,7 @@ def update_staff_member(
 )
 def delete_staff_member(
     staff_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
@@ -229,4 +238,7 @@ def delete_staff_member(
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return None
