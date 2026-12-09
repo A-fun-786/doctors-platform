@@ -10,7 +10,6 @@ import {
   UserCheck,
   AlertCircle,
   Loader2,
-  User,
   Clock,
 } from "lucide-react";
 import {
@@ -22,7 +21,7 @@ import {
 } from "@/lib/api";
 import { formatDateToYYYYMMDD } from "./calendar/calendarUtils";
 import { DashboardTabId } from "./DashboardShell";
-import { ResponsiveGrid, AdaptiveStack, AdaptiveDataView } from "@/components/layout";
+import { AdaptiveStack, AdaptiveDataView } from "@/components/layout";
 
 function getStatusBadgeStyle(status: string): string {
   switch (status) {
