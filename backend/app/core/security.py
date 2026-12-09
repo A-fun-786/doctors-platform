@@ -314,6 +314,79 @@ def decode_access_token(token: str) -> Dict[str, Any]:
     return payload
 
 
+def generate_refresh_token() -> str:
+    """Generate a high-entropy opaque refresh token for HttpOnly cookie storage."""
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of an opaque refresh token."""
+    return hash_token(raw_token)
+
+
+def set_auth_cookies(
+    response: Any,
+    access_token: str,
+    refresh_token: Optional[str] = None,
+    settings_obj: Optional[Any] = None,
+) -> None:
+    """Set HttpOnly access and optional refresh cookies on a FastAPI/Starlette response."""
+    cfg = settings_obj or get_settings()
+    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    secure = cfg.is_cookie_secure
+    samesite = cfg.COOKIE_SAMESITE
+
+    response.set_cookie(
+        key=cfg.ACCESS_COOKIE_NAME,
+        value=access_token,
+        max_age=int(cfg.COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES) * 60,
+        path="/",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
+    if refresh_token:
+        response.set_cookie(
+            key=cfg.REFRESH_COOKIE_NAME,
+            value=refresh_token,
+            max_age=int(cfg.REFRESH_TOKEN_EXPIRE_DAYS) * 86400,
+            path="/api/v1/auth",
+            domain=cookie_domain,
+            secure=secure,
+            httponly=True,
+            samesite=samesite,
+        )
+
+
+def clear_auth_cookies(
+    response: Any,
+    settings_obj: Optional[Any] = None,
+) -> None:
+    """Clear HttpOnly access and refresh cookies on logout or invalidation."""
+    cfg = settings_obj or get_settings()
+    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    secure = cfg.is_cookie_secure
+    samesite = cfg.COOKIE_SAMESITE
+
+    response.delete_cookie(
+        key=cfg.ACCESS_COOKIE_NAME,
+        path="/",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        key=cfg.REFRESH_COOKIE_NAME,
+        path="/api/v1/auth",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
+
+
 _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
 
 

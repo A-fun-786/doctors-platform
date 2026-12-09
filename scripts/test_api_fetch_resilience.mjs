@@ -6,7 +6,7 @@ import ts from "typescript";
 const root = process.cwd();
 const apiTsSource = fs.readFileSync(path.join(root, "lib/api.ts"), "utf8");
 
-function loadApiModule() {
+function loadApiModule(mockGlobals = {}) {
   const { outputText } = ts.transpileModule(apiTsSource, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -37,9 +37,21 @@ function loadApiModule() {
     throw new Error(`Unexpected import in test sandbox: ${id}`);
   };
 
-  const fn = new Function("exports", "require", "module", outputText);
-  fn(mod.exports, sandboxRequire, mod);
-  return mod.exports;
+  const prevWindow = globalThis.window;
+  const prevBroadcast = globalThis.BroadcastChannel;
+  const prevCustomEvent = globalThis.CustomEvent;
+  const { navigator: mockNavigator, ...restGlobals } = mockGlobals;
+
+  Object.assign(globalThis, restGlobals);
+  try {
+    const fn = new Function("exports", "require", "module", "navigator", outputText);
+    fn(mod.exports, sandboxRequire, mod, mockNavigator ?? globalThis.navigator);
+    return mod.exports;
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.BroadcastChannel = prevBroadcast;
+    globalThis.CustomEvent = prevCustomEvent;
+  }
 }
 
 const api = loadApiModule();
@@ -229,11 +241,225 @@ async function runTests() {
       assert.equal(calls, 1);
       assert.ok(elapsed < 500, `Expected immediate backoff abort, took ${elapsed}ms`);
     });
+
+    await testCase("Concurrent 401s trigger single-flight POST /api/v1/auth/refresh and replay requests", async () => {
+      let refreshCalls = 0;
+      let endpointCalls = 0;
+      let refreshed = false;
+
+      globalThis.fetch = async (url, init) => {
+        assert.equal(init.credentials, "include", "apiFetch and refresh must send credentials: include");
+        if (String(url).endsWith("/api/v1/auth/refresh")) {
+          refreshCalls++;
+          assert.equal(init.headers["X-Requested-With"], "XMLHttpRequest");
+          await new Promise((r) => setTimeout(r, 20));
+          refreshed = true;
+          return new Response(JSON.stringify({ refreshed: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        endpointCalls++;
+        if (!refreshed) {
+          return new Response(JSON.stringify({ detail: "Access token expired" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true, url: String(url) }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      const [resA, resB, resC] = await Promise.all([
+        api.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true }),
+        api.apiFetch("/api/v1/doctor/profile", { method: "GET", requireAuth: true }),
+        api.apiFetch("/api/v1/doctor/appointments", { method: "GET", requireAuth: true }),
+      ]);
+
+      assert.equal(refreshCalls, 1, "Concurrent 401s must share one single-flight refresh call");
+      assert.equal(endpointCalls, 6, "Each of 3 requests should execute once before refresh and once after");
+      assert.equal(resA.ok, true);
+      assert.equal(resB.ok, true);
+      assert.equal(resC.ok, true);
+    });
+
+    await testCase("Failed refresh on 401 throws Session expired without infinite refresh loop", async () => {
+      let refreshCalls = 0;
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/api/v1/auth/refresh")) {
+          refreshCalls++;
+          return new Response(JSON.stringify({ detail: "Refresh token revoked" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      await assert.rejects(
+        () => api.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true }),
+        /Session expired\. Please log in again\./
+      );
+      assert.equal(refreshCalls, 1);
+    });
+
+    await testCase("Login 401 does NOT call /api/v1/auth/refresh", async () => {
+      let refreshCalls = 0;
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/api/v1/auth/refresh")) {
+          refreshCalls++;
+        }
+        return new Response(JSON.stringify({ detail: "Invalid credentials" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      await assert.rejects(
+        () =>
+          api.apiFetch("/api/v1/auth/login", {
+            method: "POST",
+            requireAuth: false,
+            body: { email: "a@b.com", password: "bad" },
+          }),
+        (err) => err instanceof api.ApiError && err.status === 401
+      );
+      assert.equal(refreshCalls, 0);
+    });
+
+    await testCase("P5-QA-001: Cross-tab concurrent 401s serialize via Web Locks + BroadcastChannel without replaying RT1", async () => {
+      const channelPeers = new Set();
+      class SharedBroadcastChannel {
+        constructor(name) {
+          this.name = name;
+          this.onmessage = null;
+          this.closed = false;
+          channelPeers.add(this);
+        }
+        postMessage(data) {
+          for (const peer of channelPeers) {
+            if (peer !== this && !peer.closed && peer.name === this.name && typeof peer.onmessage === "function") {
+              peer.onmessage({ data });
+            }
+          }
+        }
+        close() {
+          this.closed = true;
+          channelPeers.delete(this);
+        }
+      }
+
+      let lockChain = Promise.resolve();
+      const sharedNavigator = {
+        locks: {
+          request(_name, cb) {
+            const next = lockChain.then(() => cb());
+            lockChain = next.catch(() => {});
+            return next;
+          },
+        },
+      };
+      const sharedWindow = {
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return true;
+        },
+      };
+      class SharedCustomEvent {
+        constructor(type) {
+          this.type = type;
+        }
+      }
+
+      const prevWindow = globalThis.window;
+      const prevBroadcast = globalThis.BroadcastChannel;
+      const prevCustomEvent = globalThis.CustomEvent;
+
+      globalThis.window = sharedWindow;
+      globalThis.BroadcastChannel = SharedBroadcastChannel;
+      globalThis.CustomEvent = SharedCustomEvent;
+
+      try {
+        const tabA = loadApiModule({
+          window: sharedWindow,
+          BroadcastChannel: SharedBroadcastChannel,
+          navigator: sharedNavigator,
+          CustomEvent: SharedCustomEvent,
+        });
+        const tabB = loadApiModule({
+          window: sharedWindow,
+          BroadcastChannel: SharedBroadcastChannel,
+          navigator: sharedNavigator,
+          CustomEvent: SharedCustomEvent,
+        });
+
+        let activeAccess = "AT1";
+        let activeRefresh = "RT1";
+        let familyRevoked = false;
+        let refreshCalls = 0;
+        let replayDetected = false;
+
+        globalThis.fetch = async (url) => {
+          const urlStr = String(url);
+          if (urlStr.endsWith("/api/v1/auth/refresh")) {
+            refreshCalls++;
+            const sentRefresh = activeRefresh;
+            await new Promise((r) => setTimeout(r, 20));
+            if (familyRevoked || sentRefresh !== "RT1") {
+              replayDetected = true;
+              familyRevoked = true;
+              return new Response(JSON.stringify({ detail: "Replay detected" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            activeAccess = "AT2";
+            activeRefresh = "RT2";
+            return new Response(JSON.stringify({ refreshed: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+
+          if (activeAccess !== "AT2") {
+            return new Response(JSON.stringify({ detail: "Expired" }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ ok: true, url: urlStr }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        };
+
+        const [resA, resB] = await Promise.all([
+          tabA.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true }),
+          tabB.apiFetch("/api/v1/doctor/profile", { method: "GET", requireAuth: true }),
+        ]);
+
+        assert.equal(replayDetected, false, "Cross-tab concurrent 401 must never trigger refresh replay");
+        assert.equal(refreshCalls, 1, "Only one tab may call POST /api/v1/auth/refresh");
+        assert.equal(resA.ok, true);
+        assert.equal(resB.ok, true);
+      } finally {
+        for (const ch of channelPeers) ch.close();
+        globalThis.window = prevWindow;
+        globalThis.BroadcastChannel = prevBroadcast;
+        globalThis.CustomEvent = prevCustomEvent;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
 
-  console.log(`Scorecard: ${passed}/7 checks passed`);
+  console.log(`Scorecard: ${passed}/11 checks passed`);
 }
 
 runTests();

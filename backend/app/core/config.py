@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import List, Union
+from typing import List, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,12 +46,20 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "docspace-super-secret-jwt-key-minimum-32-chars-for-hs256"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_COOKIE_NAME: str = "access_token"
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    COOKIE_SECURE: Optional[bool] = None
+    COOKIE_SAMESITE: str = "lax"
+    COOKIE_DOMAIN: Optional[str] = None
     BCRYPT_ROUNDS: int = 12
 
     # Rate Limiting & Proxy Trust (SlowAPI)
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
     RATE_LIMIT_AUTH_GOOGLE: str = "10/minute"
+    RATE_LIMIT_AUTH_REFRESH: str = "30/minute"
     RATE_LIMIT_SCHEDULE: str = "30/minute"
     RATE_LIMIT_APPOINTMENT: str = "20/minute"
     RATE_LIMIT_STAFF_RESET: str = "5/minute"
@@ -111,6 +119,20 @@ class Settings(BaseSettings):
     APK_BUILD_MODE: str = "local"  # "local", "webhook", or "disabled"
     APK_BUILD_WEBHOOK_URL: str = ""
     APK_BUILD_WEBHOOK_SECRET: str = ""
+
+    @property
+    def is_cookie_secure(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return bool(self.COOKIE_SECURE)
+        return self.ENVIRONMENT.lower() == "production"
+
+    @field_validator("COOKIE_SAMESITE", mode="after")
+    @classmethod
+    def validate_cookie_samesite(cls, v: str) -> str:
+        val = (v or "lax").lower().strip()
+        if val not in {"lax", "strict", "none"}:
+            raise ValueError("COOKIE_SAMESITE must be one of 'lax', 'strict', or 'none'.")
+        return val
 
     @field_validator("MAX_CONCURRENT_APK_BUILDS", mode="after")
     @classmethod
@@ -259,6 +281,9 @@ class Settings(BaseSettings):
                     "APK_BUILD_WEBHOOK_URL must be set when ENABLE_ANDROID_APK_BUILDS is True "
                     "and APK_BUILD_MODE is 'webhook' in production."
                 )
+
+        if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
+            raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")
 
         return self
 

@@ -277,6 +277,13 @@ def _assert_head_indexes_and_backfill(engine: sa.Engine, seeded: dict) -> uuid.U
         idem_constraints = {c["name"] for c in inspector.get_unique_constraints("idempotency_records")}
         assert "uq_idempotency_doctor_endpoint_key" in idem_constraints
 
+        rt_indexes = {idx["name"] for idx in inspector.get_indexes("refresh_tokens")}
+        assert "ix_refresh_tokens_user_type_user_id" in rt_indexes
+        assert "ix_refresh_tokens_family_id" in rt_indexes
+        assert "ix_refresh_tokens_expires_at" in rt_indexes
+        rt_constraints = {c["name"] for c in inspector.get_unique_constraints("refresh_tokens")}
+        assert "uq_refresh_tokens_token_hash" in rt_constraints
+
         # Verify legacy appointments were backfilled to a single non-login Doctor staff row
         appts_tbl = sa.table(
             "appointments",
@@ -507,6 +514,9 @@ def test_populated_postgres_migration_chain_and_gist_constraint():
             assert "uq_staff_doctor_active_slot" in pg_idx_names
             assert "ix_email_verification_tokens_expires_at" in pg_idx_names
             assert "ix_evt_doctor_purpose_expires" in pg_idx_names
+            assert "ix_refresh_tokens_user_type_user_id" in pg_idx_names
+            assert "ix_refresh_tokens_family_id" in pg_idx_names
+            assert "ix_refresh_tokens_expires_at" in pg_idx_names
 
         _assert_overlap_enforcement(
             engine,
@@ -571,3 +581,75 @@ def test_postgres_offline_ddl_generation_027_and_downgrade():
     assert "DROP INDEX IF EXISTS ix_appointments_staff_id" in downgrade_sql
     assert "DROP INDEX IF EXISTS ix_evt_doctor_purpose_expires" in downgrade_sql
     assert "DROP INDEX IF EXISTS ix_email_verification_tokens_expires_at" in downgrade_sql
+
+
+def test_postgres_offline_ddl_generation_028_and_downgrade():
+    """Verify migration 028 emits clean PostgreSQL DDL for refresh_tokens in offline SQL mode."""
+    cfg = _make_alembic_cfg("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+
+    upgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(upgrade_buf):
+        command.upgrade(cfg, "027_architecture_indexes_and_cleanup:028_add_refresh_tokens", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+
+    assert "CREATE TABLE refresh_tokens" in upgrade_sql
+    assert "uq_refresh_tokens_token_hash" in upgrade_sql
+    assert "ix_refresh_tokens_user_type_user_id" in upgrade_sql
+    assert "ix_refresh_tokens_family_id" in upgrade_sql
+    assert "ix_refresh_tokens_expires_at" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(downgrade_buf):
+        command.downgrade(cfg, "028_add_refresh_tokens:027_architecture_indexes_and_cleanup", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+
+    assert "DROP INDEX IF EXISTS ix_refresh_tokens_expires_at" in downgrade_sql
+    assert "DROP TABLE refresh_tokens" in downgrade_sql
+
+
+def test_sqlite_head_matches_refresh_token_metadata(tmp_path):
+    """P5-QA-005: Verify migration 028 schema matches RefreshToken SQLAlchemy metadata via Alembic compare_metadata."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from app.models.refresh_token import RefreshToken
+
+    db_file = tmp_path / "refresh_meta_check.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = _make_alembic_cfg(db_url)
+    command.upgrade(cfg, "head")
+
+    def _only_refresh_tokens(obj, name, type_, _reflected, _compare_to):
+        if type_ == "table":
+            return name == "refresh_tokens"
+        table = getattr(obj, "table", None)
+        if table is not None:
+            return table.name == "refresh_tokens"
+        return False
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            mc = MigrationContext.configure(
+                conn,
+                opts={"include_object": _only_refresh_tokens},
+            )
+            diffs = compare_metadata(mc, RefreshToken.metadata)
+            assert diffs == []
+    finally:
+        engine.dispose()
+
+
+def test_postgres_offline_ddl_chain_024_to_head():
+    """P5-QA-005: Verify 024 -> head (028) PostgreSQL offline DDL generation completes cleanly."""
+    cfg = _make_alembic_cfg("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+
+    full_buf = io.StringIO()
+    with contextlib.redirect_stdout(full_buf):
+        command.upgrade(cfg, "023_remove_primary_doctor:head", sql=True)
+    full_sql = full_buf.getvalue()
+
+    assert "CREATE TABLE refresh_tokens" in full_sql
+    assert "uq_refresh_tokens_token_hash" in full_sql
+    assert "ix_refresh_tokens_user_type_user_id" in full_sql
+    assert "ix_refresh_tokens_family_id" in full_sql
+    assert "ix_refresh_tokens_expires_at" in full_sql

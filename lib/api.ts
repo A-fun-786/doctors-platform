@@ -2,7 +2,6 @@ import { logger } from "./logger";
 import { BRAND_CONFIG } from "@/config/brand.config";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
-const TOKEN_STORAGE_KEY = BRAND_CONFIG.storage.authTokenKey;
 
 export const DEFAULT_DOCTOR_AVATAR =
   "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=400&auto=format&fit=crop&q=80";
@@ -375,71 +374,133 @@ export interface DoctorCalendarResponse {
   dates: CalendarDay[];
 }
 
-/**
- * Retrieve saved JWT access token from localStorage (client-side only).
- */
-export function getAuthToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY);
-  if (currentToken) return currentToken;
-  // Backward compatibility: check legacy token key and auto-migrate
-  const legacyToken = localStorage.getItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
-  if (legacyToken) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, legacyToken);
-    return legacyToken;
-  }
-  return null;
-}
-
-/**
- * Store JWT access token in localStorage.
- */
-export function setAuthToken(token: string): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(TOKEN_STORAGE_KEY, token);
-}
-
-/**
- * Remove JWT access token from localStorage (Logout).
- */
-export function removeAuthToken(): void {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
-  localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
-}
-
 export const AUTH_FORBIDDEN_EVENT = "dp:auth-forbidden";
+export const AUTH_SESSION_EXPIRED_EVENT = "dp:auth-session-expired";
+export const AUTH_BROADCAST_CHANNEL = "clinic_auth_session";
 
-/**
- * Returns true if a StorageEvent key affects the active authentication token.
- */
-export function isAuthStorageKey(key: string | null): boolean {
-  return (
-    key === null ||
-    key === TOKEN_STORAGE_KEY ||
-    key === BRAND_CONFIG.storage.legacyAuthTokenKey
-  );
+export type AuthSessionEventType = "login" | "logout" | "session_changed" | "session_refreshed";
+
+export interface AuthSessionMessage {
+  type: AuthSessionEventType;
+  actorId?: string | null;
+  userType?: string | null;
+  timestamp: number;
+}
+
+const REFRESH_LOCK_NAME = "clinic_auth_refresh_lock";
+let lastCrossTabRefreshOkAt = 0;
+let lastCrossTabRefreshFailedAt = 0;
+let crossTabRefreshChannel: BroadcastChannel | null = null;
+
+function ensureCrossTabRefreshListener(): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  if (crossTabRefreshChannel) return;
+  try {
+    crossTabRefreshChannel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    crossTabRefreshChannel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
+      const msg = event?.data;
+      if (!msg?.type) return;
+      const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
+      if (msg.type === "session_refreshed") {
+        lastCrossTabRefreshOkAt = Math.max(lastCrossTabRefreshOkAt, ts);
+      } else if (msg.type === "logout") {
+        lastCrossTabRefreshFailedAt = Math.max(lastCrossTabRefreshFailedAt, ts);
+      } else if (msg.type === "login" || msg.type === "session_changed") {
+        lastCrossTabRefreshFailedAt = 0;
+      }
+    };
+  } catch {
+    crossTabRefreshChannel = null;
+  }
+}
+
+async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function") {
+    return navigator.locks.request(REFRESH_LOCK_NAME, async () => fn());
+  }
+  return fn();
 }
 
 /**
- * Subscribe to cross-tab authentication token changes via the browser `storage` event.
- * Returns an unsubscribe cleanup function.
+ * Remove any legacy localStorage JWT keys left over from pre-cookie builds.
+ */
+export function clearLegacyAuthStorage(): void {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+  try {
+    window.localStorage.removeItem(BRAND_CONFIG.storage.authTokenKey);
+    window.localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
+  } catch {
+    // Ignore storage access errors in restricted browser contexts
+  }
+}
+
+/**
+ * Broadcast an authentication lifecycle event across browser tabs via BroadcastChannel.
+ */
+export function broadcastAuthSessionEvent(
+  type: AuthSessionEventType,
+  meta?: { actorId?: string | null; userType?: string | null }
+): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    const message: AuthSessionMessage = {
+      type,
+      actorId: meta?.actorId ?? null,
+      userType: meta?.userType ?? null,
+      timestamp: Date.now(),
+    };
+    channel.postMessage(message);
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors in restricted contexts
+  }
+}
+
+/**
+ * Subscribe to cross-tab authentication session changes via BroadcastChannel("clinic_auth_session")
+ * and same-tab session expiry events. Returns an unsubscribe cleanup function.
  */
 export function subscribeToAuthSessionChanges(
-  onSessionChange: (newToken: string | null) => void
+  onSessionChange: (event: AuthSessionMessage) => void
 ): () => void {
   if (typeof window === "undefined") return () => {};
-  const handleStorage = (event: StorageEvent) => {
-    if (!isAuthStorageKey(event.key)) return;
-    onSessionChange(getAuthToken());
+
+  let channel: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+      channel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
+        if (event?.data?.type) {
+          onSessionChange(event.data);
+        }
+      };
+    } catch {
+      channel = null;
+    }
+  }
+
+  const handleSameTabExpired = () => {
+    onSessionChange({
+      type: "logout",
+      actorId: null,
+      userType: null,
+      timestamp: Date.now(),
+    });
   };
-  window.addEventListener("storage", handleStorage);
-  return () => window.removeEventListener("storage", handleStorage);
+  window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSameTabExpired);
+
+  return () => {
+    if (channel) {
+      channel.close();
+    }
+    window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSameTabExpired);
+  };
 }
 
 /**
  * Subscribe to authenticated 403 Forbidden API responses so the active shell
- * can verify whether the stored session changed in another tab.
+ * can verify whether the active session changed in another tab.
  */
 export function subscribeToForbiddenResponses(
   onForbidden: () => void
@@ -457,6 +518,124 @@ export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   timeoutMs?: number;
   retries?: number;
   retryDelayMs?: number;
+  _retriedAfterRefresh?: boolean;
+}
+
+const NON_REFRESHABLE_AUTH_ENDPOINTS = new Set([
+  "/api/v1/auth/login",
+  "/api/v1/auth/register",
+  "/api/v1/auth/google",
+  "/api/v1/auth/verify-email",
+  "/api/v1/auth/reset-password",
+  "/api/v1/auth/refresh",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/staff/reset-password",
+]);
+
+function getEndpointPathname(endpoint: string): string {
+  try {
+    if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+      return new URL(endpoint).pathname.replace(/\/+$/, "");
+    }
+    return endpoint.split("?")[0].replace(/\/+$/, "");
+  } catch {
+    return endpoint.split("?")[0].replace(/\/+$/, "");
+  }
+}
+
+function isNonRefreshableAuthEndpoint(endpoint: string): boolean {
+  return NON_REFRESHABLE_AUTH_ENDPOINTS.has(getEndpointPathname(endpoint));
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * Single-flight silent session refresh via HttpOnly refresh cookie.
+ * Deduplicates concurrent 401 callers both within the current tab and across
+ * open browser tabs (via Web Locks + BroadcastChannel coordination) so two
+ * tabs never replay the same rotated refresh token.
+ */
+export async function refreshSession(requestStartedAt: number = Date.now()): Promise<boolean> {
+  ensureCrossTabRefreshListener();
+
+  if (lastCrossTabRefreshOkAt >= requestStartedAt) {
+    return true;
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  refreshInFlight = withCrossTabRefreshLock(async (): Promise<boolean> => {
+    // Allow queued BroadcastChannel messages from a just-finished lock holder to flush
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    if (lastCrossTabRefreshOkAt >= requestStartedAt) {
+      return true;
+    }
+    if (lastCrossTabRefreshFailedAt >= requestStartedAt) {
+      return false;
+    }
+
+    try {
+      const response = await fetchWithTimeout(
+        `${API_URL}/api/v1/auth/refresh`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "X-Request-ID": requestId,
+            "X-Session-ID": logger.getSessionId(),
+            "X-Requested-With": "XMLHttpRequest",
+          },
+        },
+        DEFAULT_MUTATION_TIMEOUT_MS
+      );
+      void response.body?.cancel().catch(() => {});
+      if (!response.ok) {
+        lastCrossTabRefreshFailedAt = Date.now();
+        return false;
+      }
+      const completedAt = Date.now();
+      lastCrossTabRefreshOkAt = completedAt;
+      broadcastAuthSessionEvent("session_refreshed");
+      return true;
+    } catch {
+      lastCrossTabRefreshFailedAt = Date.now();
+      return false;
+    }
+  }).finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+/**
+ * Revoke the server-side refresh token family, clear HttpOnly cookies,
+ * clean up any legacy storage keys, and notify open tabs.
+ */
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetchWithTimeout(
+      `${API_URL}/api/v1/auth/logout`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "X-Session-ID": logger.getSessionId(),
+          "X-Requested-With": "XMLHttpRequest",
+        },
+      },
+      DEFAULT_MUTATION_TIMEOUT_MS
+    );
+  } catch {
+    // Best-effort network call; always clear client session state
+  } finally {
+    lastCrossTabRefreshOkAt = 0;
+    clearLegacyAuthStorage();
+    broadcastAuthSessionEvent("logout");
+  }
 }
 
 const DEFAULT_GET_TIMEOUT_MS = 10_000;
@@ -554,6 +733,7 @@ export async function apiFetch<T = unknown>(
     timeoutMs,
     retries,
     retryDelayMs,
+    _retriedAfterRefresh = false,
     ...customInit
   } = options;
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -573,13 +753,8 @@ export async function apiFetch<T = unknown>(
     ...headers,
   };
 
-  if (requireAuth) {
-    const authToken = token || getAuthToken();
-    if (!authToken) {
-      logger.warn("ApiClient", `Protected request attempted without token: ${method} ${endpoint}`, { requestId });
-      throw new Error("No authentication token found");
-    }
-    requestHeaders["Authorization"] = `Bearer ${authToken}`;
+  if (requireAuth && token) {
+    requestHeaders["Authorization"] = `Bearer ${token}`;
   }
 
   let body = customInit.body;
@@ -595,6 +770,10 @@ export async function apiFetch<T = unknown>(
     requestHeaders["Content-Type"] = "application/json";
   }
 
+  if (requireAuth) {
+    ensureCrossTabRefreshListener();
+  }
+  const requestStartedAt = Date.now();
   const startTime = performance.now();
   logger.api("ApiClient", `Outgoing ${method} ${endpoint}`, {
     method,
@@ -617,6 +796,7 @@ export async function apiFetch<T = unknown>(
           url,
           {
             ...customInit,
+            credentials: customInit.credentials ?? "include",
             body,
             headers: requestHeaders,
           },
@@ -654,7 +834,26 @@ export async function apiFetch<T = unknown>(
 
       if (!response.ok) {
         if (requireAuth && response.status === 401) {
-          removeAuthToken();
+          if (
+            !_retriedAfterRefresh &&
+            !token &&
+            !isNonRefreshableAuthEndpoint(endpoint)
+          ) {
+            void response.body?.cancel().catch(() => {});
+            const refreshed = await refreshSession(requestStartedAt);
+            if (refreshed) {
+              return apiFetch<T>(endpoint, {
+                ...options,
+                _retriedAfterRefresh: true,
+              });
+            }
+          }
+
+          clearLegacyAuthStorage();
+          broadcastAuthSessionEvent("logout");
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent(AUTH_SESSION_EXPIRED_EVENT));
+          }
           logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
             status: response.status,
             durationMs,
@@ -766,7 +965,12 @@ export async function authenticateWithGoogle(credential: string): Promise<AuthRe
     method: "POST",
     body: JSON.stringify({ credential }),
   });
-  setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  lastCrossTabRefreshFailedAt = 0;
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -808,8 +1012,12 @@ export async function registerWithEmail(
       full_name: fullNameValue?.trim() || undefined,
     }),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  if (data?.doctor?.email_verified) {
+    broadcastAuthSessionEvent("login", {
+      actorId: data.doctor.id,
+      userType: (data.doctor as { user_type?: string }).user_type ?? "doctor",
+    });
   }
   return data;
 }
@@ -846,9 +1054,12 @@ export async function verifyEmail(
     method: "POST",
     body: JSON.stringify(bodyPayload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  lastCrossTabRefreshFailedAt = 0;
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -909,9 +1120,12 @@ export async function resetPassword(
     method: "POST",
     body: JSON.stringify(bodyPayload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  lastCrossTabRefreshFailedAt = 0;
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -927,7 +1141,12 @@ export async function loginWithEmail(
     method: "POST",
     body: JSON.stringify({ email, password, portal_type: portalType }),
   });
-  setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  lastCrossTabRefreshFailedAt = 0;
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -959,7 +1178,7 @@ export interface StaffCodeResetResponse {
 
 /**
  * Self-service password change for authenticated staff or doctors.
- * Clears must_change_password and updates stored session token.
+ * Clears must_change_password and notifies other tabs of the rotated session.
  */
 export async function changePassword(
   payload: ChangePasswordPayload
@@ -969,9 +1188,11 @@ export async function changePassword(
     requireAuth: true,
     body: JSON.stringify(payload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("session_changed", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 

@@ -1,37 +1,43 @@
 import uuid
+from typing import Optional
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 import structlog
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
 
-# HTTP Bearer token extractor
-security_scheme = HTTPBearer(auto_error=True)
+# HTTP Bearer token extractor (auto_error=False allows HttpOnly cookie fallback)
+security_scheme = HTTPBearer(auto_error=False)
 
 
 def get_current_doctor(
     request: Request,
-    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
     db: Session = Depends(get_db),
 ) -> Doctor:
     """
-    Dependency that extracts the Bearer JWT token from the Authorization header,
+    Dependency that extracts the JWT token from Authorization: Bearer or HttpOnly cookie,
     validates the token, and returns the active Doctor for the tenant context.
     If a staff member is authenticated, returns their clinic Doctor with
     _current_staff attached so multi-tenant operations scoped to doctor.id work seamlessly.
     """
-    token = credentials.credentials
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    token = credentials.credentials if credentials and credentials.credentials else None
+    if not token:
+        token = request.cookies.get(get_settings().ACCESS_COOKIE_NAME)
+    if not token:
+        raise credentials_exception
     
     try:
         payload = decode_access_token(token)
@@ -102,6 +108,7 @@ def get_current_doctor(
             allowed_paths = {
                 "/api/v1/auth/change-password",
                 "/api/v1/auth/me",
+                "/api/v1/auth/logout",
             }
             if path not in allowed_paths:
                 raise HTTPException(

@@ -336,6 +336,8 @@ class StaffService:
 
         if should_bump_token_version:
             staff.token_version = (staff.token_version or 1) + 1
+            from app.services.auth_service import revoke_user_refresh_tokens
+            revoke_user_refresh_tokens(self.db, "staff", staff.id)
 
         # Enforce email uniqueness across portal login-enabled accounts
         target_email = update_dict.get("email", staff.email)
@@ -445,6 +447,8 @@ class StaffService:
             Appointment.status == "CANCELLED",
         ).delete(synchronize_session=False)
 
+        from app.services.auth_service import revoke_user_refresh_tokens
+        revoke_user_refresh_tokens(self.db, "staff", staff.id)
         self.db.delete(staff)
         self.db.commit()
         return True

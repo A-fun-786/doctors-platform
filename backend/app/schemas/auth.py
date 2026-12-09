@@ -2,7 +2,7 @@ import re
 import uuid
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.core.storage import resolve_storage_url
 
@@ -415,6 +415,21 @@ class AuthResponse(BaseModel):
     tenant: TenantResponse
     verification_email_sent: Optional[bool] = None
     verification_email_queued: Optional[bool] = None
+
+    _refresh_token: Optional[str] = PrivateAttr(default=None)
+    _cookie_access_token: Optional[str] = PrivateAttr(default=None)
+
+
+class RefreshSessionResponse(BaseModel):
+    """Response returned upon cookie refresh rotation (never exposes JWTs in JSON)."""
+    refreshed: bool = True
+    doctor: DoctorResponse
+    tenant: TenantResponse
+
+
+class LogoutResponse(BaseModel):
+    """Response returned upon session logout."""
+    message: str
 
 
 class DoctorMeResponse(BaseModel):
