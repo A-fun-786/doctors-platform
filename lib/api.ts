@@ -388,8 +388,8 @@ export interface AuthSessionMessage {
 }
 
 const REFRESH_LOCK_NAME = "clinic_auth_refresh_lock";
-let lastCrossTabRefreshOkAt = 0;
-let lastCrossTabRefreshFailedAt = 0;
+let crossTabRefreshOkSeq = 0;
+let crossTabRefreshFailedSeq = 0;
 let crossTabRefreshChannel: BroadcastChannel | null = null;
 
 function ensureCrossTabRefreshListener(): void {
@@ -400,13 +400,10 @@ function ensureCrossTabRefreshListener(): void {
     crossTabRefreshChannel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
       const msg = event?.data;
       if (!msg?.type) return;
-      const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
       if (msg.type === "session_refreshed") {
-        lastCrossTabRefreshOkAt = Math.max(lastCrossTabRefreshOkAt, ts);
+        crossTabRefreshOkSeq += 1;
       } else if (msg.type === "logout") {
-        lastCrossTabRefreshFailedAt = Math.max(lastCrossTabRefreshFailedAt, ts);
-      } else if (msg.type === "login" || msg.type === "session_changed") {
-        lastCrossTabRefreshFailedAt = 0;
+        crossTabRefreshFailedSeq += 1;
       }
     };
   } catch {
@@ -555,10 +552,13 @@ let refreshInFlight: Promise<boolean> | null = null;
  * open browser tabs (via Web Locks + BroadcastChannel coordination) so two
  * tabs never replay the same rotated refresh token.
  */
-export async function refreshSession(requestStartedAt: number = Date.now()): Promise<boolean> {
+export async function refreshSession(
+  seenCrossTabRefreshOkSeq: number = crossTabRefreshOkSeq,
+  seenCrossTabRefreshFailedSeq: number = crossTabRefreshFailedSeq
+): Promise<boolean> {
   ensureCrossTabRefreshListener();
 
-  if (lastCrossTabRefreshOkAt >= requestStartedAt) {
+  if (crossTabRefreshOkSeq > seenCrossTabRefreshOkSeq) {
     return true;
   }
   if (refreshInFlight) {
@@ -570,10 +570,10 @@ export async function refreshSession(requestStartedAt: number = Date.now()): Pro
     // Allow queued BroadcastChannel messages from a just-finished lock holder to flush
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    if (lastCrossTabRefreshOkAt >= requestStartedAt) {
+    if (crossTabRefreshOkSeq > seenCrossTabRefreshOkSeq) {
       return true;
     }
-    if (lastCrossTabRefreshFailedAt >= requestStartedAt) {
+    if (crossTabRefreshFailedSeq > seenCrossTabRefreshFailedSeq) {
       return false;
     }
 
@@ -593,15 +593,11 @@ export async function refreshSession(requestStartedAt: number = Date.now()): Pro
       );
       void response.body?.cancel().catch(() => {});
       if (!response.ok) {
-        lastCrossTabRefreshFailedAt = Date.now();
         return false;
       }
-      const completedAt = Date.now();
-      lastCrossTabRefreshOkAt = completedAt;
       broadcastAuthSessionEvent("session_refreshed");
       return true;
     } catch {
-      lastCrossTabRefreshFailedAt = Date.now();
       return false;
     }
   }).finally(() => {
@@ -632,7 +628,6 @@ export async function logoutSession(): Promise<void> {
   } catch {
     // Best-effort network call; always clear client session state
   } finally {
-    lastCrossTabRefreshOkAt = 0;
     clearLegacyAuthStorage();
     broadcastAuthSessionEvent("logout");
   }
@@ -773,7 +768,8 @@ export async function apiFetch<T = unknown>(
   if (requireAuth) {
     ensureCrossTabRefreshListener();
   }
-  const requestStartedAt = Date.now();
+  const seenCrossTabRefreshOkSeq = crossTabRefreshOkSeq;
+  const seenCrossTabRefreshFailedSeq = crossTabRefreshFailedSeq;
   const startTime = performance.now();
   logger.api("ApiClient", `Outgoing ${method} ${endpoint}`, {
     method,
@@ -840,7 +836,10 @@ export async function apiFetch<T = unknown>(
             !isNonRefreshableAuthEndpoint(endpoint)
           ) {
             void response.body?.cancel().catch(() => {});
-            const refreshed = await refreshSession(requestStartedAt);
+            const refreshed = await refreshSession(
+              seenCrossTabRefreshOkSeq,
+              seenCrossTabRefreshFailedSeq
+            );
             if (refreshed) {
               return apiFetch<T>(endpoint, {
                 ...options,
@@ -966,7 +965,6 @@ export async function authenticateWithGoogle(credential: string): Promise<AuthRe
     body: JSON.stringify({ credential }),
   });
   clearLegacyAuthStorage();
-  lastCrossTabRefreshFailedAt = 0;
   broadcastAuthSessionEvent("login", {
     actorId: data?.doctor?.id,
     userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
@@ -1055,7 +1053,6 @@ export async function verifyEmail(
     body: JSON.stringify(bodyPayload),
   });
   clearLegacyAuthStorage();
-  lastCrossTabRefreshFailedAt = 0;
   broadcastAuthSessionEvent("login", {
     actorId: data?.doctor?.id,
     userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
@@ -1121,7 +1118,6 @@ export async function resetPassword(
     body: JSON.stringify(bodyPayload),
   });
   clearLegacyAuthStorage();
-  lastCrossTabRefreshFailedAt = 0;
   broadcastAuthSessionEvent("login", {
     actorId: data?.doctor?.id,
     userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
@@ -1142,7 +1138,6 @@ export async function loginWithEmail(
     body: JSON.stringify({ email, password, portal_type: portalType }),
   });
   clearLegacyAuthStorage();
-  lastCrossTabRefreshFailedAt = 0;
   broadcastAuthSessionEvent("login", {
     actorId: data?.doctor?.id,
     userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",

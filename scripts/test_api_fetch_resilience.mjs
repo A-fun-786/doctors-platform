@@ -59,8 +59,10 @@ const api = loadApiModule();
 async function runTests() {
   const originalFetch = globalThis.fetch;
   let passed = 0;
+  let total = 0;
 
   async function testCase(name, fn) {
+    total++;
     try {
       await fn();
       console.log(`  [PASS] ${name}`);
@@ -455,11 +457,63 @@ async function runTests() {
         globalThis.CustomEvent = prevCustomEvent;
       }
     });
+
+    await testCase("Same-millisecond sequential 401 after refresh still invokes /api/v1/auth/refresh", async () => {
+      const prevDateNow = Date.now;
+      Date.now = () => 1765282900123;
+      let refreshCalls = 0;
+      let allowRefresh = true;
+      let accessValid = false;
+
+      try {
+        globalThis.fetch = async (url) => {
+          if (String(url).endsWith("/api/v1/auth/refresh")) {
+            refreshCalls++;
+            if (allowRefresh) {
+              accessValid = true;
+              return new Response(JSON.stringify({ refreshed: true }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Response(JSON.stringify({ detail: "Refresh token revoked" }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (accessValid) {
+            return new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          });
+        };
+
+        const okRes = await api.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true });
+        assert.equal(okRes.ok, true);
+        assert.equal(refreshCalls, 1);
+
+        // Immediately start a new request in the exact same millisecond with revoked session
+        accessValid = false;
+        allowRefresh = false;
+        await assert.rejects(
+          () => api.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true }),
+          /Session expired\. Please log in again\./
+        );
+        assert.equal(refreshCalls, 2, "Subsequent 401 in same 1ms tick must still attempt /auth/refresh");
+      } finally {
+        Date.now = prevDateNow;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
 
-  console.log(`Scorecard: ${passed}/11 checks passed`);
+  console.log(`Scorecard: ${passed}/${total} checks passed`);
 }
 
 runTests();

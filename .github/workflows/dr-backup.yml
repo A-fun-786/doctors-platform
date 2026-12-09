@@ -1,0 +1,278 @@
+name: DR Backup & Restore Verification
+
+on:
+  schedule:
+    # Nightly backup at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      run_restore_verification:
+        description: "Run ephemeral PostgreSQL restore verification after backup"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup-to-r2:
+    name: Logical pg_dump Backup to Cloudflare R2
+    runs-on: ubuntu-latest
+    outputs:
+      configured: ${{ steps.check-secrets.outputs.configured }}
+      object_key: ${{ steps.upload-r2.outputs.object_key }}
+      encrypted: ${{ steps.upload-r2.outputs.encrypted }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Validate Required DR Secrets
+        id: check-secrets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          missing=()
+          for var in DATABASE_URL R2_BUCKET_NAME R2_ENDPOINT_URL R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("${var}")
+            fi
+          done
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            if [ "${{ github.ref }}" = "refs/heads/production" ] && [ "${{ github.event.repository.fork }}" != "true" ]; then
+              echo "::error::Missing required DR backup secrets on production branch: ${missing[*]}"
+              exit 1
+            fi
+            echo "::notice::Skipping DR backup: missing secrets (${missing[*]}) in non-production/fork environment."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Install PostgreSQL 16 Client Tools
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+
+      - name: Set up Python 3.12 & boto3
+        if: steps.check-secrets.outputs.configured == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install boto3
+        if: steps.check-secrets.outputs.configured == 'true'
+        run: python -m pip install --no-cache-dir boto3
+
+      - name: Create Logical pg_dump Archive
+        if: steps.check-secrets.outputs.configured == 'true'
+        id: dump-db
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DR_BACKUP_ENCRYPTION_KEY: ${{ secrets.DR_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          LIBPQ_URL="${DATABASE_URL}"
+          case "${LIBPQ_URL}" in
+            postgresql+psycopg://*) LIBPQ_URL="postgresql://${LIBPQ_URL#postgresql+psycopg://}" ;;
+            postgresql+asyncpg://*) LIBPQ_URL="postgresql://${LIBPQ_URL#postgresql+asyncpg://}" ;;
+            postgres://*) LIBPQ_URL="postgresql://${LIBPQ_URL#postgres://}" ;;
+          esac
+
+          TS="$(date -u +%Y%m%dT%H%M%SZ)"
+          DAY_PREFIX="$(date -u +%Y/%m/%d)"
+          DUMP_PATH="/tmp/doctors_platform_${TS}.dump"
+
+          pg_dump \
+            --format=custom \
+            --compress=9 \
+            --no-owner \
+            --no-privileges \
+            --file="${DUMP_PATH}" \
+            "${LIBPQ_URL}"
+
+          pg_restore --list "${DUMP_PATH}" >/dev/null
+
+          if [ -n "${DR_BACKUP_ENCRYPTION_KEY:-}" ]; then
+            UPLOAD_PATH="${DUMP_PATH}.enc"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
+              -in "${DUMP_PATH}" -out "${UPLOAD_PATH}" \
+              -pass env:DR_BACKUP_ENCRYPTION_KEY
+            rm -f "${DUMP_PATH}"
+            echo "encrypted=true" >> "${GITHUB_OUTPUT}"
+            echo "object_key=dr-backups/${DAY_PREFIX}/doctors_platform_${TS}.dump.enc" >> "${GITHUB_OUTPUT}"
+          else
+            UPLOAD_PATH="${DUMP_PATH}"
+            echo "encrypted=false" >> "${GITHUB_OUTPUT}"
+            echo "object_key=dr-backups/${DAY_PREFIX}/doctors_platform_${TS}.dump" >> "${GITHUB_OUTPUT}"
+          fi
+
+          (cd "$(dirname "${UPLOAD_PATH}")" && sha256sum "$(basename "${UPLOAD_PATH}")") > "${UPLOAD_PATH}.sha256"
+          echo "upload_path=${UPLOAD_PATH}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload Backup to Cloudflare R2 & Enforce 30-Day Retention
+        if: steps.check-secrets.outputs.configured == 'true'
+        id: upload-r2
+        env:
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          UPLOAD_PATH: ${{ steps.dump-db.outputs.upload_path }}
+          OBJECT_KEY: ${{ steps.dump-db.outputs.object_key }}
+          ENCRYPTED: ${{ steps.dump-db.outputs.encrypted }}
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime, timedelta, timezone
+          import boto3
+
+          bucket = os.environ["R2_BUCKET_NAME"]
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["R2_ENDPOINT_URL"],
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              region_name="auto",
+          )
+
+          upload_path = os.environ["UPLOAD_PATH"]
+          object_key = os.environ["OBJECT_KEY"]
+
+          client.upload_file(upload_path, bucket, object_key)
+          client.upload_file(f"{upload_path}.sha256", bucket, f"{object_key}.sha256")
+          print(f"Uploaded backup to s3://{bucket}/{object_key}")
+
+          cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+          paginator = client.get_paginator("list_objects_v2")
+          expired_keys = []
+          for page in paginator.paginate(Bucket=bucket, Prefix="dr-backups/"):
+              for obj in page.get("Contents", []):
+                  if obj["LastModified"] < cutoff:
+                      expired_keys.append({"Key": obj["Key"]})
+
+          for i in range(0, len(expired_keys), 1000):
+              batch = expired_keys[i : i + 1000]
+              client.delete_objects(Bucket=bucket, Delete={"Objects": batch})
+              print(f"Pruned {len(batch)} expired DR backup object(s) older than 30 days.")
+          PY
+          rm -f "${UPLOAD_PATH}" "${UPLOAD_PATH}.sha256"
+          echo "object_key=${OBJECT_KEY}" >> "${GITHUB_OUTPUT}"
+          echo "encrypted=${ENCRYPTED}" >> "${GITHUB_OUTPUT}"
+
+  verify-restore:
+    name: Verify DR Restore in Ephemeral PostgreSQL (RTO < 15m)
+    needs: [backup-to-r2]
+    if: >-
+      needs.backup-to-r2.outputs.configured == 'true' &&
+      (github.event_name == 'schedule' || github.event.inputs.run_restore_verification != 'false')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL 16 Client Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Backend Dependencies (Alembic & boto3)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Download Backup Artifact from Cloudflare R2
+        env:
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          OBJECT_KEY: ${{ needs.backup-to-r2.outputs.object_key }}
+          ENCRYPTED: ${{ needs.backup-to-r2.outputs.encrypted }}
+          DR_BACKUP_ENCRYPTION_KEY: ${{ secrets.DR_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import boto3
+
+          bucket = os.environ["R2_BUCKET_NAME"]
+          object_key = os.environ["OBJECT_KEY"]
+          client = boto3.client(
+              "s3",
+              endpoint_url=os.environ["R2_ENDPOINT_URL"],
+              aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
+              aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+              region_name="auto",
+          )
+          client.download_file(bucket, object_key, "/tmp/downloaded_backup")
+          client.download_file(bucket, f"{object_key}.sha256", "/tmp/downloaded_backup.sha256")
+          PY
+
+          EXPECTED_SHA="$(awk '{print $1}' /tmp/downloaded_backup.sha256)"
+          ACTUAL_SHA="$(sha256sum /tmp/downloaded_backup | awk '{print $1}')"
+          if [ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]; then
+            echo "ERROR: Checksum mismatch on downloaded DR backup!" >&2
+            exit 1
+          fi
+
+          if [ "${ENCRYPTED}" = "true" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 \
+              -in /tmp/downloaded_backup -out /tmp/restore.dump \
+              -pass env:DR_BACKUP_ENCRYPTION_KEY
+            rm -f /tmp/downloaded_backup
+          else
+            mv /tmp/downloaded_backup /tmp/restore.dump
+          fi
+          rm -f /tmp/downloaded_backup.sha256
+
+      - name: Run DR Restore Verification Script (RTO < 15m)
+        run: |
+          chmod +x scripts/verify_dr_restore.sh
+          ./scripts/verify_dr_restore.sh \
+            --dump-file /tmp/restore.dump \
+            --target-admin-url "postgresql://postgres:postgres@localhost:5432/postgres" \
+            --rto-threshold-seconds 900
+          rm -f /tmp/restore.dump
