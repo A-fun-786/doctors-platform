@@ -384,9 +384,11 @@ export interface AuthSessionMessage {
   type: AuthSessionEventType;
   actorId?: string | null;
   userType?: string | null;
+  senderTabId?: string;
   timestamp: number;
 }
 
+const TAB_INSTANCE_ID = `tab_${Math.random().toString(36).slice(2, 10)}`;
 const REFRESH_LOCK_NAME = "clinic_auth_refresh_lock";
 let crossTabRefreshOkSeq = 0;
 let crossTabRefreshFailedSeq = 0;
@@ -399,7 +401,7 @@ function ensureCrossTabRefreshListener(): void {
     crossTabRefreshChannel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
     crossTabRefreshChannel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
       const msg = event?.data;
-      if (!msg?.type) return;
+      if (!msg?.type || msg.senderTabId === TAB_INSTANCE_ID) return;
       if (msg.type === "session_refreshed") {
         crossTabRefreshOkSeq += 1;
       } else if (msg.type === "logout") {
@@ -445,6 +447,7 @@ export function broadcastAuthSessionEvent(
       type,
       actorId: meta?.actorId ?? null,
       userType: meta?.userType ?? null,
+      senderTabId: TAB_INSTANCE_ID,
       timestamp: Date.now(),
     };
     channel.postMessage(message);

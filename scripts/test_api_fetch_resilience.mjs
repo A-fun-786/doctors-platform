@@ -509,6 +509,113 @@ async function runTests() {
         Date.now = prevDateNow;
       }
     });
+
+    await testCase("Same-tab async BroadcastChannel delivery does not suppress subsequent refresh", async () => {
+      const channelPeers = new Set();
+      class AsyncSameTabBroadcastChannel {
+        constructor(name) {
+          this.name = name;
+          this.onmessage = null;
+          this.closed = false;
+          channelPeers.add(this);
+        }
+        postMessage(data) {
+          for (const peer of channelPeers) {
+            if (peer !== this && !peer.closed && peer.name === this.name && typeof peer.onmessage === "function") {
+              setTimeout(() => {
+                if (!peer.closed && typeof peer.onmessage === "function") {
+                  peer.onmessage({ data });
+                }
+              }, 0);
+            }
+          }
+        }
+        close() {
+          this.closed = true;
+          channelPeers.delete(this);
+        }
+      }
+
+      const prevDateNow = Date.now;
+      const prevWindow = globalThis.window;
+      const prevBroadcast = globalThis.BroadcastChannel;
+      const prevCustomEvent = globalThis.CustomEvent;
+      Date.now = () => 1765282900456;
+      const mockWindow = {
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return true;
+        },
+      };
+      class MockCustomEvent {
+        constructor(type) {
+          this.type = type;
+        }
+      }
+
+      globalThis.window = mockWindow;
+      globalThis.BroadcastChannel = AsyncSameTabBroadcastChannel;
+      globalThis.CustomEvent = MockCustomEvent;
+
+      try {
+        const sameTabApi = loadApiModule({
+          window: mockWindow,
+          BroadcastChannel: AsyncSameTabBroadcastChannel,
+          CustomEvent: MockCustomEvent,
+        });
+
+        let refreshCalls = 0;
+        let accessValid = false;
+        let allowRefresh = true;
+
+        globalThis.fetch = async (url) => {
+          if (String(url).endsWith("/api/v1/auth/refresh")) {
+            refreshCalls++;
+            if (allowRefresh) {
+              accessValid = true;
+              return new Response(JSON.stringify({ refreshed: true }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Response(JSON.stringify({ detail: "Refresh token revoked" }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          if (accessValid) {
+            return new Response(JSON.stringify({ ok: true }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({ detail: "Unauthorized" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+          });
+        };
+
+        const firstRes = await sameTabApi.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true });
+        assert.equal(firstRes.ok, true);
+        assert.equal(refreshCalls, 1);
+
+        // Start next request immediately before async BroadcastChannel macrotask flushes
+        accessValid = false;
+        allowRefresh = false;
+        await assert.rejects(
+          () => sameTabApi.apiFetch("/api/v1/auth/me", { method: "GET", requireAuth: true }),
+          /Session expired\. Please log in again\./
+        );
+        assert.equal(refreshCalls, 2, "Same-tab async BroadcastChannel message must not skip refresh");
+      } finally {
+        for (const ch of channelPeers) ch.close();
+        Date.now = prevDateNow;
+        globalThis.window = prevWindow;
+        globalThis.BroadcastChannel = prevBroadcast;
+        globalThis.CustomEvent = prevCustomEvent;
+      }
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
