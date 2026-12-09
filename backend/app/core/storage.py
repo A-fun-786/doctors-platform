@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Optional, Tuple, BinaryIO, Union
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlparse
 
 import structlog
@@ -42,6 +42,10 @@ class BaseStorage(ABC):
     def get_url(self, file_path: str, expires_in: int = 3600) -> str:
         """Returns a direct or signed URL to access the file."""
         pass
+
+    def list_files(self, prefix: str = "") -> List[Dict[str, Any]]:
+        """List stored objects matching a prefix (optional capability)."""
+        return []
 
 
 class LocalStorage(BaseStorage):
@@ -107,6 +111,21 @@ class LocalStorage(BaseStorage):
     def get_url(self, file_path: str, expires_in: int = 3600) -> str:
         clean = file_path.lstrip("/")
         return f"/uploads/{clean}"
+
+    def list_files(self, prefix: str = "") -> List[Dict[str, Any]]:
+        clean_prefix = prefix.lstrip("/\\")
+        entries: List[Dict[str, Any]] = []
+        if not self.base_dir.exists():
+            return entries
+        for path in self.base_dir.rglob("*"):
+            if not path.is_file():
+                continue
+            rel_key = path.relative_to(self.base_dir).as_posix()
+            if clean_prefix and not rel_key.startswith(clean_prefix):
+                continue
+            stat = path.stat()
+            entries.append({"key": rel_key, "size": stat.st_size, "mtime": stat.st_mtime})
+        return entries
 
 
 class S3Storage(BaseStorage):
@@ -205,6 +224,25 @@ class S3Storage(BaseStorage):
             Params={"Bucket": self.bucket_name, "Key": key},
             ExpiresIn=expires_in,
         )
+
+    def list_files(self, prefix: str = "") -> List[Dict[str, Any]]:
+        clean_prefix = prefix.lstrip("/")
+        entries: List[Dict[str, Any]] = []
+        try:
+            paginator = self.s3_client.get_paginator("list_objects_v2")
+            for page in paginator.paginate(Bucket=self.bucket_name, Prefix=clean_prefix):
+                for obj in page.get("Contents", []):
+                    last_modified = obj.get("LastModified")
+                    entries.append(
+                        {
+                            "key": obj["Key"],
+                            "size": obj.get("Size", 0),
+                            "mtime": last_modified.timestamp() if last_modified else 0.0,
+                        }
+                    )
+        except Exception as e:
+            logger.warning("s3_list_files_failed", bucket=self.bucket_name, prefix=clean_prefix, error=str(e))
+        return entries
 
 
 _storage_instance: Optional[BaseStorage] = None

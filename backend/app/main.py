@@ -52,6 +52,12 @@ async def lifespan(app: FastAPI):
                 "production_sentry_disabled",
                 message="SENTRY_DSN is not configured in production; centralized error tracking is disabled.",
             )
+    try:
+        from app.services.app_build_service import BUILDS_DIR, prune_old_build_artifacts
+        if BUILDS_DIR.exists():
+            prune_old_build_artifacts()
+    except Exception as e:
+        logger.warning("startup_apk_artifact_prune_failed", error=str(e))
     yield
     # Graceful shutdown: drain DB engine pool, close pooled HTTP clients, and flush Sentry telemetry
     logger.info("server_shutdown_starting", message="Draining database connection pool and flushing telemetry")

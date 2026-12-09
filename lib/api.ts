@@ -1367,17 +1367,19 @@ export interface AppPreviewResponse {
   builds_enabled?: boolean;
 }
 
+export type AppBuildStatus = "preparing" | "queued" | "compiling" | "completed" | "failed";
+
 export interface AppBuildStartResponse {
   message: string;
   task_id: string;
-  status: string;
+  status: AppBuildStatus;
   app_name: string;
   package_name: string;
 }
 
 export interface AppBuildStatusResponse {
   task_id: string;
-  status: "preparing" | "compiling" | "completed" | "failed";
+  status: AppBuildStatus;
   progress: number;
   app_name: string;
   package_name: string;

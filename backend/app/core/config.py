@@ -107,6 +107,28 @@ class Settings(BaseSettings):
     # Feature Flags (Safe Production Boundaries)
     ENABLE_EXPERIMENTAL_CLINICAL_SERVICES: bool = False
     ENABLE_ANDROID_APK_BUILDS: bool = False
+    MAX_CONCURRENT_APK_BUILDS: int = 1
+    APK_BUILD_MODE: str = "local"  # "local", "webhook", or "disabled"
+    APK_BUILD_WEBHOOK_URL: str = ""
+    APK_BUILD_WEBHOOK_SECRET: str = ""
+
+    @field_validator("MAX_CONCURRENT_APK_BUILDS", mode="after")
+    @classmethod
+    def validate_max_concurrent_apk_builds(cls, v: int) -> int:
+        if int(v) < 1:
+            raise ValueError("MAX_CONCURRENT_APK_BUILDS must be at least 1.")
+        return int(v)
+
+    @field_validator("APK_BUILD_MODE", mode="after")
+    @classmethod
+    def validate_apk_build_mode(cls, v: str) -> str:
+        mode = (v or "").lower().strip()
+        allowed = {"local", "webhook", "disabled"}
+        if mode not in allowed:
+            raise ValueError(
+                f"Invalid APK_BUILD_MODE '{v}'. Supported modes are: {', '.join(sorted(allowed))}."
+            )
+        return mode
 
     @field_validator("CLINIC_TIMEZONE", mode="after")
     @classmethod
@@ -222,6 +244,21 @@ class Settings(BaseSettings):
                 raise ValueError("S3_BUCKET_NAME must be set when STORAGE_BACKEND is 's3'.")
             if not self.S3_ACCESS_KEY_ID or not self.S3_SECRET_ACCESS_KEY:
                 raise ValueError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND is 's3'.")
+
+        if self.APK_BUILD_WEBHOOK_URL and not self.APK_BUILD_WEBHOOK_URL.strip().startswith(("http://", "https://")):
+            raise ValueError("APK_BUILD_WEBHOOK_URL must start with http:// or https://.")
+
+        if self.ENVIRONMENT.lower() == "production" and self.ENABLE_ANDROID_APK_BUILDS:
+            if self.APK_BUILD_MODE != "webhook":
+                raise ValueError(
+                    "When ENABLE_ANDROID_APK_BUILDS is True in production, APK_BUILD_MODE must be 'webhook' "
+                    "(local in-process Gradle builds are not permitted in production)."
+                )
+            if not self.APK_BUILD_WEBHOOK_URL or not self.APK_BUILD_WEBHOOK_URL.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_URL must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
 
         return self
 
