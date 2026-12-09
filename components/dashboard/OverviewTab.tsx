@@ -10,7 +10,6 @@ import {
   UserCheck,
   AlertCircle,
   Loader2,
-  User,
   Clock,
 } from "lucide-react";
 import {
@@ -22,7 +21,7 @@ import {
 } from "@/lib/api";
 import { formatDateToYYYYMMDD } from "./calendar/calendarUtils";
 import { DashboardTabId } from "./DashboardShell";
-import { ResponsiveGrid, AdaptiveStack, AdaptiveDataView } from "@/components/layout";
+import { AdaptiveStack, AdaptiveDataView } from "@/components/layout";
 
 function getStatusBadgeStyle(status: string): string {
   switch (status) {
@@ -393,51 +392,6 @@ export default function OverviewTab({
           />
         )}
       </div>
-
-      {/* Auto-Responsive Quick Actions Grid */}
-      <ResponsiveGrid minItemWidth={260} gap="md">
-        <button
-          type="button"
-          onClick={() => onNavigateTab("appointment")}
-          className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all text-left flex items-start justify-between group"
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">
-              {isNonDoctorStaff ? "Manage Appointments" : "Operational Calendar"}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {isStaffDoctor
-                ? "View your assigned consultations and mark completed patient visits."
-                : isNonDoctorStaff
-                ? "Schedule patient visits, manage bookings, and coordinate doctor calendars."
-                : "Inspect your unified day and week event stream across slots, leaves, and appointments."}
-            </p>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
-            <Calendar className="w-4 h-4" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab("profile")}
-          className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all text-left flex items-start justify-between group"
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">
-              {isStaff ? "My Profile" : "Admin Profile"}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {isStaff
-                ? "View your personal staff profile, role details, and account settings."
-                : "Update clinic address, consultation fees, bio, services offered, and photo."}
-            </p>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <User className="w-4 h-4" />
-          </div>
-        </button>
-      </ResponsiveGrid>
     </div>
   );
 }
