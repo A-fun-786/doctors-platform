@@ -545,6 +545,7 @@ def test_concurrent_reset_requests():
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
         temp_db_path = f.name
 
+    concur_engine = None
     try:
         concur_engine = create_engine(f"sqlite:///{temp_db_path}", connect_args={"timeout": 15})
         Base.metadata.create_all(bind=concur_engine)
@@ -603,6 +604,8 @@ def test_concurrent_reset_requests():
         assert 200 in statuses
         assert 400 in statuses
     finally:
+        if concur_engine is not None:
+            concur_engine.dispose()
         import os
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)

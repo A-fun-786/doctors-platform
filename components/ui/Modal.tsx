@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { X } from "lucide-react";
+import { useBackHandler } from "@/hooks/useBackHandler";
 
 interface ModalProps {
   isOpen: boolean;
@@ -27,6 +28,8 @@ export default function Modal({
   maxWidth = "md",
   children,
 }: ModalProps) {
+  useBackHandler(isOpen, onClose);
+
   useEffect(() => {
     if (!isOpen) return;
 

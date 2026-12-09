@@ -113,7 +113,7 @@ describe("Dead Code Elimination & Navigation Flow", () => {
   });
 
   test("Redirects straight to /dashboard on completion", () => {
-    assert.ok(onboardingPage.includes('router.push("/dashboard")'));
+    assert.ok(onboardingPage.includes('router.replace("/dashboard")'));
   });
 });
 

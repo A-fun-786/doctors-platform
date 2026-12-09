@@ -95,9 +95,9 @@ export default function ResetPasswordForm({
 
       setTimeout(() => {
         if (authData?.doctor && !authData.doctor.onboarding_completed) {
-          router.push("/onboarding");
+          router.replace("/onboarding");
         } else {
-          router.push("/dashboard");
+          router.replace("/dashboard");
         }
       }, 1500);
     } catch (err: unknown) {

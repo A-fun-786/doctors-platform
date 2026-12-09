@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
+import { useBackHandler } from "@/hooks/useBackHandler";
 import StatusBanner from "@/components/ui/StatusBanner";
 import ClinicViewCard from "./settings/ClinicViewCard";
 import ClinicEditForm from "./settings/ClinicEditForm";
@@ -243,6 +244,8 @@ export default function SettingsTab({
     setSaveError(null);
     setIsEditing(false);
   };
+
+  useBackHandler(isEditing, handleCancelEdit);
 
   const handleSaveClinic = async (e: React.FormEvent) => {
     e.preventDefault();

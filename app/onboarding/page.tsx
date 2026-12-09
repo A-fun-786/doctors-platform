@@ -314,7 +314,7 @@ export default function OnboardingPage() {
         elapsedMs: elapsed,
       });
 
-      router.push("/dashboard");
+      router.replace("/dashboard");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to save clinic setup.";

@@ -12,6 +12,7 @@ import {
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
 import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
+import { useBackHandler } from "@/hooks/useBackHandler";
 import StatusBanner from "@/components/ui/StatusBanner";
 import ProfileViewCard from "./profile/ProfileViewCard";
 import ProfileEditForm from "./profile/ProfileEditForm";
@@ -192,6 +193,8 @@ export default function ProfileTab({
     setSaveError(null);
     setIsEditing(false);
   };
+
+  useBackHandler(isEditing, handleCancelEdit);
 
   // Save changes to backend
   const handleSaveProfile = async (e: React.FormEvent) => {
