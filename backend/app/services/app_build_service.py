@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ from typing import Dict, Any, Optional
 import httpx
 import structlog
 
+from app.core.cache import _get_redis_client
 from app.core.config import get_settings
 from app.core.storage import BaseStorage, LocalStorage, get_storage, resolve_storage_url
 from app.models.doctor import Doctor
@@ -37,6 +39,45 @@ _LOCK = threading.Lock()
 _SEMAPHORE_LOCK = threading.Lock()
 _BUILD_SEMAPHORE: Optional[threading.Semaphore] = None
 _BUILD_SEMAPHORE_LIMIT: Optional[int] = None
+_APK_TASK_REDIS_PREFIX = "apk_build_task"
+_APK_TASK_TTL_SECONDS = 86400
+
+
+def _persist_build_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    """Store build task state in local memory and best-effort Redis for multi-replica visibility."""
+    snapshot = dict(task)
+    build_id = snapshot["task_id"]
+    with _LOCK:
+        _BUILD_TASKS[build_id] = snapshot
+    client = _get_redis_client()
+    if client is not None:
+        try:
+            client.setex(
+                f"{_APK_TASK_REDIS_PREFIX}:{build_id}",
+                _APK_TASK_TTL_SECONDS,
+                json.dumps(snapshot),
+            )
+        except Exception as exc:
+            logger.warning("apk_task_redis_save_failed", build_id=build_id, error=str(exc))
+    return dict(snapshot)
+
+
+def _load_build_task(build_id: str) -> Optional[Dict[str, Any]]:
+    """Load build task state, preferring Redis when configured so all replicas stay consistent."""
+    client = _get_redis_client()
+    if client is not None:
+        try:
+            raw = client.get(f"{_APK_TASK_REDIS_PREFIX}:{build_id}")
+            if raw is not None:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    with _LOCK:
+                        _BUILD_TASKS[build_id] = parsed
+                    return dict(parsed)
+        except Exception as exc:
+            logger.warning("apk_task_redis_load_failed", build_id=build_id, error=str(exc))
+    with _LOCK:
+        return dict(_BUILD_TASKS[build_id]) if build_id in _BUILD_TASKS else None
 
 
 class BuildCapacityExceededError(RuntimeError):
@@ -586,24 +627,23 @@ def apply_webhook_build_callback(
     """Update build task state from an external webhook build runner callback."""
     if not is_valid_build_id(build_id):
         return None
-    with _LOCK:
-        task = _BUILD_TASKS.get(build_id)
-        if not task:
-            return None
-        task["status"] = status_value
-        if progress is not None:
-            task["progress"] = progress
-        elif status_value == "completed":
-            task["progress"] = 100
-        elif status_value == "compiling":
-            task["progress"] = max(int(task.get("progress") or 0), 50)
-        if storage_key:
-            task["storage_key"] = storage_key
-        if file_size is not None:
-            task["file_size"] = file_size
-        if error is not None:
-            task["error"] = error
-        return dict(task)
+    task = _load_build_task(build_id)
+    if not task:
+        return None
+    task["status"] = status_value
+    if progress is not None:
+        task["progress"] = progress
+    elif status_value == "completed":
+        task["progress"] = 100
+    elif status_value == "compiling":
+        task["progress"] = max(int(task.get("progress") or 0), 50)
+    if storage_key:
+        task["storage_key"] = storage_key
+    if file_size is not None:
+        task["file_size"] = file_size
+    if error is not None:
+        task["error"] = error
+    return _persist_build_task(task)
 
 
 def dispatch_webhook_build(
@@ -637,8 +677,7 @@ def dispatch_webhook_build(
         "file_size": None,
         "error": None,
     }
-    with _LOCK:
-        _BUILD_TASKS[build_id] = task_entry
+    _persist_build_task(task_entry)
 
     icon_value = custom_icon_path or doctor.app_icon_url
     payload = {
@@ -669,13 +708,12 @@ def dispatch_webhook_build(
             response = client.post(webhook_url, json=payload, headers=headers)
             response.raise_for_status()
     except Exception as exc:
-        with _LOCK:
-            _BUILD_TASKS[build_id]["status"] = "failed"
-            _BUILD_TASKS[build_id]["error"] = f"Webhook build dispatch failed: {exc}"
+        task_entry["status"] = "failed"
+        task_entry["error"] = f"Webhook build dispatch failed: {exc}"
+        _persist_build_task(task_entry)
         raise BuildOffloadError(f"Failed to dispatch APK build to webhook: {exc}") from exc
 
-    with _LOCK:
-        return dict(_BUILD_TASKS[build_id])
+    return dict(task_entry)
 
 
 def trigger_app_build(
@@ -754,8 +792,7 @@ def get_build_status(build_id: str) -> Optional[Dict[str, Any]]:
     if not is_valid_build_id(build_id):
         return None
 
-    with _LOCK:
-        task = dict(_BUILD_TASKS[build_id]) if build_id in _BUILD_TASKS else None
+    task = _load_build_task(build_id)
 
     if task is not None:
         # Webhook-offloaded builds complete asynchronously via storage upload or callback
@@ -764,13 +801,11 @@ def get_build_status(build_id: str) -> Optional[Dict[str, Any]]:
                 storage = get_storage()
                 exists, obj_size = _storage_object_exists(storage, task["storage_key"])
                 if exists:
-                    with _LOCK:
-                        if build_id in _BUILD_TASKS:
-                            _BUILD_TASKS[build_id]["status"] = "completed"
-                            _BUILD_TASKS[build_id]["progress"] = 100
-                            if obj_size is not None:
-                                _BUILD_TASKS[build_id]["file_size"] = obj_size
-                            task = dict(_BUILD_TASKS[build_id])
+                    task["status"] = "completed"
+                    task["progress"] = 100
+                    if obj_size is not None:
+                        task["file_size"] = obj_size
+                    task = _persist_build_task(task)
             except Exception as exc:
                 logger.warning("apk_webhook_storage_check_failed", build_id=build_id, error=str(exc))
         return task

@@ -281,6 +281,11 @@ class Settings(BaseSettings):
                     "APK_BUILD_WEBHOOK_URL must be set when ENABLE_ANDROID_APK_BUILDS is True "
                     "and APK_BUILD_MODE is 'webhook' in production."
                 )
+            if not self.APK_BUILD_WEBHOOK_SECRET or not self.APK_BUILD_WEBHOOK_SECRET.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_SECRET must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
 
         if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
             raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")

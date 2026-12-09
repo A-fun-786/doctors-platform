@@ -616,11 +616,21 @@ def test_production_settings_rejects_local_apk_builds_when_enabled(monkeypatch):
             APK_BUILD_WEBHOOK_URL="",
         )
 
+    with pytest.raises(ValidationError, match="APK_BUILD_WEBHOOK_SECRET must be set"):
+        Settings(
+            **base_prod_kwargs,
+            ENABLE_ANDROID_APK_BUILDS=True,
+            APK_BUILD_MODE="webhook",
+            APK_BUILD_WEBHOOK_URL="https://builder.gosmartclinic.com/build",
+            APK_BUILD_WEBHOOK_SECRET="",
+        )
+
     webhook_prod = Settings(
         **base_prod_kwargs,
         ENABLE_ANDROID_APK_BUILDS=True,
         APK_BUILD_MODE="webhook",
         APK_BUILD_WEBHOOK_URL="https://builder.gosmartclinic.com/build",
+        APK_BUILD_WEBHOOK_SECRET="whsec_prod_secret",
     )
     assert webhook_prod.APK_BUILD_MODE == "webhook"
 
@@ -989,6 +999,104 @@ def test_build_mode_disabled_missing_webhook_failure_and_local_storage_dedup(
         assert not (uploads_dir / "apks" / expected_name).exists()
     finally:
         app_build_service._BUILD_TASKS.pop(build_id, None)
+        app_build_service._BUILD_TASKS.clear()
+        limiter.reset()
+
+
+def test_webhook_apk_build_state_persists_across_replicas_via_redis(client, db_session, monkeypatch):
+    """Webhook build dispatch, callback, and status polling stay consistent across replicas via Redis."""
+    from app.core.config import get_settings
+    from app.core.rate_limit import limiter
+    from app.core.security import create_access_token
+    from app.models.doctor import Doctor
+    from app.models.tenant import Tenant
+    from app.services import app_build_service
+
+    doc = Doctor(
+        email="replica-apk@clinic.com",
+        full_name="Dr. Replica",
+        auth_provider="email",
+        email_verified=True,
+        is_active=True,
+    )
+    db_session.add(doc)
+    db_session.commit()
+    db_session.refresh(doc)
+
+    tenant = Tenant(doctor_id=doc.id, slug="replica-clinic", clinic_name="Replica Clinic", status="active")
+    db_session.add(tenant)
+    db_session.commit()
+
+    token = create_access_token(
+        subject=str(doc.id),
+        token_version=doc.token_version or 1,
+        claims={"user_type": "doctor"},
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    class FakeRedis:
+        def __init__(self):
+            self.store = {}
+
+        def setex(self, key, ttl, value):
+            self.store[key] = value
+            return True
+
+        def get(self, key):
+            return self.store.get(key)
+
+    fake_redis = FakeRedis()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "ENABLE_ANDROID_APK_BUILDS", True)
+    monkeypatch.setattr(settings, "APK_BUILD_MODE", "webhook")
+    monkeypatch.setattr(settings, "APK_BUILD_WEBHOOK_URL", "https://builder.example.com/hook")
+    monkeypatch.setattr(settings, "APK_BUILD_WEBHOOK_SECRET", "replica-secret-123")
+    monkeypatch.setattr(app_build_service, "_get_redis_client", lambda: fake_redis)
+
+    class OkClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, *a, **kw):
+            class _OkResp:
+                def raise_for_status(self):
+                    return None
+
+            return _OkResp()
+
+    monkeypatch.setattr(app_build_service.httpx, "Client", OkClient)
+
+    try:
+        limiter.reset()
+        # Replica A dispatches the build
+        start_resp = client.post("/api/v1/doctor/app/build", headers=headers)
+        assert start_resp.status_code == 202, start_resp.json()
+        task_id = start_resp.json()["task_id"]
+
+        # Simulate Replica B with empty in-memory _BUILD_TASKS receiving webhook callback
+        app_build_service._BUILD_TASKS.clear()
+        cb_resp = client.post(
+            f"/api/v1/doctor/app/build/{task_id}/webhook-callback",
+            json={"status": "compiling", "progress": 65},
+            headers={"X-Build-Webhook-Secret": "replica-secret-123"},
+        )
+        assert cb_resp.status_code == 200
+        assert cb_resp.json()["status"] == "compiling"
+        assert cb_resp.json()["progress"] == 65
+
+        # Simulate Replica A (or C) polling status after in-memory cache miss
+        app_build_service._BUILD_TASKS.clear()
+        status_resp = client.get(f"/api/v1/doctor/app/build/{task_id}/status", headers=headers)
+        assert status_resp.status_code == 200
+        assert status_resp.json()["status"] == "compiling"
+        assert status_resp.json()["progress"] == 65
+    finally:
         app_build_service._BUILD_TASKS.clear()
         limiter.reset()
 
