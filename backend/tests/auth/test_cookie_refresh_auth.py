@@ -462,3 +462,75 @@ def test_cookie_csrf_protection_on_refresh_and_logout(client, db_session, monkey
         monkeypatch.delenv("COOKIE_SAMESITE", raising=False)
         monkeypatch.delenv("COOKIE_SECURE", raising=False)
         get_settings.cache_clear()
+
+
+def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkeypatch):
+    """Cookie-authenticated mutating endpoints enforce CSRF origin/header validation."""
+    _register_verified_doctor(client, db_session, "csrf.mutating@clinic.com")
+    client.cookies.clear()
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "csrf.mutating@clinic.com", "password": "StrongPass123!"},
+    )
+    assert login_res.status_code == 200
+    access_token = login_res.json().get("access_token")
+
+    # 1. Safe GET remains allowed even if Origin header is present
+    assert (
+        client.get("/api/v1/auth/me", headers={"Origin": "https://evil.example"}).status_code
+        == 200
+    )
+
+    # 2. Mutating endpoint with cookie auth blocks evil Origin & cross-site Sec-Fetch-Site
+    assert (
+        client.put(
+            "/api/v1/doctor/profile",
+            json={"bio": "Blocked"},
+            headers={"Origin": "https://evil.example"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            "/api/v1/doctor/profile",
+            json={"bio": "Blocked"},
+            headers={"Sec-Fetch-Site": "cross-site"},
+        ).status_code
+        == 403
+    )
+
+    # 3. Under COOKIE_SAMESITE=none, missing Origin/Referer requires custom header
+    monkeypatch.setenv("COOKIE_SAMESITE", "none")
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    get_settings.cache_clear()
+    try:
+        assert (
+            client.put("/api/v1/doctor/profile", json={"bio": "Blocked"}).status_code
+            == 403
+        )
+        assert (
+            client.put(
+                "/api/v1/doctor/profile",
+                json={"bio": "Allowed"},
+                headers={"X-Requested-With": "XMLHttpRequest"},
+            ).status_code
+            == 200
+        )
+    finally:
+        monkeypatch.delenv("COOKIE_SAMESITE", raising=False)
+        monkeypatch.delenv("COOKIE_SECURE", raising=False)
+        get_settings.cache_clear()
+
+    # 4. Explicit Authorization: Bearer bypasses cookie CSRF checks
+    if access_token:
+        assert (
+            client.put(
+                "/api/v1/doctor/profile",
+                json={"bio": "BearerAllowed"},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Origin": "https://evil.example",
+                },
+            ).status_code
+            == 200
+        )

@@ -7,6 +7,7 @@ import structlog
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
+from app.core.csrf import validate_cookie_csrf
 from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
@@ -33,11 +34,13 @@ def get_current_doctor(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    token = credentials.credentials if credentials and credentials.credentials else None
-    if not token:
-        token = request.cookies.get(get_settings().ACCESS_COOKIE_NAME)
+    bearer_token = credentials.credentials if credentials and credentials.credentials else None
+    cookie_token = request.cookies.get(get_settings().ACCESS_COOKIE_NAME) if not bearer_token else None
+    token = bearer_token or cookie_token
     if not token:
         raise credentials_exception
+    if cookie_token and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        validate_cookie_csrf(request)
     
     try:
         payload = decode_access_token(token)

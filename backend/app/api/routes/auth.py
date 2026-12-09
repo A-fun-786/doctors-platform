@@ -1,6 +1,5 @@
 import io
 import uuid
-from urllib.parse import urlparse
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -8,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_doctor
 from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
+from app.core.csrf import validate_cookie_csrf
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -48,66 +48,6 @@ def _attach_auth_cookies(response: Response, auth_res: AuthResponse) -> AuthResp
     if cookie_access:
         set_auth_cookies(response, access_token=cookie_access, refresh_token=refresh_tok)
     return auth_res
-
-
-def _extract_origin(raw_url: str) -> str:
-    parsed = urlparse((raw_url or "").strip())
-    if not parsed.scheme or not parsed.netloc:
-        return ""
-    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
-
-
-def _validate_cookie_csrf(request: Request) -> None:
-    """
-    Validate Origin/Referer/Sec-Fetch-Site and custom-header CSRF protections
-    for cookie-authenticated POST /auth/refresh and /auth/logout routes.
-    """
-    cfg = get_settings()
-    allowed_origins = {
-        o for o in (_extract_origin(val) for val in [*cfg.CORS_ORIGINS, cfg.FRONTEND_URL]) if o
-    }
-    host = (request.headers.get("host") or "").strip().lower()
-    if host:
-        allowed_origins.add(f"{request.url.scheme.lower()}://{host}")
-    if request.url.netloc:
-        allowed_origins.add(f"{request.url.scheme.lower()}://{request.url.netloc.lower()}")
-
-    has_custom_header = bool(
-        request.headers.get("x-requested-with")
-        or request.headers.get("x-request-id")
-        or request.headers.get("x-session-id")
-    )
-    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-    raw_origin = request.headers.get("origin")
-    raw_referer = request.headers.get("referer")
-
-    if sec_fetch_site == "cross-site":
-        origin_norm = _extract_origin(raw_origin or "")
-        if not (origin_norm and origin_norm in allowed_origins and has_custom_header):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cross-site request blocked by CSRF protection.",
-            )
-
-    if raw_origin is not None:
-        origin_norm = _extract_origin(raw_origin)
-        if not origin_norm or origin_norm not in allowed_origins:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid request origin.",
-            )
-    elif raw_referer is not None:
-        referer_norm = _extract_origin(raw_referer)
-        if not referer_norm or referer_norm not in allowed_origins:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid request referer.",
-            )
-    elif cfg.COOKIE_SAMESITE == "none" and not has_custom_header:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Missing Origin or CSRF custom header for SameSite=None cookie request.",
-        )
 
 
 @router.post(
@@ -293,7 +233,7 @@ def refresh_session(
     db: Session = Depends(get_db),
 ) -> RefreshSessionResponse:
     """Rotate HttpOnly refresh token and issue fresh session cookies."""
-    _validate_cookie_csrf(request)
+    validate_cookie_csrf(request)
     raw_refresh = request.cookies.get(get_settings().REFRESH_COOKIE_NAME)
     try:
         auth_res = auth_service.refresh_session(db=db, raw_refresh_token=raw_refresh)
@@ -322,7 +262,7 @@ def logout_session(
     db: Session = Depends(get_db),
 ) -> LogoutResponse:
     """Revoke refresh family and clear auth cookies."""
-    _validate_cookie_csrf(request)
+    validate_cookie_csrf(request)
     raw_refresh = request.cookies.get(get_settings().REFRESH_COOKIE_NAME)
     auth_service.logout_session(db=db, raw_refresh_token=raw_refresh)
     clear_auth_cookies(response)
