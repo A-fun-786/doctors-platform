@@ -53,6 +53,7 @@ export interface AuthResponse {
   doctor: Doctor;
   tenant: Tenant;
   verification_email_sent?: boolean;
+  verification_email_queued?: boolean;
 }
 
 export interface DoctorMeResponse {

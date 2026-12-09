@@ -414,6 +414,7 @@ class AuthResponse(BaseModel):
     doctor: DoctorResponse
     tenant: TenantResponse
     verification_email_sent: Optional[bool] = None
+    verification_email_queued: Optional[bool] = None
 
 
 class DoctorMeResponse(BaseModel):

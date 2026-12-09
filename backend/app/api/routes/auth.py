@@ -1,6 +1,6 @@
 import io
 import uuid
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor
@@ -63,16 +63,21 @@ def google_auth(
 def email_register(
     request: Request,
     payload: EmailRegisterRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Register doctor using email and password."""
-    return auth_service.register_email(
+    result = auth_service.register_email(
         db=db,
         email=payload.email,
         password=payload.password,
         full_name=payload.full_name,
         phone=payload.phone,
+        background_tasks=background_tasks,
     )
+    # Close request DB session before FastAPI runs BackgroundTasks so slow email I/O never holds a pool connection
+    db.close()
+    return result
 
 
 @router.post(
@@ -130,10 +135,16 @@ def verify_email(
 def resend_verification(
     request: Request,
     payload: ResendVerificationRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> VerificationMessageResponse:
     """Resend email verification token/OTP."""
-    result = auth_service.resend_verification(db=db, email=payload.email)
+    result = auth_service.resend_verification(
+        db=db,
+        email=payload.email,
+        background_tasks=background_tasks,
+    )
+    db.close()
     return VerificationMessageResponse(message=result["message"], email=payload.email)
 
 
@@ -148,10 +159,16 @@ def resend_verification(
 def forgot_password(
     request: Request,
     payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> ForgotPasswordResponse:
     """Send password reset OTP and magic link if account exists."""
-    result = auth_service.forgot_password(db=db, email=payload.email)
+    result = auth_service.forgot_password(
+        db=db,
+        email=payload.email,
+        background_tasks=background_tasks,
+    )
+    db.close()
     return ForgotPasswordResponse(message=result["message"])
 
 

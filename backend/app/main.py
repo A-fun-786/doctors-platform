@@ -53,8 +53,18 @@ async def lifespan(app: FastAPI):
                 message="SENTRY_DSN is not configured in production; centralized error tracking is disabled.",
             )
     yield
-    # Graceful shutdown: drain DB engine pool and flush Sentry telemetry
+    # Graceful shutdown: drain DB engine pool, close pooled HTTP clients, and flush Sentry telemetry
     logger.info("server_shutdown_starting", message="Draining database connection pool and flushing telemetry")
+    try:
+        from app.services.email_service import close_resend_http_client
+        close_resend_http_client()
+    except Exception as e:
+        logger.warning("resend_http_client_close_failed", error=str(e))
+    try:
+        from app.core.security import close_google_http_session
+        close_google_http_session()
+    except Exception as e:
+        logger.warning("google_http_session_close_failed", error=str(e))
     try:
         from app.core.database import engine
         engine.dispose()

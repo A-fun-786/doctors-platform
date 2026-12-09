@@ -4,14 +4,15 @@ import secrets
 import uuid
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, List, Optional
 from urllib.parse import quote
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from limits import parse as parse_rate_limit
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
+import app.core.database as db_module
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -49,6 +50,229 @@ settings = get_settings()
 logger = get_logger("auth_service")
 _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
 _DUMMY_STAFF = SimpleNamespace(id=uuid.UUID(int=0), token_version=0)
+
+
+def _open_background_session(db_bind: Any = None) -> Session:
+    """Open a short-lived DB session for post-dispatch token updates."""
+    if db_bind is None or db_bind is db_module.engine:
+        return db_module.SessionLocal()
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=db_bind)
+    return factory()
+
+
+def _record_post_dispatch_token_state(
+    *,
+    doctor_id: uuid.UUID,
+    purpose: str,
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime],
+    supersede_prior: bool,
+    reset_failed_attempts: bool,
+    db_bind: Any,
+) -> None:
+    """Persist sent_at and safely supersede older unused tokens in a short-lived session."""
+    send_time = datetime.now(timezone.utc)
+    bg_db = _open_background_session(db_bind)
+    try:
+        # Serialize per-doctor post-dispatch transitions so out-of-order tasks cannot race
+        bg_db.query(Doctor.id).filter(Doctor.id == doctor_id).with_for_update().first()
+
+        newer_delivered_exists = False
+        if supersede_prior:
+            newer_query = bg_db.query(EmailVerificationToken.id).filter(
+                EmailVerificationToken.doctor_id == doctor_id,
+                EmailVerificationToken.purpose == purpose,
+                EmailVerificationToken.sent_at.isnot(None),
+                EmailVerificationToken.used_at.is_(None),
+            )
+            if new_token_ids:
+                newer_query = newer_query.filter(
+                    EmailVerificationToken.id.notin_(new_token_ids)
+                )
+            if token_created_at is not None:
+                newer_query = newer_query.filter(
+                    EmailVerificationToken.created_at >= token_created_at
+                )
+            newer_delivered_exists = newer_query.first() is not None
+
+        if newer_delivered_exists:
+            # A newer (or concurrent) send already succeeded; keep it active and mark these superseded
+            if new_token_ids:
+                bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.id.in_(new_token_ids)
+                ).update(
+                    {
+                        "sent_at": send_time,
+                        "used_at": func.coalesce(EmailVerificationToken.used_at, send_time),
+                    },
+                    synchronize_session=False,
+                )
+        else:
+            if new_token_ids:
+                bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.id.in_(new_token_ids)
+                ).update({"sent_at": send_time}, synchronize_session=False)
+
+            if supersede_prior:
+                prior_query = bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.doctor_id == doctor_id,
+                    EmailVerificationToken.purpose == purpose,
+                    EmailVerificationToken.used_at.is_(None),
+                )
+                if new_token_ids:
+                    prior_query = prior_query.filter(
+                        EmailVerificationToken.id.notin_(new_token_ids)
+                    )
+                if token_created_at is not None:
+                    prior_query = prior_query.filter(
+                        EmailVerificationToken.created_at < token_created_at
+                    )
+                prior_query.update({"used_at": send_time}, synchronize_session=False)
+
+        if reset_failed_attempts:
+            bg_db.query(Doctor).filter(Doctor.id == doctor_id).update(
+                {"failed_login_attempts": 0},
+                synchronize_session=False,
+            )
+
+        bg_db.commit()
+    except Exception as exc:
+        bg_db.rollback()
+        logger.error(
+            "Failed to record email dispatch state",
+            doctor_id=str(doctor_id),
+            purpose=purpose,
+            error=str(exc),
+        )
+    finally:
+        bg_db.close()
+
+
+def _dispatch_verification_email_task(
+    *,
+    doctor_id: uuid.UUID,
+    to_email: str,
+    doctor_name: str,
+    otp: str,
+    token: str,
+    tenant_slug: Optional[str],
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime] = None,
+    supersede_prior: bool = False,
+    reset_failed_attempts: bool = False,
+    db_bind: Any = None,
+) -> bool:
+    """Send verification email outside any DB session, then stamp sent_at in a brief session."""
+    sent = False
+    try:
+        sent = bool(
+            email_service.send_verification_email(
+                to_email=to_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+            )
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to dispatch verification email",
+            email=to_email,
+            error=str(exc),
+        )
+        return False
+
+    if not sent:
+        logger.error(
+            "Verification email delivery returned False",
+            email=to_email,
+        )
+        return False
+
+    _record_post_dispatch_token_state(
+        doctor_id=doctor_id,
+        purpose="email_verification",
+        new_token_ids=new_token_ids,
+        token_created_at=token_created_at,
+        supersede_prior=supersede_prior,
+        reset_failed_attempts=reset_failed_attempts,
+        db_bind=db_bind,
+    )
+    return True
+
+
+def _dispatch_password_reset_email_task(
+    *,
+    doctor_id: uuid.UUID,
+    to_email: str,
+    doctor_name: str,
+    otp: str,
+    token: str,
+    tenant_slug: Optional[str],
+    expire_minutes: int,
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime] = None,
+    db_bind: Any = None,
+) -> bool:
+    """Send password reset email outside any DB session, then stamp sent_at in a brief session."""
+    delivered = False
+    try:
+        if hasattr(email_service, "send_password_reset_email"):
+            delivered = bool(
+                email_service.send_password_reset_email(
+                    to_email=to_email,
+                    doctor_name=doctor_name,
+                    otp=otp,
+                    token=token,
+                    tenant_slug=tenant_slug,
+                )
+            )
+        else:
+            clean_name = doctor_name or "Doctor"
+            frontend_url = settings.FRONTEND_URL.rstrip("/")
+            encoded_email = quote(to_email)
+            reset_url = f"{frontend_url}/auth/reset-password?token={token}&email={encoded_email}"
+            subject = f"Reset your {settings.BRAND_NAME} password"
+            text_content = (
+                f"Hello {clean_name},\n\n"
+                f"We received a request to reset your password for {settings.BRAND_NAME}.\n\n"
+                f"Your 6-digit password reset code is: {otp}\n\n"
+                f"Or reset directly using the following link:\n{reset_url}\n\n"
+                f"This code and reset link will expire in {expire_minutes} minutes.\n"
+                f"If you did not request a password reset, you can safely ignore this email.\n"
+            )
+            delivered = bool(
+                email_service.backend.send(
+                    to_email=to_email,
+                    subject=subject,
+                    text_content=text_content,
+                )
+            )
+    except Exception as exc:
+        logger.error(
+            "Failed to dispatch password reset email",
+            email=to_email,
+            error=str(exc),
+        )
+        return False
+
+    if not delivered:
+        logger.error(
+            "Password reset email delivery failed or was rejected by provider",
+            email=to_email,
+        )
+        return False
+
+    _record_post_dispatch_token_state(
+        doctor_id=doctor_id,
+        purpose="password_reset",
+        new_token_ids=new_token_ids,
+        token_created_at=token_created_at,
+        supersede_prior=True,
+        reset_failed_attempts=False,
+        db_bind=db_bind,
+    )
+    return True
 
 
 def _increment_doctor_failed_attempts(db: Session, doctor: Doctor) -> int:
@@ -235,6 +459,7 @@ class AuthService:
         password: str,
         full_name: Optional[str] = None,
         phone: Optional[str] = None,
+        background_tasks: Optional[BackgroundTasks] = None,
     ) -> AuthResponse:
         """
         Register a doctor using email and password.
@@ -385,21 +610,27 @@ class AuthService:
                 EmailVerificationToken.used_at.is_(None),
             ).update({"used_at": now})
 
-            # Create EmailVerificationTokens atomically
+            # Create EmailVerificationTokens atomically with deterministic microsecond created_at
             otp, token = generate_verification_token()
             expires = now + timedelta(minutes=settings.EMAIL_VERIFICATION_EXPIRE_MINUTES)
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
 
             token_otp = EmailVerificationToken(
+                id=otp_token_id,
                 doctor_id=doctor.id,
                 token_hash=hash_token(otp),
                 purpose="email_verification",
                 expires_at=expires,
+                created_at=now,
             )
             token_link = EmailVerificationToken(
+                id=link_token_id,
                 doctor_id=doctor.id,
                 token_hash=hash_token(token),
                 purpose="email_verification",
                 expires_at=expires,
+                created_at=now,
             )
             db.add(token_otp)
             db.add(token_link)
@@ -431,51 +662,71 @@ class AuthService:
                 detail="Failed to register doctor account. Please try again later.",
             )
 
-        # Dispatch verification email outside transaction
-        verification_email_sent = False
-        try:
-            sent = email_service.send_verification_email(
-                to_email=doctor.email,
-                doctor_name=doctor.full_name,
-                otp=otp,
-                token=token,
-                tenant_slug=tenant.slug,
-            )
-            verification_email_sent = bool(sent)
-            if verification_email_sent:
-                sent_now = datetime.now(timezone.utc)
-                token_otp.sent_at = sent_now
-                token_link.sent_at = sent_now
-                db.commit()
-            else:
-                logger.error(
-                    "Verification email delivery returned False on registration",
-                    email=doctor.email,
-                )
-        except Exception as exc:
-            logger.error(
-                "Failed to dispatch verification email on registration",
-                email=doctor.email,
-                error=str(exc),
-            )
-            verification_email_sent = False
+        doctor_id = doctor.id
+        doctor_email = doctor.email
+        doctor_name = doctor.full_name
+        doctor_token_version = int(doctor.token_version or 1)
+        tenant_slug = tenant.slug
+        new_token_ids = [otp_token_id, link_token_id]
+        db_bind = db.get_bind()
+
+        doctor_payload = DoctorResponse.model_validate(doctor)
+        tenant_payload = TenantResponse.model_validate(tenant)
 
         access_token = create_access_token(
-            subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
+            subject=str(doctor_id),
+            token_version=doctor_token_version,
             claims={
-                "doctor_id": str(doctor.id),
+                "doctor_id": str(doctor_id),
                 "role": "Clinic Admin",
                 "user_type": "doctor",
             },
         )
 
+        # Dispatch verification email outside request transaction
+        if background_tasks is not None:
+            # Release any read transaction opened by db.refresh before queuing background I/O
+            if db.in_transaction():
+                db.rollback()
+            background_tasks.add_task(
+                _dispatch_verification_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=new_token_ids,
+                token_created_at=now,
+                supersede_prior=False,
+                reset_failed_attempts=False,
+                db_bind=db_bind,
+            )
+            verification_email_sent = True
+            verification_email_queued = True
+        else:
+            verification_email_sent = _dispatch_verification_email_task(
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=new_token_ids,
+                token_created_at=now,
+                supersede_prior=False,
+                reset_failed_attempts=False,
+                db_bind=db_bind,
+            )
+            verification_email_queued = False
+
         return AuthResponse(
             access_token=access_token,
             token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(tenant),
+            doctor=doctor_payload,
+            tenant=tenant_payload,
             verification_email_sent=verification_email_sent,
+            verification_email_queued=verification_email_queued,
         )
 
     @staticmethod
@@ -861,7 +1112,11 @@ class AuthService:
         )
 
     @staticmethod
-    def resend_verification(db: Session, email: str) -> dict:
+    def resend_verification(
+        db: Session,
+        email: str,
+        background_tasks: Optional[BackgroundTasks] = None,
+    ) -> dict:
         """
         Resend a fresh email verification code and URL token to the doctor.
         Rate-limited with a 60-second cooldown per doctor. Invalidates previous unused tokens.
@@ -883,9 +1138,13 @@ class AuthService:
         if not doctor:
             # Timing side-channel mitigation
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return {"message": "If an account exists with this email, a verification code has been sent."}
 
         if doctor.email_verified:
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return {"message": "Email is already verified."}
 
         now = datetime.now(timezone.utc)
@@ -917,8 +1176,57 @@ class AuthService:
         # Generate fresh token pair
         otp, token = generate_verification_token()
         expires = now + timedelta(minutes=settings.EMAIL_VERIFICATION_EXPIRE_MINUTES)
+        tenant_slug = doctor.tenant.slug if doctor.tenant else None
 
-        # Dispatch email before invalidating existing tokens or committing new ones
+        if background_tasks is not None:
+            # Capture all scalar attributes BEFORE db.commit() so post-commit code never triggers lazy SELECTs
+            doctor_id = doctor.id
+            doctor_email = doctor.email
+            doctor_name = doctor.full_name
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
+            db_bind = db.get_bind()
+
+            # Commit new tokens with sent_at=None before dispatching; prior usable tokens remain valid until send succeeds
+            token_otp = EmailVerificationToken(
+                id=otp_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(otp),
+                purpose="email_verification",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            token_link = EmailVerificationToken(
+                id=link_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(token),
+                purpose="email_verification",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            db.add(token_otp)
+            db.add(token_link)
+            db.commit()
+
+            background_tasks.add_task(
+                _dispatch_verification_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=[otp_token_id, link_token_id],
+                token_created_at=now,
+                supersede_prior=True,
+                reset_failed_attempts=True,
+                db_bind=db_bind,
+            )
+            return {"message": "Verification email sent successfully."}
+
+        # Synchronous inline mode for direct service invocations without BackgroundTasks
         delivered = False
         try:
             delivered = bool(
@@ -927,7 +1235,7 @@ class AuthService:
                     doctor_name=doctor.full_name,
                     otp=otp,
                     token=token,
-                    tenant_slug=doctor.tenant.slug if doctor.tenant else None,
+                    tenant_slug=tenant_slug,
                 )
             )
         except Exception as exc:
@@ -977,7 +1285,11 @@ class AuthService:
         return {"message": "Verification email sent successfully."}
 
     @staticmethod
-    def forgot_password(db: Session, email: str) -> dict:
+    def forgot_password(
+        db: Session,
+        email: str,
+        background_tasks: Optional[BackgroundTasks] = None,
+    ) -> dict:
         """
         Initiate password reset flow for a doctor by email.
         Generates an OTP and secure URL-safe token, dispatches reset email, and enforces
@@ -1004,11 +1316,15 @@ class AuthService:
         if not doctor:
             # Timing side-channel mitigation
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return generic_response
 
         if not doctor.is_active:
             # Don't reveal inactive account status
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return generic_response
 
         now = datetime.now(timezone.utc)
@@ -1041,8 +1357,55 @@ class AuthService:
         otp, token = generate_verification_token()
         expire_minutes = settings.PASSWORD_RESET_EXPIRE_MINUTES
         expires = now + timedelta(minutes=expire_minutes)
-
         tenant_slug = doctor.tenant.slug if doctor.tenant else None
+
+        if background_tasks is not None:
+            # Capture all scalar attributes BEFORE db.commit() so post-commit code never triggers lazy SELECTs
+            doctor_id = doctor.id
+            doctor_email = doctor.email
+            doctor_name = doctor.full_name
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
+            db_bind = db.get_bind()
+
+            # Commit new tokens with sent_at=None before dispatching; prior usable tokens remain valid until send succeeds
+            token_otp = EmailVerificationToken(
+                id=otp_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(otp),
+                purpose="password_reset",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            token_link = EmailVerificationToken(
+                id=link_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(token),
+                purpose="password_reset",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            db.add(token_otp)
+            db.add(token_link)
+            db.commit()
+
+            background_tasks.add_task(
+                _dispatch_password_reset_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                expire_minutes=expire_minutes,
+                new_token_ids=[otp_token_id, link_token_id],
+                token_created_at=now,
+                db_bind=db_bind,
+            )
+            return generic_response
+
         delivered = False
         try:
             if hasattr(email_service, "send_password_reset_email"):

@@ -1,10 +1,12 @@
 import abc
 import smtplib
+import threading
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
+import httpx
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -16,6 +18,31 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 
 logger = get_logger("email_service")
+
+_RESEND_HTTP_TIMEOUT = httpx.Timeout(5.0, connect=3.0, read=5.0)
+_resend_client_lock = threading.Lock()
+_resend_http_client: Optional[httpx.Client] = None
+
+
+def get_resend_http_client() -> httpx.Client:
+    """Return the shared thread-safe httpx.Client for Resend API dispatches."""
+    global _resend_http_client
+    with _resend_client_lock:
+        if _resend_http_client is None or _resend_http_client.is_closed:
+            _resend_http_client = httpx.Client(timeout=_RESEND_HTTP_TIMEOUT)
+        return _resend_http_client
+
+
+def close_resend_http_client() -> None:
+    """Close the shared Resend httpx.Client cleanly on application shutdown."""
+    global _resend_http_client
+    with _resend_client_lock:
+        if _resend_http_client is not None:
+            try:
+                if not _resend_http_client.is_closed:
+                    _resend_http_client.close()
+            finally:
+                _resend_http_client = None
 
 
 class BaseEmailBackend(abc.ABC):
@@ -168,8 +195,6 @@ class ResendEmailBackend(BaseEmailBackend):
         text_content: str,
         html_content: Optional[str] = None,
     ) -> bool:
-        import httpx
-
         api_key = self.settings.RESEND_API_KEY
         if not api_key:
             logger.warning("Resend API key missing; email suppressed", to=to_email)
@@ -189,15 +214,15 @@ class ResendEmailBackend(BaseEmailBackend):
         if html_content:
             payload["html"] = html_content
 
-        with httpx.Client(timeout=10.0) as client:
-            response = client.post("https://api.resend.com/emails", json=payload, headers=headers)
-            if response.status_code in (200, 201):
-                logger.info("Email delivered via Resend API", to=to_email)
-                return True
-            else:
-                logger.error("Resend API failed", status_code=response.status_code, body=response.text)
-                response.raise_for_status()
-                return False
+        client = get_resend_http_client()
+        response = client.post("https://api.resend.com/emails", json=payload, headers=headers)
+        if response.status_code in (200, 201):
+            logger.info("Email delivered via Resend API", to=to_email)
+            return True
+        else:
+            logger.error("Resend API failed", status_code=response.status_code, body=response.text)
+            response.raise_for_status()
+            return False
 
 
 class SESEmailBackend(BaseEmailBackend):

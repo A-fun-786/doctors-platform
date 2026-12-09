@@ -358,6 +358,7 @@ def test_layer2_superseded_token_after_resend_has_actionable_error(client, db_se
         "full_name": "Dr. Superseded Check",
     })
     doc = db_session.query(Doctor).filter(Doctor.email == "dr.superseded@clinic.org").first()
+    doc_email = doc.email
     first_otp = _extract_otp_from_outbox(memory_email_backend)
 
     # Bypass 60s resend cooldown in DB
@@ -367,20 +368,20 @@ def test_layer2_superseded_token_after_resend_has_actionable_error(client, db_se
         tok.sent_at = past_time
     db_session.commit()
 
-    resend_res = client.post("/api/v1/auth/resend-verification", json={"email": doc.email})
+    resend_res = client.post("/api/v1/auth/resend-verification", json={"email": doc_email})
     assert resend_res.status_code == 200
     second_otp = _extract_otp_from_outbox(memory_email_backend)
     assert second_otp != first_otp
 
     # Old OTP returns superseded message
-    old_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": first_otp})
+    old_res = client.post("/api/v1/auth/verify-email", json={"email": doc_email, "code": first_otp})
     assert old_res.status_code == 400
     old_detail = old_res.json()["detail"].lower()
     assert "already been used" in old_detail
     assert "superseded" in old_detail
 
     # Latest OTP still succeeds
-    new_res = client.post("/api/v1/auth/verify-email", json={"email": doc.email, "code": second_otp})
+    new_res = client.post("/api/v1/auth/verify-email", json={"email": doc_email, "code": second_otp})
     assert new_res.status_code == 200
     assert new_res.json()["doctor"]["email_verified"] is True
 
@@ -729,6 +730,10 @@ def test_layer2_unverified_account_reregistration_allowed_until_verified(client,
     # Confirm only 1 doctor row exists (updated in place)
     assert db_session.query(Doctor).filter(Doctor.email == test_email).count() == 1
 
+    # Re-fetch doc because the route closes its request session prior to BackgroundTasks execution
+    doc = db_session.query(Doctor).filter(Doctor.email == test_email).first()
+    assert doc is not None
+
     # 3. Verify account via OTP
     latest_token = (
         db_session.query(EmailVerificationToken)
@@ -789,8 +794,9 @@ def test_registration_delivery_status_success(client, db_session):
 
 def test_registration_delivery_status_provider_failure_and_exception(client, db_session, caplog):
     """
-    Registration with a provider False result or exception returns verification_email_sent=False,
-    preserves successful account creation, leaves sent_at as None, and does not leak OTP in logs.
+    Registration returns 201 immediately with verification_email_queued=True while
+    BackgroundTasks performs email I/O after the request DB session closes; on provider
+    False result or exception, account creation is preserved and sent_at stays None.
     """
     test_email_false = f"dr.fail.false.{uuid.uuid4().hex[:6]}@example.com"
     with patch.object(email_service, "send_verification_email", return_value=False):
@@ -804,11 +810,13 @@ def test_registration_delivery_status_provider_failure_and_exception(client, db_
         )
     assert res1.status_code == 201
     data1 = res1.json()
-    assert data1["verification_email_sent"] is False
+    assert data1["verification_email_queued"] is True
+    assert data1["verification_email_sent"] is True
     assert data1["access_token"] is not None
 
     doc1 = db_session.query(Doctor).filter(Doctor.email == test_email_false).first()
     tokens1 = db_session.query(EmailVerificationToken).filter(EmailVerificationToken.doctor_id == doc1.id).all()
+    assert len(tokens1) == 2
     for tok in tokens1:
         assert tok.sent_at is None
 
@@ -824,18 +832,34 @@ def test_registration_delivery_status_provider_failure_and_exception(client, db_
         )
     assert res2.status_code == 201
     data2 = res2.json()
-    assert data2["verification_email_sent"] is False
+    assert data2["verification_email_queued"] is True
+    assert data2["verification_email_sent"] is True
     assert data2["access_token"] is not None
 
     doc2 = db_session.query(Doctor).filter(Doctor.email == test_email_exc).first()
     tokens2 = db_session.query(EmailVerificationToken).filter(EmailVerificationToken.doctor_id == doc2.id).all()
+    assert len(tokens2) == 2
     for tok in tokens2:
         assert tok.sent_at is None
 
+    # Direct inline service call without BackgroundTasks reports immediate False status
+    test_email_sync = f"dr.fail.sync.{uuid.uuid4().hex[:6]}@example.com"
+    with patch.object(email_service, "send_verification_email", return_value=False):
+        sync_res = auth_service.register_email(
+            db=db_session,
+            email=test_email_sync,
+            password="StrongPassword123!",
+            full_name="Dr. Fail Sync",
+        )
+    assert sync_res.verification_email_sent is False
+    assert sync_res.verification_email_queued is False
 
-def test_resend_verification_provider_failure_returns_503_and_preserves_code(client, db_session):
+
+def test_resend_verification_async_provider_failure_preserves_code(client, db_session):
     """
-    Resend failure returns 503, preserves earlier usable tokens, and allows immediate retry without cooldown.
+    Resend returns 200 immediately without blocking on provider I/O; when the background
+    dispatch fails, earlier usable tokens remain valid (used_at is None), new tokens
+    keep sent_at as None, and immediate retry succeeds without triggering 429 cooldown.
     """
     test_email = f"dr.resend.fail.{uuid.uuid4().hex[:6]}@example.com"
     with patch.object(email_service, "send_verification_email", return_value=True):
@@ -853,27 +877,32 @@ def test_resend_verification_provider_failure_returns_503_and_preserves_code(cli
     # Fast forward initial sent_at to clear cooldown
     past_time = datetime.now(timezone.utc) - timedelta(seconds=65)
     initial_tokens = db_session.query(EmailVerificationToken).filter(EmailVerificationToken.doctor_id == doc.id).all()
+    initial_token_ids = [tok.id for tok in initial_tokens]
     for tok in initial_tokens:
         tok.created_at = past_time
         tok.sent_at = past_time
     db_session.commit()
 
-    # Resend attempt fails at provider
+    # Resend attempt returns 200 immediately, then background task fails at provider
     limiter.reset()
     with patch.object(email_service, "send_verification_email", return_value=False):
         fail_res = client.post(
             "/api/v1/auth/resend-verification",
             json={"email": test_email},
         )
-    assert fail_res.status_code == 503
-    assert "could not be sent" in fail_res.json()["detail"].lower()
+    assert fail_res.status_code == 200
 
     # Verify initial tokens were NOT invalidated
-    for tok in initial_tokens:
-        db_session.refresh(tok)
+    refreshed_initial = (
+        db_session.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.id.in_(initial_token_ids))
+        .all()
+    )
+    assert len(refreshed_initial) == 2
+    for tok in refreshed_initial:
         assert tok.used_at is None
 
-    # Immediate retry does not trigger 429 cooldown because delivery failed
+    # Immediate retry does not trigger 429 cooldown because background delivery failed (sent_at stayed None)
     limiter.reset()
     with patch.object(email_service, "send_verification_email", return_value=True):
         retry_res = client.post(
@@ -882,5 +911,14 @@ def test_resend_verification_provider_failure_returns_503_and_preserves_code(cli
         )
     assert retry_res.status_code == 200
     assert "sent successfully" in retry_res.json()["message"]
+
+    # After successful retry, initial tokens are superseded
+    superseded_initial = (
+        db_session.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.id.in_(initial_token_ids))
+        .all()
+    )
+    for tok in superseded_initial:
+        assert tok.used_at is not None
 
 

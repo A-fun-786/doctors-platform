@@ -113,9 +113,11 @@ def create_test_doctor(
 
 def test_forgot_password_route_happy_path(client, db_session, setup_memory_email):
     doc = create_test_doctor(db_session)
+    doc_id = doc.id
+    doc_email = doc.email
     response = client.post(
         "/api/v1/auth/forgot-password",
-        json={"email": doc.email},
+        json={"email": doc_email},
     )
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
@@ -124,7 +126,7 @@ def test_forgot_password_route_happy_path(client, db_session, setup_memory_email
 
     # Confirm email sent and tokens created
     assert len(setup_memory_email.outbox) == 1
-    tokens = db_session.query(EmailVerificationToken).filter_by(doctor_id=doc.id, purpose="password_reset").all()
+    tokens = db_session.query(EmailVerificationToken).filter_by(doctor_id=doc_id, purpose="password_reset").all()
     assert len(tokens) == 2
 
 
@@ -159,10 +161,11 @@ def test_forgot_password_route_invalid_email_format_422(client):
 
 def test_forgot_password_route_domain_cooldown_429(client, db_session):
     doc = create_test_doctor(db_session)
-    r1 = client.post("/api/v1/auth/forgot-password", json={"email": doc.email})
+    doc_email = doc.email
+    r1 = client.post("/api/v1/auth/forgot-password", json={"email": doc_email})
     assert r1.status_code == status.HTTP_200_OK
 
-    r2 = client.post("/api/v1/auth/forgot-password", json={"email": doc.email})
+    r2 = client.post("/api/v1/auth/forgot-password", json={"email": doc_email})
     assert r2.status_code == status.HTTP_429_TOO_MANY_REQUESTS
     assert "Retry-After" in r2.headers
     assert int(r2.headers["Retry-After"]) > 0
