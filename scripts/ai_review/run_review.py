@@ -58,6 +58,22 @@ MAX_REVIEW_ATTEMPTS = 3
 DEFAULT_EFFORT = "medium"
 MAX_LOG_STAT_CHARS = 4000
 COMMENT_MARKER = "<!-- agy-ai-code-review -->"
+REVIEW_SESSION_SETTINGS: dict[str, Any] = {
+    "permissions": {
+        "allow": [
+            "read_file",
+            "view_file",
+            "grep_search",
+            "find_by_name",
+            "list_dir",
+            "run_command(git *)",
+            "invoke_subagent",
+            "send_message",
+            "manage_subagents",
+            "finish",
+        ]
+    }
+}
 TRANSIENT_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next"})
 TRANSIENT_FILENAMES = frozenset({".DS_Store", "Thumbs.db"})
 TRANSIENT_SUFFIXES = (".swp", ".swo", ".tmp", "~")
@@ -570,6 +586,8 @@ def invoke_agy(
         "stream-json",
         "--json-schema",
         str(schema_path),
+        "--settings",
+        json.dumps(REVIEW_SESSION_SETTINGS, separators=(",", ":")),
     ]
     if model:
         base_cmd.extend(["--model", model])
