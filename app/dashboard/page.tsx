@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Activity, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
@@ -41,15 +41,55 @@ const MandatoryChangePasswordModal = dynamic(
 
 const ENABLE_ANDROID_BUILD = process.env.NEXT_PUBLIC_ENABLE_ANDROID_BUILD === "true";
 
-export default function DashboardPage() {
+function resolveDashboardTab(tabParam: string | null, isStaff: boolean): DashboardTabId {
+  switch (tabParam) {
+    case "appointment":
+    case "staff":
+    case "profile":
+    case "overview":
+      return tabParam;
+    case "settings":
+      return isStaff ? "overview" : "settings";
+    case "android":
+      return ENABLE_ANDROID_BUILD ? "android" : "overview";
+    default:
+      return "overview";
+  }
+}
+
+function DashboardLoadingScreen() {
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
+      <div className="flex flex-col items-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-brand-600 flex items-center justify-center text-white shadow-md">
+          <Activity className="w-6 h-6 animate-pulse" />
+        </div>
+        <div className="flex items-center gap-2 text-slate-600 font-medium text-sm">
+          <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+          <span>Verifying session and loading doctor portal...</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DashboardContent() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
   const [doctor, setDoctor] = useState<DoctorMeResponse | null>(null);
   const [profile, setProfile] = useState<DoctorProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<DashboardTabId>("overview");
+  const [activeTab, setActiveTab] = useState<DashboardTabId>(() =>
+    resolveDashboardTab(tabParam, false)
+  );
   const [sessionToast, setSessionToast] = useState<string | null>(null);
   const activeTokenRef = React.useRef<string | null>(null);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
+  const activeTabRef = React.useRef<DashboardTabId>(activeTab);
+  activeTabRef.current = activeTab;
+  const isLoggingOutRef = React.useRef(false);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -108,6 +148,9 @@ export default function DashboardPage() {
             });
             setProfile(null);
             setActiveTab("overview");
+            if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("tab")) {
+              router.replace("/dashboard", { scroll: false });
+            }
             showSessionToast(
               "Session updated in another tab. Dashboard synced to your active account."
             );
@@ -213,8 +256,103 @@ export default function DashboardPage() {
     };
   }, [loadDoctor, router]);
 
+  useEffect(() => {
+    const resolved = resolveDashboardTab(tabParam, doctor?.user_type === "staff");
+    setActiveTab(resolved);
+  }, [tabParam, doctor?.user_type]);
+
+  // Mobile/browser Back navigation guard:
+  // Push the root sentinel only once when initially landing at /dashboard without
+  // ?tab=, so secondary ?tab= history entries and sidebar navigation back to
+  // Overview can pop normally without re-pushing a trapping guard.
+  const rootGuardEvaluatedRef = React.useRef(false);
+  useEffect(() => {
+    if (!doctor || doctor.must_change_password || typeof window === "undefined") {
+      rootGuardEvaluatedRef.current = false;
+      return;
+    }
+    if (rootGuardEvaluatedRef.current) {
+      return;
+    }
+    rootGuardEvaluatedRef.current = true;
+    if (tabParam) {
+      return;
+    }
+
+    const state =
+      window.history.state && typeof window.history.state === "object"
+        ? (window.history.state as Record<string, unknown>)
+        : {};
+    if (!state.dpDashboardGuard && !state.dpOverlayId) {
+      try {
+        window.history.pushState(
+          { ...state, dpDashboardGuard: true },
+          "",
+          window.location.href
+        );
+      } catch {
+        // Ignore history push errors in restricted contexts
+      }
+    }
+  }, [doctor, tabParam]);
+
+  useEffect(() => {
+    if (!doctor || doctor.must_change_password || typeof window === "undefined") {
+      return;
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      if (isLoggingOutRef.current) return;
+      const state =
+        event.state && typeof event.state === "object"
+          ? (event.state as { dpDashboardGuard?: boolean; dpOverlayId?: string })
+          : null;
+
+      // Ignore pops that land on our guard or an active overlay
+      if (state?.dpDashboardGuard || state?.dpOverlayId) {
+        return;
+      }
+
+      // Only intercept if we are still on the dashboard route (e.g. popped the base guard)
+      if (window.location.pathname !== pathname) {
+        return;
+      }
+
+      // Let Next.js searchParams sync handle Back navigation between secondary ?tab= entries
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("tab")) {
+        return;
+      }
+
+      if (activeTabRef.current !== "overview") {
+        setActiveTab("overview");
+        return;
+      }
+
+      // User pressed Back at Overview root -> keep them signed in on Overview
+      try {
+        window.history.pushState(
+          { ...(state || {}), dpDashboardGuard: true },
+          "",
+          window.location.href
+        );
+      } catch {
+        // Ignore history push errors
+      }
+      showSessionToast("You are on the Dashboard. Use Sign Out in your profile menu to log out.");
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [doctor, pathname, showSessionToast]);
+
   const handleTabChange = (newTab: DashboardTabId) => {
     if (newTab === "settings" && doctor?.user_type === "staff") {
+      return;
+    }
+    if (newTab === "android" && !ENABLE_ANDROID_BUILD) {
       return;
     }
     if (newTab !== activeTab) {
@@ -223,6 +361,8 @@ export default function DashboardPage() {
         to: newTab,
       });
       setActiveTab(newTab);
+      const targetUrl = newTab === "overview" ? pathname : `${pathname}?tab=${newTab}`;
+      router.push(targetUrl, { scroll: false });
     }
   };
 
@@ -318,6 +458,7 @@ export default function DashboardPage() {
       doctorId: doctor?.id,
       email: doctor?.email,
     });
+    isLoggingOutRef.current = true;
     activeTokenRef.current = null;
     doctorRef.current = null;
     removeAuthToken();
@@ -325,19 +466,7 @@ export default function DashboardPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="w-12 h-12 rounded-xl bg-brand-600 flex items-center justify-center text-white shadow-md">
-            <Activity className="w-6 h-6 animate-pulse" />
-          </div>
-          <div className="flex items-center gap-2 text-slate-600 font-medium text-sm">
-            <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
-            <span>Verifying session and loading doctor portal...</span>
-          </div>
-        </div>
-      </div>
-    );
+    return <DashboardLoadingScreen />;
   }
 
   if (!doctor) {
@@ -439,5 +568,13 @@ export default function DashboardPage() {
         </ErrorBoundary>
       </div>
     </DashboardShell>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<DashboardLoadingScreen />}>
+      <DashboardContent />
+    </Suspense>
   );
 }

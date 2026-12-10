@@ -22,6 +22,10 @@ import {
   authenticateWithGoogle,
   verifyEmail,
   resendVerificationEmail,
+  getAuthToken,
+  getCurrentDoctor,
+  removeAuthToken,
+  ApiError,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import BrandLogo from "@/components/brand/BrandLogo";
@@ -221,6 +225,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   const [googleRetryCount, setGoogleRetryCount] = useState(0);
   const [resetSuccess, setResetSuccess] = useState(false);
   const [verifiedRedirecting, setVerifiedRedirecting] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const googleButtonRef = useRef<HTMLDivElement>(null);
@@ -232,6 +237,48 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   const handleResetDetected = useRef(() => {
     setResetSuccess(true);
   }).current;
+
+  // Redirect already-authenticated users away from login/register so back navigation never leaves them on auth screens
+  useEffect(() => {
+    if (mode === "verify" || step === "verify") return;
+    let cancelled = false;
+
+    const verifyAndRedirect = () => {
+      const token = getAuthToken();
+      if (!token) return;
+      setCheckingSession(true);
+
+      getCurrentDoctor()
+        .then((meData) => {
+          if (cancelled) return;
+          router.replace(meData.onboarding_completed ? "/dashboard" : "/onboarding");
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          // Only clear stored token on explicit auth failures (401/403).
+          // Preserve token on transient network/5xx errors so users aren't logged out.
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            removeAuthToken();
+          }
+          setCheckingSession(false);
+        });
+    };
+
+    verifyAndRedirect();
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        verifyAndRedirect();
+      }
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [mode, step, router]);
 
   // Cooldown countdown timer for resending verification code
   useEffect(() => {
@@ -249,9 +296,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setError(null);
       const authData = await authenticateWithGoogle(credential);
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -268,7 +315,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   handleGoogleAuthRef.current = handleGoogleAuth;
 
   useEffect(() => {
-    if (!googleClientId || step === "verify") return;
+    if (!googleClientId || step === "verify" || checkingSession) return;
 
     let isMounted = true;
     setGoogleScriptError(false);
@@ -317,7 +364,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
     return () => {
       isMounted = false;
     };
-  }, [googleClientId, mode, step, googleRetryCount]);
+  }, [googleClientId, mode, step, googleRetryCount, checkingSession]);
 
   const handleVerifyCode = async (codeToVerify?: string) => {
     if (isVerifyingRef.current || verifiedRedirecting) return;
@@ -350,9 +397,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       });
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       isVerifyingRef.current = false;
@@ -497,9 +544,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       }
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Authentication failed. Please try again.";
@@ -509,6 +556,17 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setLoading(false);
     }
   };
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="flex items-center gap-2.5 text-slate-600 text-sm font-medium">
+          <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+          <span>Restoring your session...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 bg-[radial-gradient(ellipse_80%_60%_at_50%_-10%,rgba(16,185,129,0.12),rgba(248,250,252,0))] px-3 sm:px-4 py-8 sm:py-12">
@@ -619,6 +677,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
 
                 <Link
                   href="/login"
+                  replace
                   className="text-xs font-medium text-brand-600 hover:text-brand-700 hover:underline"
                 >
                   Sign in instead
@@ -941,14 +1000,14 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               {mode === "register" ? (
                 <p className="text-slate-600">
                   Already registered?{" "}
-                  <Link href="/login" className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
+                  <Link href="/login" replace className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
                     Sign in here
                   </Link>
                 </p>
               ) : (
                 <p className="text-slate-600">
                   New doctor?{" "}
-                  <Link href="/register" className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
+                  <Link href="/register" replace className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
                     Register practice
                   </Link>
                 </p>

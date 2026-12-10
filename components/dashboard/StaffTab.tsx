@@ -43,6 +43,7 @@ import {
   isDoctorRole,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
+import { useBackHandler } from "@/hooks/useBackHandler";
 import PortalLoginAccessCard from "./PortalLoginAccessCard";
 import { DashboardTabId } from "./DashboardShell";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
@@ -92,6 +93,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null);
   const [editModeEnteredAt, setEditModeEnteredAt] = useState<number>(0);
   const [editCustomRole, setEditCustomRole] = useState("");
+
+  useBackHandler(Boolean(selectedStaff || editingStaff), () => {
+    setSelectedStaff(null);
+    setEditingStaff(null);
+    setEditCustomRole("");
+  });
+  useBackHandler(Boolean(credentialsModal), () => setCredentialsModal(null));
 
   const startEditingStaff = (staff: StaffMember) => {
     setSuccessMsg(null);
@@ -152,6 +160,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setIsAddStaffOpen(false);
     setAddUsernameManual(false);
   };
+  useBackHandler(isAddStaffOpen, closeAddStaffForm);
   const addSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",

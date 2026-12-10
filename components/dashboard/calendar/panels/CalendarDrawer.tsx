@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { useBackHandler } from "@/hooks/useBackHandler";
 
 interface CalendarDrawerProps {
   isOpen: boolean;
@@ -21,6 +22,8 @@ export default function CalendarDrawer({
   children,
 }: CalendarDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
+
+  useBackHandler(isOpen, onClose);
 
   // Close on Escape key
   useEffect(() => {

@@ -107,21 +107,21 @@ def test_email_verification_token_lifecycle_and_cascade(db_session):
     assert remaining_token is None
 
 
-def test_alembic_migration_010_upgrade_and_downgrade():
+def test_alembic_migration_010_upgrade_and_downgrade(tmp_path):
     """Test Alembic migration 010 forward upgrade with backfill and reverse downgrade."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        db_path = tmp.name
-        sqlite_url = f"sqlite:///{db_path}"
+    db_path = tmp_path / "migration_010.db"
+    sqlite_url = f"sqlite:///{db_path}"
 
-        alembic_cfg = Config()
-        backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        alembic_cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
-        alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
+    alembic_cfg = Config()
+    backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    alembic_cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
 
+    engine = create_engine(sqlite_url)
+    try:
         # 1. Upgrade to revision 009 (before 010)
         command.upgrade(alembic_cfg, "009_add_working_hours_to_doctor")
 
-        engine = create_engine(sqlite_url)
         with engine.begin() as conn:
             # Insert active and inactive doctors
             active_id = str(uuid.uuid4())
@@ -194,23 +194,25 @@ def test_alembic_migration_010_upgrade_and_downgrade():
             assert "email_verified_at" not in col_names
             assert "failed_login_attempts" not in col_names
             assert "locked_until" not in col_names
+    finally:
+        engine.dispose()
 
 
-def test_alembic_migration_012_upgrade_and_downgrade():
+def test_alembic_migration_012_upgrade_and_downgrade(tmp_path):
     """Test Alembic migration 012 forward upgrade adding reset index and reverse downgrade."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        db_path = tmp.name
-        sqlite_url = f"sqlite:///{db_path}"
+    db_path = tmp_path / "migration_012.db"
+    sqlite_url = f"sqlite:///{db_path}"
 
-        alembic_cfg = Config()
-        backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        alembic_cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
-        alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
+    alembic_cfg = Config()
+    backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    alembic_cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
 
+    engine = create_engine(sqlite_url)
+    try:
         # 1. Upgrade to revision 011 (before 012)
         command.upgrade(alembic_cfg, "011_add_sent_at_to_verification_tokens")
 
-        engine = create_engine(sqlite_url)
         with engine.begin() as conn:
             # Check 012 index does NOT exist yet
             index_check = conn.execute(
@@ -254,6 +256,8 @@ def test_alembic_migration_012_upgrade_and_downgrade():
                 for row in conn.execute(text("PRAGMA table_info(doctors)")).fetchall()
             ]
             assert "token_version" in cols
+    finally:
+        engine.dispose()
 
 
 def test_login_lockout_google_unverified_and_token_revocation(client, db_session):

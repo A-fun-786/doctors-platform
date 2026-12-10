@@ -24,6 +24,7 @@ import {
 import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
 import { resolveProfileIdentity } from "./profileIdentity";
+import { useBackHandler } from "@/hooks/useBackHandler";
 
 export type DashboardTabId =
   | "overview"
@@ -191,6 +192,9 @@ export default function DashboardShell({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+
+  useBackHandler(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
+  useBackHandler(isProfileMenuOpen, () => setIsProfileMenuOpen(false));
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
