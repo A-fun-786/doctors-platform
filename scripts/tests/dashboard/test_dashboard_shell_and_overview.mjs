@@ -61,18 +61,6 @@ const readRel = (relPath) =>
 // ============================================================================
 // Transpilation & Module Loader for TypeScript / TSX Components
 // ============================================================================
-const DEFAULT_CLINIC_LOGO = "/images/clinic-default-logo.png";
-const DEFAULT_DOCTOR_AVATAR =
-  "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=400&auto=format&fit=crop&q=80";
-
-function isDoctorRoleMock(role) {
-  if (!role) return false;
-  const r = role.trim().toLowerCase();
-  const nonDoctor = ["nurse", "receptionist", "assistant", "technician", "pharmacist", "manager", "admin", "coordinator", "billing", "clerk", "attendant"];
-  if (nonDoctor.some((kw) => r.includes(kw))) return false;
-  return ["doctor", "physician", "surgeon", "consultant", "specialist", "dentist", "cardiologist", "pediatrician", "dermatologist", "gynecologist", "orthopedist", "psychiatrist", "md", "mbbs"].some((kw) => r.includes(kw));
-}
-
 function formatDateToYYYYMMDDLocal(d) {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, "0");
@@ -99,14 +87,6 @@ function loadTsModule(relPath, extraMocks = {}) {
     if (specifier === "lucide-react") {
       return lucideReact;
     }
-    if (specifier === "@/lib/api") {
-      return {
-        DEFAULT_CLINIC_LOGO,
-        DEFAULT_DOCTOR_AVATAR,
-        isDoctorRole: isDoctorRoleMock,
-        getDoctorAppointments: async () => ({ items: [], total: 0 }),
-      };
-    }
     return nodeRequire(specifier);
   };
 
@@ -114,6 +94,27 @@ function loadTsModule(relPath, extraMocks = {}) {
   fn(mod.exports, customRequire, mod);
   return mod.exports;
 }
+
+// Load real brand config & canonical API helpers (no divergent mocks)
+const brandConfigMod = loadTsModule("config/brand.config.ts", {
+  "@/components/brand/StethoscopeHeartPulseIcon": {
+    StethoscopeHeartPulseIcon: () => null,
+  },
+});
+
+const realApiMod = loadTsModule("lib/api.ts", {
+  "./logger": {
+    logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
+  },
+  "@/config/brand.config": brandConfigMod,
+});
+
+const { DEFAULT_CLINIC_LOGO, DEFAULT_DOCTOR_AVATAR } = realApiMod;
+
+const apiMockForUi = {
+  ...realApiMod,
+  getDoctorAppointments: async () => ({ items: [], total: 0 }),
+};
 
 // Stub UI primitives used by DashboardShell & OverviewTab
 const StubBrandLogo = ({ size }) =>
@@ -142,7 +143,9 @@ const StubAdaptiveDataView = ({ data = [], renderDesktopTable, renderMobileCard 
   );
 
 // Load real modules
-const profileIdentityMod = loadTsModule("components/dashboard/profileIdentity.ts");
+const profileIdentityMod = loadTsModule("components/dashboard/profileIdentity.ts", {
+  "@/lib/api": apiMockForUi,
+});
 const {
   getInitials,
   sanitizePersonalEmail,
@@ -153,6 +156,7 @@ const {
 const UserAvatar = loadTsModule("components/dashboard/UserAvatar.tsx").default;
 
 const DashboardShell = loadTsModule("components/dashboard/DashboardShell.tsx", {
+  "@/lib/api": apiMockForUi,
   "@/components/brand/BrandLogo": { __esModule: true, default: StubBrandLogo },
   "./UserAvatar": { __esModule: true, default: UserAvatar },
   "./profileIdentity": profileIdentityMod,
@@ -160,6 +164,7 @@ const DashboardShell = loadTsModule("components/dashboard/DashboardShell.tsx", {
 }).default;
 
 const OverviewTab = loadTsModule("components/dashboard/OverviewTab.tsx", {
+  "@/lib/api": apiMockForUi,
   "./calendar/calendarUtils": { formatDateToYYYYMMDD: formatDateToYYYYMMDDLocal },
   "@/components/layout": {
     ResponsiveGrid: StubResponsiveGrid,
