@@ -262,13 +262,19 @@ function DashboardContent() {
   }, [tabParam, doctor?.user_type]);
 
   // Mobile/browser Back navigation guard:
-  // Push the root sentinel only when at /dashboard without ?tab= so secondary
-  // ?tab= history entries can pop normally (e.g. Staff -> Appointments -> Overview)
-  // before reaching the Overview root guard.
+  // Push the root sentinel only once when initially landing at /dashboard without
+  // ?tab=, so secondary ?tab= history entries and sidebar navigation back to
+  // Overview can pop normally without re-pushing a trapping guard.
+  const rootGuardEvaluatedRef = React.useRef(false);
   useEffect(() => {
     if (!doctor || doctor.must_change_password || typeof window === "undefined") {
+      rootGuardEvaluatedRef.current = false;
       return;
     }
+    if (rootGuardEvaluatedRef.current) {
+      return;
+    }
+    rootGuardEvaluatedRef.current = true;
     if (tabParam) {
       return;
     }

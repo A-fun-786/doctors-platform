@@ -53,26 +53,21 @@ export function useBackHandler(isOpen: boolean, onClose: () => void): void {
       return;
     }
 
-    const handlePopState = (event: PopStateEvent) => {
+    const handlePopState = () => {
       if (!pushedRef.current || activeIdRef.current !== overlayId) return;
 
-      const myIndex = activeOverlayStack.indexOf(overlayId);
-      if (myIndex === -1) return;
-
-      const stateOverlayId =
-        event.state && typeof event.state === "object"
-          ? (event.state as { dpOverlayId?: string }).dpOverlayId
-          : undefined;
-      const targetIndex = stateOverlayId
-        ? activeOverlayStack.indexOf(stateOverlayId)
-        : -1;
-
-      if (targetIndex < myIndex) {
-        removeOverlayFromStack(overlayId);
-        pushedRef.current = false;
-        activeIdRef.current = null;
-        onCloseRef.current();
+      // Only the topmost active overlay should consume a Back navigation.
+      // Checking stack top (rather than event.state.dpOverlayId) also ensures
+      // that if a child overlay was closed via UI (leaving its history entry
+      // replaced with our id), the next single Back still closes this overlay.
+      if (activeOverlayStack[activeOverlayStack.length - 1] !== overlayId) {
+        return;
       }
+
+      removeOverlayFromStack(overlayId);
+      pushedRef.current = false;
+      activeIdRef.current = null;
+      onCloseRef.current();
     };
 
     window.addEventListener("popstate", handlePopState);

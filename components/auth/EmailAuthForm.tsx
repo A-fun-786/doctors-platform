@@ -25,6 +25,7 @@ import {
   getAuthToken,
   getCurrentDoctor,
   removeAuthToken,
+  ApiError,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import BrandLogo from "@/components/brand/BrandLogo";
@@ -252,9 +253,13 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
           if (cancelled) return;
           router.replace(meData.onboarding_completed ? "/dashboard" : "/onboarding");
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (cancelled) return;
-          removeAuthToken();
+          // Only clear stored token on explicit auth failures (401/403).
+          // Preserve token on transient network/5xx errors so users aren't logged out.
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            removeAuthToken();
+          }
           setCheckingSession(false);
         });
     };

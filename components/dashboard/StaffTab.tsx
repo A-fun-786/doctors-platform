@@ -94,7 +94,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [editModeEnteredAt, setEditModeEnteredAt] = useState<number>(0);
   const [editCustomRole, setEditCustomRole] = useState("");
 
-  useBackHandler(isAddStaffOpen, () => setIsAddStaffOpen(false));
   useBackHandler(Boolean(selectedStaff || editingStaff), () => {
     setSelectedStaff(null);
     setEditingStaff(null);
@@ -161,6 +160,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setIsAddStaffOpen(false);
     setAddUsernameManual(false);
   };
+  useBackHandler(isAddStaffOpen, closeAddStaffForm);
   const addSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",

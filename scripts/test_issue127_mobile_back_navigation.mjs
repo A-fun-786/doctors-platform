@@ -47,9 +47,10 @@ check("EmailAuthForm replaces history on post-auth redirects (no router.push to 
   assert.match(emailAuthSrc, /router\.replace\(\s*["']\/onboarding["']\s*\)/);
 });
 
-check("EmailAuthForm checks existing token on mount and redirects authenticated users", () => {
+check("EmailAuthForm checks existing token on mount and only clears token on 401/403", () => {
   assert.match(emailAuthSrc, /getAuthToken\(\)/);
   assert.match(emailAuthSrc, /getCurrentDoctor\(\)/);
+  assert.match(emailAuthSrc, /err instanceof ApiError && \(err\.status === 401 \|\| err\.status === 403\)/);
   assert.match(emailAuthSrc, /removeAuthToken\(\)/);
   assert.match(emailAuthSrc, /meData\.onboarding_completed\s*\?\s*["']\/dashboard["']\s*:\s*["']\/onboarding["']/);
 });
@@ -85,12 +86,18 @@ check("EmailAuthForm Google Sign-In useEffect re-runs when checkingSession finis
   assert.match(emailAuthSrc, /\[googleClientId,\s*mode,\s*step,\s*googleRetryCount,\s*checkingSession\]/);
 });
 
-check("DashboardPage guards Overview root only when !tabParam and preserves secondary ?tab= history", () => {
+check("DashboardPage guards Overview root only once on initial !tabParam load and preserves secondary ?tab= history", () => {
   assert.match(dashboardSrc, /dpDashboardGuard/);
+  assert.match(dashboardSrc, /rootGuardEvaluatedRef/);
   assert.match(dashboardSrc, /if\s*\(\s*tabParam\s*\)\s*\{\s*return;\s*\}/);
   assert.match(dashboardSrc, /if\s*\(\s*params\.has\(["']tab["']\)\s*\)\s*\{\s*return;\s*\}/);
   assert.match(dashboardSrc, /addEventListener\(\s*["']popstate["']/);
   assert.match(dashboardSrc, /isLoggingOutRef/);
+});
+
+check("StaffTab Add Staff Back handler uses closeAddStaffForm to reset form flags", () => {
+  const staffSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffTab.tsx"), "utf8");
+  assert.match(staffSrc, /useBackHandler\(isAddStaffOpen,\s*closeAddStaffForm\)/);
 });
 
 check("useBackHandler hook is wired into DashboardShell, Modal, CalendarDrawer, StaffTab, SettingsTab, and ProfileTab", () => {
@@ -286,6 +293,27 @@ check("Runtime: useBackHandler UI close strips dpOverlayId via replaceState with
   assert.equal(h.getHistoryBackCalls(), 0, "cleanup must never call history.back()");
   assert.equal(h.getCurrentState().dpOverlayId, undefined, "dpOverlayId should be stripped");
   assert.equal(h.getCurrentState().dpDashboardGuard, true, "underlying guard state should remain");
+});
+
+check("Runtime: UI-closing a stacked child overlay still lets a single Back close the parent overlay", () => {
+  const h = createBackHandlerHarness();
+  let openParent = true;
+  let openChild = true;
+  let closedParent = 0;
+  let closedChild = 0;
+
+  h.renderOverlay("parent", openParent, () => { closedParent++; openParent = false; });
+  h.renderOverlay("child", openChild, () => { closedChild++; openChild = false; });
+
+  // Close child via UI (not Back button)
+  openChild = false;
+  h.renderOverlay("child", openChild, () => { closedChild++; openChild = false; });
+
+  // Single Back press should close parent immediately (no double-Back)
+  h.mockWindow.simulateBrowserBack();
+  assert.equal(closedChild, 0, "UI-closed child should not receive popstate");
+  assert.equal(closedParent, 1, "Parent overlay should close on the first Back press");
+  assert.equal(openParent, false);
 });
 
 console.log(`\nScorecard: ${passed}/${total} checks passed`);
