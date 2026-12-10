@@ -9,7 +9,7 @@
     "lint": "next lint",
     "test": "npm run test:calendar:all && npm run test:onboarding && npm run test:dashboard && npm run test:settings && npm run test:staff && npm run test:issues && npm run test:session-sync",
     "test:session-sync": "node scripts/test_cross_tab_session_sync.mjs",
-    "test:dashboard": "node scripts/tests/dashboard/test_dashboard_header.mjs",
+    "test:dashboard": "node scripts/tests/dashboard/test_dashboard_header.mjs && node scripts/tests/dashboard/test_dashboard_shell_and_overview.mjs",
     "test:onboarding": "node scripts/tests/onboarding/test_onboarding_hardening.mjs",
     "test:calendar": "node scripts/tests/calendar/test_calendar_utils.mjs",
     "test:calendar:sidebar": "node scripts/tests/calendar/test_calendar_sidebar_theme.mjs",
