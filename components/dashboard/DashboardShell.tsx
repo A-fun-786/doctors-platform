@@ -23,6 +23,7 @@ import {
 } from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 
 export type DashboardTabId =
@@ -189,6 +190,7 @@ export default function DashboardShell({
   children,
 }: DashboardShellProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);

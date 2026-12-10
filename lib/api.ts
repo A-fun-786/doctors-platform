@@ -514,11 +514,19 @@ export function subscribeToForbiddenResponses(
 export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
+  silentAuth?: boolean;
   token?: string;
   timeoutMs?: number;
   retries?: number;
   retryDelayMs?: number;
   _retriedAfterRefresh?: boolean;
+}
+
+export class SilentAuthError extends Error {
+  constructor(message = "Session unauthenticated") {
+    super(message);
+    this.name = "SilentAuthError";
+  }
 }
 
 const NON_REFRESHABLE_AUTH_ENDPOINTS = new Set([
@@ -726,6 +734,7 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const {
     requireAuth = false,
+    silentAuth = false,
     token,
     headers = {},
     timeoutMs,
@@ -849,6 +858,10 @@ export async function apiFetch<T = unknown>(
                 _retriedAfterRefresh: true,
               });
             }
+          }
+
+          if (silentAuth) {
+            throw new SilentAuthError();
           }
 
           clearLegacyAuthStorage();
@@ -1151,12 +1164,31 @@ export async function loginWithEmail(
 /**
  * Fetch the currently authenticated doctor profile and tenant workspace.
  */
-export async function getCurrentDoctor(token?: string): Promise<DoctorMeResponse> {
+export async function getCurrentDoctor(
+  token?: string,
+  options: Pick<ApiFetchOptions, "silentAuth"> = {}
+): Promise<DoctorMeResponse> {
   return apiFetch<DoctorMeResponse>("/api/v1/auth/me", {
     method: "GET",
     requireAuth: true,
+    silentAuth: options.silentAuth,
     token,
   });
+}
+
+/**
+ * Silent session probe for auth pages and bfcache restoration.
+ * Returns null when unauthenticated without dispatching logout/session-expired events.
+ */
+export async function getOptionalCurrentDoctor(): Promise<DoctorMeResponse | null> {
+  try {
+    return await getCurrentDoctor(undefined, { silentAuth: true });
+  } catch (err: unknown) {
+    if (err instanceof SilentAuthError) {
+      return null;
+    }
+    return null;
+  }
 }
 
 export interface ChangePasswordPayload {

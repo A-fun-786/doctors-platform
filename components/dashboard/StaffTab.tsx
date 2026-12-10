@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 import {
   Users,
   Plus,
@@ -123,6 +124,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setEditingStaff(null);
     setEditCustomRole("");
   };
+
+  useBackOverlay(Boolean(selectedStaff || editingStaff), () => {
+    if (editingStaff) {
+      cancelEditingStaff();
+    } else {
+      setSelectedStaff(null);
+    }
+  });
+  useBackOverlay(isAddStaffOpen, () => setIsAddStaffOpen(false));
+  useBackOverlay(Boolean(credentialsModal), () => setCredentialsModal(null));
 
   const copyToClipboard = async (text: string, idKey: string) => {
     if (!text || !navigator.clipboard?.writeText) return;

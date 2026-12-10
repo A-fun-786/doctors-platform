@@ -27,6 +27,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useUrlTabState } from "@/hooks/useUrlTabState";
 import {
   ArrowLeft,
   ArrowRight,
@@ -87,7 +88,16 @@ export default function OnboardingPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [step, setStep] = useState<number>(1);
+  const [step, pushStep] = useUrlTabState<number>({
+    paramName: "step",
+    defaultValue: 1,
+    parse: (raw) => {
+      const parsed = Number(raw);
+      return Number.isInteger(parsed) && parsed >= 1 && parsed <= TOTAL_STEPS ? parsed : 1;
+    },
+    serialize: (s) => (s === 1 ? null : String(s)),
+    stateKey: "__dpOnboardingStep",
+  });
 
   // ── Global + field errors ───────────────────────────────────────────────
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -273,9 +283,9 @@ export default function OnboardingPage() {
     if (Object.keys(allErrors).length > 0) {
       setFieldErrors(allErrors);
       // Navigate to the first failing step
-      if (allErrors.clinicName) setStep(1);
-      else if (allErrors.phone) setStep(3);
-      else if (allErrors.address) setStep(4);
+      if (allErrors.clinicName) pushStep(1);
+      else if (allErrors.phone) pushStep(3);
+      else if (allErrors.address) pushStep(4);
       return;
     }
 
@@ -314,7 +324,7 @@ export default function OnboardingPage() {
         elapsedMs: elapsed,
       });
 
-      router.push("/dashboard");
+      router.replace("/dashboard");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to save clinic setup.";
@@ -330,6 +340,7 @@ export default function OnboardingPage() {
     }
   }, [
     validateStep,
+    pushStep,
     clinicLogoUrl,
     country,
     clinicName,
@@ -355,20 +366,20 @@ export default function OnboardingPage() {
     logger.action(MOD, `Step ${step} completed`, { step });
 
     if (step < TOTAL_STEPS) {
-      setStep((prev) => prev + 1);
+      pushStep(step + 1);
     } else {
       handleFinalizeSetup();
     }
-  }, [step, validateStep, handleFinalizeSetup]);
+  }, [step, validateStep, handleFinalizeSetup, pushStep]);
 
   const handleBack = useCallback(() => {
     setGlobalError(null);
     setFieldErrors({});
     if (step > 1) {
       logger.action(MOD, "User navigated back", { from: step });
-      setStep((prev) => prev - 1);
+      pushStep(step - 1);
     }
-  }, [step]);
+  }, [step, pushStep]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // Enter key — advances step (except textarea on step 4 or interactive elements)

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import { X } from "lucide-react";
+import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 
 interface ModalProps {
   isOpen: boolean;
@@ -27,25 +28,7 @@ export default function Modal({
   maxWidth = "md",
   children,
 }: ModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-
-    // Lock body scroll while modal is active
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = originalOverflow;
-    };
-  }, [isOpen, onClose]);
+  useOverlayBehavior({ isOpen, onClose });
 
   if (!isOpen) return null;
 

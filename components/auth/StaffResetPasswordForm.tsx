@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -32,6 +33,7 @@ import { logger } from "@/lib/logger";
 
 export default function StaffResetPasswordForm() {
   const router = useRouter();
+  useRedirectIfAuthenticated(true);
   const searchParams = useSearchParams();
   const initialUserParam = searchParams.get("u") ?? "";
 
@@ -136,7 +138,7 @@ export default function StaffResetPasswordForm() {
         username: cleanUsername.toLowerCase(),
       });
 
-      router.push("/login?reset=1");
+      router.replace("/login?reset=1");
     } catch (err: unknown) {
       const formatted = formatResetPasswordError(err);
       if (formatted.isRateLimited) {

@@ -6,6 +6,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Activity, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
 import {
+  ApiError,
   clearLegacyAuthStorage,
   getCurrentDoctor,
   getDoctorProfile,
@@ -21,6 +22,8 @@ import OverviewTab from "@/components/dashboard/OverviewTab";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import Toast from "@/components/ui/Toast";
 import { logger } from "@/lib/logger";
+import { resetOverlayStack } from "@/lib/historyStack";
+import { useUrlTabState } from "@/hooks/useUrlTabState";
 
 const TabLoader = () => (
   <div className="flex items-center justify-center py-16 text-slate-500 text-sm gap-2">
@@ -41,12 +44,35 @@ const MandatoryChangePasswordModal = dynamic(
 
 const ENABLE_ANDROID_BUILD = process.env.NEXT_PUBLIC_ENABLE_ANDROID_BUILD === "true";
 
+const ALLOWED_DASHBOARD_TABS = new Set<DashboardTabId>([
+  "overview",
+  "appointment",
+  "staff",
+  "settings",
+  "profile",
+  "android",
+]);
+
+function parseDashboardTab(raw: string | null): DashboardTabId {
+  if (!raw) return "overview";
+  const candidate = raw as DashboardTabId;
+  if (!ALLOWED_DASHBOARD_TABS.has(candidate)) return "overview";
+  if (candidate === "android" && !ENABLE_ANDROID_BUILD) return "overview";
+  return candidate;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [doctor, setDoctor] = useState<DoctorMeResponse | null>(null);
   const [profile, setProfile] = useState<DoctorProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<DashboardTabId>("overview");
+  const [activeTab, pushActiveTab, setActiveTab] = useUrlTabState<DashboardTabId>({
+    paramName: "tab",
+    defaultValue: "overview",
+    parse: parseDashboardTab,
+    serialize: (tab) => (tab === "overview" ? null : tab),
+    stateKey: "__dpTab",
+  });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
@@ -140,11 +166,30 @@ export default function DashboardPage() {
             onboardingCompleted: meData.onboarding_completed,
           });
         } catch (err: unknown) {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            logger.debug("Dashboard", "Session verification aborted", { reason });
+            return;
+          }
+
+          const isAuthFailure =
+            (err instanceof ApiError && (err.status === 401 || err.status === 403)) ||
+            (err instanceof Error && err.message.includes("Session expired"));
+
+          if (doctorRef.current && !isAuthFailure) {
+            logger.warn("Dashboard", "Transient error verifying session; keeping active view", {
+              reason,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            showSessionToast("Connection interrupted. Showing your active workspace.");
+            return;
+          }
+
           logger.warn("Dashboard", "Failed to verify session, redirecting to login", {
             error: err instanceof Error ? err.message : String(err),
           });
           doctorRef.current = null;
           setDoctor(null);
+          resetOverlayStack();
           router.replace("/login");
         } finally {
           setLoading(false);
@@ -155,7 +200,7 @@ export default function DashboardPage() {
       syncInFlightRef.current = task;
       return task;
     },
-    [router, showSessionToast]
+    [router, setActiveTab, showSessionToast]
   );
 
   useEffect(() => {
@@ -168,6 +213,7 @@ export default function DashboardPage() {
         logger.warn("Dashboard", "Session logged out or expired, redirecting to login");
         doctorRef.current = null;
         setDoctor(null);
+        resetOverlayStack();
         router.replace("/login");
         return;
       }
@@ -194,8 +240,20 @@ export default function DashboardPage() {
     };
   }, [loadDoctor, router]);
 
+  useEffect(() => {
+    if (
+      doctor?.user_type === "staff" &&
+      (activeTab === "settings" || activeTab === "android")
+    ) {
+      setActiveTab("overview");
+    }
+  }, [doctor?.user_type, activeTab, setActiveTab]);
+
   const handleTabChange = (newTab: DashboardTabId) => {
     if (newTab === "settings" && doctor?.user_type === "staff") {
+      return;
+    }
+    if (newTab === "android" && doctor?.user_type === "staff") {
       return;
     }
     if (newTab !== activeTab) {
@@ -203,7 +261,7 @@ export default function DashboardPage() {
         from: activeTab,
         to: newTab,
       });
-      setActiveTab(newTab);
+      pushActiveTab(newTab);
     }
   };
 
@@ -301,6 +359,7 @@ export default function DashboardPage() {
     });
     doctorRef.current = null;
     setDoctor(null);
+    resetOverlayStack();
     await logoutSession();
     router.replace("/login");
   };

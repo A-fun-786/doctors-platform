@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
 import { X } from "lucide-react";
+import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 
 interface MobileBottomSheetProps {
   isOpen: boolean;
@@ -20,31 +21,7 @@ export default function MobileBottomSheet({
 }: MobileBottomSheetProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
-  // Lock body scroll on mobile when sheet is active
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isOpen]);
+  useOverlayBehavior({ isOpen, onClose });
 
   if (!isOpen) return null;
 

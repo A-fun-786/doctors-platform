@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { CalendarViewMode } from "../types";
 import { Practitioner } from "@/lib/api";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 
 interface CalendarHeaderProps {
   weekRangeTitle: string;
@@ -69,6 +70,7 @@ export default function CalendarHeader({
   // Date Picker Popover state
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const datePickerRef = useRef<HTMLDivElement>(null);
+  useBackOverlay(isDatePickerOpen, () => setIsDatePickerOpen(false));
 
   const todayStr = useMemo(() => formatDateToYYYYMMDD(new Date()), []);
 

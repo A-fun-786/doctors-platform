@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
   Mail,
@@ -23,6 +24,7 @@ interface ForgotPasswordFormProps {
 
 export default function ForgotPasswordForm({ initialEmail = "" }: ForgotPasswordFormProps) {
   const router = useRouter();
+  useRedirectIfAuthenticated(true);
   const [step, setStep] = useState<"request" | "otp">("request");
   const [email, setEmail] = useState(initialEmail);
   const [otp, setOtp] = useState("");

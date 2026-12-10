@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
   Lock,
@@ -33,6 +34,7 @@ export default function ResetPasswordForm({
   initialEmail = "",
 }: ResetPasswordFormProps) {
   const router = useRouter();
+  useRedirectIfAuthenticated(true);
   const [email, setEmail] = useState(initialEmail);
   const [token] = useState(initialToken);
   const [code, setCode] = useState(initialCode);
@@ -95,9 +97,9 @@ export default function ResetPasswordForm({
 
       setTimeout(() => {
         if (authData?.doctor && !authData.doctor.onboarding_completed) {
-          router.push("/onboarding");
+          router.replace("/onboarding");
         } else {
-          router.push("/dashboard");
+          router.replace("/dashboard");
         }
       }, 1500);
     } catch (err: unknown) {

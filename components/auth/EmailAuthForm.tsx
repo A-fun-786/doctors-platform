@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -203,6 +204,7 @@ function ResetQueryObserver({ onResetDetected }: { onResetDetected: () => void }
 
 export default function EmailAuthForm({ mode, initialEmail = "", initialToken = "" }: EmailAuthFormProps) {
   const router = useRouter();
+  useRedirectIfAuthenticated(mode === "login" || mode === "register");
   const [step, setStep] = useState<"auth" | "verify">(mode === "verify" ? "verify" : "auth");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState(initialEmail);
@@ -249,9 +251,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setError(null);
       const authData = await authenticateWithGoogle(credential);
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -350,9 +352,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       });
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       isVerifyingRef.current = false;
@@ -510,9 +512,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       }
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Authentication failed. Please try again.";
