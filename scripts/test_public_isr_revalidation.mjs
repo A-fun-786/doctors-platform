@@ -1,0 +1,316 @@
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import http from "node:http";
+import * as nodeCrypto from "node:crypto";
+import ts from "typescript";
+
+const root = process.cwd();
+
+function loadRevalidateRoute(mockNextCache) {
+  const routeSource = fs.readFileSync(path.join(root, "app/api/revalidate/route.ts"), "utf8");
+  const { outputText } = ts.transpileModule(routeSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  });
+
+  const mod = { exports: {} };
+  const fakeNextServer = {
+    NextResponse: {
+      json(body, init = {}) {
+        return {
+          status: init.status || 200,
+          body,
+          async json() {
+            return body;
+          },
+        };
+      },
+    },
+  };
+
+  const sandboxRequire = (id) => {
+    if (id === "node:crypto") return nodeCrypto;
+    if (id === "next/cache") return mockNextCache;
+    if (id === "next/server") return fakeNextServer;
+    throw new Error(`Unexpected import in revalidate test sandbox: ${id}`);
+  };
+
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, sandboxRequire, mod);
+  return mod.exports;
+}
+
+function loadSlugPageModule() {
+  const pageSource = fs.readFileSync(path.join(root, "app/[slug]/page.tsx"), "utf8");
+  const { outputText } = ts.transpileModule(pageSource, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+
+  const mod = { exports: {} };
+  const fakeJsxRuntime = {
+    jsx: (type, props) => ({ type, props }),
+    jsxs: (type, props) => ({ type, props }),
+    Fragment: Symbol.for("react.fragment"),
+  };
+  const fakeNextNavigation = {
+    notFound() {
+      const err = new Error("NEXT_NOT_FOUND");
+      err.digest = "NEXT_NOT_FOUND";
+      throw err;
+    },
+  };
+  const FakePublicClinicPortal = function PublicClinicPortal(props) {
+    return props;
+  };
+  const fakeBrand = {
+    BRAND_CONFIG: {
+      name: "GoSmartClinic",
+      description: "Digital Healthcare Platform",
+      formatMetaTitle: () => "GoSmartClinic",
+    },
+  };
+
+  const sandboxRequire = (id) => {
+    if (id === "react/jsx-runtime") return fakeJsxRuntime;
+    if (id === "next/navigation") return fakeNextNavigation;
+    if (id === "@/components/public-booking/PublicClinicPortal") {
+      return { __esModule: true, default: FakePublicClinicPortal };
+    }
+    if (id === "@/config/brand.config") return fakeBrand;
+    throw new Error(`Unexpected import in slug page test sandbox: ${id}`);
+  };
+
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, sandboxRequire, mod);
+  return { mod: mod.exports, FakePublicClinicPortal };
+}
+
+function makeRequest({ secret, body, invalidJson = false }) {
+  return {
+    headers: {
+      get(name) {
+        if (name.toLowerCase() === "x-revalidate-secret") {
+          return secret ?? null;
+        }
+        return null;
+      },
+    },
+    async json() {
+      if (invalidJson) {
+        throw new SyntaxError("Unexpected token");
+      }
+      return body;
+    },
+  };
+}
+
+async function runTests() {
+  let failed = false;
+  const origSecret = process.env.REVALIDATE_SECRET;
+
+  async function testCase(name, fn) {
+    try {
+      await fn();
+      console.log(`  [PASS] ${name}`);
+    } catch (err) {
+      console.error(`  [FAIL] ${name}: ${err.message}`);
+      failed = true;
+    }
+  }
+
+  console.log("============================================================");
+  console.log("Public Clinic ISR & On-Demand Revalidate Verification");
+  console.log("============================================================");
+
+  try {
+    await testCase("app/[slug]/page.tsx and app/dr/[slug]/page.tsx are ISR Server Components", async () => {
+      const slugPage = fs.readFileSync(path.join(root, "app/[slug]/page.tsx"), "utf8");
+      const drSlugPage = fs.readFileSync(path.join(root, "app/dr/[slug]/page.tsx"), "utf8");
+      const portalComponent = fs.readFileSync(
+        path.join(root, "components/public-booking/PublicClinicPortal.tsx"),
+        "utf8"
+      );
+
+      assert.ok(!slugPage.trimStart().startsWith('"use client"'), "app/[slug]/page.tsx must not use 'use client'");
+      assert.ok(/export\s+const\s+revalidate\s*=\s*60\s*;/.test(slugPage), "app/[slug]/page.tsx must export revalidate = 60");
+      assert.ok(/export\s+async\s+function\s+generateMetadata/.test(slugPage), "app/[slug]/page.tsx must export generateMetadata");
+      assert.ok(slugPage.includes("tags: [`clinic-${slug}`]"), "app/[slug]/page.tsx must attach clinic-${slug} fetch tag");
+      assert.ok(slugPage.includes("notFound()"), "app/[slug]/page.tsx must invoke notFound() on 404");
+      assert.ok(slugPage.includes("throw new Error"), "app/[slug]/page.tsx must throw on 5xx for stale-while-revalidate safety");
+
+      assert.ok(/export\s+const\s+revalidate\s*=\s*60\s*;/.test(drSlugPage), "app/dr/[slug]/page.tsx must export revalidate = 60");
+      assert.ok(drSlugPage.includes("generateMetadata"), "app/dr/[slug]/page.tsx must re-export generateMetadata");
+
+      assert.ok(portalComponent.trimStart().startsWith('"use client"'), "PublicClinicPortal.tsx must be a Client Component");
+      assert.ok(portalComponent.includes("initialDoctor"), "PublicClinicPortal must accept initialDoctor prop");
+    });
+
+    await testCase("POST /api/revalidate rejects missing or invalid secret with 401", async () => {
+      const calls = [];
+      const route = loadRevalidateRoute({
+        revalidateTag: (t) => calls.push(["tag", t]),
+        revalidatePath: (p) => calls.push(["path", p]),
+      });
+
+      process.env.REVALIDATE_SECRET = "correct-secret-123";
+
+      const resMissing = await route.POST(makeRequest({ body: { slug: "dr-jane-doe" } }));
+      assert.equal(resMissing.status, 401);
+
+      const resWrong = await route.POST(makeRequest({ secret: "wrong-secret-999", body: { slug: "dr-jane-doe" } }));
+      assert.equal(resWrong.status, 401);
+
+      process.env.REVALIDATE_SECRET = "";
+      const resUnconfigured = await route.POST(makeRequest({ secret: "anything", body: { slug: "dr-jane-doe" } }));
+      assert.equal(resUnconfigured.status, 401);
+
+      assert.deepEqual(calls, []);
+    });
+
+    await testCase("POST /api/revalidate validates slug and revalidates tag and paths with 200", async () => {
+      const calls = [];
+      const route = loadRevalidateRoute({
+        revalidateTag: (t) => calls.push(["tag", t]),
+        revalidatePath: (p) => calls.push(["path", p]),
+      });
+
+      process.env.REVALIDATE_SECRET = "correct-secret-123";
+
+      const resBadSlug = await route.POST(makeRequest({ secret: "correct-secret-123", body: { slug: "../etc/passwd" } }));
+      assert.equal(resBadSlug.status, 400);
+
+      const resOk = await route.POST(makeRequest({ secret: "correct-secret-123", body: { slug: "Dr-Jane-Doe" } }));
+      assert.equal(resOk.status, 200);
+      assert.deepEqual(resOk.body, {
+        revalidated: true,
+        slug: "dr-jane-doe",
+        tag: "clinic-dr-jane-doe",
+      });
+      assert.deepEqual(calls, [
+        ["tag", "clinic-dr-jane-doe"],
+        ["path", "/dr-jane-doe"],
+        ["path", "/dr/dr-jane-doe"],
+      ]);
+    });
+
+    await testCase("app/[slug]/page.tsx SSR and generateMetadata execute against live HTTP backend (200 / 404 / 500)", async () => {
+      const server = http.createServer((req, res) => {
+        if (req.url === "/api/v1/public/tenants/dr-jane-doe") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              full_name: "Dr. Jane Doe",
+              clinic_name: "Jane Doe Medical Center",
+              speciality: "Cardiology",
+              bio: "Board-certified cardiologist providing comprehensive heart care.",
+              slug: "dr-jane-doe",
+              services: { appointment: true, video_consultation: true },
+            })
+          );
+          return;
+        }
+        if (req.url === "/api/v1/public/tenants/dr-jane-doe/practitioners") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify([
+              { id: "11111111-1111-1111-1111-111111111111", full_name: "Dr. Jane Doe", role: "Doctor" },
+            ])
+          );
+          return;
+        }
+        if (req.url === "/api/v1/public/tenants/missing-clinic") {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Not found" }));
+          return;
+        }
+        if (req.url === "/api/v1/public/tenants/backend-down") {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Service unavailable" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address();
+      const origApiUrl = process.env.API_URL;
+      const origFetch = globalThis.fetch;
+      const recordedFetchOptions = [];
+
+      process.env.API_URL = `http://127.0.0.1:${port}`;
+      globalThis.fetch = (url, init) => {
+        recordedFetchOptions.push({ url: String(url), next: init?.next });
+        return origFetch(url, init);
+      };
+
+      try {
+        const { mod: slugPageMod, FakePublicClinicPortal } = loadSlugPageModule();
+        assert.equal(slugPageMod.revalidate, 60);
+
+        const element = await slugPageMod.default({
+          params: Promise.resolve({ slug: "Dr-Jane-Doe" }),
+        });
+        assert.equal(element.type, FakePublicClinicPortal);
+        assert.equal(element.props.slug, "dr-jane-doe");
+        assert.equal(element.props.initialDoctor.full_name, "Dr. Jane Doe");
+        assert.equal(element.props.initialPractitioners.length, 1);
+        assert.deepEqual(recordedFetchOptions[0].next, {
+          revalidate: 60,
+          tags: ["clinic-dr-jane-doe"],
+        });
+
+        const meta = await slugPageMod.generateMetadata({
+          params: Promise.resolve({ slug: "Dr-Jane-Doe" }),
+        });
+        assert.equal(meta.title, "Jane Doe Medical Center | GoSmartClinic");
+        assert.ok(meta.description.includes("Board-certified cardiologist"));
+
+        await assert.rejects(
+          () => slugPageMod.default({ params: Promise.resolve({ slug: "missing-clinic" }) }),
+          (err) => err && err.digest === "NEXT_NOT_FOUND"
+        );
+
+        await assert.rejects(
+          () => slugPageMod.default({ params: Promise.resolve({ slug: "backend-down" }) }),
+          (err) => err instanceof Error && err.message.includes("HTTP 503")
+        );
+
+        // Metadata gracefully falls back on 503 without throwing
+        const fallbackMeta = await slugPageMod.generateMetadata({
+          params: Promise.resolve({ slug: "backend-down" }),
+        });
+        assert.equal(fallbackMeta.title, "GoSmartClinic");
+      } finally {
+        globalThis.fetch = origFetch;
+        if (origApiUrl === undefined) {
+          delete process.env.API_URL;
+        } else {
+          process.env.API_URL = origApiUrl;
+        }
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+  } finally {
+    if (origSecret === undefined) {
+      delete process.env.REVALIDATE_SECRET;
+    } else {
+      process.env.REVALIDATE_SECRET = origSecret;
+    }
+  }
+
+  if (failed) {
+    process.exit(1);
+  }
+}
+
+runTests();

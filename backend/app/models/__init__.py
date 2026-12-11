@@ -6,6 +6,7 @@ from app.models.appointment import Appointment
 from app.models.staff import StaffMember
 from app.models.idempotency import IdempotencyRecord
 from app.models.verification_token import EmailVerificationToken
+from app.models.refresh_token import RefreshToken
 
 __all__ = [
     "Base",
@@ -17,4 +18,5 @@ __all__ = [
     "StaffMember",
     "IdempotencyRecord",
     "EmailVerificationToken",
+    "RefreshToken",
 ]

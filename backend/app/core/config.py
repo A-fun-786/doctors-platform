@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import List, Union
+from typing import List, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     )
     DB_POOL_SIZE: int = 3
     DB_MAX_OVERFLOW: int = 5
+    DB_POOL_TIMEOUT: int = 10
+    DB_CONNECT_TIMEOUT: int = 5
     CORS_ORIGINS: Union[List[str], str] = "http://localhost:3000"
 
     # Authentication & Security
@@ -44,12 +46,20 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "docspace-super-secret-jwt-key-minimum-32-chars-for-hs256"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_COOKIE_NAME: str = "access_token"
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    COOKIE_SECURE: Optional[bool] = None
+    COOKIE_SAMESITE: str = "lax"
+    COOKIE_DOMAIN: Optional[str] = None
     BCRYPT_ROUNDS: int = 12
 
     # Rate Limiting & Proxy Trust (SlowAPI)
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
     RATE_LIMIT_AUTH_GOOGLE: str = "10/minute"
+    RATE_LIMIT_AUTH_REFRESH: str = "30/minute"
     RATE_LIMIT_SCHEDULE: str = "30/minute"
     RATE_LIMIT_APPOINTMENT: str = "20/minute"
     RATE_LIMIT_STAFF_RESET: str = "5/minute"
@@ -99,10 +109,48 @@ class Settings(BaseSettings):
     RATE_LIMIT_RESEND_VERIFICATION: str = "3/minute"
     RATE_LIMIT_PASSWORD_RESET: str = "3/minute"
     FRONTEND_URL: str = "http://localhost:3000"
+    FRONTEND_REVALIDATE_URL: str = ""
+    REVALIDATE_SECRET: str = ""
 
     # Feature Flags (Safe Production Boundaries)
     ENABLE_EXPERIMENTAL_CLINICAL_SERVICES: bool = False
     ENABLE_ANDROID_APK_BUILDS: bool = False
+    MAX_CONCURRENT_APK_BUILDS: int = 1
+    APK_BUILD_MODE: str = "local"  # "local", "webhook", or "disabled"
+    APK_BUILD_WEBHOOK_URL: str = ""
+    APK_BUILD_WEBHOOK_SECRET: str = ""
+
+    @property
+    def is_cookie_secure(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return bool(self.COOKIE_SECURE)
+        return self.ENVIRONMENT.lower() == "production"
+
+    @field_validator("COOKIE_SAMESITE", mode="after")
+    @classmethod
+    def validate_cookie_samesite(cls, v: str) -> str:
+        val = (v or "lax").lower().strip()
+        if val not in {"lax", "strict", "none"}:
+            raise ValueError("COOKIE_SAMESITE must be one of 'lax', 'strict', or 'none'.")
+        return val
+
+    @field_validator("MAX_CONCURRENT_APK_BUILDS", mode="after")
+    @classmethod
+    def validate_max_concurrent_apk_builds(cls, v: int) -> int:
+        if int(v) < 1:
+            raise ValueError("MAX_CONCURRENT_APK_BUILDS must be at least 1.")
+        return int(v)
+
+    @field_validator("APK_BUILD_MODE", mode="after")
+    @classmethod
+    def validate_apk_build_mode(cls, v: str) -> str:
+        mode = (v or "").lower().strip()
+        allowed = {"local", "webhook", "disabled"}
+        if mode not in allowed:
+            raise ValueError(
+                f"Invalid APK_BUILD_MODE '{v}'. Supported modes are: {', '.join(sorted(allowed))}."
+            )
+        return mode
 
     @field_validator("CLINIC_TIMEZONE", mode="after")
     @classmethod
@@ -218,6 +266,29 @@ class Settings(BaseSettings):
                 raise ValueError("S3_BUCKET_NAME must be set when STORAGE_BACKEND is 's3'.")
             if not self.S3_ACCESS_KEY_ID or not self.S3_SECRET_ACCESS_KEY:
                 raise ValueError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND is 's3'.")
+
+        if self.APK_BUILD_WEBHOOK_URL and not self.APK_BUILD_WEBHOOK_URL.strip().startswith(("http://", "https://")):
+            raise ValueError("APK_BUILD_WEBHOOK_URL must start with http:// or https://.")
+
+        if self.ENVIRONMENT.lower() == "production" and self.ENABLE_ANDROID_APK_BUILDS:
+            if self.APK_BUILD_MODE != "webhook":
+                raise ValueError(
+                    "When ENABLE_ANDROID_APK_BUILDS is True in production, APK_BUILD_MODE must be 'webhook' "
+                    "(local in-process Gradle builds are not permitted in production)."
+                )
+            if not self.APK_BUILD_WEBHOOK_URL or not self.APK_BUILD_WEBHOOK_URL.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_URL must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
+            if not self.APK_BUILD_WEBHOOK_SECRET or not self.APK_BUILD_WEBHOOK_SECRET.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_SECRET must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
+
+        if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
+            raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")
 
         return self
 

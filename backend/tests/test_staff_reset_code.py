@@ -297,6 +297,9 @@ def test_reset_code_time_window_acceptance_and_expiry(client, db_session, monkey
 
 
 def test_generic_400_errors_and_weak_passwords(client, db_session, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
 
@@ -344,6 +347,9 @@ def test_generic_400_errors_and_weak_passwords(client, db_session, monkeypatch):
 
 
 def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
     staff = _create_staff_via_api(client, owner_headers, username="target.user", phone="+91 98765 00061")
@@ -456,6 +462,9 @@ def test_no_sensitive_data_logged_and_unset_login_generic_401(client, db_session
 
 
 def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db_session, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
     owner, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
 

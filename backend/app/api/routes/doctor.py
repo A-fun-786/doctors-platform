@@ -1,10 +1,11 @@
 import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner
 from app.api.routes.auth import save_user_avatar
+from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.database import get_db
 from app.core.storage import get_storage, normalize_storage_key, resolve_storage_url
 from app.core.uploads import validate_and_sanitize_image
@@ -64,6 +65,7 @@ def get_doctor_profile(
 @router.put("/profile", response_model=DoctorProfileResponse)
 def update_doctor_profile(
     payload: DoctorProfileUpdateRequest,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ) -> DoctorProfileResponse:
@@ -106,18 +108,26 @@ def update_doctor_profile(
     db.refresh(current_doctor)
     if tenant:
         db.refresh(tenant)
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
 
     return _build_profile_response(current_doctor)
 
 
 @router.post("/avatar", deprecated=True)
 def upload_doctor_avatar(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     """Upload a custom avatar image for the authenticated clinic owner (delegates to /auth/avatar)."""
-    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    res = save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
+    return res
 
 
 def _build_clinic_settings_response(doctor: Doctor) -> ClinicSettingsResponse:
@@ -161,6 +171,7 @@ def get_clinic_settings(
 @router.put("/clinic-settings", response_model=ClinicSettingsResponse)
 def update_clinic_settings(
     payload: ClinicSettingsUpdateRequest,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ) -> ClinicSettingsResponse:
@@ -210,6 +221,8 @@ def update_clinic_settings(
     db.add(tenant)
     db.commit()
     db.refresh(tenant)
+    invalidate_slug_cache(tenant.slug)
+    background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
 
     if (
         "clinic_logo_url" in fields_set

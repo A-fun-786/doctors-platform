@@ -102,3 +102,5 @@ class AppointmentListResponse(BaseModel):
     page: int
     page_size: int
     total: int
+    next_cursor: Optional[str] = None
+    has_more: bool = False

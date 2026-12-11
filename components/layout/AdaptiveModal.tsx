@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import { X } from "lucide-react";
+import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 
 export interface AdaptiveModalProps {
   isOpen: boolean;
@@ -28,16 +29,7 @@ export function AdaptiveModal({
   size = "md",
   className = "",
 }: AdaptiveModalProps) {
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "unset";
-    }
-    return () => {
-      document.body.style.overflow = "unset";
-    };
-  }, [isOpen]);
+  useOverlayBehavior({ isOpen, onClose });
 
   if (!isOpen) return null;
 

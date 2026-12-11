@@ -245,6 +245,7 @@ class StaffService:
             self.db.refresh(staff)
         except IntegrityError as exc:
             self.db.rollback()
+            active_exc: IntegrityError = exc
             if auto_generated_username:
                 # Concurrent insert may have claimed the generated username; retry with a unique suffix
                 domain_part = username.split("@", 1)[1] if "@" in username else "clinic.gosmartclinic.com"
@@ -255,9 +256,9 @@ class StaffService:
                     self.db.refresh(staff)
                     return staff
                 except IntegrityError as retry_exc:
-                    exc = retry_exc
+                    active_exc = retry_exc
                     self.db.rollback()
-            err_msg = str(getattr(exc, "orig", exc)).lower()
+            err_msg = str(getattr(active_exc, "orig", active_exc)).lower()
             logger.warning("IntegrityError in create_staff for doctor_id=%s: %s", doctor_id, err_msg)
             is_unique = (
                 "unique" in err_msg
@@ -335,6 +336,8 @@ class StaffService:
 
         if should_bump_token_version:
             staff.token_version = (staff.token_version or 1) + 1
+            from app.services.auth_service import revoke_user_refresh_tokens
+            revoke_user_refresh_tokens(self.db, "staff", staff.id)
 
         # Enforce email uniqueness across portal login-enabled accounts
         target_email = update_dict.get("email", staff.email)
@@ -444,6 +447,8 @@ class StaffService:
             Appointment.status == "CANCELLED",
         ).delete(synchronize_session=False)
 
+        from app.services.auth_service import revoke_user_refresh_tokens
+        revoke_user_refresh_tokens(self.db, "staff", staff.id)
         self.db.delete(staff)
         self.db.commit()
         return True

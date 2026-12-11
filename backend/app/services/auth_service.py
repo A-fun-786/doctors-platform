@@ -1,17 +1,20 @@
 import copy
 import re
 import secrets
+import threading
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, List, Optional, Union
 from urllib.parse import quote
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from limits import parse as parse_rate_limit
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
+import app.core.database as db_module
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -24,12 +27,15 @@ from app.core.security import (
     verify_staff_reset_code,
     DUMMY_BCRYPT_HASH,
     generate_verification_token,
+    generate_refresh_token,
+    hash_refresh_token,
     hash_token,
 )
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
 from app.models.verification_token import EmailVerificationToken
+from app.models.refresh_token import RefreshToken
 from app.schemas.auth import (
     AuthResponse,
     DoctorResponse,
@@ -49,6 +55,501 @@ settings = get_settings()
 logger = get_logger("auth_service")
 _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")
 _DUMMY_STAFF = SimpleNamespace(id=uuid.UUID(int=0), token_version=0)
+
+DEFAULT_TOKEN_PURGE_BATCH_SIZE = 500
+DEFAULT_TOKEN_PURGE_INTERVAL_SECONDS = 300.0
+_token_purge_lock = threading.Lock()
+_last_token_purge_monotonic: Optional[float] = None
+
+
+def _utc_now(now: Optional[datetime] = None) -> datetime:
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def revoke_user_refresh_tokens(
+    db: Session,
+    user_type: str,
+    user_id: uuid.UUID,
+    now: Optional[datetime] = None,
+) -> int:
+    """Revoke all active refresh tokens belonging to a doctor or staff user."""
+    ts = _utc_now(now)
+    return (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.user_type == user_type,
+            RefreshToken.user_id == user_id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .update({RefreshToken.revoked_at: ts}, synchronize_session=False)
+    )
+
+
+def _issue_refresh_token(
+    db: Session,
+    user_id: uuid.UUID,
+    user_type: str,
+    token_version: int,
+    family_id: Optional[uuid.UUID] = None,
+    commit: bool = True,
+    now: Optional[datetime] = None,
+) -> tuple[RefreshToken, str]:
+    """Create and persist a hashed opaque refresh token in DB and return (row, raw_token)."""
+    ts = _utc_now(now)
+    cfg = get_settings()
+    raw_token = generate_refresh_token()
+    row = RefreshToken(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        user_type=user_type,
+        token_hash=hash_refresh_token(raw_token),
+        family_id=family_id or uuid.uuid4(),
+        token_version=int(token_version or 1),
+        expires_at=ts + timedelta(days=int(cfg.REFRESH_TOKEN_EXPIRE_DAYS)),
+    )
+    db.add(row)
+    if commit:
+        db.commit()
+    return row, raw_token
+
+
+def _create_cookie_access_token(
+    subject: str,
+    token_version: int,
+    claims: dict[str, Any],
+) -> str:
+    """Create a short-lived JWT access token specifically for HttpOnly cookie transport."""
+    cfg = get_settings()
+    return create_access_token(
+        subject=subject,
+        expires_delta=timedelta(minutes=int(cfg.COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES)),
+        token_version=token_version,
+        claims=claims,
+    )
+
+
+def _build_doctor_auth_response(
+    db: Session,
+    doctor: Doctor,
+    tenant: Tenant,
+    raw_refresh_token: Optional[str] = None,
+    issue_refresh: bool = True,
+    now: Optional[datetime] = None,
+) -> AuthResponse:
+    """Build AuthResponse with Bearer JWT, short-lived cookie JWT, and persisted refresh token."""
+    doctor_tv = int(doctor.token_version or 1)
+    claims = {
+        "doctor_id": str(doctor.id),
+        "role": "Clinic Admin",
+        "user_type": "doctor",
+    }
+    access_token = create_access_token(
+        subject=str(doctor.id),
+        token_version=doctor_tv,
+        claims=claims,
+    )
+    cookie_access_token = _create_cookie_access_token(
+        subject=str(doctor.id),
+        token_version=doctor_tv,
+        claims=claims,
+    )
+    doctor_payload = DoctorResponse.model_validate(doctor)
+    tenant_payload = TenantResponse.model_validate(tenant)
+    if issue_refresh and raw_refresh_token is None:
+        _, raw_refresh_token = _issue_refresh_token(
+            db=db,
+            user_id=doctor.id,
+            user_type="doctor",
+            token_version=doctor_tv,
+            commit=True,
+            now=now,
+        )
+    auth_res = AuthResponse(
+        access_token=access_token,
+        token_type="bearer",
+        doctor=doctor_payload,
+        tenant=tenant_payload,
+    )
+    auth_res._refresh_token = raw_refresh_token
+    auth_res._cookie_access_token = cookie_access_token
+    return auth_res
+
+
+def _build_staff_auth_response(
+    db: Session,
+    staff: StaffMember,
+    clinic_doctor: Doctor,
+    tenant: Tenant,
+    raw_refresh_token: Optional[str] = None,
+    issue_refresh: bool = True,
+    now: Optional[datetime] = None,
+) -> AuthResponse:
+    """Build AuthResponse for staff with Bearer JWT, short-lived cookie JWT, and persisted refresh token."""
+    staff_tv = int(staff.token_version or 1)
+    claims = {
+        "doctor_id": str(clinic_doctor.id),
+        "role": staff.role,
+        "user_type": "staff",
+        "staff_id": str(staff.id),
+        "username": staff.username,
+        "token_version": staff.token_version or 1,
+    }
+    access_token = create_access_token(
+        subject=str(staff.id),
+        claims=claims,
+    )
+    cookie_access_token = _create_cookie_access_token(
+        subject=str(staff.id),
+        token_version=staff_tv,
+        claims=claims,
+    )
+    staff_payload = DoctorResponse(
+        id=staff.id,
+        full_name=staff.full_name,
+        email=staff.email,
+        username=staff.username,
+        avatar_url=staff.avatar_url,
+        auth_provider="staff_credentials",
+        onboarding_completed=True,
+        role=staff.role,
+        user_type="staff",
+        staff_id=staff.id,
+        must_change_password=staff.must_change_password,
+    )
+    tenant_payload = TenantResponse.model_validate(tenant)
+    if issue_refresh and raw_refresh_token is None:
+        _, raw_refresh_token = _issue_refresh_token(
+            db=db,
+            user_id=staff.id,
+            user_type="staff",
+            token_version=staff_tv,
+            commit=True,
+            now=now,
+        )
+    auth_res = AuthResponse(
+        access_token=access_token,
+        token_type="bearer",
+        doctor=staff_payload,
+        tenant=tenant_payload,
+    )
+    auth_res._refresh_token = raw_refresh_token
+    auth_res._cookie_access_token = cookie_access_token
+    return auth_res
+
+
+def purge_expired_verification_tokens(
+    db: Session,
+    now: Optional[datetime] = None,
+    batch_size: int = DEFAULT_TOKEN_PURGE_BATCH_SIZE,
+    grace_period: Union[timedelta, int, float] = timedelta(0),
+) -> int:
+    """Delete up to ``batch_size`` expired verification/reset tokens strictly older than ``now - grace_period``."""
+    if batch_size <= 0:
+        return 0
+    grace = grace_period if isinstance(grace_period, timedelta) else timedelta(seconds=grace_period)
+    if grace < timedelta(0):
+        raise ValueError("grace_period must be non-negative")
+
+    cutoff = _utc_now(now) - grace
+    expired_ids = [
+        row[0]
+        for row in (
+            db.query(EmailVerificationToken.id)
+            .filter(EmailVerificationToken.expires_at < cutoff)
+            .order_by(EmailVerificationToken.expires_at.asc())
+            .limit(batch_size)
+            .all()
+        )
+    ]
+    if not expired_ids:
+        return 0
+
+    deleted = (
+        db.query(EmailVerificationToken)
+        .filter(EmailVerificationToken.id.in_(expired_ids))
+        .delete(synchronize_session=False)
+    )
+    db.flush()
+    return int(deleted)
+
+
+def maybe_purge_expired_verification_tokens(
+    db: Session,
+    now: Optional[datetime] = None,
+    min_interval_seconds: float = DEFAULT_TOKEN_PURGE_INTERVAL_SECONDS,
+    batch_size: int = DEFAULT_TOKEN_PURGE_BATCH_SIZE,
+    grace_period: Union[timedelta, int, float] = timedelta(0),
+) -> int:
+    """Run a throttled batched purge of expired verification tokens at most once per interval."""
+    global _last_token_purge_monotonic
+    with _token_purge_lock:
+        monotonic_now = time.monotonic()
+        if (
+            _last_token_purge_monotonic is not None
+            and (monotonic_now - _last_token_purge_monotonic) < min_interval_seconds
+        ):
+            return 0
+        deleted = purge_expired_verification_tokens(
+            db=db,
+            now=now,
+            batch_size=batch_size,
+            grace_period=grace_period,
+        )
+        _last_token_purge_monotonic = time.monotonic()
+        return deleted
+
+
+def _best_effort_purge_verification_tokens(db: Session, now: datetime) -> None:
+    """Run throttled token purge inside a SAVEPOINT so SQL failures never abort the outer transaction."""
+    try:
+        with db.begin_nested():
+            maybe_purge_expired_verification_tokens(db=db, now=now)
+    except Exception:
+        logger.warning("Best-effort verification token purge failed", exc_info=True)
+
+
+def _open_background_session(db_bind: Any = None) -> Session:
+    """Open a short-lived DB session for post-dispatch token updates."""
+    if db_bind is None or db_bind is db_module.engine:
+        return db_module.SessionLocal()
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=db_bind)
+    return factory()
+
+
+def _record_post_dispatch_token_state(
+    *,
+    doctor_id: uuid.UUID,
+    purpose: str,
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime],
+    supersede_prior: bool,
+    reset_failed_attempts: bool,
+    db_bind: Any,
+) -> None:
+    """Persist sent_at and safely supersede older unused tokens in a short-lived session."""
+    send_time = datetime.now(timezone.utc)
+    bg_db = _open_background_session(db_bind)
+    try:
+        # Serialize per-doctor post-dispatch transitions so out-of-order tasks cannot race
+        bg_db.query(Doctor.id).filter(Doctor.id == doctor_id).with_for_update().first()
+
+        newer_delivered_exists = False
+        if supersede_prior:
+            newer_query = bg_db.query(EmailVerificationToken.id).filter(
+                EmailVerificationToken.doctor_id == doctor_id,
+                EmailVerificationToken.purpose == purpose,
+                EmailVerificationToken.sent_at.isnot(None),
+                EmailVerificationToken.used_at.is_(None),
+            )
+            if new_token_ids:
+                newer_query = newer_query.filter(
+                    EmailVerificationToken.id.notin_(new_token_ids)
+                )
+            if token_created_at is not None:
+                newer_query = newer_query.filter(
+                    EmailVerificationToken.created_at >= token_created_at
+                )
+            newer_delivered_exists = newer_query.first() is not None
+
+        if newer_delivered_exists:
+            # A newer (or concurrent) send already succeeded; keep it active and mark these superseded
+            if new_token_ids:
+                bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.id.in_(new_token_ids)
+                ).update(
+                    {
+                        "sent_at": send_time,
+                        "used_at": func.coalesce(EmailVerificationToken.used_at, send_time),
+                    },
+                    synchronize_session=False,
+                )
+        else:
+            if new_token_ids:
+                bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.id.in_(new_token_ids)
+                ).update({"sent_at": send_time}, synchronize_session=False)
+
+            if supersede_prior:
+                prior_query = bg_db.query(EmailVerificationToken).filter(
+                    EmailVerificationToken.doctor_id == doctor_id,
+                    EmailVerificationToken.purpose == purpose,
+                    EmailVerificationToken.used_at.is_(None),
+                )
+                if new_token_ids:
+                    prior_query = prior_query.filter(
+                        EmailVerificationToken.id.notin_(new_token_ids)
+                    )
+                if token_created_at is not None:
+                    prior_query = prior_query.filter(
+                        EmailVerificationToken.created_at < token_created_at
+                    )
+                prior_query.update({"used_at": send_time}, synchronize_session=False)
+
+        if reset_failed_attempts:
+            bg_db.query(Doctor).filter(Doctor.id == doctor_id).update(
+                {"failed_login_attempts": 0},
+                synchronize_session=False,
+            )
+
+        _best_effort_purge_verification_tokens(bg_db, send_time)
+
+        bg_db.commit()
+    except Exception as exc:
+        bg_db.rollback()
+        logger.error(
+            "Failed to record email dispatch state",
+            doctor_id=str(doctor_id),
+            purpose=purpose,
+            error=str(exc),
+        )
+    finally:
+        bg_db.close()
+
+
+def _dispatch_verification_email_task(
+    *,
+    doctor_id: uuid.UUID,
+    to_email: str,
+    doctor_name: str,
+    otp: str,
+    token: str,
+    tenant_slug: Optional[str],
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime] = None,
+    supersede_prior: bool = False,
+    reset_failed_attempts: bool = False,
+    db_bind: Any = None,
+) -> bool:
+    """Send verification email outside any DB session, then stamp sent_at in a brief session."""
+    sent = False
+    try:
+        sent = bool(
+            email_service.send_verification_email(
+                to_email=to_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+            )
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to dispatch verification email",
+            email=to_email,
+            error=str(exc),
+        )
+        return False
+
+    if not sent:
+        logger.error(
+            "Verification email delivery returned False",
+            email=to_email,
+        )
+        return False
+
+    _record_post_dispatch_token_state(
+        doctor_id=doctor_id,
+        purpose="email_verification",
+        new_token_ids=new_token_ids,
+        token_created_at=token_created_at,
+        supersede_prior=supersede_prior,
+        reset_failed_attempts=reset_failed_attempts,
+        db_bind=db_bind,
+    )
+    return True
+
+
+def _dispatch_password_reset_email_task(
+    *,
+    doctor_id: uuid.UUID,
+    to_email: str,
+    doctor_name: str,
+    otp: str,
+    token: str,
+    tenant_slug: Optional[str],
+    expire_minutes: int,
+    new_token_ids: List[uuid.UUID],
+    token_created_at: Optional[datetime] = None,
+    db_bind: Any = None,
+) -> bool:
+    """Send password reset email outside any DB session, then stamp sent_at in a brief session."""
+    delivered = False
+    try:
+        if hasattr(email_service, "send_password_reset_email"):
+            delivered = bool(
+                email_service.send_password_reset_email(
+                    to_email=to_email,
+                    doctor_name=doctor_name,
+                    otp=otp,
+                    token=token,
+                    tenant_slug=tenant_slug,
+                )
+            )
+        else:
+            clean_name = doctor_name or "Doctor"
+            frontend_url = settings.FRONTEND_URL.rstrip("/")
+            encoded_email = quote(to_email)
+            reset_url = f"{frontend_url}/auth/reset-password?token={token}&email={encoded_email}"
+            subject = f"Reset your {settings.BRAND_NAME} password"
+            text_content = (
+                f"Hello {clean_name},\n\n"
+                f"We received a request to reset your password for {settings.BRAND_NAME}.\n\n"
+                f"Your 6-digit password reset code is: {otp}\n\n"
+                f"Or reset directly using the following link:\n{reset_url}\n\n"
+                f"This code and reset link will expire in {expire_minutes} minutes.\n"
+                f"If you did not request a password reset, you can safely ignore this email.\n"
+            )
+            delivered = bool(
+                email_service.backend.send(
+                    to_email=to_email,
+                    subject=subject,
+                    text_content=text_content,
+                )
+            )
+    except Exception as exc:
+        logger.error(
+            "Failed to dispatch password reset email",
+            email=to_email,
+            error=str(exc),
+        )
+        return False
+
+    if not delivered:
+        logger.error(
+            "Password reset email delivery failed or was rejected by provider",
+            email=to_email,
+        )
+        return False
+
+    _record_post_dispatch_token_state(
+        doctor_id=doctor_id,
+        purpose="password_reset",
+        new_token_ids=new_token_ids,
+        token_created_at=token_created_at,
+        supersede_prior=True,
+        reset_failed_attempts=False,
+        db_bind=db_bind,
+    )
+    return True
+
+
+def _increment_doctor_failed_attempts(db: Session, doctor: Doctor) -> int:
+    """Atomically increment Doctor.failed_login_attempts in SQL and return the updated count."""
+    db.query(Doctor).filter(Doctor.id == doctor.id).update(
+        {Doctor.failed_login_attempts: func.coalesce(Doctor.failed_login_attempts, 0) + 1},
+        synchronize_session="fetch",
+    )
+    db.flush()
+    db.refresh(doctor, attribute_names=["failed_login_attempts"])
+    return int(doctor.failed_login_attempts or 0)
 
 
 def slugify(text: str) -> str:
@@ -199,23 +700,42 @@ class AuthService:
                     detail="Failed to register doctor account. Please try again later.",
                 )
 
-        # Generate Platform JWT Access Token
+        # Generate Platform JWT Access Token + HttpOnly Cookie Refresh Session
+        doctor_tv = int(doctor.token_version or 1)
+        doctor_claims = {
+            "doctor_id": str(doctor.id),
+            "role": "Clinic Admin",
+            "user_type": "doctor",
+        }
         access_token = create_access_token(
             subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
-            claims={
-                "doctor_id": str(doctor.id),
-                "role": "Clinic Admin",
-                "user_type": "doctor",
-            },
+            token_version=doctor_tv,
+            claims=doctor_claims,
+        )
+        cookie_access_token = _create_cookie_access_token(
+            subject=str(doctor.id),
+            token_version=doctor_tv,
+            claims=doctor_claims,
+        )
+        doctor_payload = DoctorResponse.model_validate(doctor)
+        tenant_payload = TenantResponse.model_validate(doctor.tenant or tenant)
+        _, raw_refresh = _issue_refresh_token(
+            db=db,
+            user_id=doctor.id,
+            user_type="doctor",
+            token_version=doctor_tv,
+            commit=True,
         )
 
-        return AuthResponse(
+        auth_res = AuthResponse(
             access_token=access_token,
             token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(doctor.tenant or tenant),
+            doctor=doctor_payload,
+            tenant=tenant_payload,
         )
+        auth_res._refresh_token = raw_refresh
+        auth_res._cookie_access_token = cookie_access_token
+        return auth_res
 
     @staticmethod
     def register_email(
@@ -224,6 +744,7 @@ class AuthService:
         password: str,
         full_name: Optional[str] = None,
         phone: Optional[str] = None,
+        background_tasks: Optional[BackgroundTasks] = None,
     ) -> AuthResponse:
         """
         Register a doctor using email and password.
@@ -374,21 +895,27 @@ class AuthService:
                 EmailVerificationToken.used_at.is_(None),
             ).update({"used_at": now})
 
-            # Create EmailVerificationTokens atomically
+            # Create EmailVerificationTokens atomically with deterministic microsecond created_at
             otp, token = generate_verification_token()
             expires = now + timedelta(minutes=settings.EMAIL_VERIFICATION_EXPIRE_MINUTES)
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
 
             token_otp = EmailVerificationToken(
+                id=otp_token_id,
                 doctor_id=doctor.id,
                 token_hash=hash_token(otp),
                 purpose="email_verification",
                 expires_at=expires,
+                created_at=now,
             )
             token_link = EmailVerificationToken(
+                id=link_token_id,
                 doctor_id=doctor.id,
                 token_hash=hash_token(token),
                 purpose="email_verification",
                 expires_at=expires,
+                created_at=now,
             )
             db.add(token_otp)
             db.add(token_link)
@@ -420,52 +947,97 @@ class AuthService:
                 detail="Failed to register doctor account. Please try again later.",
             )
 
-        # Dispatch verification email outside transaction
-        verification_email_sent = False
-        try:
-            sent = email_service.send_verification_email(
-                to_email=doctor.email,
-                doctor_name=doctor.full_name,
-                otp=otp,
-                token=token,
-                tenant_slug=tenant.slug,
-            )
-            verification_email_sent = bool(sent)
-            if verification_email_sent:
-                sent_now = datetime.now(timezone.utc)
-                token_otp.sent_at = sent_now
-                token_link.sent_at = sent_now
-                db.commit()
-            else:
-                logger.error(
-                    "Verification email delivery returned False on registration",
-                    email=doctor.email,
-                )
-        except Exception as exc:
-            logger.error(
-                "Failed to dispatch verification email on registration",
-                email=doctor.email,
-                error=str(exc),
-            )
-            verification_email_sent = False
+        doctor_id = doctor.id
+        doctor_email = doctor.email
+        doctor_name = doctor.full_name
+        doctor_token_version = int(doctor.token_version or 1)
+        tenant_slug = tenant.slug
+        new_token_ids = [otp_token_id, link_token_id]
+        db_bind = db.get_bind()
 
-        access_token = create_access_token(
-            subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
-            claims={
-                "doctor_id": str(doctor.id),
+        doctor_payload = DoctorResponse.model_validate(doctor)
+        tenant_payload = TenantResponse.model_validate(tenant)
+
+        requires_email_verification = bool(get_settings().REQUIRE_EMAIL_VERIFICATION) and not bool(
+            doctor.email_verified
+        )
+        if requires_email_verification:
+            access_token = ""
+            cookie_access_token = None
+            raw_refresh = None
+        else:
+            doctor_claims = {
+                "doctor_id": str(doctor_id),
                 "role": "Clinic Admin",
                 "user_type": "doctor",
-            },
-        )
+            }
+            access_token = create_access_token(
+                subject=str(doctor_id),
+                token_version=doctor_token_version,
+                claims=doctor_claims,
+            )
+            cookie_access_token = _create_cookie_access_token(
+                subject=str(doctor_id),
+                token_version=doctor_token_version,
+                claims=doctor_claims,
+            )
+            _, raw_refresh = _issue_refresh_token(
+                db=db,
+                user_id=doctor_id,
+                user_type="doctor",
+                token_version=doctor_token_version,
+                commit=True,
+                now=now,
+            )
 
-        return AuthResponse(
+        # Dispatch verification email outside request transaction
+        if background_tasks is not None:
+            # Release any read transaction opened by db.refresh before queuing background I/O
+            if db.in_transaction():
+                db.rollback()
+            background_tasks.add_task(
+                _dispatch_verification_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=new_token_ids,
+                token_created_at=now,
+                supersede_prior=False,
+                reset_failed_attempts=False,
+                db_bind=db_bind,
+            )
+            verification_email_sent = True
+            verification_email_queued = True
+        else:
+            verification_email_sent = _dispatch_verification_email_task(
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=new_token_ids,
+                token_created_at=now,
+                supersede_prior=False,
+                reset_failed_attempts=False,
+                db_bind=db_bind,
+            )
+            verification_email_queued = False
+
+        auth_res = AuthResponse(
             access_token=access_token,
             token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(tenant),
+            doctor=doctor_payload,
+            tenant=tenant_payload,
             verification_email_sent=verification_email_sent,
+            verification_email_queued=verification_email_queued,
         )
+        auth_res._refresh_token = raw_refresh
+        auth_res._cookie_access_token = cookie_access_token
+        return auth_res
 
     @staticmethod
     def _create_staff_auth_session(
@@ -523,36 +1095,55 @@ class AuthService:
             db.commit()
             db.refresh(tenant)
 
+        staff_tv = int(staff.token_version or 1)
+        staff_claims = {
+            "doctor_id": str(clinic_doctor.id),
+            "role": staff.role,
+            "user_type": "staff",
+            "staff_id": str(staff.id),
+            "username": staff.username,
+            "token_version": staff_tv,
+        }
         access_token = create_access_token(
             subject=str(staff.id),
-            claims={
-                "doctor_id": str(clinic_doctor.id),
-                "role": staff.role,
-                "user_type": "staff",
-                "staff_id": str(staff.id),
-                "username": staff.username,
-                "token_version": staff.token_version or 1,
-            },
+            claims=staff_claims,
+        )
+        cookie_access_token = _create_cookie_access_token(
+            subject=str(staff.id),
+            token_version=staff_tv,
+            claims=staff_claims,
+        )
+        staff_doctor_payload = DoctorResponse(
+            id=staff.id,
+            full_name=staff.full_name,
+            email=staff.email,
+            username=staff.username,
+            avatar_url=staff.avatar_url,
+            auth_provider="staff_credentials",
+            onboarding_completed=True,
+            role=staff.role,
+            user_type="staff",
+            staff_id=staff.id,
+            must_change_password=staff.must_change_password,
+        )
+        tenant_payload = TenantResponse.model_validate(tenant)
+        _, raw_refresh = _issue_refresh_token(
+            db=db,
+            user_id=staff.id,
+            user_type="staff",
+            token_version=staff_tv,
+            commit=True,
         )
 
-        return AuthResponse(
+        auth_res = AuthResponse(
             access_token=access_token,
             token_type="bearer",
-            doctor=DoctorResponse(
-                id=staff.id,
-                full_name=staff.full_name,
-                email=staff.email,
-                username=staff.username,
-                avatar_url=staff.avatar_url,
-                auth_provider="staff_credentials",
-                onboarding_completed=True,
-                role=staff.role,
-                user_type="staff",
-                staff_id=staff.id,
-                must_change_password=staff.must_change_password,
-            ),
-            tenant=TenantResponse.model_validate(tenant),
+            doctor=staff_doctor_payload,
+            tenant=tenant_payload,
         )
+        auth_res._refresh_token = raw_refresh
+        auth_res._cookie_access_token = cookie_access_token
+        return auth_res
 
     @staticmethod
     def login_email(
@@ -641,8 +1232,8 @@ class AuthService:
             )
 
         if not verify_password(password, doctor.hashed_password):
-            doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-            if doctor.failed_login_attempts >= 5:
+            attempts = _increment_doctor_failed_attempts(db, doctor)
+            if attempts >= 5:
                 doctor.locked_until = now + timedelta(minutes=15)
             db.commit()
             raise HTTPException(
@@ -650,7 +1241,7 @@ class AuthService:
                 detail="Invalid email or password",
             )
 
-        if settings.REQUIRE_EMAIL_VERIFICATION and not doctor.email_verified:
+        if get_settings().REQUIRE_EMAIL_VERIFICATION and not doctor.email_verified:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Email verification required. Please verify your email before logging in.",
@@ -676,22 +1267,7 @@ class AuthService:
             db.commit()
             db.refresh(tenant)
 
-        access_token = create_access_token(
-            subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
-            claims={
-                "doctor_id": str(doctor.id),
-                "role": "Clinic Admin",
-                "user_type": "doctor",
-            },
-        )
-
-        return AuthResponse(
-            access_token=access_token,
-            token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(tenant),
-        )
+        return _build_doctor_auth_response(db=db, doctor=doctor, tenant=tenant)
 
     @staticmethod
     def verify_email(
@@ -768,8 +1344,8 @@ class AuthService:
         # Handle invalid token or mismatched doctor
         if not token_record or not doctor:
             if doctor:
-                doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-                if doctor.failed_login_attempts >= 5:
+                attempts = _increment_doctor_failed_attempts(db, doctor)
+                if attempts >= 5:
                     db.query(EmailVerificationToken).filter(
                         EmailVerificationToken.doctor_id == doctor.id,
                         EmailVerificationToken.purpose == "email_verification",
@@ -821,6 +1397,7 @@ class AuthService:
         doctor.email_verified_at = now
         doctor.failed_login_attempts = 0
         doctor.locked_until = None
+        _best_effort_purge_verification_tokens(db, now)
         db.commit()
         db.refresh(doctor)
 
@@ -832,25 +1409,14 @@ class AuthService:
             db.commit()
             db.refresh(tenant)
 
-        access_token = create_access_token(
-            subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
-            claims={
-                "doctor_id": str(doctor.id),
-                "role": "Clinic Admin",
-                "user_type": "doctor",
-            },
-        )
-
-        return AuthResponse(
-            access_token=access_token,
-            token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(tenant),
-        )
+        return _build_doctor_auth_response(db=db, doctor=doctor, tenant=tenant, now=now)
 
     @staticmethod
-    def resend_verification(db: Session, email: str) -> dict:
+    def resend_verification(
+        db: Session,
+        email: str,
+        background_tasks: Optional[BackgroundTasks] = None,
+    ) -> dict:
         """
         Resend a fresh email verification code and URL token to the doctor.
         Rate-limited with a 60-second cooldown per doctor. Invalidates previous unused tokens.
@@ -872,9 +1438,13 @@ class AuthService:
         if not doctor:
             # Timing side-channel mitigation
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return {"message": "If an account exists with this email, a verification code has been sent."}
 
         if doctor.email_verified:
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return {"message": "Email is already verified."}
 
         now = datetime.now(timezone.utc)
@@ -906,8 +1476,57 @@ class AuthService:
         # Generate fresh token pair
         otp, token = generate_verification_token()
         expires = now + timedelta(minutes=settings.EMAIL_VERIFICATION_EXPIRE_MINUTES)
+        tenant_slug = doctor.tenant.slug if doctor.tenant else None
 
-        # Dispatch email before invalidating existing tokens or committing new ones
+        if background_tasks is not None:
+            # Capture all scalar attributes BEFORE db.commit() so post-commit code never triggers lazy SELECTs
+            doctor_id = doctor.id
+            doctor_email = doctor.email
+            doctor_name = doctor.full_name
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
+            db_bind = db.get_bind()
+
+            # Commit new tokens with sent_at=None before dispatching; prior usable tokens remain valid until send succeeds
+            token_otp = EmailVerificationToken(
+                id=otp_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(otp),
+                purpose="email_verification",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            token_link = EmailVerificationToken(
+                id=link_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(token),
+                purpose="email_verification",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            db.add(token_otp)
+            db.add(token_link)
+            db.commit()
+
+            background_tasks.add_task(
+                _dispatch_verification_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                new_token_ids=[otp_token_id, link_token_id],
+                token_created_at=now,
+                supersede_prior=True,
+                reset_failed_attempts=True,
+                db_bind=db_bind,
+            )
+            return {"message": "Verification email sent successfully."}
+
+        # Synchronous inline mode for direct service invocations without BackgroundTasks
         delivered = False
         try:
             delivered = bool(
@@ -916,7 +1535,7 @@ class AuthService:
                     doctor_name=doctor.full_name,
                     otp=otp,
                     token=token,
-                    tenant_slug=doctor.tenant.slug if doctor.tenant else None,
+                    tenant_slug=tenant_slug,
                 )
             )
         except Exception as exc:
@@ -966,7 +1585,11 @@ class AuthService:
         return {"message": "Verification email sent successfully."}
 
     @staticmethod
-    def forgot_password(db: Session, email: str) -> dict:
+    def forgot_password(
+        db: Session,
+        email: str,
+        background_tasks: Optional[BackgroundTasks] = None,
+    ) -> dict:
         """
         Initiate password reset flow for a doctor by email.
         Generates an OTP and secure URL-safe token, dispatches reset email, and enforces
@@ -993,11 +1616,15 @@ class AuthService:
         if not doctor:
             # Timing side-channel mitigation
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return generic_response
 
         if not doctor.is_active:
             # Don't reveal inactive account status
             verify_password("dummy", DUMMY_BCRYPT_HASH)
+            if background_tasks is not None and db.in_transaction():
+                db.rollback()
             return generic_response
 
         now = datetime.now(timezone.utc)
@@ -1030,8 +1657,55 @@ class AuthService:
         otp, token = generate_verification_token()
         expire_minutes = settings.PASSWORD_RESET_EXPIRE_MINUTES
         expires = now + timedelta(minutes=expire_minutes)
-
         tenant_slug = doctor.tenant.slug if doctor.tenant else None
+
+        if background_tasks is not None:
+            # Capture all scalar attributes BEFORE db.commit() so post-commit code never triggers lazy SELECTs
+            doctor_id = doctor.id
+            doctor_email = doctor.email
+            doctor_name = doctor.full_name
+            otp_token_id = uuid.uuid4()
+            link_token_id = uuid.uuid4()
+            db_bind = db.get_bind()
+
+            # Commit new tokens with sent_at=None before dispatching; prior usable tokens remain valid until send succeeds
+            token_otp = EmailVerificationToken(
+                id=otp_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(otp),
+                purpose="password_reset",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            token_link = EmailVerificationToken(
+                id=link_token_id,
+                doctor_id=doctor_id,
+                token_hash=hash_token(token),
+                purpose="password_reset",
+                expires_at=expires,
+                created_at=now,
+                sent_at=None,
+            )
+            db.add(token_otp)
+            db.add(token_link)
+            db.commit()
+
+            background_tasks.add_task(
+                _dispatch_password_reset_email_task,
+                doctor_id=doctor_id,
+                to_email=doctor_email,
+                doctor_name=doctor_name,
+                otp=otp,
+                token=token,
+                tenant_slug=tenant_slug,
+                expire_minutes=expire_minutes,
+                new_token_ids=[otp_token_id, link_token_id],
+                token_created_at=now,
+                db_bind=db_bind,
+            )
+            return generic_response
+
         delivered = False
         try:
             if hasattr(email_service, "send_password_reset_email"):
@@ -1199,8 +1873,8 @@ class AuthService:
         # Handle invalid token or mismatched doctor (brute-force protection)
         if not token_record or not doctor:
             if doctor:
-                doctor.failed_login_attempts = (doctor.failed_login_attempts or 0) + 1
-                if doctor.failed_login_attempts >= 5:
+                attempts = _increment_doctor_failed_attempts(db, doctor)
+                if attempts >= 5:
                     db.query(EmailVerificationToken).filter(
                         EmailVerificationToken.doctor_id == doctor.id,
                         EmailVerificationToken.purpose == "password_reset",
@@ -1249,7 +1923,7 @@ class AuthService:
                 detail="New password must be different from the current password.",
             )
 
-        # Apply reset and increment token_version to revoke all pre-existing JWT sessions
+        # Apply reset and increment token_version to revoke all pre-existing JWT & refresh sessions
         doctor.hashed_password = hash_password(new_password)
         doctor.token_version = int(doctor.token_version or 1) + 1
         doctor.failed_login_attempts = 0
@@ -1257,6 +1931,7 @@ class AuthService:
         if not doctor.email_verified:
             doctor.email_verified = True
             doctor.email_verified_at = now
+        revoke_user_refresh_tokens(db, "doctor", doctor.id, now=now)
 
         # Invalidate all pending reset tokens for this doctor (prevent reuse / race condition)
         rows_updated = (
@@ -1275,6 +1950,8 @@ class AuthService:
                 detail="Reset token has already been used.",
             )
 
+        _best_effort_purge_verification_tokens(db, now)
+
         db.commit()
         db.refresh(doctor)
 
@@ -1286,22 +1963,7 @@ class AuthService:
             db.commit()
             db.refresh(tenant)
 
-        access_token = create_access_token(
-            subject=str(doctor.id),
-            token_version=int(doctor.token_version or 1),
-            claims={
-                "doctor_id": str(doctor.id),
-                "role": "Clinic Admin",
-                "user_type": "doctor",
-            },
-        )
-
-        return AuthResponse(
-            access_token=access_token,
-            token_type="bearer",
-            doctor=DoctorResponse.model_validate(doctor),
-            tenant=TenantResponse.model_validate(tenant),
-        )
+        return _build_doctor_auth_response(db=db, doctor=doctor, tenant=tenant, now=now)
 
     @staticmethod
     def change_password(
@@ -1364,41 +2026,20 @@ class AuthService:
                     detail="New password cannot be the same as your temporary password",
                 )
 
+            now = _utc_now()
             staff.hashed_password = hash_password(new_password)
             staff.must_change_password = False
             staff.token_version = (staff.token_version or 1) + 1
+            revoke_user_refresh_tokens(db, "staff", staff.id, now=now)
             db.commit()
             db.refresh(staff)
 
-            access_token = create_access_token(
-                subject=str(staff.id),
-                claims={
-                    "doctor_id": str(current_doctor.id),
-                    "role": staff.role,
-                    "user_type": "staff",
-                    "staff_id": str(staff.id),
-                    "username": staff.username,
-                    "token_version": staff.token_version,
-                },
-            )
-
-            return AuthResponse(
-                access_token=access_token,
-                token_type="bearer",
-                doctor=DoctorResponse(
-                    id=staff.id,
-                    full_name=staff.full_name,
-                    email=staff.email,
-                    username=staff.username,
-                    avatar_url=staff.avatar_url,
-                    auth_provider="staff_credentials",
-                    onboarding_completed=True,
-                    role=staff.role,
-                    user_type="staff",
-                    staff_id=staff.id,
-                    must_change_password=False,
-                ),
-                tenant=TenantResponse.model_validate(tenant),
+            return _build_staff_auth_response(
+                db=db,
+                staff=staff,
+                clinic_doctor=current_doctor,
+                tenant=tenant,
+                now=now,
             )
         else:
             if not current_password:
@@ -1417,35 +2058,18 @@ class AuthService:
                     detail="New password cannot be the same as the current password",
                 )
 
+            now = _utc_now()
             current_doctor.hashed_password = hash_password(new_password)
+            current_doctor.token_version = int(current_doctor.token_version or 1) + 1
+            revoke_user_refresh_tokens(db, "doctor", current_doctor.id, now=now)
             db.commit()
             db.refresh(current_doctor)
 
-            access_token = create_access_token(
-                subject=str(current_doctor.id),
-                token_version=int(current_doctor.token_version or 1),
-                claims={
-                    "doctor_id": str(current_doctor.id),
-                    "role": "Clinic Admin",
-                    "user_type": "doctor",
-                },
-            )
-
-            return AuthResponse(
-                access_token=access_token,
-                token_type="bearer",
-                doctor=DoctorResponse(
-                    id=current_doctor.id,
-                    full_name=current_doctor.full_name,
-                    email=current_doctor.email,
-                    avatar_url=current_doctor.avatar_url,
-                    auth_provider=current_doctor.auth_provider,
-                    onboarding_completed=current_doctor.onboarding_completed,
-                    role="Clinic Admin",
-                    user_type="doctor",
-                    must_change_password=False,
-                ),
-                tenant=TenantResponse.model_validate(tenant),
+            return _build_doctor_auth_response(
+                db=db,
+                doctor=current_doctor,
+                tenant=tenant,
+                now=now,
             )
 
     @staticmethod
@@ -1584,6 +2208,7 @@ class AuthService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid User ID or code",
             )
+        revoke_user_refresh_tokens(db, "staff", staff.id, now=now)
         db.commit()
         db.expire(staff)
 
@@ -1596,6 +2221,251 @@ class AuthService:
             success=True,
         )
         return StaffCodeResetResponse(detail="Password set. Please log in.")
+
+    @staticmethod
+    def refresh_session(
+        db: Session,
+        raw_refresh_token: Optional[str],
+    ) -> AuthResponse:
+        """
+        Validate an HttpOnly refresh cookie, rotate the refresh token within its family,
+        detect replay attacks (revoking the full family), verify token_version, and return
+        fresh session credentials.
+        """
+        if not raw_refresh_token or not raw_refresh_token.strip():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing refresh token",
+            )
+
+        token_hash = hash_refresh_token(raw_refresh_token)
+        rt = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+        if rt is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid refresh token",
+            )
+
+        now = _utc_now()
+        if rt.revoked_at is not None:
+            # Theft / replay detection: revoke the entire token family immediately
+            db.query(RefreshToken).filter(
+                RefreshToken.family_id == rt.family_id,
+                RefreshToken.revoked_at.is_(None),
+            ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+            db.commit()
+            logger.warning(
+                "refresh_token_replay_detected",
+                family_id=str(rt.family_id),
+                user_type=rt.user_type,
+                user_id=str(rt.user_id),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token has been revoked. Please log in again.",
+            )
+
+        if _ensure_utc(rt.expires_at) <= now:
+            rt.revoked_at = now
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token expired. Please log in again.",
+            )
+
+        if rt.user_type == "doctor":
+            doctor = (
+                db.query(Doctor)
+                .options(joinedload(Doctor.tenant))
+                .filter(Doctor.id == rt.user_id)
+                .first()
+            )
+            if doctor is None or not doctor.is_active:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Inactive user account",
+                )
+            if get_settings().REQUIRE_EMAIL_VERIFICATION and not doctor.email_verified:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Email verification required. Please verify your email before logging in.",
+                )
+            current_tv = int(doctor.token_version or 1)
+            if int(rt.token_version) != current_tv:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Credentials have changed. Please log in again.",
+                )
+
+            tenant = doctor.tenant
+            if not tenant:
+                slug = generate_unique_tenant_slug(db, doctor.full_name)
+                tenant = Tenant(doctor_id=doctor.id, slug=slug, status="active")
+                db.add(tenant)
+                db.flush()
+
+            updated = (
+                db.query(RefreshToken)
+                .filter(RefreshToken.id == rt.id, RefreshToken.revoked_at.is_(None))
+                .update({RefreshToken.revoked_at: now}, synchronize_session=False)
+            )
+            if updated != 1:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token has been revoked. Please log in again.",
+                )
+
+            child_row, new_raw_refresh = _issue_refresh_token(
+                db=db,
+                user_id=doctor.id,
+                user_type="doctor",
+                token_version=current_tv,
+                family_id=rt.family_id,
+                commit=False,
+                now=now,
+            )
+            db.flush()
+            db.query(RefreshToken).filter(RefreshToken.id == rt.id).update(
+                {RefreshToken.replaced_by_id: child_row.id},
+                synchronize_session=False,
+            )
+            db.commit()
+            return _build_doctor_auth_response(
+                db=db,
+                doctor=doctor,
+                tenant=tenant,
+                raw_refresh_token=new_raw_refresh,
+                issue_refresh=False,
+                now=now,
+            )
+
+        if rt.user_type == "staff":
+            staff = (
+                db.query(StaffMember)
+                .options(joinedload(StaffMember.doctor).joinedload(Doctor.tenant))
+                .filter(StaffMember.id == rt.user_id)
+                .first()
+            )
+            if (
+                staff is None
+                or not staff.can_login
+                or staff.status != "active"
+                or staff.doctor is None
+                or not staff.doctor.is_active
+            ):
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Staff portal access is disabled or revoked",
+                )
+            current_tv = int(staff.token_version or 1)
+            if int(rt.token_version) != current_tv:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Credentials have changed. Please log in again.",
+                )
+
+            clinic_doctor = staff.doctor
+            tenant = clinic_doctor.tenant
+            if not tenant:
+                slug = generate_unique_tenant_slug(db, clinic_doctor.full_name)
+                tenant = Tenant(doctor_id=clinic_doctor.id, slug=slug, status="active")
+                db.add(tenant)
+                db.flush()
+
+            updated = (
+                db.query(RefreshToken)
+                .filter(RefreshToken.id == rt.id, RefreshToken.revoked_at.is_(None))
+                .update({RefreshToken.revoked_at: now}, synchronize_session=False)
+            )
+            if updated != 1:
+                db.query(RefreshToken).filter(
+                    RefreshToken.family_id == rt.family_id,
+                    RefreshToken.revoked_at.is_(None),
+                ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token has been revoked. Please log in again.",
+                )
+
+            child_row, new_raw_refresh = _issue_refresh_token(
+                db=db,
+                user_id=staff.id,
+                user_type="staff",
+                token_version=current_tv,
+                family_id=rt.family_id,
+                commit=False,
+                now=now,
+            )
+            db.flush()
+            db.query(RefreshToken).filter(RefreshToken.id == rt.id).update(
+                {RefreshToken.replaced_by_id: child_row.id},
+                synchronize_session=False,
+            )
+            db.commit()
+            return _build_staff_auth_response(
+                db=db,
+                staff=staff,
+                clinic_doctor=clinic_doctor,
+                tenant=tenant,
+                raw_refresh_token=new_raw_refresh,
+                issue_refresh=False,
+                now=now,
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
+        )
+
+    @staticmethod
+    def logout_session(
+        db: Session,
+        raw_refresh_token: Optional[str],
+    ) -> None:
+        """Revoke the active refresh token family when logging out."""
+        if not raw_refresh_token or not raw_refresh_token.strip():
+            return
+        token_hash = hash_refresh_token(raw_refresh_token)
+        rt = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+        if rt is None:
+            return
+        now = _utc_now()
+        db.query(RefreshToken).filter(
+            RefreshToken.family_id == rt.family_id,
+            RefreshToken.revoked_at.is_(None),
+        ).update({RefreshToken.revoked_at: now}, synchronize_session=False)
+        db.commit()
 
 
 auth_service = AuthService()

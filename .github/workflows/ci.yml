@@ -2,9 +2,9 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, production]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, production]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -51,6 +51,10 @@ jobs:
         run: |
           ruff check backend/
 
+      - name: Test AI Code Review Runner
+        run: |
+          python -m unittest scripts/ai_review/test_run_review.py -v
+
       - name: Security Audit (Python)
         run: |
           pip-audit -r backend/requirements.txt
@@ -61,6 +65,7 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+          alembic check
 
       - name: Run Backend Pytest Suite with Coverage
         env:

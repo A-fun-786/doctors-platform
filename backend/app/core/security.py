@@ -2,17 +2,132 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple, Union, NamedTuple
 import jwt
+import requests
+from cachetools import TTLCache
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 from passlib.context import CryptContext
+from requests.adapters import HTTPAdapter
 from app.core.config import get_settings
 
 settings = get_settings()
+
+_GOOGLE_HTTP_TIMEOUT_SECONDS = 5.0
+_google_certs_cache: TTLCache = TTLCache(maxsize=4, ttl=300)
+_google_certs_lock = threading.RLock()
+_google_session_lock = threading.Lock()
+_google_session: Optional[requests.Session] = None
+_google_request: Optional["_PooledGoogleRequest"] = None
+
+
+class _CachedGoogleResponse:
+    """Lightweight cached HTTP response compatible with google.auth.transport.Response."""
+
+    def __init__(self, status_code: int, headers: Dict[str, str], data: bytes) -> None:
+        self.status = status_code
+        self.headers = headers
+        self.data = data
+
+
+class _PooledGoogleRequest(google_requests.Request):
+    """Thread-safe pooled google.auth Request enforcing bounded timeouts and TTL cert caching."""
+
+    def __call__(
+        self,
+        url: str,
+        method: str = "GET",
+        body: Optional[bytes] = None,
+        headers: Optional[Dict[str, str]] = None,
+        timeout: Optional[float] = _GOOGLE_HTTP_TIMEOUT_SECONDS,
+        **kwargs: Any,
+    ) -> Any:
+        effective_timeout = (
+            float(timeout)
+            if isinstance(timeout, (int, float)) and 0 < timeout <= _GOOGLE_HTTP_TIMEOUT_SECONDS
+            else _GOOGLE_HTTP_TIMEOUT_SECONDS
+        )
+
+        is_cacheable_get = method.upper() == "GET" and body is None
+        if is_cacheable_get:
+            with _google_certs_lock:
+                cached = _google_certs_cache.get(url)
+            if cached is not None:
+                status_code, cached_headers, data = cached
+                return _CachedGoogleResponse(status_code, dict(cached_headers), data)
+
+        response = super().__call__(
+            url,
+            method=method,
+            body=body,
+            headers=headers,
+            timeout=effective_timeout,
+            **kwargs,
+        )
+
+        if is_cacheable_get and getattr(response, "status", None) == 200:
+            with _google_certs_lock:
+                _google_certs_cache[url] = (
+                    response.status,
+                    dict(getattr(response, "headers", {}) or {}),
+                    response.data,
+                )
+
+        return response
+
+
+def _build_pooled_google_session() -> requests.Session:
+    session = requests.Session()
+    adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def _get_google_session() -> requests.Session:
+    """Return the module-level thread-safe pooled requests.Session for Google OAuth."""
+    global _google_session
+    with _google_session_lock:
+        if _google_session is None:
+            _google_session = _build_pooled_google_session()
+        return _google_session
+
+
+def _get_google_request() -> _PooledGoogleRequest:
+    """Return the shared _PooledGoogleRequest backed by the pooled requests.Session."""
+    global _google_session, _google_request
+    with _google_session_lock:
+        session = _google_session
+        if session is None:
+            session = _build_pooled_google_session()
+            _google_session = session
+        if _google_request is None or _google_request.session is not session:
+            _google_request = _PooledGoogleRequest(session=session)
+        return _google_request
+
+
+def clear_google_certs_cache() -> None:
+    """Invalidate cached Google JWKS/x509 certificates (e.g., on key rotation)."""
+    with _google_certs_lock:
+        _google_certs_cache.clear()
+
+
+def close_google_http_session() -> None:
+    """Close the pooled Google OAuth requests.Session and clear cached certs on shutdown."""
+    global _google_session, _google_request
+    with _google_session_lock:
+        if _google_session is not None:
+            try:
+                _google_session.close()
+            finally:
+                _google_session = None
+                _google_request = None
+    clear_google_certs_cache()
 
 # Bcrypt context for all new password hashing
 pwd_context = CryptContext(
@@ -92,15 +207,27 @@ def verify_google_token(credential: str) -> Dict[str, Any]:
             "email_verified": True,
         }
 
-    # Official Google ID Token verification
-    request = google_requests.Request()
+    # Official Google ID Token verification using pooled session and TTL-cached JWKS certs
+    request = _get_google_request()
     audience = settings.GOOGLE_CLIENT_ID if settings.GOOGLE_CLIENT_ID else None
-    
-    id_info = id_token.verify_oauth2_token(credential, request, audience=audience)
-    
+
+    try:
+        id_info = id_token.verify_oauth2_token(credential, request, audience=audience)
+    except Exception as exc:
+        err_msg = str(exc).lower()
+        if any(
+            marker in err_msg
+            for marker in ("signing key", "key id", "could not find certificate")
+        ):
+            # Force-refresh cached certs once in case Google rotated JWKS keys
+            clear_google_certs_cache()
+            id_info = id_token.verify_oauth2_token(credential, request, audience=audience)
+        else:
+            raise
+
     if id_info.get("iss") not in ["accounts.google.com", "https://accounts.google.com"]:
         raise ValueError("Invalid token issuer")
-        
+
     return id_info
 
 
@@ -185,6 +312,79 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         algorithms=[settings.JWT_ALGORITHM],
     )
     return payload
+
+
+def generate_refresh_token() -> str:
+    """Generate a high-entropy opaque refresh token for HttpOnly cookie storage."""
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of an opaque refresh token."""
+    return hash_token(raw_token)
+
+
+def set_auth_cookies(
+    response: Any,
+    access_token: str,
+    refresh_token: Optional[str] = None,
+    settings_obj: Optional[Any] = None,
+) -> None:
+    """Set HttpOnly access and optional refresh cookies on a FastAPI/Starlette response."""
+    cfg = settings_obj or get_settings()
+    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    secure = cfg.is_cookie_secure
+    samesite = cfg.COOKIE_SAMESITE
+
+    response.set_cookie(
+        key=cfg.ACCESS_COOKIE_NAME,
+        value=access_token,
+        max_age=int(cfg.COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES) * 60,
+        path="/",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
+    if refresh_token:
+        response.set_cookie(
+            key=cfg.REFRESH_COOKIE_NAME,
+            value=refresh_token,
+            max_age=int(cfg.REFRESH_TOKEN_EXPIRE_DAYS) * 86400,
+            path="/api/v1/auth",
+            domain=cookie_domain,
+            secure=secure,
+            httponly=True,
+            samesite=samesite,
+        )
+
+
+def clear_auth_cookies(
+    response: Any,
+    settings_obj: Optional[Any] = None,
+) -> None:
+    """Clear HttpOnly access and refresh cookies on logout or invalidation."""
+    cfg = settings_obj or get_settings()
+    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    secure = cfg.is_cookie_secure
+    samesite = cfg.COOKIE_SAMESITE
+
+    response.delete_cookie(
+        key=cfg.ACCESS_COOKIE_NAME,
+        path="/",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        key=cfg.REFRESH_COOKIE_NAME,
+        path="/api/v1/auth",
+        domain=cookie_domain,
+        secure=secure,
+        httponly=True,
+        samesite=samesite,
+    )
 
 
 _SIX_DIGIT_CODE_RE = re.compile(r"[0-9]{6}")

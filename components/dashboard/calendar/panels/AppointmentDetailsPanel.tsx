@@ -32,6 +32,7 @@ import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
 import { format12Hour, WorkingHoursConfig } from "../calendarUtils";
 import AppointmentRescheduleForm from "./AppointmentRescheduleForm";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 
 interface AppointmentDetailsPanelProps {
   event: CalendarEvent;
@@ -66,6 +67,9 @@ export default function AppointmentDetailsPanel({
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useBackOverlay(isEditing, () => setIsEditing(false));
+  useBackOverlay(showCancelModal, () => setShowCancelModal(false));
 
   const getStatusBadgeStyle = (status?: string) => {
     switch (status?.toUpperCase()) {

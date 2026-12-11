@@ -1408,5 +1408,6 @@ For deep-dive technical specifications and design systems, refer to the followin
 - **[DashboardShell Refactoring Guide](file:///Users/emanur/doctors-platform/docs/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
 - **[Appointment System Specification](file:///Users/emanur/doctors-platform/docs/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
 - **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`, buffered logo upload).
-- **[Productionization Progress & Architecture Log](./productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
+- **[Productionization Progress & Architecture Log](./production/productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
+- **[Architecture Milestone Hardening Log](./production/architecture_hardening_log.md)**: Detailed technical record for Issues `#87`, `#88`, `#90`, `#91`, `#93`, `#94`, `#95`, and `#101` (calendar N+1 elimination, moving-window rate limiting, scheduling row locks, atomic lockouts, APK workspace cleanup, container healthchecks, and `apiFetch` timeout/retry resilience).
 

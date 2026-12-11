@@ -1,13 +1,17 @@
 import io
 import uuid
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor
+from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
+from app.core.csrf import validate_cookie_csrf
 from app.core.database import get_db
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
+from app.core.security import clear_auth_cookies, set_auth_cookies
 from app.core.storage import get_storage
 from app.core.uploads import DEFAULT_MAX_UPLOAD_BYTES, validate_and_sanitize_image
 from app.models.doctor import Doctor
@@ -25,6 +29,8 @@ from app.schemas.auth import (
     ForgotPasswordResponse,
     ResetPasswordRequest,
     AuthResponse,
+    RefreshSessionResponse,
+    LogoutResponse,
     DoctorMeResponse,
     TenantResponse,
 )
@@ -33,6 +39,15 @@ from app.services.auth_service import auth_service
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 settings = get_settings()
 logger = get_logger("auth")
+
+
+def _attach_auth_cookies(response: Response, auth_res: AuthResponse) -> AuthResponse:
+    """Attach HttpOnly access and refresh cookies when an active session was issued."""
+    cookie_access = getattr(auth_res, "_cookie_access_token", None)
+    refresh_tok = getattr(auth_res, "_refresh_token", None)
+    if cookie_access:
+        set_auth_cookies(response, access_token=cookie_access, refresh_token=refresh_tok)
+    return auth_res
 
 
 @router.post(
@@ -45,11 +60,13 @@ logger = get_logger("auth")
 @limiter.limit(settings.RATE_LIMIT_AUTH_GOOGLE)
 def google_auth(
     request: Request,
+    response: Response,
     payload: GoogleAuthRequest,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Authenticate or register doctor using Google ID token."""
-    return auth_service.authenticate_google(db=db, credential=payload.credential)
+    auth_res = auth_service.authenticate_google(db=db, credential=payload.credential)
+    return _attach_auth_cookies(response, auth_res)
 
 
 @router.post(
@@ -62,17 +79,23 @@ def google_auth(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def email_register(
     request: Request,
+    response: Response,
     payload: EmailRegisterRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Register doctor using email and password."""
-    return auth_service.register_email(
+    result = auth_service.register_email(
         db=db,
         email=payload.email,
         password=payload.password,
         full_name=payload.full_name,
         phone=payload.phone,
+        background_tasks=background_tasks,
     )
+    # Close request DB session before FastAPI runs BackgroundTasks so slow email I/O never holds a pool connection
+    db.close()
+    return _attach_auth_cookies(response, result)
 
 
 @router.post(
@@ -85,16 +108,18 @@ def email_register(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def email_login(
     request: Request,
+    response: Response,
     payload: EmailLoginRequest,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Authenticate doctor using email and password."""
-    return auth_service.login_email(
+    auth_res = auth_service.login_email(
         db=db,
         email=payload.email,
         password=payload.password,
         portal_type=payload.portal_type,
     )
+    return _attach_auth_cookies(response, auth_res)
 
 
 @router.post(
@@ -107,16 +132,18 @@ def email_login(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def verify_email(
     request: Request,
+    response: Response,
     payload: VerifyEmailRequest,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Verify email using OTP code or URL-safe token."""
     raw_code = (payload.code or payload.token or "").strip()
-    return auth_service.verify_email(
+    auth_res = auth_service.verify_email(
         db=db,
         raw_code_or_token=raw_code,
         email=payload.email,
     )
+    return _attach_auth_cookies(response, auth_res)
 
 
 @router.post(
@@ -130,10 +157,16 @@ def verify_email(
 def resend_verification(
     request: Request,
     payload: ResendVerificationRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> VerificationMessageResponse:
     """Resend email verification token/OTP."""
-    result = auth_service.resend_verification(db=db, email=payload.email)
+    result = auth_service.resend_verification(
+        db=db,
+        email=payload.email,
+        background_tasks=background_tasks,
+    )
+    db.close()
     return VerificationMessageResponse(message=result["message"], email=payload.email)
 
 
@@ -148,10 +181,16 @@ def resend_verification(
 def forgot_password(
     request: Request,
     payload: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> ForgotPasswordResponse:
     """Send password reset OTP and magic link if account exists."""
-    result = auth_service.forgot_password(db=db, email=payload.email)
+    result = auth_service.forgot_password(
+        db=db,
+        email=payload.email,
+        background_tasks=background_tasks,
+    )
+    db.close()
     return ForgotPasswordResponse(message=result["message"])
 
 
@@ -165,17 +204,69 @@ def forgot_password(
 @limiter.limit(settings.RATE_LIMIT_PASSWORD_RESET)
 def reset_password(
     request: Request,
+    response: Response,
     payload: ResetPasswordRequest,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Reset password using OTP code or URL-safe token."""
     raw_code = (payload.code or payload.token or "").strip()
-    return auth_service.reset_password(
+    auth_res = auth_service.reset_password(
         db=db,
         raw_code_or_token=raw_code,
         email=payload.email,
         new_password=payload.new_password,
     )
+    return _attach_auth_cookies(response, auth_res)
+
+
+@router.post(
+    "/refresh",
+    response_model=RefreshSessionResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Refresh Session",
+    description="Validate and rotate the HttpOnly refresh cookie, setting fresh short-lived access and refresh cookies without exposing JWTs in JSON.",
+)
+@limiter.limit(settings.RATE_LIMIT_AUTH_REFRESH)
+def refresh_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> RefreshSessionResponse:
+    """Rotate HttpOnly refresh token and issue fresh session cookies."""
+    validate_cookie_csrf(request)
+    raw_refresh = request.cookies.get(get_settings().REFRESH_COOKIE_NAME)
+    try:
+        auth_res = auth_service.refresh_session(db=db, raw_refresh_token=raw_refresh)
+    except HTTPException as exc:
+        err_resp = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        clear_auth_cookies(err_resp)
+        return err_resp  # type: ignore[return-value]
+    _attach_auth_cookies(response, auth_res)
+    return RefreshSessionResponse(
+        refreshed=True,
+        doctor=auth_res.doctor,
+        tenant=auth_res.tenant,
+    )
+
+
+@router.post(
+    "/logout",
+    response_model=LogoutResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Logout Session",
+    description="Revoke the active refresh token family and clear HttpOnly auth cookies.",
+)
+def logout_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> LogoutResponse:
+    """Revoke refresh family and clear auth cookies."""
+    validate_cookie_csrf(request)
+    raw_refresh = request.cookies.get(get_settings().REFRESH_COOKIE_NAME)
+    auth_service.logout_session(db=db, raw_refresh_token=raw_refresh)
+    clear_auth_cookies(response)
+    return LogoutResponse(message="Logged out successfully.")
 
 
 @router.get(
@@ -241,17 +332,19 @@ def get_me(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def change_password(
     request: Request,
+    response: Response,
     payload: ChangePasswordRequest,
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ) -> AuthResponse:
     """Update current user password, clear must_change_password, and issue a fresh session."""
-    return auth_service.change_password(
+    auth_res = auth_service.change_password(
         db=db,
         current_doctor=current_doctor,
         new_password=payload.new_password,
         current_password=payload.current_password,
     )
+    return _attach_auth_cookies(response, auth_res)
 
 
 @router.post(
@@ -326,12 +419,18 @@ def save_user_avatar(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def upload_my_avatar(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
     """Allow any authenticated user (staff or clinic admin) to update only their own avatar_url."""
-    return save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    res = save_user_avatar(file=file, current_doctor=current_doctor, db=db)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
+    return res
 
 
 @router.delete(
@@ -343,6 +442,7 @@ def upload_my_avatar(
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 def remove_my_avatar(
     request: Request,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -356,6 +456,11 @@ def remove_my_avatar(
         current_doctor.avatar_url = None
         db.commit()
         db.refresh(current_doctor)
+
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        invalidate_slug_cache(tenant.slug)
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
 
     return {
         "message": "Profile image removed.",

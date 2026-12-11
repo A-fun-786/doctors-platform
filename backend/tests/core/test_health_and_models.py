@@ -224,6 +224,7 @@ def test_production_settings_validation(monkeypatch):
         )
 
     # Valid production settings pass and auto-derive FRONTEND_URL from non-local CORS_ORIGINS
+    monkeypatch.delenv("REQUIRE_EMAIL_VERIFICATION", raising=False)
     prod = Settings(
         _env_file=None,
         ENVIRONMENT="production",

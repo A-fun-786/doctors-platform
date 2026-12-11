@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -203,6 +204,7 @@ function ResetQueryObserver({ onResetDetected }: { onResetDetected: () => void }
 
 export default function EmailAuthForm({ mode, initialEmail = "", initialToken = "" }: EmailAuthFormProps) {
   const router = useRouter();
+  useRedirectIfAuthenticated(mode === "login" || mode === "register");
   const [step, setStep] = useState<"auth" | "verify">(mode === "verify" ? "verify" : "auth");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState(initialEmail);
@@ -249,9 +251,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setError(null);
       const authData = await authenticateWithGoogle(credential);
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -350,9 +352,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       });
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       isVerifyingRef.current = false;
@@ -392,6 +394,13 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       setCooldown(60);
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Failed to resend code. Please try again.";
+      const cooldownMatch = errMsg.match(/(\d+)\s+second/i);
+      if (cooldownMatch) {
+        const remaining = parseInt(cooldownMatch[1], 10);
+        if (!Number.isNaN(remaining) && remaining > 0) {
+          setCooldown(Math.min(60, remaining));
+        }
+      }
       setError(errMsg);
     } finally {
       setResending(false);
@@ -475,7 +484,13 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         // Transition to verify view if verification is pending
         if (authData?.doctor && !authData.doctor.email_verified) {
           setStep("verify");
-          if (authData.verification_email_sent) {
+          if (authData.verification_email_queued) {
+            // Do not lock Resend behind a 60s client cooldown when delivery runs asynchronously;
+            // if delivery fails in the background, the user can immediately request a resend.
+            setCooldown(0);
+            setError(null);
+            setInfoMessage(`We're sending a 6-digit verification code to ${cleanEmail}. Please enter it below to activate your practice.`);
+          } else if (authData.verification_email_sent) {
             setCooldown(60);
             setError(null);
             setInfoMessage(`We've sent a 6-digit verification code to ${cleanEmail}. Please enter it below to activate your practice.`);
@@ -497,9 +512,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       }
 
       if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
       } else {
-        router.push("/dashboard");
+        router.replace("/dashboard");
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Authentication failed. Please try again.";

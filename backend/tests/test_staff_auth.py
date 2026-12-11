@@ -1123,8 +1123,11 @@ def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture,
     assert me_a_after.json()["avatar_url"] is None
 
 
-def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, doctor_fixture):
+def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, doctor_fixture, monkeypatch):
     """Repeated failed staff login attempts lock the account across IPs and clear on reset code issuance."""
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     doctor, owner_headers = doctor_fixture
     staff_res = client.post(
         "/api/v1/staff",

@@ -64,9 +64,12 @@ def test_production_cors_validation():
     ]
 
 
-def test_get_client_ip_resolution():
-    """Verify get_client_ip accurately parses proxy headers."""
-    # Case 1: X-Forwarded-For with multiple proxy hops
+def test_get_client_ip_resolution(monkeypatch):
+    """Verify get_client_ip accurately parses trusted proxy headers."""
+    from app.core.config import get_settings
+
+    # Case 1: X-Forwarded-For with 3 trusted proxy hops -> leftmost client IP
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 3)
     scope = {
         "type": "http",
         "headers": [
@@ -77,7 +80,8 @@ def test_get_client_ip_resolution():
     request = Request(scope)
     assert get_client_ip(request) == "203.0.113.195"
 
-    # Case 2: Single IP in X-Forwarded-For
+    # Case 2: Single IP in X-Forwarded-For with 1 trusted proxy
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     scope = {
         "type": "http",
         "headers": [
@@ -88,7 +92,7 @@ def test_get_client_ip_resolution():
     request = Request(scope)
     assert get_client_ip(request) == "198.51.100.42"
 
-    # Case 3: X-Real-IP fallback when X-Forwarded-For is absent
+    # Case 3: X-Real-IP fallback when X-Forwarded-For is absent (trusted proxy)
     scope = {
         "type": "http",
         "headers": [
@@ -116,6 +120,31 @@ def test_get_client_ip_resolution():
     }
     request = Request(scope)
     assert get_client_ip(request) == "127.0.0.1"
+
+
+def test_get_client_ip_ignores_spoofed_headers_when_untrusted(monkeypatch):
+    """When TRUSTED_PROXY_COUNT <= 0, X-Forwarded-For and X-Real-IP headers are ignored."""
+    from app.core.config import get_settings
+
+    for untrusted_count in (0, -1):
+        monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", untrusted_count)
+        scope = {
+            "type": "http",
+            "headers": [
+                (b"x-forwarded-for", b"1.2.3.4, 203.0.113.195"),
+                (b"x-real-ip", b"198.51.100.99"),
+            ],
+            "client": ("192.168.1.50", 55210),
+        }
+        assert get_client_ip(Request(scope)) == "192.168.1.50"
+
+
+def test_limiter_uses_moving_window_strategy():
+    """Rate limiter must use moving-window strategy to prevent boundary burst exploits."""
+    from app.core.rate_limit import limiter
+    from limits.strategies import MovingWindowRateLimiter
+
+    assert isinstance(limiter._limiter, MovingWindowRateLimiter)
 
 
 def test_get_client_ip_trusted_proxy_count_anti_spoofing(monkeypatch):

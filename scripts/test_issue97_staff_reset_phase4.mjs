@@ -249,7 +249,7 @@ check("EmailAuthForm.tsx links to staff reset page without toggle and clears res
 check("StaffResetPasswordForm.tsx meets OTP, ergonomics, logging, and redirect contracts", () => {
   assert.ok(resetFormSrc.includes('autoComplete={idx === 0 ? "one-time-code" : "off"}'));
   assert.ok(resetFormSrc.includes("h-11 pl-11"));
-  assert.ok(resetFormSrc.includes('router.push("/login?reset=1")'));
+  assert.ok(resetFormSrc.includes('router.replace("/login?reset=1")'));
   assert.ok(resetFormSrc.includes("applyOtpChange"));
   assert.ok(resetFormSrc.includes("applyOtpPaste"));
   assert.ok(resetFormSrc.includes("applyOtpBackspace"));

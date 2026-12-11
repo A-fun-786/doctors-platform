@@ -22,6 +22,17 @@ def _minutes_to_time_str(m: int) -> str:
     return f"{hours:02d}:{minutes:02d}"
 
 
+def lock_doctor_for_scheduling(db: Session, doctor_id: uuid.UUID) -> None:
+    """
+    Serialize schedule mutations and appointment bookings per clinic on PostgreSQL
+    using SELECT ... FOR UPDATE on the parent Doctor row to prevent TOCTOU races.
+    No-op on SQLite where database-level write locking already serializes writers.
+    """
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.query(Doctor.id).filter(Doctor.id == doctor_id).with_for_update().first()
+
+
 def create_schedule_entries(
     doctor_id: uuid.UUID,
     entries: List[ScheduleCreateRequest],
@@ -31,6 +42,7 @@ def create_schedule_entries(
     Create one or more schedule entries for a doctor.
     Validates time range and rejects overlapping AVAILABLE windows.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     available_by_date: Dict[date, List[ScheduleCreateRequest]] = {}
 
     for entry in entries:
@@ -131,6 +143,7 @@ def delete_schedule_entry(
     Delete a single schedule entry belonging to the doctor.
     Raises 404 if not found or owned by another doctor.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     record = (
         db.query(Schedule)
         .filter(Schedule.id == schedule_id)
@@ -153,6 +166,11 @@ def generate_available_slots(
     db: Session,
     staff_id: Optional[Union[uuid.UUID, str]] = None,
     now: Optional[datetime] = None,
+    preloaded_schedules: Optional[List[Schedule]] = None,
+    preloaded_appointments: Optional[List[Appointment]] = None,
+    preloaded_doctor: Optional[Doctor] = None,
+    preloaded_active_staff_doctors: Optional[List[StaffMember]] = None,
+    preloaded_target_staff: Optional[StaffMember] = None,
 ) -> List[Dict[str, str]]:
     """
     Deterministic 30-minute slot generation engine:
@@ -183,14 +201,21 @@ def generate_available_slots(
                 detail=f"Invalid practitioner staff ID format: '{clean_staff}'. Expected a valid UUID.",
             )
 
-        target_staff = (
-            db.query(StaffMember)
-            .filter(
-                StaffMember.id == target_staff_uuid,
-                StaffMember.doctor_id == doctor_id,
+        if (
+            preloaded_target_staff is not None
+            and preloaded_target_staff.id == target_staff_uuid
+            and preloaded_target_staff.doctor_id == doctor_id
+        ):
+            target_staff = preloaded_target_staff
+        else:
+            target_staff = (
+                db.query(StaffMember)
+                .filter(
+                    StaffMember.id == target_staff_uuid,
+                    StaffMember.doctor_id == doctor_id,
+                )
+                .first()
             )
-            .first()
-        )
         if not target_staff:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -216,16 +241,22 @@ def generate_available_slots(
     if query_date < current_dt.date():
         return []
 
-    available_schedules = (
-        db.query(Schedule)
-        .filter(
-            Schedule.doctor_id == doctor_id,
-            Schedule.date == query_date,
-            Schedule.type == "AVAILABLE",
+    if preloaded_schedules is not None:
+        available_schedules = sorted(
+            [s for s in preloaded_schedules if s.type == "AVAILABLE"],
+            key=lambda s: s.start_time,
         )
-        .order_by(Schedule.start_time.asc())
-        .all()
-    )
+    else:
+        available_schedules = (
+            db.query(Schedule)
+            .filter(
+                Schedule.doctor_id == doctor_id,
+                Schedule.date == query_date,
+                Schedule.type == "AVAILABLE",
+            )
+            .order_by(Schedule.start_time.asc())
+            .all()
+        )
 
     candidate_slots: List[Tuple[int, int]] = []
 
@@ -240,7 +271,11 @@ def generate_available_slots(
                 curr += 30
     else:
         # Step B: Shift Fallback from Doctor.working_hours (or default shifts if unconfigured)
-        doctor = db.query(Doctor).filter(Doctor.id == doctor_id).first()
+        doctor = (
+            preloaded_doctor
+            if preloaded_doctor is not None
+            else db.query(Doctor).filter(Doctor.id == doctor_id).first()
+        )
         if doctor:
             working_hours = resolve_doctor_working_hours(doctor.working_hours)
 
@@ -277,15 +312,20 @@ def generate_available_slots(
 
     # Step D: Exclusions & Active Appointments
     # Query clinic schedules for query_date
-    all_schedules = (
-        db.query(Schedule)
-        .filter(
-            Schedule.doctor_id == doctor_id,
-            Schedule.date == query_date,
-            Schedule.type.in_(["LEAVE", "HOLIDAY", "BLOCKED"]),
+    if preloaded_schedules is not None:
+        all_schedules = [
+            s for s in preloaded_schedules if s.type in ("LEAVE", "HOLIDAY", "BLOCKED")
+        ]
+    else:
+        all_schedules = (
+            db.query(Schedule)
+            .filter(
+                Schedule.doctor_id == doctor_id,
+                Schedule.date == query_date,
+                Schedule.type.in_(["LEAVE", "HOLIDAY", "BLOCKED"]),
+            )
+            .all()
         )
-        .all()
-    )
 
     # Check clinic-wide holiday
     has_holiday = any(s.type == "HOLIDAY" for s in all_schedules)
@@ -293,15 +333,20 @@ def generate_available_slots(
         return []
 
     # Query active appointments for query_date
-    appointments = (
-        db.query(Appointment)
-        .filter(
-            Appointment.doctor_id == doctor_id,
-            Appointment.date == query_date,
-            Appointment.status.in_(["BOOKED", "COMPLETED"]),
+    if preloaded_appointments is not None:
+        appointments = [
+            a for a in preloaded_appointments if a.status in ("BOOKED", "COMPLETED")
+        ]
+    else:
+        appointments = (
+            db.query(Appointment)
+            .filter(
+                Appointment.doctor_id == doctor_id,
+                Appointment.date == query_date,
+                Appointment.status.in_(["BOOKED", "COMPLETED"]),
+            )
+            .all()
         )
-        .all()
-    )
 
     # Clinic-wide leave/block intervals (apply to all practitioners)
     clinic_exclusions: List[Tuple[int, int]] = []
@@ -338,15 +383,18 @@ def generate_available_slots(
 
     # Multi-Doctor Capacity (staff_id is None):
     # Total active doctor capacity = active staff doctors (no implicit primary doctor)
-    staff_members = (
-        db.query(StaffMember)
-        .filter(
-            StaffMember.doctor_id == doctor_id,
-            StaffMember.status == "active",
+    if preloaded_active_staff_doctors is not None:
+        active_staff_docs = preloaded_active_staff_doctors
+    else:
+        staff_members = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.doctor_id == doctor_id,
+                StaffMember.status == "active",
+            )
+            .all()
         )
-        .all()
-    )
-    active_staff_docs = [s for s in staff_members if is_doctor_role(s.role)]
+        active_staff_docs = [s for s in staff_members if is_doctor_role(s.role)]
     total_capacity = len(active_staff_docs)
     if total_capacity == 0:
         return []

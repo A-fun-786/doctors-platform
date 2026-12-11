@@ -19,6 +19,7 @@ from app.schemas.appointment import (
 )
 from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
+from app.services.schedule_service import lock_doctor_for_scheduling
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +189,7 @@ def _stage_appointment(
     Validate appointment constraints and stage a new Appointment on the session
     without committing.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     staff = (
         db.query(StaffMember)
         .filter(
@@ -549,6 +551,8 @@ def reschedule_appointment(
                 detail="Selected staff member is not a clinical practitioner",
             )
 
+    lock_doctor_for_scheduling(db, doctor_id)
+
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
         slot_date=payload.date,
@@ -626,19 +630,27 @@ def list_appointments(
     page_size: int,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
-) -> Tuple[List[Appointment], int]:
+    cursor: Optional[str] = None,
+) -> Tuple[List[Appointment], int, Optional[str], bool]:
     """
-    Retrieve paginated appointments for doctor with optional status, date, and staff filters.
+    Retrieve paginated appointments for doctor with optional status, date, staff, and cursor filters.
     """
-    return AppointmentRepository(db).list_for_doctor(
-        doctor_id=doctor_id,
-        status_filter=status_filter,
-        staff_id=staff_id,
-        from_date=from_date,
-        to_date=to_date,
-        page=page,
-        page_size=page_size,
-    )
+    try:
+        return AppointmentRepository(db).list_for_doctor_paginated(
+            doctor_id=doctor_id,
+            status_filter=status_filter,
+            staff_id=staff_id,
+            from_date=from_date,
+            to_date=to_date,
+            page=page,
+            page_size=page_size,
+            cursor=cursor,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid pagination cursor.",
+        ) from exc
 
 
 def list_practitioners(

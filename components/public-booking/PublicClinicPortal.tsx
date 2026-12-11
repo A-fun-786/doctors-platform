@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
 import Link from "next/link";
 import BrandLogo from "@/components/brand/BrandLogo";
 import { BRAND_CONFIG } from "@/config/brand.config";
@@ -34,26 +33,64 @@ import {
   DEFAULT_DOCTOR_AVATAR,
 } from "@/lib/api";
 import AppointmentBookingForm from "@/components/public-booking/AppointmentBookingForm";
+import { useUrlTabState } from "@/hooks/useUrlTabState";
 
-export default function PatientDoctorPage() {
-  const params = useParams();
-  const slug = typeof params?.slug === "string" ? params.slug : Array.isArray(params?.slug) ? params.slug[0] : "";
+type PortalTabType = "home" | "appointments" | "teleconsult" | "medicines" | "reports";
 
-  type TabType = "home" | "appointments" | "teleconsult" | "medicines" | "reports";
-  const [activeTab, setActiveTab] = useState<TabType>("home");
+const PORTAL_TABS = new Set<PortalTabType>([
+  "home",
+  "appointments",
+  "teleconsult",
+  "medicines",
+  "reports",
+]);
 
-  const navigateToTab = (tab: TabType) => {
-    setActiveTab(tab);
+function parsePortalTab(raw: string | null): PortalTabType {
+  if (raw && PORTAL_TABS.has(raw as PortalTabType)) {
+    return raw as PortalTabType;
+  }
+  return "home";
+}
+
+export interface PublicClinicPortalProps {
+  slug: string;
+  initialDoctor: PublicDoctorProfileResponse | null;
+  initialPractitioners?: Practitioner[];
+  initialNotFound?: boolean;
+  initialErrorMessage?: string | null;
+}
+
+export default function PublicClinicPortal({
+  slug,
+  initialDoctor,
+  initialPractitioners,
+  initialNotFound = false,
+  initialErrorMessage = null,
+}: PublicClinicPortalProps) {
+  const [activeTab, pushActiveTab, replaceActiveTab] = useUrlTabState<PortalTabType>({
+    paramName: "view",
+    defaultValue: "home",
+    parse: parsePortalTab,
+    serialize: (tab) => (tab === "home" ? null : tab),
+    stateKey: "__dpPortalView",
+  });
+
+  const navigateToTab = (tab: PortalTabType) => {
+    pushActiveTab(tab);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
-  const [doctor, setDoctor] = useState<PublicDoctorProfileResponse | null>(null);
-  const [practitioners, setPractitioners] = useState<Practitioner[] | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [doctor, setDoctor] = useState<PublicDoctorProfileResponse | null>(initialDoctor);
+  const [practitioners, setPractitioners] = useState<Practitioner[] | undefined>(
+    initialPractitioners
+  );
+  const [loading, setLoading] = useState(
+    !initialDoctor && !initialNotFound && !initialErrorMessage
+  );
+  const [notFound, setNotFound] = useState(initialNotFound);
+  const [errorMessage, setErrorMessage] = useState<string | null>(initialErrorMessage);
 
   // Medicine Order form
   const [medPatientName, setMedPatientName] = useState("");
@@ -73,7 +110,7 @@ export default function PatientDoctorPage() {
   const [repSuccess, setRepSuccess] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug || initialDoctor || initialNotFound || initialErrorMessage) return;
 
     async function fetchProfile() {
       try {
@@ -104,17 +141,17 @@ export default function PatientDoctorPage() {
     }
 
     fetchProfile();
-  }, [slug]);
+  }, [slug, initialDoctor, initialNotFound, initialErrorMessage]);
 
   useEffect(() => {
     if (doctor) {
       const s = doctor.services || {};
-      if (activeTab === "appointments" && !s.appointment) setActiveTab("home");
-      if (activeTab === "teleconsult" && !s.video_consultation) setActiveTab("home");
-      if (activeTab === "medicines" && !s.medicine_inventory) setActiveTab("home");
-      if (activeTab === "reports" && !s.lab_reports) setActiveTab("home");
+      if (activeTab === "appointments" && !s.appointment) replaceActiveTab("home");
+      if (activeTab === "teleconsult" && !s.video_consultation) replaceActiveTab("home");
+      if (activeTab === "medicines" && !s.medicine_inventory) replaceActiveTab("home");
+      if (activeTab === "reports" && !s.lab_reports) replaceActiveTab("home");
     }
-  }, [activeTab, doctor]);
+  }, [activeTab, doctor, replaceActiveTab]);
 
   // Handle Medicine Order
   const handleMedicineSubmit = async (e: React.FormEvent) => {
