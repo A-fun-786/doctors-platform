@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, ExternalLink, Loader2 } from "lucide-react";
 import { buildApexDomainUrl, getOptionalCurrentDoctor } from "@/lib/api";
+import { BRAND_CONFIG } from "@/config/brand.config";
 
 export interface SuspendedDashboardViewProps {
   clinicName: string;
@@ -33,9 +34,9 @@ export default function SuspendedDashboardView({
 
   if (checking) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+      <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
         <div className="flex flex-col items-center gap-3 text-slate-600">
-          <Loader2 className="w-7 h-7 animate-spin text-emerald-600" />
+          <Loader2 className="w-7 h-7 animate-spin text-brand-600" />
           <p className="text-sm font-medium">Checking workspace status…</p>
         </div>
       </div>
@@ -43,7 +44,7 @@ export default function SuspendedDashboardView({
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+    <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
       <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-7 text-center space-y-4">
         <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-600">
           <AlertTriangle className="w-6 h-6" />
@@ -62,9 +63,9 @@ export default function SuspendedDashboardView({
         <div className="pt-2 border-t border-slate-100">
           <a
             href={insightsHref}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800"
           >
-            <span>Clinic Owner? Manage account on GoSmartClinic</span>
+            <span>Clinic Owner? Manage account on {BRAND_CONFIG.name}</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>

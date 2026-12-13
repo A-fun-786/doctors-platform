@@ -29,7 +29,7 @@ export default async function SubdomainStaffResetPasswordPage({
   const branding = await fetchServerTenantBranding(cleanSlug);
 
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+    <Suspense fallback={<div className="min-h-screen bg-hospital-surface" />}>
       <StaffResetPasswordForm
         clinicSlug={branding?.slug || cleanSlug}
         clinicName={branding?.clinicName || cleanSlug}

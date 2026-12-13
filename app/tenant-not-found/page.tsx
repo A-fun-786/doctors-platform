@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Building2 } from "lucide-react";
 import BrandLogo from "@/components/brand/BrandLogo";
+import { BRAND_CONFIG } from "@/config/brand.config";
 import { getSiteUrl } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Clinic Address Not Found",
+  title: BRAND_CONFIG.formatMetaTitle("Clinic Address Not Found"),
   robots: { index: false, follow: false },
 };
 
@@ -12,7 +13,7 @@ export default function TenantNotFoundPage() {
   const apexUrl = getSiteUrl();
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+    <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
       <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center space-y-5">
         <div className="flex justify-center">
           <BrandLogo size="md" />
@@ -33,7 +34,7 @@ export default function TenantNotFoundPage() {
             href={apexUrl}
             className="inline-flex items-center justify-center px-4 h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
           >
-            Visit GoSmartClinic
+            Visit {BRAND_CONFIG.name}
           </a>
         </div>
       </div>

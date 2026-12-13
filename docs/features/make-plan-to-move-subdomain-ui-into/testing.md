@@ -124,3 +124,42 @@ console.log("dot-mock api prod no window:", JSON.stringify(apiDotMock.getClientT
   - [HIGH] Observed failing test not reported by QA: npm test
 - Skipped / environment caveats:
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_02_02_qa_r1.md`
+- Summary: Phase 2 ("Subdomain Route Pages & Auth/Lifecycle Views -> BRAND_CONFIG & HOSPITAL_THEME_COLORS") passes QA for all Phase 2 deliverables. All 7 App Router pages and 5 auth/lifecycle components match the execution plan, use BRAND_CONFIG and brand-*/hospital-surface/--hospital-border tokens, preserve clinic-branded subdomain metadata and semantic amber/rose states, and pass scripts/test_subdomain_auth_ui.mjs (7/7), scripts/test_subdomain_config_ssot.mjs (4/4), scripts/test_subdomain_middleware.mjs (10/10), auth regression suites (issue127, issue97 phase4 16/16, issue36 11/11), real NEXT_PUBLIC_BRAND_NAME="CareFlow Health" SSR verification, npx tsc --noEmit, npm run lint, npm run build, and backend pytest (477 passed, 2 skipped Postgres CI only). One pre-existing Phase 1 high issue causes full `npm test` to fail inside `test:onboarding` (20/21). Report written to docs/features/make-plan-to-move-subdomain-ui-into/phase_02_02_qa_r1.md.
+- Tests executed:
+  - [passed (7/7)] `node scripts/test_subdomain_auth_ui.mjs` (mock)
+  - [passed (4/4)] `node scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [passed (10/10)] `node scripts/test_subdomain_middleware.mjs` (unit)
+  - [passed] `node scripts/test_issue127_mobile_back_navigation.mjs` (integration)
+  - [passed (16/16)] `node scripts/test_issue97_staff_reset_phase4.mjs` (integration)
+  - [passed (11/11)] `node scripts/test_issue36_doctor_staff_email_shadowing.mjs` (integration)
+  - [passed] `NEXT_PUBLIC_BRAND_NAME="CareFlow Health" node inline SSR check` (mock)
+  - [passed (0 errors)] `npx tsc --noEmit` (unit)
+  - [passed (0 warnings/errors)] `npm run lint` (unit)
+  - [passed (28 routes, 18 static pages)] `npm run build` (integration)
+  - [passed (477 passed, 2 skipped)] `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests -q` (integration)
+  - [failed (exit code 1; test:onboarding 20/21)] `npm test` (integration)
+- Findings:
+  - [HIGH] Pre-existing Phase 1 failure causes npm test (npm run test:onboarding, 20/21) to exit 1: scripts/tests/onboarding/test_onboarding_hardening.mjs:139 asserts exact string `export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG.assets.emblem`, whereas Phase 1 modified lib/api.ts:9 to `export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG?.assets?.emblem || "/emblem-only.png";`. Not introduced by Phase 2 edits, but blocks a green full `npm test` run.
+  - [LOW] In scripts/test_subdomain_auth_ui.mjs, renderToStaticMarkup only exercises the initial loading/checking state for HandoffRedeemView and SuspendedDashboardView; their error/suspended card JSX branches referencing BRAND_CONFIG.poweredBy and BRAND_CONFIG.name are verified via source-string assertions rather than rendered DOM markup.
+  - [HIGH] Observed failing test not reported by QA: npm test
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_02_04_qa_r2.md`
+- Summary: Phase 2 Round 2 QA re-verification passes with zero open issues. Both Fixer updates in scripts/tests/onboarding/test_onboarding_hardening.mjs (DEFAULT_CLINIC_LOGO optional-chaining regex) and scripts/test_subdomain_auth_ui.mjs (mocked useState SSR rendering of HandoffRedeemView error branches and SuspendedDashboardView suspended card) resolve all three prior flagged issues (PRE-PHASE2-HIGH-01, p2-r1-failed-test-4ec69218, P2-QA-LOW-01) without regressions. Full npm test (including test:onboarding 21/21 and test:subdomains 10/10 + 7/7), npx tsc --noEmit, npm run lint, node scripts/test_subdomain_config_ssot.mjs (4/4), polluted-env probes, and adversarial regex/DOM checks all pass. Report written to docs/features/make-plan-to-move-subdomain-ui-into/phase_02_04_qa_r2.md.
+- Tests executed:
+  - [passed (exit 0)] `npm test` (integration)
+  - [passed (0 errors)] `npx tsc --noEmit` (unit)
+  - [passed (0 warnings/errors)] `npm run lint` (unit)
+  - [passed (4/4)] `node scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [passed (7/7 & 4/4)] `polluted-env test_subdomain_auth_ui.mjs && test_subdomain_config_ssot.mjs` (mock)
+  - [passed] `adversarial fixer regex and DOM assertion probe` (unit)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

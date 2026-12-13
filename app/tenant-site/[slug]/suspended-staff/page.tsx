@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AlertTriangle, ExternalLink } from "lucide-react";
+import { BRAND_CONFIG } from "@/config/brand.config";
 import { getSiteUrl } from "@/lib/seo";
 import { fetchServerTenantBranding } from "@/lib/tenant-branding-server";
 
@@ -21,7 +22,7 @@ export default async function SuspendedStaffPage({
   const insightsUrl = `${getSiteUrl()}/insights`;
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+    <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
       <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center space-y-4">
         <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-600">
           <AlertTriangle className="w-6 h-6" />
@@ -41,9 +42,9 @@ export default async function SuspendedStaffPage({
         <div className="pt-2 border-t border-slate-100">
           <a
             href={insightsUrl}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800"
           >
-            <span>Clinic Owner? Manage account on GoSmartClinic</span>
+            <span>Clinic Owner? Manage account on {BRAND_CONFIG.name}</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>

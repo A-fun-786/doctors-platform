@@ -951,7 +951,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               <span>
                 {mode === "register"
                   ? "Each clinic owner automatically receives a dedicated clinic subdomain workspace."
-                  : "Clinic owners manage practice setup, insights, and billing securely on GoSmartClinic."}
+                  : `Clinic owners manage practice setup, insights, and billing securely on ${BRAND_CONFIG.name}.`}
               </span>
             </div>
 

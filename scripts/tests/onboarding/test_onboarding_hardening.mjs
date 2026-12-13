@@ -136,7 +136,10 @@ describe("Logo Upload, Reset & Removal Persistence", () => {
   });
 
   test("DEFAULT_CLINIC_LOGO is exported and defaults to brand emblem", () => {
-    assert.ok(apiTs.includes("export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG.assets.emblem"));
+    assert.match(
+      apiTs,
+      /export const DEFAULT_CLINIC_LOGO\s*=\s*BRAND_CONFIG\??\.assets\??\.emblem\b/
+    );
   });
 
   test("Step2ClinicLogo auto-applies DEFAULT_CLINIC_LOGO preview when logoUrl is empty", () => {

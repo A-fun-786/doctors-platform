@@ -182,7 +182,7 @@ export default function StaffResetPasswordForm({
 
   return (
     <div className="min-h-screen relative flex items-center justify-center bg-slate-50 px-4 py-8 overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:20px_20px] opacity-70 pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(var(--hospital-border)_1px,transparent_1px)] [background-size:20px_20px] opacity-70 pointer-events-none" />
       <div className="absolute -top-24 -left-24 w-80 h-80 bg-emerald-400/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-teal-400/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -204,7 +204,7 @@ export default function StaffResetPasswordForm({
               )}
             </div>
             {clinicName && (
-              <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">
+              <p className="text-xs font-semibold text-brand-700 uppercase tracking-wider">
                 {clinicName}
               </p>
             )}
