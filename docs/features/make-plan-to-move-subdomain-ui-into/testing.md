@@ -233,3 +233,18 @@ console.log("dot-mock api prod no window:", JSON.stringify(apiDotMock.getClientT
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Post-Feature Issue Sweep (QA) (Round 4: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/sweep_fix_qa.md`
+- Summary: Both Phase 1 issues in docs/features/make-plan-to-move-subdomain-ui-into/issues.md (P1-QA-R3-001 / 544a74cc and p1-r3-failed-test-e3054969 / e3054969) are verified RESOLVED. lib/api.ts:9 preserves null-safe BRAND_CONFIG?.assets?.emblem chaining and scripts/tests/onboarding/test_onboarding_hardening.mjs:138-143 matches it via regex. All verification commands (npm run test:onboarding 21/21, npm run test:subdomains 8/8 + 10/10 + 8/8, full npm test, npx tsc --noEmit, npm run lint, and npm run build) passed with exit code 0. Cross-phase audit of git diff subdomain...HEAD --stat (53 files) and make-plan-to-move-subdomain-ui-into_summary.md found zero contradictions. Appended ## Issue Sweep — QA Verification to docs/features/make-plan-to-move-subdomain-ui-into/sweep_fix_qa.md without modifying source or test files.
+- Tests executed:
+  - [passed] `npm run test:onboarding` (unit)
+  - [passed] `npm run test:subdomains` (integration)
+  - [passed] `npm test` (integration)
+  - [passed] `npx tsc --noEmit` (unit)
+  - [passed] `npm run lint` (unit)
+  - [passed] `npm run build` (integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
