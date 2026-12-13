@@ -6,8 +6,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 export const DEFAULT_DOCTOR_AVATAR =
   "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=400&auto=format&fit=crop&q=80";
 
-export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG.assets.emblem;
-export const DEFAULT_FULL_LOGO = BRAND_CONFIG.assets.logo;
+export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG?.assets?.emblem || "/emblem-only.png";
+export const DEFAULT_FULL_LOGO = BRAND_CONFIG?.assets?.logo || "/logo.png";
 
 export interface ServicesConfig {
   appointment: boolean;
@@ -629,17 +629,34 @@ export async function refreshSession(
  * Revoke the server-side refresh token family, clear HttpOnly cookies,
  * clean up any legacy storage keys, and notify open tabs.
  */
+function matchesHostDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
 export function getClientTenantBaseDomain(): string {
-  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "").trim().toLowerCase();
-  if (envBase) return envBase.replace(/\.+$/, "");
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (envBase) return envBase;
+  const defaultDomain =
+    (BRAND_CONFIG?.domain || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "") || "gosmartclinic.com";
+  const stagingDomain =
+    (BRAND_CONFIG?.stagingDomain || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "") || `staging.${defaultDomain}`;
   if (typeof window !== "undefined") {
-    const host = window.location.host.toLowerCase();
-    if (host.includes("localhost:3000")) return "localhost:3000";
-    if (host.endsWith("staging.gosmartclinic.com")) return "staging.gosmartclinic.com";
-    if (host.endsWith("gosmartclinic.com")) return "gosmartclinic.com";
-    return host;
+    const host = window.location.host.toLowerCase().replace(/\.+$/, "");
+    if (matchesHostDomain(host, "localhost:3000")) return "localhost:3000";
+    if (matchesHostDomain(host, stagingDomain)) return stagingDomain;
+    if (matchesHostDomain(host, defaultDomain)) return defaultDomain;
+    if (host) return host;
   }
-  return process.env.NODE_ENV === "production" ? "gosmartclinic.com" : "localhost:3000";
+  return process.env.NODE_ENV === "production" ? defaultDomain : "localhost:3000";
 }
 
 function resolveOriginForHost(host: string): string {

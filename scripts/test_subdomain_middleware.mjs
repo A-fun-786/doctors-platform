@@ -142,6 +142,43 @@ try {
     }
   });
 
+  await testCase("getConfiguredBaseDomain honors override, env vars, brand slug in prod, and localhost:3000 in dev", () => {
+    const snapshot = {
+      TENANT_BASE_DOMAIN: process.env.TENANT_BASE_DOMAIN,
+      NEXT_PUBLIC_TENANT_BASE_DOMAIN: process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN,
+      NEXT_PUBLIC_BRAND_NAME: process.env.NEXT_PUBLIC_BRAND_NAME,
+      NODE_ENV: process.env.NODE_ENV,
+    };
+    try {
+      delete process.env.TENANT_BASE_DOMAIN;
+      delete process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN;
+      delete process.env.NEXT_PUBLIC_BRAND_NAME;
+      process.env.NODE_ENV = "development";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "localhost:3000");
+
+      process.env.NODE_ENV = "production";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "gosmartclinic.com");
+
+      process.env.NEXT_PUBLIC_BRAND_NAME = "Acme Health & Care!";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "acmehealthcare.com");
+
+      process.env.NEXT_PUBLIC_BRAND_NAME = "!!!";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "gosmartclinic.com");
+
+      process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = "staging.acmehealthcare.com.";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "staging.acmehealthcare.com");
+
+      process.env.TENANT_BASE_DOMAIN = "app.acmehealthcare.com";
+      assert.equal(edgeMod.getConfiguredBaseDomain(), "app.acmehealthcare.com");
+      assert.equal(edgeMod.getConfiguredBaseDomain("override.clinic.io."), "override.clinic.io");
+    } finally {
+      for (const [key, val] of Object.entries(snapshot)) {
+        if (val === undefined) delete process.env[key];
+        else process.env[key] = val;
+      }
+    }
+  });
+
   await testCase("classifyEdgeHostname distinguishes apex, www, subdomain, and unknown hosts", () => {
     assert.equal(edgeMod.classifyEdgeHostname("gosmartclinic.com", "gosmartclinic.com").kind, "apex");
     assert.equal(edgeMod.classifyEdgeHostname("www.gosmartclinic.com", "gosmartclinic.com").kind, "apex");

@@ -1,10 +1,19 @@
-const DEFAULT_SITE_URL = "https://gosmartclinic.com";
+import { BRAND_CONFIG } from "@/config/brand.config";
+
+function normalizeBrandDomain(raw?: string | null): string {
+  return (raw || "").trim().toLowerCase().replace(/\.+$/, "") || "gosmartclinic.com";
+}
+
+const DEFAULT_DOMAIN = normalizeBrandDomain(BRAND_CONFIG?.domain);
+const DEFAULT_SITE_URL =
+  (BRAND_CONFIG?.siteUrl || "").trim().replace(/\/+$/, "") || `https://${DEFAULT_DOMAIN}`;
 
 export function getTenantBaseDomain(): string {
+  const defaultDomain = normalizeBrandDomain(BRAND_CONFIG?.domain);
   const raw =
-    process.env.TENANT_BASE_DOMAIN ||
-    process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN ||
-    (process.env.NODE_ENV === "production" ? "gosmartclinic.com" : "localhost:3000");
+    process.env.TENANT_BASE_DOMAIN?.trim() ||
+    process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN?.trim() ||
+    (process.env.NODE_ENV === "production" ? defaultDomain : "localhost:3000");
   return raw.trim().toLowerCase().replace(/\.+$/, "") || "localhost:3000";
 }
 
@@ -14,9 +23,11 @@ export function isStagingDomain(): boolean {
 }
 
 export function getSiteUrl(): string {
-  if (process.env.NEXT_PUBLIC_SITE_URL || process.env.SITE_URL) {
-    const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.SITE_URL || DEFAULT_SITE_URL;
-    return raw.trim().replace(/\/+$/, "");
+  const envSiteUrl =
+    (process.env.NEXT_PUBLIC_SITE_URL || "").trim() ||
+    (process.env.SITE_URL || "").trim();
+  if (envSiteUrl) {
+    return envSiteUrl.replace(/\/+$/, "") || DEFAULT_SITE_URL;
   }
   const base = getTenantBaseDomain();
   const isLocal = base.startsWith("localhost") || base.startsWith("127.0.0.1");

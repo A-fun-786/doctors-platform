@@ -5,7 +5,7 @@ import { StethoscopeHeartPulseIcon } from "@/components/brand/StethoscopeHeartPu
 // All derived properties (slug, storage keys, titles, etc.) update automatically.
 // =========================================================================
 export const PRIMARY_BRAND_NAME =
-  process.env.NEXT_PUBLIC_BRAND_NAME || "GoSmart Clinic";
+  (process.env.NEXT_PUBLIC_BRAND_NAME || "").trim() || "GoSmart Clinic";
 
 // 🎨 ICON SWITCH: Change type to "svg" or "image", or swap component
 export const PRIMARY_BRAND_ICON = {
@@ -20,12 +20,16 @@ export const PRIMARY_BRAND_ICON = {
 // =========================================================================
 // ⚡ AUTOMATED DERIVED PROPERTIES (Everything derives from PRIMARY_BRAND_NAME)
 // =========================================================================
-const brandSlug = PRIMARY_BRAND_NAME.toLowerCase().replace(/[^a-z0-9]/g, "");
+const brandSlug =
+  PRIMARY_BRAND_NAME.toLowerCase().replace(/[^a-z0-9]/g, "") || "gosmartclinic";
 
 export const BRAND_CONFIG = {
   // Identity
   name: PRIMARY_BRAND_NAME,
   slug: brandSlug,
+  domain: `${brandSlug}.com`,
+  stagingDomain: `staging.${brandSlug}.com`,
+  siteUrl: `https://${brandSlug}.com`,
   tagline: "Simple & Smart Software for Modern Clinics",
   description:
     "An easy-to-use platform for clinics to manage doctor appointments, bills, patient records, and daily visits in one place.",

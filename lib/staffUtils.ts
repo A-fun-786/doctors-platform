@@ -77,25 +77,44 @@ export function sanitizeClinicSlug(clinicName?: string | null, tenantSlug?: stri
   return cleaned || "clinic";
 }
 
-export function getStaffBaseDomain(): string {
-  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "").trim().toLowerCase();
-  if (envBase) return envBase.replace(/\.+$/, "");
+function matchesHostDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function getDefaultBrandDomain(): string {
+  const raw = (process.env.NEXT_PUBLIC_BRAND_NAME || "").trim() || "GoSmart Clinic";
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]/g, "") || "gosmartclinic";
+  return `${slug}.com`;
+}
+
+export function getStaffBaseDomain(baseDomainOverride?: string): string {
+  const override = (baseDomainOverride || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (override) return override;
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (envBase) return envBase;
+  const defaultDomain = getDefaultBrandDomain();
+  const stagingDomain = `staging.${defaultDomain}`;
   if (typeof window !== "undefined") {
-    const host = window.location.host.toLowerCase();
-    if (host.includes("localhost:3000")) return "localhost:3000";
-    if (host.endsWith("staging.gosmartclinic.com")) return "staging.gosmartclinic.com";
+    const host = window.location.host.toLowerCase().replace(/\.+$/, "");
+    if (matchesHostDomain(host, "localhost:3000")) return "localhost:3000";
+    if (matchesHostDomain(host, stagingDomain)) return stagingDomain;
+    if (matchesHostDomain(host, defaultDomain)) return defaultDomain;
   }
-  return "gosmartclinic.com";
+  return process.env.NODE_ENV === "production" ? defaultDomain : "localhost:3000";
 }
 
 /** Derive a preview staff User ID in `name@{slug}.{base_domain}` format. */
 export function derivePreviewUsername(
   fullName: string,
   clinicName?: string | null,
-  tenantSlug?: string | null
+  tenantSlug?: string | null,
+  baseDomainOverride?: string
 ): string {
   const raw = (fullName || "").toLowerCase().trim();
-  const baseDomain = getStaffBaseDomain();
+  const baseDomain = getStaffBaseDomain(baseDomainOverride);
   const cleanTenantSlug = (tenantSlug || "")
     .trim()
     .toLowerCase()

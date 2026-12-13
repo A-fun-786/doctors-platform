@@ -54,12 +54,18 @@ export function clearLocalTenantEdgeCache(): void {
   localMemoryCache.clear();
 }
 
+function getDefaultBrandDomain(): string {
+  const raw = process.env.NEXT_PUBLIC_BRAND_NAME || "GoSmart Clinic";
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]/g, "") || "gosmartclinic";
+  return `${slug}.com`;
+}
+
 export function getConfiguredBaseDomain(override?: string): string {
   const raw =
-    override ??
-    process.env.TENANT_BASE_DOMAIN ??
-    process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN ??
-    (process.env.NODE_ENV === "production" ? "gosmartclinic.com" : "localhost:3000");
+    override?.trim() ||
+    process.env.TENANT_BASE_DOMAIN?.trim() ||
+    process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN?.trim() ||
+    (process.env.NODE_ENV === "production" ? getDefaultBrandDomain() : "localhost:3000");
   return raw.trim().toLowerCase().replace(/\.+$/, "") || "localhost:3000";
 }
 
