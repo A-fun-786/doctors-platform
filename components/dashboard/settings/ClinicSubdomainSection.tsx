@@ -153,7 +153,7 @@ export default function ClinicSubdomainSection({
             href={currentUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-brand-50 border border-brand-200 text-xs font-semibold text-brand-800 hover:bg-brand-100"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>
@@ -167,7 +167,7 @@ export default function ClinicSubdomainSection({
             className="inline-flex items-center gap-1 px-2.5 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
           >
             {copiedKey === "current-url" ? (
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
+              <Check className="w-3.5 h-3.5 text-brand-600" />
             ) : (
               <Copy className="w-3.5 h-3.5" />
             )}
@@ -214,7 +214,7 @@ export default function ClinicSubdomainSection({
             </span>
           )}
           {!checking && availability && availability.available && (
-            <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-brand-700 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>
                 {availability.normalized_slug}.{baseDomain} is available
@@ -235,7 +235,7 @@ export default function ClinicSubdomainSection({
                       key={sug}
                       type="button"
                       onClick={() => setCandidateSlug(sug)}
-                      className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[11px] font-semibold cursor-pointer"
+                      className="px-2 py-0.5 rounded-md bg-brand-50 hover:bg-brand-100 border border-brand-200 text-brand-800 font-mono text-[11px] font-semibold cursor-pointer"
                     >
                       {sug}
                     </button>
@@ -251,14 +251,14 @@ export default function ClinicSubdomainSection({
       {renameResult && (
         <div
           data-testid="slug-rename-summary"
-          className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-3"
+          className="p-4 rounded-xl bg-brand-50 border border-brand-200 space-y-3"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-bold text-emerald-950">
+              <p className="text-xs font-bold text-brand-950">
                 Clinic moved to {renameResult.new_slug}.{baseDomain}
               </p>
-              <p className="text-[11px] text-emerald-800 mt-0.5">
+              <p className="text-[11px] text-brand-800 mt-0.5">
                 {renameResult.staff_instructions}
               </p>
             </div>
@@ -266,7 +266,7 @@ export default function ClinicSubdomainSection({
               <button
                 type="button"
                 onClick={() => void copyValue(renameResult.new_url, "new-url")}
-                className="px-3 h-9 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-800 inline-flex items-center gap-1 cursor-pointer"
+                className="px-3 h-9 rounded-lg bg-white border border-brand-300 text-xs font-semibold text-brand-800 inline-flex items-center gap-1 cursor-pointer"
               >
                 {copiedKey === "new-url" ? (
                   <Check className="w-3.5 h-3.5" />
@@ -277,7 +277,7 @@ export default function ClinicSubdomainSection({
               </button>
               <a
                 href={`${renameResult.new_url}/login`}
-                className="px-3 h-9 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1"
+                className="px-3 h-9 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold inline-flex items-center gap-1"
               >
                 <span>Open New Address</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -286,7 +286,7 @@ export default function ClinicSubdomainSection({
           </div>
 
           {renameResult.staff_rewrites.length > 0 && (
-            <div className="bg-white rounded-lg border border-emerald-200 p-3 space-y-1.5">
+            <div className="bg-white rounded-lg border border-brand-200 p-3 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-700">
                   Updated Staff User IDs ({renameResult.staff_rewrites.length})
@@ -301,7 +301,7 @@ export default function ClinicSubdomainSection({
                       "staff-ids"
                     )
                   }
-                  className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  className="text-[11px] font-semibold text-brand-700 hover:underline cursor-pointer"
                 >
                   {copiedKey === "staff-ids" ? "Copied all IDs" : "Copy all IDs"}
                 </button>
@@ -312,7 +312,7 @@ export default function ClinicSubdomainSection({
                     <span className="font-sans font-medium text-slate-800">
                       {item.full_name}
                     </span>
-                    <span className="text-emerald-800 font-semibold">
+                    <span className="text-brand-800 font-semibold">
                       {item.new_username}
                     </span>
                   </li>

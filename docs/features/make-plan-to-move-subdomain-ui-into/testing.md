@@ -195,3 +195,41 @@ console.log("dot-mock api prod no window:", JSON.stringify(apiDotMock.getClientT
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 1 (Round 1: FAIL)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_04_02_qa_r1.md`
+- Summary: Phase 4 code changes (DashboardShell, OverviewTab, ClinicSubdomainSection, SecurityAuditLogSection, package.json, and test_subdomain_config_ssot.mjs) and cross-phase SSOT alignment pass all unit, mock, integration, lint, typecheck, production build, and 477 backend pytest checks (2 skipped). However, planned E2E suite scripts/tests/e2e/e2e_subdomains_verification.mjs failed with exit code 1 in the git worktree due to hardcoded backend/.venv paths, alongside two low documentation/test-coverage items.
+- Tests executed:
+  - [PASS] `scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [PASS] `scripts/test_subdomain_config_ssot.mjs#isolated-env` (unit)
+  - [PASS] `npm test` (integration)
+  - [PASS] `npx tsc --noEmit` (unit)
+  - [PASS] `npm run lint` (unit)
+  - [PASS] `npm run build` (integration)
+  - [PASS] `backend/tests` (integration)
+  - [FAIL] `scripts/tests/e2e/e2e_subdomains_verification.mjs` (e2e)
+- Findings:
+  - [MEDIUM] Planned E2E test e2e_subdomains_verification.mjs exited with code 1 (ENOENT on backend/.venv/bin/alembic) in git worktree because lines 18-19 hardcode backend/.venv.
+  - [LOW] Phase 1 issues (544a74cc, e3054969) remain marked [OPEN] [HIGH] in issues.md even though Phase 2 resolved test_onboarding_hardening.mjs:139-142 and npm test passes.
+  - [LOW] SecurityAuditLogSection SSR smoke test comment mentions '+ error' state, but only loading, populated, and isStaff:true states are rendered.
+  - [HIGH] Observed failing test not reported by QA: node scripts/tests/e2e/e2e_subdomains_verification.mjs
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_04_04_qa_r2.md`
+- Summary: All Phase 4 Round-1 issues (P4-QA-001, p4-r1-failed-test-af5c219c, P4-QA-002, P4-QA-003) are resolved and verified. The Config-SSOT regression gate (8/8), env-isolated SSOT checks (8/8), full npm test suite, TypeScript check, ESLint, Next.js production build, backend pytest (477 passed, 2 skipped), and 7-scenario live subdomain E2E suite (7/7) all pass.
+- Tests executed:
+  - [PASS] `scripts/tests/e2e/e2e_subdomains_verification.mjs` (e2e)
+  - [PASS] `scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [PASS] `scripts/test_subdomain_config_ssot.mjs#isolated-env` (unit)
+  - [PASS] `npm test` (integration)
+  - [PASS] `npx tsc --noEmit` (unit)
+  - [PASS] `npm run lint` (unit)
+  - [PASS] `npm run build` (integration)
+  - [PASS] `backend/tests` (integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

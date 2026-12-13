@@ -164,10 +164,10 @@ function ProfileDropdownMenu({
         <button
           type="button"
           onClick={onOpenInsights}
-          className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-emerald-50 border border-slate-100 hover:border-emerald-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-brand-50 border border-slate-100 hover:border-brand-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
               <BarChart3 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -177,7 +177,7 @@ function ProfileDropdownMenu({
               </div>
             </div>
           </div>
-          <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-700 shrink-0 ml-1.5" />
+          <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-brand-700 shrink-0 ml-1.5" />
         </button>
       )}
 
@@ -652,9 +652,9 @@ export default function DashboardShell({
                     setIsMobileMenuOpen(false);
                     void handleOpenOwnerInsights();
                   }}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-xl border border-emerald-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-brand-800 bg-brand-50 hover:bg-brand-100 rounded-xl border border-brand-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
-                  <BarChart3 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                  <BarChart3 className="w-4 h-4 text-brand-700" aria-hidden="true" />
                   <span>Insights Portal</span>
                 </button>
               )}
@@ -744,18 +744,18 @@ export default function DashboardShell({
                 onClick={() => void handleOpenOwnerInsights()}
                 disabled={openingInsights}
                 title="Insights"
-                className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0 cursor-pointer ${
+                className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-brand-700 hover:text-brand-800 hover:bg-brand-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer ${
                   isSidebarCollapsed
                     ? "justify-center p-3"
                     : "justify-between px-3.5 py-2.5"
                 }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <BarChart3 className="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <BarChart3 className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
                   {!isSidebarCollapsed && <span className="truncate">Insights</span>}
                 </span>
                 {!isSidebarCollapsed && (
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0 text-brand-500" aria-hidden="true" />
                 )}
               </button>
             )}

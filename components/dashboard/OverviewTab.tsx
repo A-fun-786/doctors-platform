@@ -242,7 +242,7 @@ export default function OverviewTab({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-brand-800 hover:bg-brand-50 font-semibold transition-colors cursor-pointer"
               >
                 {copiedBookingUrl ? (
-                  <Check className="w-3 h-3 text-emerald-600" />
+                  <Check className="w-3 h-3 text-brand-600" />
                 ) : (
                   <Copy className="w-3 h-3" />
                 )}

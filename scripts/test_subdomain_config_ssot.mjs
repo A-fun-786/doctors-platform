@@ -2,9 +2,35 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 const root = process.cwd();
+const nodeRequire = createRequire(import.meta.url);
+const lucideReact = await import("lucide-react");
+
+function loadComponent(relPath, mocks = {}) {
+  const src = fs.readFileSync(path.join(root, relPath), "utf8");
+  const { outputText } = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  const customRequire = (id) => {
+    if (id in mocks) return mocks[id];
+    if (id === "lucide-react") return lucideReact;
+    return nodeRequire(id);
+  };
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, customRequire, mod);
+  return mod.exports;
+}
 
 function loadTsModule(relPath, customRequire = () => { throw new Error("Unexpected import"); }) {
   const src = fs.readFileSync(path.join(root, relPath), "utf8");
@@ -95,7 +121,7 @@ async function testCase(name, fn) {
 }
 
 console.log("============================================================");
-console.log("Phase 1: Brand & Domain Config SSOT Alignment Suite");
+console.log("Subdomain Config-SSOT Regression Gate (Phases 1-4)");
 console.log("============================================================");
 
 await testCase("test_brand_config_derives_domain_and_site_url", () => {
@@ -364,6 +390,340 @@ await testCase("test_staff_utils_and_reset_domain_fallback_zero_import", async (
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
   }
+});
+
+const SUBDOMAIN_BRAND_SCOPED_FILES = [
+  "app/apex-dashboard-not-found/page.tsx",
+  "app/tenant-not-found/page.tsx",
+  "app/onboarding/page.tsx",
+  "app/insights/page.tsx",
+  "app/auth/handoff/page.tsx",
+  "app/tenant-site/[slug]/layout.tsx",
+  "app/tenant-site/[slug]/page.tsx",
+  "app/tenant-site/[slug]/login/page.tsx",
+  "app/tenant-site/[slug]/staff/reset-password/page.tsx",
+  "app/tenant-site/[slug]/suspended-staff/page.tsx",
+  "app/tenant-site/[slug]/suspended-dashboard/page.tsx",
+  "app/tenant-site/[slug]/unavailable/page.tsx",
+  "app/tenant-site/[slug]/auth/handoff/page.tsx",
+  "app/tenant-site/[slug]/dashboard/layout.tsx",
+  "app/tenant-site/[slug]/dashboard/page.tsx",
+  "components/auth/SubdomainLoginForm.tsx",
+  "components/auth/HandoffRedeemView.tsx",
+  "components/auth/SuspendedDashboardView.tsx",
+  "components/auth/EmailAuthForm.tsx",
+  "components/auth/StaffResetPasswordForm.tsx",
+  "components/insights/OwnerInsightsPortal.tsx",
+  "components/dashboard/DashboardShell.tsx",
+  "components/dashboard/OverviewTab.tsx",
+  "components/dashboard/PortalLoginAccessCard.tsx",
+  "components/dashboard/StaffTab.tsx",
+  "components/dashboard/StaffResetCodeCard.tsx",
+  "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/settings/SecurityAuditLogSection.tsx",
+  "components/landing/ApexOwnerAutoRedirect.tsx",
+];
+
+const SUBDOMAIN_PALETTE_STRICT_FILES = [
+  "app/apex-dashboard-not-found/page.tsx",
+  "app/tenant-not-found/page.tsx",
+  "app/insights/page.tsx",
+  "app/auth/handoff/page.tsx",
+  "app/tenant-site/[slug]/layout.tsx",
+  "app/tenant-site/[slug]/page.tsx",
+  "app/tenant-site/[slug]/login/page.tsx",
+  "app/tenant-site/[slug]/staff/reset-password/page.tsx",
+  "app/tenant-site/[slug]/suspended-staff/page.tsx",
+  "app/tenant-site/[slug]/suspended-dashboard/page.tsx",
+  "app/tenant-site/[slug]/unavailable/page.tsx",
+  "app/tenant-site/[slug]/auth/handoff/page.tsx",
+  "app/tenant-site/[slug]/dashboard/layout.tsx",
+  "app/tenant-site/[slug]/dashboard/page.tsx",
+  "components/auth/SubdomainLoginForm.tsx",
+  "components/auth/HandoffRedeemView.tsx",
+  "components/auth/SuspendedDashboardView.tsx",
+  "components/insights/OwnerInsightsPortal.tsx",
+  "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/settings/SecurityAuditLogSection.tsx",
+  "components/landing/ApexOwnerAutoRedirect.tsx",
+];
+
+const HARDCODED_PALETTE_RE = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;
+const HARDCODED_HEX_RE = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
+const HARDCODED_BRAND_RE = /(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i;
+
+function extractBlock(src, startMarker, endMarker, label) {
+  const start = src.indexOf(startMarker);
+  assert.notEqual(start, -1, `Missing start marker for ${label}: ${startMarker}`);
+  const end = src.indexOf(endMarker, start);
+  assert.notEqual(end, -1, `Missing end marker for ${label}: ${endMarker}`);
+  return src.slice(start, end + endMarker.length);
+}
+
+await testCase("test_zero_hardcoded_brand_literals_across_subdomain_files", () => {
+  for (const rel of SUBDOMAIN_BRAND_SCOPED_FILES) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    const match = src.match(HARDCODED_BRAND_RE);
+    assert.equal(match, null, `${rel} contains hardcoded brand/domain literal: ${match?.[0]}`);
+  }
+});
+
+await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
+  // 1. All standalone subdomain routes and components
+  for (const rel of SUBDOMAIN_PALETTE_STRICT_FILES) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    const paletteMatch = src.match(HARDCODED_PALETTE_RE);
+    assert.equal(paletteMatch, null, `${rel} contains hardcoded palette class: ${paletteMatch?.[0]}`);
+    const hexMatch = src.match(HARDCODED_HEX_RE);
+    assert.equal(hexMatch, null, `${rel} contains raw hex color: ${hexMatch?.[0]}`);
+  }
+
+  // 2. Targeted blocks in DashboardShell.tsx (3 Owner Insights entry points)
+  const shellSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
+  const shellBlocks = [
+    extractBlock(shellSrc, "{!isStaff && onOpenInsights && (", "      )}", "DashboardShell dropdown Owner Insights"),
+    extractBlock(shellSrc, "{!isStaff && (", "                </button>\n              )}", "DashboardShell mobile drawer Insights Portal"),
+    extractBlock(shellSrc, "{!isStaff && (\n              <button", "              </button>\n            )}", "DashboardShell desktop sidebar Insights"),
+  ];
+  for (const block of shellBlocks) {
+    assert.ok(!HARDCODED_PALETTE_RE.test(block), `DashboardShell Insights block has hardcoded palette class:\n${block}`);
+    assert.ok(!HARDCODED_HEX_RE.test(block), `DashboardShell Insights block has raw hex color:\n${block}`);
+    assert.ok(block.includes("brand-"), `DashboardShell Insights block must use brand-* tokens:\n${block}`);
+    assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Insights block must use focus-visible:ring-brand-500");
+  }
+
+  // 3. Targeted booking URL block in OverviewTab.tsx
+  const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
+  const bookingUrlBlock = extractBlock(overviewSrc, "{bookingUrl && (", "          )}", "OverviewTab booking URL banner");
+  assert.ok(!HARDCODED_PALETTE_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has hardcoded palette class");
+  assert.ok(!HARDCODED_HEX_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has raw hex color");
+  assert.ok(bookingUrlBlock.includes("text-brand-600"), "OverviewTab booking URL copy checkmark must use text-brand-600");
+
+  // 4. StaffResetPasswordForm.tsx subdomain additions
+  const staffResetSrc = fs.readFileSync(path.join(root, "components/auth/StaffResetPasswordForm.tsx"), "utf8");
+  assert.ok(!staffResetSrc.includes("#e2e8f0"), "StaffResetPasswordForm must not hardcode #e2e8f0");
+  assert.ok(staffResetSrc.includes("var(--hospital-border)"), "StaffResetPasswordForm must use --hospital-border");
+  assert.ok(staffResetSrc.includes("text-brand-700 uppercase tracking-wider"), "StaffResetPasswordForm clinic label must use text-brand-700");
+
+  // 5. SecurityAuditLogSection.tsx filter focus rings & ClinicSubdomainSection.tsx brand tokens
+  const auditSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/SecurityAuditLogSection.tsx"), "utf8");
+  assert.ok(auditSrc.includes("text-brand-600"), "SecurityAuditLogSection icons/spinner must use text-brand-600");
+  const focusRingMatches = auditSrc.match(/focus:ring-brand-500\/10 focus:border-brand-600/g) || [];
+  assert.equal(focusRingMatches.length, 4, "SecurityAuditLogSection must apply focus:ring-brand-500/10 focus:border-brand-600 to all 4 filter inputs");
+
+  const renameSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/ClinicSubdomainSection.tsx"), "utf8");
+  assert.ok(renameSrc.includes("bg-brand-50") && renameSrc.includes("text-brand-800") && renameSrc.includes("bg-brand-700"));
+});
+
+await testCase("test_dynamic_rebrand_ssr_propagation", () => {
+  const rebrandConfig = {
+    BRAND_CONFIG: {
+      name: "RebrandMed Health",
+      poweredBy: "Powered by RebrandMed Health",
+      formatMetaTitle: (t) => (t ? `${t} - RebrandMed Health` : "RebrandMed Health"),
+    },
+  };
+  const nextLinkMock = {
+    __esModule: true,
+    default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+  };
+  const nextNavMock = {
+    useRouter: () => ({ replace: () => {} }),
+    useSearchParams: () => ({ get: () => null }),
+  };
+  const apiMock = {
+    ApiError: class ApiError extends Error {},
+    buildApexDomainUrl: (p) => `https://rebrandmedhealth.com${p}`,
+    getClientTenantBaseDomain: () => "rebrandmedhealth.com",
+    loginWithEmail: async () => ({}),
+    getOptionalCurrentDoctor: async () => null,
+    redeemAuthHandoff: async () => ({}),
+  };
+  const loggerMock = { logger: { action: () => {}, warn: () => {}, error: () => {}, info: () => {} } };
+
+  const loginMod = loadComponent("components/auth/SubdomainLoginForm.tsx", {
+    "@/lib/api": apiMock,
+    "next/navigation": nextNavMock,
+    "next/link": nextLinkMock,
+    "@/hooks/useRedirectIfAuthenticated": { useRedirectIfAuthenticated: () => ({ redirecting: false }) },
+    "@/config/brand.config": rebrandConfig,
+    "@/lib/logger": loggerMock,
+  });
+  const loginHtml = renderToStaticMarkup(
+    React.createElement(loginMod.default, { clinicSlug: "lotus", clinicName: "Lotus Care", clinicLogoUrl: null })
+  );
+  assert.ok(loginHtml.includes("Powered by RebrandMed Health"));
+  assert.ok(!HARDCODED_BRAND_RE.test(loginHtml));
+  assert.ok(!HARDCODED_PALETTE_RE.test(loginHtml));
+
+  const handoffErrorMod = loadComponent("components/auth/HandoffRedeemView.tsx", {
+    react: { ...React, __esModule: true, default: React, useState: () => ["error", () => {}], useRef: (v) => ({ current: v }), useEffect: () => {} },
+    "next/link": nextLinkMock,
+    "next/navigation": nextNavMock,
+    "@/config/brand.config": rebrandConfig,
+    "@/lib/api": apiMock,
+  });
+  const handoffTenantHtml = renderToStaticMarkup(
+    React.createElement(handoffErrorMod.default, { mode: "tenant", clinicName: "Lotus Care", clinicLogoUrl: null })
+  );
+  assert.ok(handoffTenantHtml.includes("Powered by RebrandMed Health"));
+  assert.ok(!HARDCODED_BRAND_RE.test(handoffTenantHtml));
+  assert.ok(!HARDCODED_PALETTE_RE.test(handoffTenantHtml));
+
+  const handoffOwnerHtml = renderToStaticMarkup(
+    React.createElement(handoffErrorMod.default, { mode: "owner_portal", clinicName: null, clinicLogoUrl: null })
+  );
+  assert.ok(handoffOwnerHtml.includes("Log in to RebrandMed Health"));
+  assert.ok(handoffOwnerHtml.includes("Powered by RebrandMed Health"));
+  assert.ok(!HARDCODED_BRAND_RE.test(handoffOwnerHtml));
+
+  const suspMod = loadComponent("components/auth/SuspendedDashboardView.tsx", {
+    react: { ...React, __esModule: true, default: React, useState: () => [false, () => {}], useEffect: () => {} },
+    "@/config/brand.config": rebrandConfig,
+    "@/lib/api": apiMock,
+  });
+  const suspHtml = renderToStaticMarkup(
+    React.createElement(suspMod.default, { clinicName: "Lotus Care" })
+  );
+  assert.ok(suspHtml.includes("Clinic Owner? Manage account on RebrandMed Health"));
+  assert.ok(!HARDCODED_BRAND_RE.test(suspHtml));
+  assert.ok(!HARDCODED_PALETTE_RE.test(suspHtml));
+});
+
+await testCase("test_clinic_subdomain_and_audit_ssr_render_smoke", () => {
+  const apiMock = {
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.testmedclinic.com${p}`,
+    checkTenantSlugAvailability: async () => ({ available: true, normalized_slug: "apollo-care", affected_staff_count: 2, has_android_build: true, suggestions: [] }),
+    getClientTenantBaseDomain: () => "testmedclinic.com",
+    renameTenantSlug: async () => ({}),
+    getTenantAuditEvents: async () => ({ items: [], total: 0 }),
+  };
+
+  function createHookHarness(relPath, initialOverrides = {}) {
+    const src = fs.readFileSync(path.join(root, relPath), "utf8");
+    const stateNames = [...src.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
+    const slots = [];
+    let cursor = 0;
+
+    const mod = loadComponent(relPath, {
+      "@/lib/api": apiMock,
+      react: {
+        ...React,
+        __esModule: true,
+        default: React,
+        useState: (init) => {
+          const idx = cursor++;
+          const key = stateNames[idx];
+          if (!key) throw new Error(`Unexpected useState hook at index ${idx} in ${relPath}`);
+          if (!(idx in slots)) {
+            slots[idx] = Object.prototype.hasOwnProperty.call(initialOverrides, key) ? initialOverrides[key] : init;
+          }
+          return [slots[idx], (next) => { slots[idx] = typeof next === "function" ? next(slots[idx]) : next; }];
+        },
+        useCallback: (fn) => fn,
+        useEffect: () => {},
+      },
+    });
+
+    return (props) => {
+      cursor = 0;
+      const html = renderToStaticMarkup(React.createElement(mod.default, props));
+      assert.equal(cursor, stateNames.length, `All ${stateNames.length} useState hooks must run in ${relPath}`);
+      return html;
+    };
+  }
+
+  // ClinicSubdomainSection: initial + available + suggestions + confirm modal + post-rename summary
+  const renderSubdomainAvailable = createHookHarness("components/dashboard/settings/ClinicSubdomainSection.tsx", {
+    activeSlug: "apollo",
+    candidateSlug: "apollo-care",
+    availability: {
+      available: true,
+      normalized_slug: "apollo-care",
+      affected_staff_count: 2,
+      has_android_build: true,
+      suggestions: [],
+    },
+    confirmOpen: true,
+    renameResult: {
+      old_slug: "apollo",
+      new_slug: "apollo-care",
+      new_url: "https://apollo-care.testmedclinic.com",
+      staff_instructions: "Share updated User IDs with your team.",
+      staff_rewrites: [{ staff_id: "s1", full_name: "Dr. Priya Nair", new_username: "priya@apollo-care.testmedclinic.com" }],
+    },
+  });
+  const subAvailHtml = renderSubdomainAvailable({ currentSlug: "apollo", isStaff: false });
+  assert.ok(subAvailHtml.includes('data-testid="clinic-subdomain-section"'));
+  assert.ok(subAvailHtml.includes('data-testid="slug-rename-summary"'));
+  assert.ok(subAvailHtml.includes("apollo-care.testmedclinic.com is available"));
+  assert.ok(subAvailHtml.includes("This will change the User IDs of 2 staff members."));
+  assert.ok(subAvailHtml.includes("bg-brand-50") && subAvailHtml.includes("bg-brand-700") && subAvailHtml.includes("text-brand-950"));
+  assert.ok(!HARDCODED_PALETTE_RE.test(subAvailHtml), "ClinicSubdomainSection rendered HTML must have zero hardcoded palette classes");
+
+  const renderSubdomainUnavailable = createHookHarness("components/dashboard/settings/ClinicSubdomainSection.tsx", {
+    activeSlug: "apollo",
+    candidateSlug: "taken-slug",
+    availability: {
+      available: false,
+      normalized_slug: "taken-slug",
+      reason: "Already taken",
+      affected_staff_count: 0,
+      has_android_build: false,
+      suggestions: ["taken-slug-1", "taken-slug-2"],
+    },
+  });
+  const subUnavailHtml = renderSubdomainUnavailable({ currentSlug: "apollo", isStaff: false });
+  assert.ok(subUnavailHtml.includes("Already taken") && subUnavailHtml.includes("text-rose-600"));
+  assert.ok(subUnavailHtml.includes("taken-slug-1") && subUnavailHtml.includes("bg-brand-50"));
+  assert.ok(!HARDCODED_PALETTE_RE.test(subUnavailHtml), "ClinicSubdomainSection unavailable HTML must have zero hardcoded palette classes");
+
+  // Staff cannot render ClinicSubdomainSection or SecurityAuditLogSection
+  const subStaffHtml = renderSubdomainAvailable({ currentSlug: "apollo", isStaff: true });
+  assert.equal(subStaffHtml, "");
+
+  // SecurityAuditLogSection: loading + populated + error
+  const renderAuditLoading = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
+    loading: true,
+  });
+  const auditLoadingHtml = renderAuditLoading({ isStaff: false });
+  assert.ok(auditLoadingHtml.includes('data-testid="security-audit-log-section"'));
+  assert.ok(auditLoadingHtml.includes("text-brand-600"));
+  assert.ok(auditLoadingHtml.includes("focus:border-brand-600"));
+  assert.ok(!HARDCODED_PALETTE_RE.test(auditLoadingHtml), "SecurityAuditLogSection loading HTML must have zero hardcoded palette classes");
+
+  const renderAuditPopulated = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
+    loading: false,
+    total: 1,
+    items: [
+      {
+        id: "ev-1",
+        action: "slug_renamed",
+        actor_type: "doctor",
+        ip: "127.0.0.1",
+        metadata: { old_slug: "apollo", new_slug: "apollo-care" },
+        created_at: "2026-12-13T10:00:00Z",
+      },
+    ],
+  });
+  const auditPopHtml = renderAuditPopulated({ isStaff: false });
+  assert.ok(auditPopHtml.includes("slug_renamed") && auditPopHtml.includes("127.0.0.1"));
+  assert.ok(!HARDCODED_PALETTE_RE.test(auditPopHtml), "SecurityAuditLogSection table HTML must have zero hardcoded palette classes");
+
+  const renderAuditError = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
+    loading: false,
+    error: "Audit service temporarily unavailable",
+    items: [],
+    total: 0,
+  });
+  const auditErrorHtml = renderAuditError({ isStaff: false });
+  assert.ok(auditErrorHtml.includes("Audit service temporarily unavailable"));
+  assert.ok(auditErrorHtml.includes("bg-rose-50") && auditErrorHtml.includes("text-rose-800"));
+  assert.ok(auditErrorHtml.includes("No audit events match the selected filters."));
+  assert.ok(!HARDCODED_PALETTE_RE.test(auditErrorHtml), "SecurityAuditLogSection error HTML must have zero hardcoded palette classes");
+
+  const auditStaffHtml = renderAuditPopulated({ isStaff: true });
+  assert.equal(auditStaffHtml, "");
 });
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);

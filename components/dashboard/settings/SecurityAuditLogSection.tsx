@@ -93,7 +93,7 @@ export default function SecurityAuditLogSection({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+          <ShieldCheck className="w-4 h-4 text-brand-600 shrink-0" />
           <div>
             <h2 className="text-base font-bold text-slate-900">
               Security &amp; Audit Log
@@ -117,7 +117,7 @@ export default function SecurityAuditLogSection({
             setActorTypeFilter(e.target.value);
             setPage(1);
           }}
-          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
         >
           <option value="">All Actors</option>
           <option value="doctor">Clinic Owner (Doctor)</option>
@@ -132,7 +132,7 @@ export default function SecurityAuditLogSection({
             setActionFilter(e.target.value);
             setPage(1);
           }}
-          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
         >
           <option value="">All Actions</option>
           {AUDIT_ACTIONS.filter(Boolean).map((act) => (
@@ -150,7 +150,7 @@ export default function SecurityAuditLogSection({
             setFromDate(e.target.value);
             setPage(1);
           }}
-          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
         />
 
         <input
@@ -161,7 +161,7 @@ export default function SecurityAuditLogSection({
             setToDate(e.target.value);
             setPage(1);
           }}
-          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800"
+          className="h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
         />
       </div>
 
@@ -173,7 +173,7 @@ export default function SecurityAuditLogSection({
 
       {loading ? (
         <div className="py-8 flex items-center justify-center text-xs text-slate-500 gap-2">
-          <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+          <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
           <span>Loading audit events…</span>
         </div>
       ) : items.length === 0 ? (

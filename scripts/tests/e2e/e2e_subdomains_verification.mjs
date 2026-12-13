@@ -15,8 +15,25 @@ import path from "node:path";
 
 const root = process.cwd();
 const backendDir = path.join(root, "backend");
-const pythonBin = path.join(backendDir, ".venv/bin/python");
-const alembicBin = path.join(backendDir, ".venv/bin/alembic");
+
+function resolveRepoBinary(relPath) {
+  let dir = root;
+  while (true) {
+    const candidate = path.join(dir, relPath);
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      throw new Error(`Unable to locate ${relPath} in ${root} or ancestor directories`);
+    }
+    dir = parent;
+  }
+}
+
+const pythonBin = resolveRepoBinary("backend/.venv/bin/python");
+const alembicBin = resolveRepoBinary("backend/.venv/bin/alembic");
+const nextBin = resolveRepoBinary("node_modules/.bin/next");
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -214,7 +231,7 @@ try {
   await waitForHealth(`http://127.0.0.1:${backendPort}/health`);
 
   frontendProc = spawn(
-    path.join(root, "node_modules/.bin/next"),
+    nextBin,
     ["start", "-p", String(frontendPort)],
     {
       cwd: root,
