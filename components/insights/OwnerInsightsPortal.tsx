@@ -28,6 +28,8 @@ import {
   Users,
 } from "lucide-react";
 import BrandLogo from "@/components/brand/BrandLogo";
+import Badge from "@/components/ui/Badge";
+import StatusBanner from "@/components/ui/StatusBanner";
 import {
   buildClinicSubdomainUrl,
   checkTenantSlugAvailability,
@@ -308,9 +310,9 @@ export default function OwnerInsightsPortal() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+      <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
         <div className="flex flex-col items-center gap-3 text-slate-600">
-          <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+          <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
           <p className="text-sm font-medium">Loading Owner Insights…</p>
         </div>
       </div>
@@ -319,7 +321,7 @@ export default function OwnerInsightsPortal() {
 
   if (!insights) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+      <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
         <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-4">
           <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" />
           <p className="text-sm font-medium text-slate-800">
@@ -328,7 +330,7 @@ export default function OwnerInsightsPortal() {
           <button
             type="button"
             onClick={() => void loadPortalData()}
-            className="px-4 h-10 rounded-xl bg-emerald-600 text-white text-sm font-semibold cursor-pointer"
+            className="px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold cursor-pointer"
           >
             Retry
           </button>
@@ -342,7 +344,7 @@ export default function OwnerInsightsPortal() {
     (insights.status !== "pending" ? buildClinicSubdomainUrl(insights.clinic.slug) : null);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-hospital-surface">
       {/* Top Bar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -354,17 +356,18 @@ export default function OwnerInsightsPortal() {
                 <span className="text-sm font-bold text-slate-900 truncate">
                   {insights.clinic.clinic_name || "Owner Insights Portal"}
                 </span>
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize ${
+                <Badge
+                  variant={
                     insights.status === "active"
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      ? "default"
                       : insights.status === "suspended"
-                        ? "bg-amber-50 text-amber-800 border border-amber-200"
-                        : "bg-slate-100 text-slate-700 border border-slate-200"
-                  }`}
+                        ? "warning"
+                        : "outline"
+                  }
+                  className="rounded-full font-semibold capitalize"
                 >
                   {insights.status}
-                </span>
+                </Badge>
               </div>
             </div>
           </div>
@@ -374,7 +377,7 @@ export default function OwnerInsightsPortal() {
               type="button"
               onClick={handleOpenClinicDashboard}
               disabled={insights.status !== "active" || launchingDashboard}
-              className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {launchingDashboard ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -423,23 +426,19 @@ export default function OwnerInsightsPortal() {
         )}
 
         {error && (
-          <div
-            role="alert"
-            className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-start gap-2.5"
-          >
-            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
-            <p className="font-medium">{error}</p>
-          </div>
+          <StatusBanner
+            variant="error"
+            message={error}
+            onDismiss={() => setError(null)}
+          />
         )}
 
         {bannerSuccess && (
-          <div
-            role="status"
-            className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-start gap-2.5"
-          >
-            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
-            <p className="font-medium">{bannerSuccess}</p>
-          </div>
+          <StatusBanner
+            variant="success"
+            message={bannerSuccess}
+            onDismiss={() => setBannerSuccess(null)}
+          />
         )}
 
         {/* Navigation Tabs */}
@@ -456,7 +455,7 @@ export default function OwnerInsightsPortal() {
               onClick={() => setActiveTab("setup")}
               className={`px-4 h-9 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                 activeTab === "setup"
-                  ? "bg-emerald-600 text-white shadow-xs"
+                  ? "bg-brand-600 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
               }`}
             >
@@ -471,7 +470,7 @@ export default function OwnerInsightsPortal() {
             onClick={() => setActiveTab("overview")}
             className={`px-4 h-9 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
               activeTab === "overview"
-                ? "bg-emerald-600 text-white shadow-xs"
+                ? "bg-brand-600 text-white shadow-xs"
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
             }`}
           >
@@ -485,7 +484,7 @@ export default function OwnerInsightsPortal() {
             onClick={() => setActiveTab("billing")}
             className={`px-4 h-9 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
               activeTab === "billing"
-                ? "bg-emerald-600 text-white shadow-xs"
+                ? "bg-brand-600 text-white shadow-xs"
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
             }`}
           >
@@ -529,7 +528,7 @@ export default function OwnerInsightsPortal() {
                       }
                     }}
                     placeholder="Apollo Specialty Clinic"
-                    className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600"
+                    className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
                   />
                 </div>
               </div>
@@ -551,7 +550,7 @@ export default function OwnerInsightsPortal() {
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
                       placeholder="Bengaluru, IN"
-                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600"
+                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
                     />
                   </div>
                 </div>
@@ -572,7 +571,7 @@ export default function OwnerInsightsPortal() {
                       value={clinicPhone}
                       onChange={(e) => setClinicPhone(e.target.value)}
                       placeholder="+91 9876543210"
-                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600"
+                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
                     />
                   </div>
                 </div>
@@ -598,7 +597,7 @@ export default function OwnerInsightsPortal() {
                         setSlug(sanitizeSlugInput(e.target.value));
                       }}
                       placeholder="apollo-clinic"
-                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600"
+                      className="w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
                     />
                   </div>
                   <span className="text-xs font-mono text-slate-600 bg-slate-100 border border-slate-200 px-3 h-10 inline-flex items-center rounded-xl shrink-0">
@@ -614,7 +613,7 @@ export default function OwnerInsightsPortal() {
                     </span>
                   )}
                   {!checkingSlug && slugCheck && slugCheck.available && (
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                    <span className="inline-flex items-center gap-1 text-brand-700 font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>
                         {slugCheck.normalized_slug}.{baseDomain} is available
@@ -637,7 +636,7 @@ export default function OwnerInsightsPortal() {
                                 setSlugEditedManually(true);
                                 setSlug(suggestion);
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-mono text-[11px] font-semibold border border-emerald-200 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-800 font-mono text-[11px] font-semibold border border-brand-200 cursor-pointer"
                             >
                               {suggestion}
                             </button>
@@ -652,7 +651,7 @@ export default function OwnerInsightsPortal() {
               <button
                 type="submit"
                 disabled={submittingSetup || (slugCheck !== null && !slugCheck.available)}
-                className="w-full h-11 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
+                className="w-full h-11 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {submittingSetup && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>Activate Clinic Subdomain</span>
@@ -677,7 +676,7 @@ export default function OwnerInsightsPortal() {
                 <button
                   type="button"
                   onClick={() => setActiveTab("setup")}
-                  className="px-4 h-10 rounded-xl bg-emerald-600 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  className="px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
                 >
                   Complete Clinic Setup
                 </button>
@@ -694,7 +693,7 @@ export default function OwnerInsightsPortal() {
                         href={clinicUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-sm sm:text-base font-bold text-emerald-700 hover:underline inline-flex items-center gap-1"
+                        className="text-sm sm:text-base font-bold text-brand-700 hover:underline inline-flex items-center gap-1"
                       >
                         <span>{clinicUrl}</span>
                         <ArrowUpRight className="w-4 h-4" />
@@ -705,7 +704,7 @@ export default function OwnerInsightsPortal() {
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 cursor-pointer"
                       >
                         {copiedUrl ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <Check className="w-3.5 h-3.5 text-brand-600" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -717,7 +716,7 @@ export default function OwnerInsightsPortal() {
                     type="button"
                     onClick={handleOpenClinicDashboard}
                     disabled={insights.status !== "active" || launchingDashboard}
-                    className="inline-flex items-center justify-center gap-2 px-5 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-5 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-50 cursor-pointer"
                   >
                     <ExternalLink className="w-4 h-4" />
                     <span>Open clinic dashboard</span>
@@ -731,7 +730,7 @@ export default function OwnerInsightsPortal() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                   <span>Appointments Today</span>
-                  <Calendar className="w-4 h-4 text-emerald-600" />
+                  <Calendar className="w-4 h-4 text-brand-600" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900">
                   {insights.kpis.appointments_today}
@@ -740,7 +739,7 @@ export default function OwnerInsightsPortal() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                   <span>Last 7 Days</span>
-                  <Activity className="w-4 h-4 text-teal-600" />
+                  <Activity className="w-4 h-4 text-brand-600" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900">
                   {insights.kpis.appointments_7d}
@@ -749,7 +748,7 @@ export default function OwnerInsightsPortal() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                   <span>Last 30 Days</span>
-                  <BarChart3 className="w-4 h-4 text-sky-600" />
+                  <BarChart3 className="w-4 h-4 text-brand-600" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900">
                   {insights.kpis.appointments_30d}
@@ -758,7 +757,7 @@ export default function OwnerInsightsPortal() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                   <span>Completion Rate</span>
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <ShieldCheck className="w-4 h-4 text-brand-600" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900">
                   {insights.kpis.completion_rate_30d.toFixed(1)}%
@@ -779,9 +778,9 @@ export default function OwnerInsightsPortal() {
                       {insights.kpis.booked_30d}
                     </p>
                   </div>
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
-                    <p className="text-xs text-emerald-700">Completed</p>
-                    <p className="text-lg font-bold text-emerald-800 mt-1">
+                  <div className="p-3 rounded-xl bg-brand-50 border border-brand-100">
+                    <p className="text-xs text-brand-700">Completed</p>
+                    <p className="text-lg font-bold text-brand-800 mt-1">
                       {insights.kpis.completed_30d}
                     </p>
                   </div>
@@ -814,9 +813,9 @@ export default function OwnerInsightsPortal() {
                       {insights.kpis.active_doctors_count}
                     </p>
                   </div>
-                  <div className="p-3 rounded-xl bg-teal-50 border border-teal-100">
-                    <p className="text-xs text-teal-700">Utilisation</p>
-                    <p className="text-lg font-bold text-teal-800 mt-1">
+                  <div className="p-3 rounded-xl bg-brand-50 border border-brand-100">
+                    <p className="text-xs text-brand-700">Utilisation</p>
+                    <p className="text-lg font-bold text-brand-800 mt-1">
                       {insights.kpis.staff_utilisation_30d.toFixed(0)}%
                     </p>
                   </div>
@@ -882,7 +881,7 @@ export default function OwnerInsightsPortal() {
                         onChange={(e) =>
                           void handleToggleService(item.key, e.target.checked)
                         }
-                        className="h-4 w-4 accent-emerald-600 mt-1 cursor-pointer"
+                        className="h-4 w-4 accent-brand-600 mt-1 cursor-pointer"
                       />
                     </label>
                   );
@@ -893,9 +892,9 @@ export default function OwnerInsightsPortal() {
             {/* Plan Card */}
             <section className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Badge variant="default" className="rounded-full px-2.5 font-semibold">
                   Standard Clinic Plan
-                </span>
+                </Badge>
                 <h3 className="text-base font-bold text-slate-900">
                   Dedicated Subdomain &amp; Team Workspace
                 </h3>
@@ -970,7 +969,7 @@ export default function OwnerInsightsPortal() {
                   type="button"
                   disabled={updatingStatus}
                   onClick={() => void handleStatusChange("active")}
-                  className="inline-flex items-center gap-2 px-4 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold cursor-pointer"
                 >
                   <PlayCircle className="w-4 h-4" />
                   <span>Reactivate Clinic</span>

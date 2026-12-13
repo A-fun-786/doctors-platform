@@ -163,3 +163,35 @@ console.log("dot-mock api prod no window:", JSON.stringify(apiDotMock.getClientT
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_03_02_qa_r1.md`
+- Summary: Phase 3 QA passed. OwnerInsightsPortal.tsx migrated all 54 hardcoded emerald/teal/sky classes to brand-* tokens, moved loading/fallback/main wrappers to bg-hospital-surface, and adopted shared Badge and StatusBanner primitives while preserving semantic amber/rose states, #code= handoff guard, and owner auth gates. scripts/test_subdomain_config_ssot.mjs (4/4), scripts/test_subdomain_auth_ui.mjs (8/8), ad-hoc SSR edge checks, tsc --noEmit, npm run lint, npm test, and npm run build (19s) all passed. Backend pytest did not run because ./backend/.venv/bin/pytest is absent in the worktree (Phase 3 has no backend changes). Report written to docs/features/make-plan-to-move-subdomain-ui-into/phase_03_02_qa_r1.md.
+- Tests executed:
+  - [passed] `node scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [passed] `node scripts/test_subdomain_auth_ui.mjs` (integration)
+  - [passed] `ad-hoc OwnerInsightsPortal SSR edge check` (mock)
+  - [passed] `npx tsc --noEmit` (unit)
+  - [passed] `npm run lint` (unit)
+  - [passed] `npm test` (integration)
+  - [passed] `npm run build` (integration)
+- Findings:
+  - [LOW] renderWithState in scripts/test_subdomain_auth_ui.mjs mocks React.useState positionally with a no-op setter, so interactive StatusBanner onDismiss callbacks and !insights / slugCheck SSR branches are not directly covered by that suite (those SSR branches were verified via an ad-hoc QA SSR check).
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/make-plan-to-move-subdomain-ui-into/phase_03_04_qa_r2.md`
+- Summary: Phase 3 Round 2 re-verification passed. Prior issue P3-QA-001 is resolved: scripts/test_subdomain_auth_ui.mjs now extracts all 21 declared useState names from OwnerInsightsPortal.tsx into a name-keyed, hook-count-checked createInsightsHarness, tests interactive StatusBanner onDismiss callbacks and sibling-state preservation via StatusBannerSpy, and covers !insights error-fallback and slugCheck (available, unavailable with suggestion chips, checkingSlug) SSR branches. scripts/test_subdomain_config_ssot.mjs (4/4), scripts/test_subdomain_auth_ui.mjs (8/8), tsc --noEmit, npm run lint, npm test (10s), and npm run build (27s) all passed. Report written to docs/features/make-plan-to-move-subdomain-ui-into/phase_03_04_qa_r2.md.
+- Tests executed:
+  - [passed] `node scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [passed] `node scripts/test_subdomain_auth_ui.mjs` (integration)
+  - [passed] `npx tsc --noEmit` (unit)
+  - [passed] `npm run lint` (unit)
+  - [passed] `npm test` (integration)
+  - [passed] `npm run build` (integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

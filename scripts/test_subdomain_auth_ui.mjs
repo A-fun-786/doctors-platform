@@ -319,6 +319,274 @@ check("OwnerInsightsPortal, handoff callers & STAFF_USERNAME_REGEX align with ba
   assert.ok(!staffResetMod.STAFF_USERNAME_REGEX.test("@apollo.gosmartclinic.com"));
 });
 
+check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badge, StatusBanner, BrandLogo)", () => {
+  const insightsSrc = fs.readFileSync(path.join(root, "components/insights/OwnerInsightsPortal.tsx"), "utf8");
+
+  // test_owner_insights_zero_hardcoded_palette_tokens
+  assert.ok(
+    !/(emerald-|teal-|cyan-|sky-|blue-|indigo-|GoSmartClinic|GoSmart Clinic)/.test(insightsSrc),
+    "OwnerInsightsPortal.tsx must contain zero emerald-/teal-/cyan-/sky-/blue-/indigo- or GoSmartClinic literals"
+  );
+  assert.ok(
+    !/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.test(insightsSrc),
+    "OwnerInsightsPortal.tsx must contain zero raw #hex color literals"
+  );
+
+  // test_owner_insights_reuses_shared_ui_primitives_and_brand_tokens
+  assert.ok(insightsSrc.includes('import BrandLogo from "@/components/brand/BrandLogo"'));
+  assert.ok(insightsSrc.includes('import Badge from "@/components/ui/Badge"'));
+  assert.ok(insightsSrc.includes('import StatusBanner from "@/components/ui/StatusBanner"'));
+  assert.ok(insightsSrc.includes("bg-hospital-surface"));
+  assert.ok(insightsSrc.includes("bg-brand-600"));
+  assert.ok(insightsSrc.includes("focus:border-brand-600"));
+  assert.ok(insightsSrc.includes("accent-brand-600"));
+  assert.ok(insightsSrc.includes("onDismiss={() => setError(null)}"));
+  assert.ok(insightsSrc.includes("onDismiss={() => setBannerSuccess(null)}"));
+
+  // test_owner_insights_ssr_render_smoke (loading view + loaded active/pending/suspended/billing views)
+  const badgeMod = loadComponent("components/ui/Badge.tsx", {
+    "@/lib/utils": { cn: (...parts) => parts.filter(Boolean).join(" ") },
+  });
+  const statusBannerMod = loadComponent("components/ui/StatusBanner.tsx", {});
+  const sharedMocks = {
+    "next/navigation": { useRouter: () => ({ replace: () => {} }) },
+    "@/components/brand/BrandLogo": {
+      __esModule: true,
+      default: () => React.createElement("span", { "data-testid": "brand-logo" }, "TestMed Clinic"),
+    },
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/StatusBanner": statusBannerMod,
+    "@/lib/logger": { logger: { action: () => {}, warn: () => {}, error: () => {}, info: () => {} } },
+    "@/lib/api": {
+      buildClinicSubdomainUrl: (slug) => `https://${slug}.testmedclinic.com`,
+      checkTenantSlugAvailability: async () => ({ available: true, normalized_slug: "apollo-care", suggestions: [] }),
+      createAuthHandoff: async () => ({ redirect_url: "https://apollo-care.testmedclinic.com/auth/handoff", code: "abc" }),
+      getClientTenantBaseDomain: () => "testmedclinic.com",
+      getCurrentDoctor: async () => null,
+      getOwnerInsights: async () => null,
+      logoutSession: async () => {},
+      submitOwnerOnboarding: async () => ({}),
+      updateOwnerClinicStatus: async () => ({}),
+      updateOwnerServices: async () => ({}),
+    },
+  };
+
+  // 1. Initial loading state
+  const loadingMod = loadComponent("components/insights/OwnerInsightsPortal.tsx", sharedMocks);
+  const loadingHtml = renderToStaticMarkup(React.createElement(loadingMod.default));
+  assert.ok(loadingHtml.includes("bg-hospital-surface"), "Loading view must use bg-hospital-surface");
+  assert.ok(loadingHtml.includes("text-brand-600"), "Loading spinner must use text-brand-600");
+  assert.ok(loadingHtml.includes("Loading Owner Insights"), "Loading view must render status copy");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(loadingHtml), "Loading HTML must have zero hardcoded palette tokens");
+
+  // 2. Loaded active overview + Badge(default) + StatusBanner(error & success)
+  const sampleInsights = {
+    status: "active",
+    clinic: {
+      clinic_name: "Apollo Care",
+      slug: "apollo-care",
+      clinic_url: "https://apollo-care.testmedclinic.com",
+      location: "Bengaluru",
+      clinic_phone: "+91 9876543210",
+    },
+    suggested_slugs: ["apollo-care"],
+    kpis: {
+      appointments_today: 4,
+      appointments_7d: 21,
+      appointments_30d: 85,
+      completion_rate_30d: 92.5,
+      booked_30d: 90,
+      completed_30d: 85,
+      cancelled_30d: 5,
+      active_staff_count: 6,
+      active_doctors_count: 3,
+      staff_utilisation_30d: 78,
+    },
+    services: {
+      service_appointment: true,
+      service_video_consultation: false,
+      service_medicine_inventory: false,
+      service_lab_reports: true,
+    },
+  };
+
+  const stateNames = [...insightsSrc.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
+  assert.ok(stateNames.includes("loading") && stateNames.includes("slugCheck"), "Must extract useState variable names from OwnerInsightsPortal.tsx");
+
+  const createInsightsHarness = (initialOverrides = {}) => {
+    const slots = [];
+    const capturedBanners = [];
+    let cursor = 0;
+
+    const StatusBannerSpy = (props) => {
+      capturedBanners.push(props);
+      return React.createElement(statusBannerMod.default, props);
+    };
+
+    const mod = loadComponent("components/insights/OwnerInsightsPortal.tsx", {
+      ...sharedMocks,
+      "@/components/ui/StatusBanner": {
+        __esModule: true,
+        default: StatusBannerSpy,
+      },
+      react: {
+        ...React,
+        __esModule: true,
+        default: React,
+        useState: (init) => {
+          const slotIdx = cursor++;
+          const key = stateNames[slotIdx];
+          if (!key) {
+            throw new Error(`Unexpected useState hook at index ${slotIdx} (expected ${stateNames.length})`);
+          }
+          if (!(slotIdx in slots)) {
+            slots[slotIdx] = Object.prototype.hasOwnProperty.call(initialOverrides, key)
+              ? initialOverrides[key]
+              : init;
+          }
+          const setter = (next) => {
+            slots[slotIdx] = typeof next === "function" ? next(slots[slotIdx]) : next;
+          };
+          return [slots[slotIdx], setter];
+        },
+        useCallback: (fn) => fn,
+        useEffect: () => {},
+      },
+    });
+
+    const render = () => {
+      cursor = 0;
+      capturedBanners.length = 0;
+      const html = renderToStaticMarkup(React.createElement(mod.default));
+      assert.equal(cursor, stateNames.length, "All declared useState hooks must execute on render");
+      return html;
+    };
+
+    const getState = (name) => slots[stateNames.indexOf(name)];
+
+    return { render, capturedBanners, getState };
+  };
+
+  const activeHarness = createInsightsHarness({
+    loading: false,
+    insights: sampleInsights,
+    activeTab: "overview",
+  });
+  const activeHtml = activeHarness.render();
+  assert.ok(activeHtml.includes("bg-hospital-surface"));
+  assert.ok(activeHtml.includes("bg-brand-50 text-brand-700 border-brand-200"), "Active status Badge must use default brand-* styling");
+  assert.ok(activeHtml.includes("bg-brand-50 border border-brand-100"), "Completed/Utilisation tiles must use brand-50/brand-100");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(activeHtml), "Active overview HTML must have zero emerald/teal/cyan/sky/blue tokens");
+
+  // Interactive StatusBanner onDismiss verification + sibling state preservation
+  const bannerHarness = createInsightsHarness({
+    loading: false,
+    insights: { ...sampleInsights, status: "pending" },
+    activeTab: "setup",
+    error: "Sample error",
+    bannerSuccess: "Sample success",
+    slugCheck: { available: true, normalized_slug: "apollo-care", suggestions: [] },
+  });
+  const bannersHtml = bannerHarness.render();
+  assert.ok(bannersHtml.includes('role="alert"') && bannersHtml.includes("Sample error"), "Error must render via StatusBanner");
+  assert.ok(bannersHtml.includes('role="status"') && bannersHtml.includes("Sample success"), "Success must render via StatusBanner");
+  assert.ok(bannersHtml.includes('aria-label="Dismiss notification"'), "StatusBanner dismiss controls must render");
+
+  const errorBanner = bannerHarness.capturedBanners.find((b) => b.variant === "error");
+  const successBanner = bannerHarness.capturedBanners.find((b) => b.variant === "success");
+  assert.ok(errorBanner && typeof errorBanner.onDismiss === "function", "Error StatusBanner must receive onDismiss");
+  assert.ok(successBanner && typeof successBanner.onDismiss === "function", "Success StatusBanner must receive onDismiss");
+
+  errorBanner.onDismiss();
+  assert.equal(bannerHarness.getState("error"), null, "Error onDismiss must clear error state");
+  const afterErrorDismissHtml = bannerHarness.render();
+  assert.ok(!afterErrorDismissHtml.includes("Sample error"), "Dismissed error banner must disappear on re-render");
+  assert.ok(afterErrorDismissHtml.includes("Sample success"), "Dismissing error must preserve bannerSuccess");
+  assert.ok(afterErrorDismissHtml.includes("apollo-care.testmedclinic.com is available"), "Dismissing error must preserve slugCheck");
+
+  bannerHarness.capturedBanners.find((b) => b.variant === "success").onDismiss();
+  assert.equal(bannerHarness.getState("bannerSuccess"), null, "Success onDismiss must clear bannerSuccess state");
+  const afterSuccessDismissHtml = bannerHarness.render();
+  assert.ok(!afterSuccessDismissHtml.includes("Sample success"), "Dismissed success banner must disappear on re-render");
+  assert.ok(afterSuccessDismissHtml.includes("apollo-care.testmedclinic.com is available"), "Dismissing success must preserve slugCheck");
+
+  // !insights error-fallback SSR branch (explicit error + default message)
+  const fallbackWithErrorHtml = createInsightsHarness({
+    loading: false,
+    insights: null,
+    error: "Backend unreachable",
+  }).render();
+  assert.ok(fallbackWithErrorHtml.includes("bg-hospital-surface"), "!insights fallback must use bg-hospital-surface");
+  assert.ok(fallbackWithErrorHtml.includes("Backend unreachable"), "!insights fallback must render error message");
+  assert.ok(fallbackWithErrorHtml.includes("bg-brand-600 hover:bg-brand-700"), "!insights Retry CTA must use brand-600");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(fallbackWithErrorHtml), "!insights fallback HTML must have zero hardcoded palette tokens");
+
+  const fallbackDefaultHtml = createInsightsHarness({
+    loading: false,
+    insights: null,
+    error: null,
+  }).render();
+  assert.ok(fallbackDefaultHtml.includes("Unable to load account insights."), "!insights default fallback copy must render");
+
+  const billingHtml = createInsightsHarness({
+    loading: false,
+    insights: sampleInsights,
+    activeTab: "billing",
+  }).render();
+  assert.ok(billingHtml.includes("Standard Clinic Plan") && billingHtml.includes("bg-brand-50 text-brand-700 border-brand-200"), "Plan pill must use Badge default variant");
+  assert.ok(billingHtml.includes("accent-brand-600"), "Service checkboxes must use accent-brand-600");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(billingHtml), "Billing tab HTML must have zero emerald/teal/cyan/sky/blue tokens");
+
+  const suspendedHtml = createInsightsHarness({
+    loading: false,
+    insights: { ...sampleInsights, status: "suspended" },
+    activeTab: "billing",
+  }).render();
+  assert.ok(suspendedHtml.includes("bg-amber-50 text-amber-700 border-amber-200"), "Suspended status Badge must use warning variant");
+  assert.ok(suspendedHtml.includes("disabled=\"\""), "Open clinic dashboard CTA must stay disabled when suspended");
+  assert.ok(suspendedHtml.includes("bg-brand-600 hover:bg-brand-700"), "Reactivate Clinic button must use brand-600");
+
+  // Setup tab + slugCheck available / checking / unavailable + suggestion chips SSR branches
+  const setupAvailableHtml = createInsightsHarness({
+    loading: false,
+    insights: { ...sampleInsights, status: "pending" },
+    activeTab: "setup",
+    slug: "apollo-care",
+    slugCheck: { available: true, normalized_slug: "apollo-care", suggestions: [] },
+  }).render();
+  assert.ok(setupAvailableHtml.includes("bg-slate-50 text-slate-600 border-slate-200"), "Pending status Badge must use outline variant");
+  assert.ok(setupAvailableHtml.includes("from-brand-600 to-brand-700"), "Setup submit CTA must use brand-* gradient");
+  assert.ok(setupAvailableHtml.includes("text-brand-700 font-semibold"), "Available slug indicator must use text-brand-700");
+  assert.ok(setupAvailableHtml.includes("apollo-care.testmedclinic.com is available"));
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(setupAvailableHtml), "Setup available HTML must have zero emerald/teal/cyan/sky/blue tokens");
+
+  const setupUnavailableHtml = createInsightsHarness({
+    loading: false,
+    insights: { ...sampleInsights, status: "pending" },
+    activeTab: "setup",
+    slug: "apollo-care",
+    slugCheck: {
+      available: false,
+      normalized_slug: "apollo-care",
+      reason: "Already taken",
+      suggestions: ["apollo-care-1", "apollo-care-bl"],
+    },
+  }).render();
+  assert.ok(setupUnavailableHtml.includes("Already taken") && setupUnavailableHtml.includes("text-rose-600"));
+  assert.ok(setupUnavailableHtml.includes("bg-brand-50 hover:bg-brand-100 text-brand-800") && setupUnavailableHtml.includes("apollo-care-1"));
+  assert.ok(setupUnavailableHtml.includes("disabled=\"\""), "Setup submit CTA must disable when slugCheck.available is false");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(setupUnavailableHtml), "Setup unavailable HTML must have zero emerald/teal/cyan/sky/blue tokens");
+
+  const setupCheckingHtml = createInsightsHarness({
+    loading: false,
+    insights: { ...sampleInsights, status: "pending" },
+    activeTab: "setup",
+    slug: "apollo-care",
+    checkingSlug: true,
+  }).render();
+  assert.ok(setupCheckingHtml.includes("Checking availability"), "Checking slug indicator must render");
+});
+
 check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes owner Insights link & Log out everywhere", () => {
   const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
   const staffTabSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffTab.tsx"), "utf8");
