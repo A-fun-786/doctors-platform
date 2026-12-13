@@ -962,7 +962,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 </p>
               ) : (
                 <p className="text-slate-600">
-                  New doctor?{" "}
+                  New clinic?{" "}
                   <Link href="/register" className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
                     Register practice
                   </Link>
