@@ -32,12 +32,19 @@ Implemented end-to-end Clinic Subdomain Workspaces across FastAPI, PostgreSQL/Al
 - `backend/tests/test_slug_lifecycle.py`, `test_tenant_auth_isolation.py`, `test_owner_handoff.py`, `test_owner_insights_and_suspension.py`, `test_audit_log.py`, `test_rls_postgres.py` (plus updates to existing backend tests).
 - `scripts/test_subdomain_middleware.mjs`, `scripts/test_subdomain_auth_ui.mjs`, `scripts/tests/e2e/e2e_subdomains_verification.mjs` (plus updates to `test_public_isr_revalidation.mjs`, `test_staff_tab_suite.mjs`, `test_issue*_*.mjs`, `test_onboarding_hardening.mjs`).
 
+### Dev Proxy & Environment Follow-Up Fix (`GET /api/v1/auth/me` `Failed to fetch`)
+- `.env.development` (modified) & `.env.development.local` (local untracked, updated): Cleared `NEXT_PUBLIC_API_URL=` and set `BACKEND_INTERNAL_URL=http://127.0.0.1:8000` so `next dev` routes browser calls through the same-origin `/api/v1/*` Edge proxy instead of cross-origin `http://localhost:8000` (which failed CORS on `{slug}.localhost:3000` with `TypeError: Failed to fetch`).
+- `scripts/start-servers.sh`, `scripts/start-servers.ps1` (modified): Write `NEXT_PUBLIC_API_URL=` and `BACKEND_INTERNAL_URL=http://127.0.0.1:8000` when creating `.env.development.local` and auto-migrate legacy `NEXT_PUBLIC_API_URL=http://localhost:8000` / `http://127.0.0.1:8000` entries.
+- `lib/tenant-edge.ts`, `lib/seo.ts`, `next.config.mjs` (modified): Updated `getBackendInternalUrl()`, `getServerApiUrl()`, and `apiUrl` to trim and ignore empty/whitespace env vars (`||`) so empty `NEXT_PUBLIC_API_URL=""` falls back to `http://127.0.0.1:8000` when `BACKEND_INTERNAL_URL` is unset.
+- `scripts/test_subdomain_middleware.mjs` (modified): Added regression test for `getBackendInternalUrl()` empty-string fallback (`9/9` checks).
+
 ## 4. Decisions
 - **Align `OwnerInsightsPortal` to nested `OwnerInsightsResponse`:** Updated `OwnerInsightsPortal.tsx` to read `insights.clinic.*`, `insights.kpis.*`, `insights.services.*`, and `suggested_slugs` matching `backend/app/schemas/tenant.py` and `lib/api.ts` rather than flattening the backend API contract; preserves typed schema separation across clinic profile, services, and KPIs.
 - **Avoid double `#code=` on handoff redirects:** Guarded `res.redirect_url.includes("#code=")` in `OwnerInsightsPortal.tsx`, `DashboardShell.tsx`, and `EmailAuthForm.tsx` because `issue_handoff_code()` already embeds `#code={raw_code}` in `redirect_url`. Rejected stripping `#code=` on the backend because `test_owner_handoff.py` asserts `#code=` in `redirect_url`.
 - **Internal `request.nextUrl.clone()` rewrites & Edge/Node cache sync in `middleware.ts`:** Rewrote internal destinations via `request.nextUrl.clone()` instead of `new URL(decision.target, request.url)` and started E2E `next start` without `-H 127.0.0.1` so Next.js treats rewrites as internal instead of externally proxying `localhost` (which failed DNS in sandboxed `next start`). Added constant-time `x-revalidate-secret` check in `middleware.ts` for `POST /api/revalidate` so local in-memory edge cache is purged inside the Edge VM on `/api/revalidate`.
 - **Server-first `TENANT_BASE_DOMAIN` lookup in `lib/seo.ts`:** Checked `process.env.TENANT_BASE_DOMAIN` before `process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN` in `getTenantBaseDomain()` so runtime server overrides (E2E/staging) take precedence over build-time `.env.local` inlining.
 - **Audit filter & dev port regex alignment:** Changed `SecurityAuditLogSection.tsx` actor option from `"owner"` to `"doctor"` and matched `AUDIT_ACTIONS` to backend action names; allowed optional `(?::\d{1,5})?` in `lib/staffReset.ts` `STAFF_USERNAME_REGEX` for `localhost:<port>` dev parity with `backend/app/schemas/staff.py`.
+- **Same-origin `/api/v1/*` proxy in `next dev` (vs. wildcard CORS on backend):** Cleared `NEXT_PUBLIC_API_URL` in `.env.development`, `.env.development.local`, `scripts/start-servers.sh`, and `scripts/start-servers.ps1`, and used `.trim() ||` in `getBackendInternalUrl()` (`lib/tenant-edge.ts`) rather than adding wildcard `*.localhost:3000` CORS origins. Preserves host-only cookies, CSRF `X-GSC-Tenant-Host` validation, and parity with staging/production.
 
 ## 5. Deviations from Plan
 - **Routable `/tenant-site/[slug]` instead of `/_tenant/[slug]`:** Next.js App Router treats underscore-prefixed folders (`_tenant`) as private non-routable segments, so `middleware.ts` rewrites subdomain routes to `/tenant-site/[slug]/*`, and `lib/tenant-edge.ts` blocks direct external access to `/tenant-site/*` with 404.
@@ -55,8 +62,9 @@ Implemented end-to-end Clinic Subdomain Workspaces across FastAPI, PostgreSQL/Al
 | TypeScript Check | Automated | `npx tsc --noEmit` | PASS | Exit 0 (0 errors; baseline had 26 errors in `OwnerInsightsPortal.tsx`) |
 | ESLint | Automated | `npm run lint` | PASS | Exit 0 (`No ESLint warnings or errors`) |
 | Production Build | Automated | `npm run build` | PASS | Exit 0 (`next build` succeeded, all 28 routes built) |
-| Frontend Suite | Automated | `npm test` | PASS | Exit 0 (all suites passed including `test:subdomains` 8/8 + 6/6, `test:public-isr`) |
+| Frontend Suite | Automated | `npm test` | PASS | Exit 0 (all suites passed including `test:subdomains` 9/9 + 6/6, `test:public-isr`) |
 | 7-Scenario E2E | Agent Executable | `node scripts/tests/e2e/e2e_subdomains_verification.mjs` | PASS | Exit 0 (`Scorecard: 7/7 E2E scenarios passed` against live FastAPI + `next start`) |
+| `next dev` Subdomain Auth Check | Agent Executable | Live `next dev` + `uvicorn` with workspace `.env*` | PASS | Exit 0 (`GET /api/v1/auth/me` -> 200, `/dashboard` -> 200, `leakedLocalhost8000: false`) |
 
 ## 8. Manual Steps Pending
 - Run PostgreSQL 16 `alembic upgrade head` and `pytest backend/tests/test_rls_postgres.py` via GitHub Actions CI (or local Postgres 16 with `RLS_APP_DATABASE_URL` configured for `app_user`).

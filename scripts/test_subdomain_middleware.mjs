@@ -119,6 +119,29 @@ const mockOpts = {
 };
 
 try {
+  await testCase("getBackendInternalUrl falls back safely when NEXT_PUBLIC_API_URL is empty", () => {
+    const prevBackend = process.env.BACKEND_INTERNAL_URL;
+    const prevApi = process.env.API_URL;
+    const prevPub = process.env.NEXT_PUBLIC_API_URL;
+    try {
+      process.env.BACKEND_INTERNAL_URL = "";
+      process.env.API_URL = "";
+      process.env.NEXT_PUBLIC_API_URL = "";
+      assert.equal(edgeMod.getBackendInternalUrl(), "http://127.0.0.1:8000");
+
+      process.env.BACKEND_INTERNAL_URL = "http://127.0.0.1:9000/";
+      assert.equal(edgeMod.getBackendInternalUrl(), "http://127.0.0.1:9000");
+      assert.equal(edgeMod.getBackendInternalUrl("http://127.0.0.1:8010/"), "http://127.0.0.1:8010");
+    } finally {
+      if (prevBackend === undefined) delete process.env.BACKEND_INTERNAL_URL;
+      else process.env.BACKEND_INTERNAL_URL = prevBackend;
+      if (prevApi === undefined) delete process.env.API_URL;
+      else process.env.API_URL = prevApi;
+      if (prevPub === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+      else process.env.NEXT_PUBLIC_API_URL = prevPub;
+    }
+  });
+
   await testCase("classifyEdgeHostname distinguishes apex, www, subdomain, and unknown hosts", () => {
     assert.equal(edgeMod.classifyEdgeHostname("gosmartclinic.com", "gosmartclinic.com").kind, "apex");
     assert.equal(edgeMod.classifyEdgeHostname("www.gosmartclinic.com", "gosmartclinic.com").kind, "apex");

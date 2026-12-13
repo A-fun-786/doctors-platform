@@ -10,10 +10,25 @@ LOG_DIR="$ROOT_DIR/logs"
 
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
-# 1. Ensure Local Frontend points to Local Backend (protects against vercel env pull)
-if [ ! -f "$ROOT_DIR/.env.development.local" ]; then
-  echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > "$ROOT_DIR/.env.development.local"
-  echo "ℹ️  Created .env.development.local pointing to http://localhost:8000"
+# 1. Ensure Local Frontend uses same-origin /api/v1/* Edge proxy to Local Backend
+DEV_LOCAL_ENV="$ROOT_DIR/.env.development.local"
+if [ ! -f "$DEV_LOCAL_ENV" ]; then
+  {
+    echo "# Keep NEXT_PUBLIC_API_URL empty so browser requests use same-origin /api/v1/* proxy"
+    echo "NEXT_PUBLIC_API_URL="
+    echo "BACKEND_INTERNAL_URL=http://127.0.0.1:8000"
+  } > "$DEV_LOCAL_ENV"
+  echo "ℹ️  Created .env.development.local using same-origin /api/v1/* proxy -> http://127.0.0.1:8000"
+elif grep -Eq '^NEXT_PUBLIC_API_URL=http://(localhost|127\.0\.0\.1):8000[[:space:]]*$' "$DEV_LOCAL_ENV"; then
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    sed -i '' -e 's|^NEXT_PUBLIC_API_URL=http://localhost:8000[[:space:]]*$|NEXT_PUBLIC_API_URL=|' -e 's|^NEXT_PUBLIC_API_URL=http://127\.0\.0\.1:8000[[:space:]]*$|NEXT_PUBLIC_API_URL=|' "$DEV_LOCAL_ENV"
+  else
+    sed -i -e 's|^NEXT_PUBLIC_API_URL=http://localhost:8000[[:space:]]*$|NEXT_PUBLIC_API_URL=|' -e 's|^NEXT_PUBLIC_API_URL=http://127\.0\.0\.1:8000[[:space:]]*$|NEXT_PUBLIC_API_URL=|' "$DEV_LOCAL_ENV"
+  fi
+  if ! grep -q '^BACKEND_INTERNAL_URL=' "$DEV_LOCAL_ENV"; then
+    echo "BACKEND_INTERNAL_URL=http://127.0.0.1:8000" >> "$DEV_LOCAL_ENV"
+  fi
+  echo "ℹ️  Migrated .env.development.local to same-origin /api/v1/* proxy -> http://127.0.0.1:8000"
 fi
 
 # 2. Ensure Backend .env exists with local defaults
