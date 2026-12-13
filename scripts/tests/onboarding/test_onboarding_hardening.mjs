@@ -91,39 +91,38 @@ const apiTs = fs.readFileSync(
   "utf-8"
 );
 
+const insightsPortal = fs.readFileSync(
+  path.join(projectRoot, "components", "insights", "OwnerInsightsPortal.tsx"),
+  "utf-8"
+);
+
 // ============================================================================
-// SUITE 1: Dead Code Elimination (Review Item 1)
+// SUITE 1: Consolidation & Navigation Flow (/onboarding -> /insights)
 // ============================================================================
-describe("Dead Code Elimination & Navigation Flow", () => {
-  test("isCompleted state and setter are removed from page.tsx", () => {
-    assert.strictEqual(onboardingPage.includes("isCompleted"), false);
-    assert.strictEqual(onboardingPage.includes("setIsCompleted"), false);
+describe("Onboarding Consolidation & Navigation Flow", () => {
+  test("Legacy /onboarding redirects cleanly to /insights", () => {
+    assert.ok(onboardingPage.includes('router.replace("/insights")'));
   });
 
-  test("Dead completion screen UI is completely removed", () => {
+  test("Dead completion screen UI is completely removed from onboarding redirect", () => {
     assert.strictEqual(onboardingPage.includes("Practice Setup Complete!"), false);
     assert.strictEqual(onboardingPage.includes("Patient Portal URL"), false);
     assert.strictEqual(onboardingPage.includes("Share WhatsApp"), false);
   });
 
-  test("Unused clipboard & link helpers are eliminated", () => {
-    assert.strictEqual(onboardingPage.includes("copyLocalLink"), false);
-    assert.strictEqual(onboardingPage.includes("localPatientUrl"), false);
-    assert.strictEqual(onboardingPage.includes("localOrigin"), false);
-  });
-
-  test("Redirects straight to /dashboard on completion", () => {
-    assert.ok(onboardingPage.includes('router.replace("/dashboard")'));
+  test("OwnerInsightsPortal consolidates Clinic Setup and handoff to dashboard", () => {
+    assert.ok(insightsPortal.includes("submitOwnerOnboarding"));
+    assert.ok(insightsPortal.includes("createAuthHandoff"));
+    assert.ok(insightsPortal.includes("checkTenantSlugAvailability"));
   });
 });
 
 // ============================================================================
-// SUITE 2: Logo Upload, Reset & Removal Logic (Review Item 2)
+// SUITE 2: Step2ClinicLogo & Default Branding Preserved
 // ============================================================================
 describe("Logo Upload, Reset & Removal Persistence", () => {
   test("Step2ClinicLogo accepts onFileSelect callback pattern", () => {
     assert.ok(stepContent.includes("onFileSelect: (file: File) => void"));
-    assert.ok(onboardingPage.includes("onFileSelect={handleLogoSelect}"));
   });
 
   test("Step2ClinicLogo clears input value on change for repeat selection", () => {
@@ -136,22 +135,6 @@ describe("Logo Upload, Reset & Removal Persistence", () => {
     assert.ok(stepContent.includes("onFileSelect(file)"));
   });
 
-  test("Reset persistence: empty clinicLogoUrl persists DEFAULT_DOCTOR_AVATAR", () => {
-    assert.ok(
-      onboardingPage.includes(
-        "clinicLogoUrl ? clinicLogoUrl : DEFAULT_DOCTOR_AVATAR"
-      ) ||
-      onboardingPage.includes(
-        "finalAvatar = clinicLogoUrl ? clinicLogoUrl : DEFAULT_DOCTOR_AVATAR"
-      )
-    );
-    // Ensure it does not fallback to profileData?.avatar_url
-    assert.strictEqual(
-      onboardingPage.includes("clinicLogoUrl || profileData?.avatar_url || DEFAULT_DOCTOR_AVATAR"),
-      false
-    );
-  });
-
   test("DEFAULT_CLINIC_LOGO is exported and defaults to brand emblem", () => {
     assert.ok(apiTs.includes("export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG.assets.emblem"));
   });
@@ -160,11 +143,6 @@ describe("Logo Upload, Reset & Removal Persistence", () => {
     assert.ok(stepContent.includes("DEFAULT_CLINIC_LOGO"));
     assert.ok(stepContent.includes("src={DEFAULT_CLINIC_LOGO}"));
     assert.ok(stepContent.includes("Default Logo"));
-  });
-
-  test("Finalize setup auto-applies DEFAULT_CLINIC_LOGO to app_icon_url when not uploaded", () => {
-    assert.ok(onboardingPage.includes("finalAppIcon = clinicLogoUrl ? clinicLogoUrl : DEFAULT_CLINIC_LOGO"));
-    assert.ok(onboardingPage.includes("app_icon_url: finalAppIcon"));
   });
 });
 

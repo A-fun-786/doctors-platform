@@ -144,8 +144,8 @@ it("4.1 auth_service login_email rejects leading @ and invalid staff IDs in staf
     "Staff portal must reject leading @ in User IDs"
   );
   assert.ok(
-    authServiceSource.includes("Invalid User ID or password"),
-    "Must return uniform Invalid User ID or password error"
+    authServiceSource.includes('detail="Invalid credentials"'),
+    "Must return uniform Invalid credentials error on failed staff login"
   );
 });
 
@@ -163,18 +163,19 @@ it("4.2 auth_service login_email queries staff strictly by username", () => {
 
 const formPath = path.join(projectRoot, "components", "auth", "EmailAuthForm.tsx");
 const formSource = fs.readFileSync(formPath, "utf-8");
+const subdomainFormPath = path.join(projectRoot, "components", "auth", "SubdomainLoginForm.tsx");
+const subdomainFormSource = fs.readFileSync(subdomainFormPath, "utf-8");
 
-it("4.3 EmailAuthForm routes domain-qualified Staff User IDs and rejects invalid staff IDs with uniform message", () => {
+it("4.3 EmailAuthForm keeps staff username helper and SubdomainLoginForm validates clinic-locked User IDs", () => {
   assert.ok(
     formSource.includes("USERNAME_REGEX = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+)?$/") &&
-      formSource.includes("isValidStaffUsername(cleanEmail)") &&
-      formSource.includes('!cleaned.startsWith("@")') &&
-      formSource.includes('.endsWith(".gosmartclinic.com")'),
-    "Form must support domain-qualified Staff User IDs and reject leading @"
+      formSource.includes('!cleaned.startsWith("@")'),
+    "EmailAuthForm must retain isValidStaffUsername helper rejecting leading @"
   );
   assert.ok(
-    formSource.includes("Please enter a valid email address or Staff User ID."),
-    "Form must display uniform invalid identifier error"
+    subdomainFormSource.includes('cleanId.startsWith("@")') &&
+      subdomainFormSource.includes("expectedDomainSuffix"),
+    "SubdomainLoginForm must reject leading @ and validate clinic subdomain suffix"
   );
 });
 

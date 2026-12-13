@@ -122,8 +122,13 @@ function loadPortalLoginAccessCard() {
   }).outputText;
 
   const mod = { exports: {} };
+  const fakeApi = {
+    getClientTenantBaseDomain: () => "gosmartclinic.com",
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.gosmartclinic.com${p}`,
+  };
   const customRequire = (specifier) => {
     if (specifier === "@/lib/staffUtils") return staffUtils;
+    if (specifier === "@/lib/api") return fakeApi;
     if (specifier === "lucide-react") return lucideReact;
     return nodeRequire(specifier);
   };

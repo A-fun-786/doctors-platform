@@ -1,6 +1,7 @@
+import uuid
 from contextlib import contextmanager
 from typing import Generator
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, Session
 from app.core.config import get_settings
 
@@ -76,4 +77,20 @@ def transactional(db: Session) -> Generator[Session, None, None]:
     except Exception:
         db.rollback()
         raise
+
+
+def set_db_tenant_context(db: Session, tenant_id: uuid.UUID) -> None:
+    """
+    Bind transaction-local PostgreSQL RLS tenant context (`app.tenant_id`).
+    No-op on non-PostgreSQL dialects (e.g. SQLite unit tests).
+    Uses `is_local=true` so connection-pool checkout/return can never leak tenant context.
+    """
+    if tenant_id is None:
+        return
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(
+            text("SELECT set_config('app.tenant_id', :tid, true)"),
+            {"tid": str(tenant_id)},
+        )
 

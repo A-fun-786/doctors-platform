@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from limits import parse as parse_rate_limit
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.schemas.staff import (
     StaffResetCodeResponse,
     StaffSuggestUsernameResponse,
 )
+from app.services.audit_service import record_audit_event
 from app.services.staff_service import StaffService, generate_unique_staff_username
 
 router = APIRouter(prefix="/staff", tags=["Staff Management"])
@@ -134,6 +135,7 @@ def create_staff(
     summary="Get one-time password setup / reset code for a staff member",
 )
 def get_staff_reset_code(
+    request: Request,
     staff_id: uuid.UUID,
     response: Response,
     current_doctor: Doctor = Depends(require_doctor_owner),
@@ -167,6 +169,17 @@ def get_staff_reset_code(
     login_fail_item = parse_rate_limit(settings.STAFF_LOGIN_MAX_FAILS)
     limiter._limiter.clear(login_fail_item, f"staff-login-fail:{staff.username.lower()}")
     code, expires_at = current_reset_code(staff)
+    if current_doctor.tenant is not None:
+        record_audit_event(
+            db,
+            tenant_id=current_doctor.tenant.id,
+            actor_type="doctor",
+            actor_id=current_doctor.id,
+            action="staff_reset_code_issued",
+            request=request,
+            metadata={"staff_id": str(staff.id), "username": staff.username},
+            commit=True,
+        )
     response.headers["Cache-Control"] = "no-store"
     logger.info(
         "staff_reset_code_generated",

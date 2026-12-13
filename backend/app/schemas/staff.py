@@ -21,7 +21,7 @@ EMAIL_REGEX = re.compile(
 )
 PHONE_ALLOWED_CHARS_REGEX = re.compile(r"^\+?[0-9\s\-().]{7,25}$")
 INDIAN_MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
-USERNAME_ALLOWED_CHARS_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
+USERNAME_ALLOWED_CHARS_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+(?::\d{1,5})?)?$")
 
 
 def validate_staff_username(val: Optional[str]) -> Optional[str]:

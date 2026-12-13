@@ -4,11 +4,18 @@ from typing import List, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor, require_doctor_owner, get_active_tenant_by_slug
+from app.api.deps import (
+    get_current_doctor,
+    require_doctor_owner,
+    require_tenant_scope,
+    get_active_tenant_by_slug,
+)
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, set_db_tenant_context
+from app.core.host_context import build_host_context
 from app.core.rate_limit import limiter
 from app.models.doctor import Doctor
+from app.models.tenant import Tenant
 from app.schemas.schedule import (
     ScheduleCreateRequest,
     ScheduleBulkCreateRequest,
@@ -42,6 +49,7 @@ router = APIRouter(tags=["schedule"])
     response_model=Union[ScheduleResponse, List[ScheduleResponse]],
     status_code=status.HTTP_201_CREATED,
     summary="Create Doctor Schedule Entry / Entries",
+    dependencies=[Depends(require_tenant_scope)],
 )
 @limiter.limit(settings.RATE_LIMIT_SCHEDULE)
 def create_schedule(
@@ -85,6 +93,7 @@ def create_schedule(
     response_model=ScheduleListResponse,
     status_code=status.HTTP_200_OK,
     summary="Get Doctor Schedule",
+    dependencies=[Depends(require_tenant_scope)],
 )
 def get_doctor_schedule(
     from_date: Optional[date] = Query(None, alias="from"),
@@ -118,6 +127,7 @@ def get_doctor_schedule(
     "/doctor/schedule/{schedule_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete Doctor Schedule Entry",
+    dependencies=[Depends(require_tenant_scope)],
 )
 def delete_doctor_schedule(
     schedule_id: uuid.UUID,
@@ -141,6 +151,7 @@ def delete_doctor_schedule(
     response_model=List[AvailableSlotResponse],
     status_code=status.HTTP_200_OK,
     summary="Get Available Slots for Authenticated Doctor",
+    dependencies=[Depends(require_tenant_scope)],
 )
 def get_doctor_available_slots(
     date: date = Query(..., description="Query date for available slots"),
@@ -191,6 +202,15 @@ def get_public_available_slots(
                 detail=f"Invalid practitioner staff ID format: '{clean_staff_id}'. Expected a valid UUID.",
             ) from exc
 
+    host_ctx = build_host_context(request, db, require_proxy_when_configured=False)
+    norm_slug = (slug or "").strip().lower()
+    if host_ctx.is_proxied and (not host_ctx.is_subdomain or host_ctx.slug != norm_slug):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Requested clinic slug does not match tenant subdomain host.",
+        )
+
+    tenant_id_for_rls: Optional[uuid.UUID] = None
     slug_entry = get_cached_tenant_slug(slug)
     if slug_entry is not None:
         if not slug_entry.get("is_active", True):
@@ -200,13 +220,19 @@ def get_public_available_slots(
             )
         doctor_id = uuid.UUID(slug_entry["doctor_id"])
     else:
-        tenant = get_active_tenant_by_slug(slug, db)
+        tenant = get_active_tenant_by_slug(slug, db, request)
         doctor_id = tenant.doctor.id
+        tenant_id_for_rls = tenant.id
         set_cached_tenant_slug(tenant.slug, doctor_id=doctor_id, is_active=True)
 
     cached_slots = get_cached_slots(doctor_id, date, staff_id=parsed_staff_uuid)
     if cached_slots is not None:
         return [AvailableSlotResponse(**slot) for slot in cached_slots]
+
+    if tenant_id_for_rls is None and db.get_bind().dialect.name == "postgresql":
+        tenant_id_for_rls = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
+    if tenant_id_for_rls is not None:
+        set_db_tenant_context(db, tenant_id_for_rls)
 
     expected_version = get_slot_cache_version(doctor_id)
     slots = schedule_service.generate_available_slots(
@@ -230,6 +256,7 @@ def get_public_available_slots(
     response_model=DoctorWorkingHoursResponse,
     status_code=status.HTTP_200_OK,
     summary="Get Doctor Working Hours & Shifts",
+    dependencies=[Depends(require_tenant_scope)],
 )
 def get_doctor_working_hours(
     current_doctor: Doctor = Depends(get_current_doctor),
@@ -248,6 +275,7 @@ def get_doctor_working_hours(
     response_model=DoctorWorkingHoursResponse,
     status_code=status.HTTP_200_OK,
     summary="Update Doctor Working Hours & Shifts",
+    dependencies=[Depends(require_tenant_scope)],
 )
 @limiter.limit("30/minute")
 def update_doctor_working_hours(

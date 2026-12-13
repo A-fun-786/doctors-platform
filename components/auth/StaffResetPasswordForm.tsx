@@ -21,7 +21,7 @@ import {
   PasswordStrengthChecklist,
   PasswordStrengthMeter,
 } from "@/components/auth/PasswordStrengthChecklist";
-import { resetStaffPasswordWithCode } from "@/lib/api";
+import { getClientTenantBaseDomain, resetStaffPasswordWithCode } from "@/lib/api";
 import {
   applyOtpBackspace,
   applyOtpChange,
@@ -31,7 +31,17 @@ import {
 } from "@/lib/staffReset";
 import { logger } from "@/lib/logger";
 
-export default function StaffResetPasswordForm() {
+export interface StaffResetPasswordFormProps {
+  clinicSlug?: string;
+  clinicName?: string | null;
+  clinicLogoUrl?: string | null;
+}
+
+export default function StaffResetPasswordForm({
+  clinicSlug,
+  clinicName,
+  clinicLogoUrl,
+}: StaffResetPasswordFormProps = {}) {
   const router = useRouter();
   useRedirectIfAuthenticated(true);
   const searchParams = useSearchParams();
@@ -122,6 +132,18 @@ export default function StaffResetPasswordForm() {
       return;
     }
 
+    if (clinicSlug) {
+      const baseDomain = getClientTenantBaseDomain();
+      const expectedSuffix = `@${clinicSlug.toLowerCase()}.${baseDomain}`;
+      const lower = cleanUsername.toLowerCase();
+      if (lower.includes("@") && !lower.endsWith(expectedSuffix)) {
+        setError(
+          `Use your ${clinicName || clinicSlug} User ID ending in ${expectedSuffix}.`
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       logger.action("Auth", "Submitting staff password reset with code", {
@@ -170,8 +192,22 @@ export default function StaffResetPasswordForm() {
 
           <div className="text-center space-y-1.5 pt-1">
             <div className="flex justify-center pb-1">
-              <BrandLogo size="md" />
+              {clinicLogoUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={clinicLogoUrl}
+                  alt={clinicName || clinicSlug || "Clinic"}
+                  className="h-12 w-12 rounded-xl object-cover border border-slate-200 shadow-xs"
+                />
+              ) : (
+                <BrandLogo size="md" />
+              )}
             </div>
+            {clinicName && (
+              <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">
+                {clinicName}
+              </p>
+            )}
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">
               Set Up or Reset Staff Password
             </h1>
@@ -214,7 +250,11 @@ export default function StaffResetPasswordForm() {
                     setUsername(e.target.value);
                     if (error) setError(null);
                   }}
-                  placeholder="e.g. name@clinicname.gosmartclinic.com"
+                  placeholder={
+                    clinicSlug
+                      ? `e.g. name@${clinicSlug}.${getClientTenantBaseDomain()}`
+                      : `e.g. name@clinic.${getClientTenantBaseDomain()}`
+                  }
                   className="w-full h-11 pl-11 pr-3.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
                 />
               </div>

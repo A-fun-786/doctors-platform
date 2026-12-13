@@ -7,6 +7,7 @@ from sqlalchemy import select, func, and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
@@ -18,6 +19,7 @@ from app.schemas.staff import (
     StaffMemberUpdate,
     StaffSummaryMetricsResponse,
 )
+from app.services.audit_service import record_audit_event
 
 logger = get_logger("staff_service")
 
@@ -25,25 +27,76 @@ HONORIFICS = {
     "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
     "prof", "prof.", "nurse", "sister", "brother"
 }
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+(?::\d{1,5})?)?$")
 
 
 def sanitize_clinic_slug(clinic_name: Optional[str], tenant_slug: Optional[str] = None) -> str:
-    """Normalize clinic name (or tenant slug) into a compact lowercase alphanumeric domain label."""
-    raw = (clinic_name or "").strip() or (tenant_slug or "").strip() or "clinic"
+    """Normalize tenant slug (preferred) or clinic name into a lowercase domain label."""
+    if tenant_slug and tenant_slug.strip():
+        slug_clean = re.sub(r"[^a-z0-9-]+", "-", tenant_slug.strip().lower()).strip("-")[:40]
+        if slug_clean:
+            return slug_clean
+    raw = (clinic_name or "").strip() or "clinic"
     cleaned = re.sub(r"[^a-z0-9]+", "", raw.lower())[:30]
     return cleaned or "clinic"
+
+
+def resolve_staff_domain(
+    tenant_slug: Optional[str] = None,
+    clinic_name: Optional[str] = None,
+    base_domain: Optional[str] = None,
+) -> str:
+    """Return the locked `@{slug}.{TENANT_BASE_DOMAIN}` domain suffix for staff User IDs."""
+    cfg = get_settings()
+    if tenant_slug and tenant_slug.strip():
+        effective_base = (base_domain or cfg.TENANT_BASE_DOMAIN or "gosmartclinic.com").strip().lower()
+        return f"{sanitize_clinic_slug(None, tenant_slug)}.{effective_base}"
+    effective_base = (base_domain or "gosmartclinic.com").strip().lower()
+    return f"{sanitize_clinic_slug(clinic_name, None)}.{effective_base}"
+
+
+def _lock_custom_username_to_domain(raw_username: str, expected_domain: str) -> str:
+    """Validate and lock a custom staff User ID strictly to `@{expected_domain}`."""
+    cleaned = raw_username.strip().lower()
+    if not (3 <= len(cleaned) <= 150 and USERNAME_REGEX.match(cleaned)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"User ID must be between 3 and 150 characters (e.g. name@{expected_domain}).",
+        )
+    if "@" in cleaned:
+        local_part, dom_part = cleaned.split("@", 1)
+        if not local_part:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Staff User ID cannot start with '@'.",
+            )
+        if dom_part != expected_domain.lower():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Staff User ID must use this clinic's domain (@{expected_domain}).",
+            )
+        locked = f"{local_part}@{expected_domain.lower()}"
+    else:
+        locked = f"{cleaned}@{expected_domain.lower()}"
+
+    if len(locked) > 150 or not USERNAME_REGEX.match(locked):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"User ID must be between 3 and 150 characters (e.g. name@{expected_domain}).",
+        )
+    return locked
 
 
 def generate_username_candidates(
     full_name: str,
     clinic_name: Optional[str] = None,
     tenant_slug: Optional[str] = None,
+    base_domain: Optional[str] = None,
 ) -> List[str]:
     """
-    Generate candidate staff User IDs using Issue #108 format:
-    Default: name@clinicname.gosmartclinic.com
-    On collision within clinic: name1@clinicname.gosmartclinic.com, name2@clinicname.gosmartclinic.com, ...
+    Generate candidate staff User IDs locked to `@{tenant.slug}.{TENANT_BASE_DOMAIN}`:
+    Default: name@{slug}.{base_domain}
+    On collision: name1@{slug}.{base_domain}, name2@{slug}.{base_domain}, ...
     Guarantees every candidate is 3-150 chars and matches USERNAME_REGEX.
     """
     raw_tokens = re.findall(r"[a-zA-Z0-9]+", (full_name or "").lower())
@@ -56,8 +109,11 @@ def generate_username_candidates(
     else:
         local_base = f"{tokens[0][:14]}.{tokens[-1][:14]}"
 
-    clinic_slug = sanitize_clinic_slug(clinic_name, tenant_slug)
-    domain = f"{clinic_slug}.gosmartclinic.com"
+    domain = resolve_staff_domain(
+        tenant_slug=tenant_slug,
+        clinic_name=clinic_name,
+        base_domain=base_domain,
+    )
 
     raw_candidates: List[str] = [f"{local_base}@{domain}"]
     for i in range(1, 200):
@@ -84,7 +140,7 @@ def generate_unique_staff_username(
     Generate the next available unique User ID for a staff member in the format
     name@clinicname.gosmartclinic.com (with incremental numbers on collision).
     """
-    if clinic_name is None and tenant_slug is None and doctor_id is not None:
+    if tenant_slug is None and doctor_id is not None:
         tenant = db.scalar(select(Tenant).where(Tenant.doctor_id == doctor_id))
         if tenant:
             clinic_name = tenant.clinic_name
@@ -107,8 +163,8 @@ def generate_unique_staff_username(
             if candidate.lower() not in existing:
                 return candidate
 
-    clinic_slug = sanitize_clinic_slug(clinic_name, tenant_slug)
-    return f"staff.{uuid.uuid4().hex[:6]}@{clinic_slug}.gosmartclinic.com"
+    domain = resolve_staff_domain(tenant_slug=tenant_slug, clinic_name=clinic_name)
+    return f"staff.{uuid.uuid4().hex[:6]}@{domain}"
 
 
 def _escape_like(value: str) -> str:
@@ -171,16 +227,14 @@ class StaffService:
         self, doctor_id: uuid.UUID, data: StaffMemberCreate
     ) -> StaffMember:
         email = data.email.strip().lower() if data.email else None
+        tenant = self.db.scalar(select(Tenant).where(Tenant.doctor_id == doctor_id))
+        tenant_slug = tenant.slug if tenant is not None else "clinic"
+        expected_domain = resolve_staff_domain(tenant_slug=tenant_slug)
 
-        # User ID assignment & uniqueness validation
+        # User ID assignment & uniqueness validation (strictly locked to @{tenant.slug}.{TENANT_BASE_DOMAIN})
         auto_generated_username = False
         if data.username and data.username.strip():
-            username = data.username.strip().lower()
-            if not (3 <= len(username) <= 150 and USERNAME_REGEX.match(username)):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="User ID must be between 3 and 150 characters (e.g. name@clinicname.gosmartclinic.com).",
-                )
+            username = _lock_custom_username_to_domain(data.username, expected_domain)
             existing_user = self.db.scalar(
                 select(StaffMember).where(func.lower(StaffMember.username) == username)
             )
@@ -192,7 +246,7 @@ class StaffService:
         else:
             auto_generated_username = True
             username = generate_unique_staff_username(
-                self.db, data.full_name, doctor_id=doctor_id
+                self.db, data.full_name, doctor_id=doctor_id, tenant_slug=tenant_slug
             )
 
         # Validate email uniqueness against any active login-enabled staff account or doctor
@@ -221,6 +275,7 @@ class StaffService:
 
         staff = StaffMember(
             doctor_id=doctor_id,
+            tenant_id=tenant.id if tenant is not None else None,
             full_name=data.full_name.strip(),
             username=username,
             email=email,
@@ -240,6 +295,20 @@ class StaffService:
             token_version=1,
         )
         self.db.add(staff)
+        if tenant is not None:
+            record_audit_event(
+                self.db,
+                tenant_id=tenant.id,
+                actor_type="doctor",
+                actor_id=doctor_id,
+                action="staff_created",
+                metadata={
+                    "staff_name": staff.full_name,
+                    "role": staff.role,
+                    "username": staff.username,
+                    "can_login": staff.can_login,
+                },
+            )
         try:
             self.db.commit()
             self.db.refresh(staff)
@@ -285,16 +354,16 @@ class StaffService:
 
         update_dict = data.model_dump(exclude_unset=True)
 
-        # Handle username update
+        tenant = self.db.scalar(select(Tenant).where(Tenant.doctor_id == doctor_id))
+        tenant_slug = tenant.slug if tenant is not None else "clinic"
+        expected_domain = resolve_staff_domain(tenant_slug=tenant_slug)
+        previous_role = staff.role
+
+        # Handle username update (strictly locked to @{tenant.slug}.{TENANT_BASE_DOMAIN})
         if "username" in update_dict:
             new_username = update_dict.pop("username")
             if new_username:
-                new_username = new_username.strip().lower()
-                if not (3 <= len(new_username) <= 150 and USERNAME_REGEX.match(new_username)):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="User ID must be between 3 and 150 characters (e.g. name@clinicname.gosmartclinic.com).",
-                    )
+                new_username = _lock_custom_username_to_domain(new_username, expected_domain)
                 existing = self.db.scalar(
                     select(StaffMember).where(
                         and_(
@@ -384,6 +453,34 @@ class StaffService:
         if "role" in update_dict and not staff.is_doctor:
             if "speciality" not in update_dict:
                 staff.speciality = None
+
+        if tenant is not None:
+            if "role" in update_dict and staff.role != previous_role:
+                record_audit_event(
+                    self.db,
+                    tenant_id=tenant.id,
+                    actor_type="doctor",
+                    actor_id=doctor_id,
+                    action="staff_role_changed",
+                    metadata={
+                        "staff_id": str(staff.id),
+                        "old_role": previous_role,
+                        "new_role": staff.role,
+                    },
+                )
+            if should_bump_token_version:
+                record_audit_event(
+                    self.db,
+                    tenant_id=tenant.id,
+                    actor_type="doctor",
+                    actor_id=doctor_id,
+                    action="staff_deactivated",
+                    metadata={
+                        "staff_id": str(staff.id),
+                        "status": staff.status,
+                        "can_login": bool(staff.can_login),
+                    },
+                )
 
         try:
             self.db.commit()

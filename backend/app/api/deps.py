@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import uuid
 from typing import Optional
 from fastapi import Depends, HTTPException, status, Request
@@ -8,14 +9,35 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
 from app.core.csrf import validate_cookie_csrf
-from app.core.database import get_db
+from app.core.database import get_db, set_db_tenant_context
+from app.core.host_context import HostContext, build_host_context
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
+from app.models.tenant_domain import TenantDomain
 
 # HTTP Bearer token extractor (auto_error=False allows HttpOnly cookie fallback)
 security_scheme = HTTPBearer(auto_error=False)
+
+
+def resolve_host_tenant(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> HostContext:
+    """
+    Validate Edge proxy signature (when `PROXY_SHARED_SECRET` is configured), classify
+    apex vs subdomain from `X-GSC-Tenant-Host`, resolve the subdomain's `Tenant`, and
+    bind transaction-local Postgres RLS context on subdomain pre-auth routes.
+    """
+    ctx = build_host_context(
+        request,
+        db,
+        require_proxy_when_configured=True,
+    )
+    if ctx.tenant is not None:
+        set_db_tenant_context(db, ctx.tenant.id)
+    return ctx
 
 
 def get_current_doctor(
@@ -25,37 +47,92 @@ def get_current_doctor(
 ) -> Doctor:
     """
     Dependency that extracts the JWT token from Authorization: Bearer or HttpOnly cookie,
-    validates the token, and returns the active Doctor for the tenant context.
-    If a staff member is authenticated, returns their clinic Doctor with
-    _current_staff attached so multi-tenant operations scoped to doctor.id work seamlessly.
+    validates `tenant_id`, `scope`, `token_version`, and host-tenant match, binds Postgres RLS
+    context, and returns the active Doctor for the tenant context.
     """
+    cfg = get_settings()
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    session_mismatch_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Session does not belong to this clinic.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    is_auth_route = request.url.path.startswith("/api/v1/auth")
+    host_ctx = build_host_context(
+        request,
+        db,
+        settings_obj=cfg,
+        require_proxy_when_configured=is_auth_route,
+    )
+
     bearer_token = credentials.credentials if credentials and credentials.credentials else None
-    cookie_token = request.cookies.get(get_settings().ACCESS_COOKIE_NAME) if not bearer_token else None
+    cookie_token = request.cookies.get(cfg.access_cookie_name) if not bearer_token else None
     token = bearer_token or cookie_token
     if not token:
         raise credentials_exception
     if cookie_token and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
         validate_cookie_csrf(request)
-    
+
     try:
         payload = decode_access_token(token)
-        sub_str: str = payload.get("sub")
-        if sub_str is None:
+        sub_str: Optional[str] = payload.get("sub")
+        if not sub_str:
             raise credentials_exception
-        user_id = uuid.UUID(sub_str)
+        user_id = uuid.UUID(str(sub_str))
         user_type: str = payload.get("user_type", "doctor")
         if user_type not in ("doctor", "staff"):
             raise credentials_exception
     except (jwt.PyJWTError, ValueError, TypeError):
         raise credentials_exception
 
+    # Validate token_version claim first (preserving Issue #34 exact 401 message)
+    jwt_token_version = payload.get("token_version")
+    if (
+        isinstance(jwt_token_version, bool)
+        or not isinstance(jwt_token_version, int)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Credentials have changed. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Validate required scope & tenant_id claims (FR-10)
+    jwt_scope = payload.get("scope")
+    if jwt_scope not in ("tenant", "owner_portal"):
+        raise credentials_exception
+
+    raw_jwt_tenant_id = payload.get("tenant_id")
+    if not raw_jwt_tenant_id or not isinstance(raw_jwt_tenant_id, str):
+        raise credentials_exception
+    try:
+        jwt_tenant_uuid = uuid.UUID(raw_jwt_tenant_id)
+    except (ValueError, TypeError):
+        raise credentials_exception
+
+    # Enforce host <-> scope / tenant_id isolation when proxied
+    if host_ctx.is_proxied:
+        if jwt_scope == "owner_portal":
+            if user_type != "doctor" or not host_ctx.is_apex:
+                raise session_mismatch_exception
+        else:  # jwt_scope == "tenant"
+            if (
+                not host_ctx.is_subdomain
+                or host_ctx.tenant is None
+                or host_ctx.tenant.id != jwt_tenant_uuid
+            ):
+                raise session_mismatch_exception
+
     # Handle Staff Member authentication
     if user_type == "staff":
+        if jwt_scope != "tenant":
+            raise credentials_exception
+
         staff = (
             db.query(StaffMember)
             .options(joinedload(StaffMember.doctor).joinedload(Doctor.tenant))
@@ -75,17 +152,15 @@ def get_current_doctor(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        jwt_token_version = payload.get("token_version")
-        if (
-            isinstance(jwt_token_version, bool)
-            or not isinstance(jwt_token_version, int)
-            or jwt_token_version is None or staff.token_version != jwt_token_version
-        ):
+        if staff.token_version != jwt_token_version:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Credentials have changed. Please log in again.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+
+        if staff.tenant_id != jwt_tenant_uuid:
+            raise session_mismatch_exception
 
         doctor = staff.doctor
         if doctor is None or not doctor.is_active:
@@ -95,15 +170,19 @@ def get_current_doctor(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+        set_db_tenant_context(db, staff.tenant_id)
+
         request.state.actor_type = "staff"
         request.state.actor_id = str(staff.id)
         request.state.actor_role = staff.role
         request.state.tenant_doctor_id = str(doctor.id)
+        request.state.tenant_id = str(staff.tenant_id)
         structlog.contextvars.bind_contextvars(
             actor_type="staff",
             actor_id=str(staff.id),
             actor_role=staff.role,
             tenant_doctor_id=str(doctor.id),
+            tenant_id=str(staff.tenant_id),
         )
 
         if staff.must_change_password:
@@ -122,6 +201,8 @@ def get_current_doctor(
         doctor._current_staff = staff
         doctor._is_staff = True
         doctor._staff_id = staff.id
+        doctor._token_scope = jwt_scope
+        doctor._jwt_tenant_id = jwt_tenant_uuid
         return doctor
 
     # Handle Doctor Owner authentication
@@ -140,32 +221,94 @@ def get_current_doctor(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    jwt_token_version = payload.get("token_version")
-    if (
-        isinstance(jwt_token_version, bool)
-        or not isinstance(jwt_token_version, int)
-        or int(doctor.token_version or 1) != jwt_token_version
-    ):
+    if int(doctor.token_version or 1) != jwt_token_version:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Credentials have changed. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if doctor.tenant is not None:
+        if doctor.tenant.id != jwt_tenant_uuid:
+            raise session_mismatch_exception
+        set_db_tenant_context(db, doctor.tenant.id)
+    elif host_ctx.is_proxied:
+        raise credentials_exception
+
     request.state.actor_type = "doctor"
     request.state.actor_id = str(doctor.id)
     request.state.actor_role = "Clinic Admin"
     request.state.tenant_doctor_id = str(doctor.id)
+    if doctor.tenant is not None:
+        request.state.tenant_id = str(doctor.tenant.id)
     structlog.contextvars.bind_contextvars(
         actor_type="doctor",
         actor_id=str(doctor.id),
         actor_role="Clinic Admin",
         tenant_doctor_id=str(doctor.id),
+        tenant_id=str(doctor.tenant.id) if doctor.tenant is not None else None,
     )
 
     doctor._current_staff = None
     doctor._is_staff = False
+    doctor._token_scope = jwt_scope
+    doctor._jwt_tenant_id = jwt_tenant_uuid
     return doctor
+
+
+def require_tenant_scope(
+    current_doctor: Doctor = Depends(get_current_doctor),
+) -> Doctor:
+    """
+    Guard operational clinic dashboard endpoints:
+    1. Rejects main-domain `owner_portal` tokens with 403 Forbidden.
+    2. Rejects `suspended`, `pending`, or `deleted` clinic workspaces with 403 Forbidden.
+    """
+    if getattr(current_doctor, "_token_scope", None) != "tenant":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner portal sessions cannot access operational clinic endpoints.",
+        )
+    if current_doctor.tenant is not None and current_doctor.tenant.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Service not available. This clinic's account is currently inactive.",
+        )
+    return current_doctor
+
+
+def require_owner_portal_scope(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_doctor: Doctor = Depends(get_current_doctor),
+) -> Doctor:
+    """
+    Guard main-domain `/api/v1/owner/*` endpoints:
+    Requires an authenticated clinic owner holding `scope == 'owner_portal'` on the apex host.
+    """
+    host_ctx = build_host_context(
+        request,
+        db,
+        require_proxy_when_configured=True,
+    )
+    if host_ctx.is_proxied and not host_ctx.is_apex:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner insights endpoints are only available on the main domain.",
+        )
+    if getattr(current_doctor, "_is_staff", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted to clinic administrator only",
+        )
+    if getattr(current_doctor, "_token_scope", None) != "owner_portal":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner portal authentication scope is required.",
+        )
+    if current_doctor.tenant is not None:
+        set_db_tenant_context(db, current_doctor.tenant.id)
+    return current_doctor
 
 
 def require_doctor_owner(
@@ -196,21 +339,67 @@ def is_staff_doctor(doctor: Doctor) -> bool:
     return staff.is_doctor
 
 
-def get_active_tenant_by_slug(slug: str, db: Session = Depends(get_db)) -> Tenant:
+def get_active_tenant_by_slug(
+    slug: str,
+    db: Session = Depends(get_db),
+    request: Optional[Request] = None,
+) -> Tenant:
     """
-    Dependency & helper that fetches an active Tenant by its slug and validates
-    that an associated doctor practice exists, raising a 404 if not found.
-    Eagerly loads the associated doctor to eliminate lazy-load N+1 queries.
+    Resolve an active Tenant by `slug` for `/api/v1/public/tenants/{slug}/*`:
+    - When proxied from web (`X-GSC-Proxy-Secret` / `X-GSC-Tenant-Host`), enforces `{slug}`
+      matches the verified subdomain host.
+    - Falls back to an unexpired 90-day `tenant_domains` `redirect` row for non-proxied
+      Android APK requests so built mobile apps keep working after a slug rename (FR-5).
+    - Binds Postgres RLS `app.tenant_id` context before returning.
     """
+    cfg = get_settings()
+    norm_slug = (slug or "").strip().lower()
+    is_web_proxied = False
+
+    if request is not None:
+        host_ctx = build_host_context(
+            request,
+            db,
+            settings_obj=cfg,
+            require_proxy_when_configured=False,
+        )
+        if host_ctx.is_proxied:
+            is_web_proxied = True
+            if not host_ctx.is_subdomain or host_ctx.slug != norm_slug:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Requested clinic slug does not match tenant subdomain host.",
+                )
+
     tenant = (
         db.query(Tenant)
         .options(joinedload(Tenant.doctor))
-        .filter(Tenant.slug == slug.lower(), Tenant.status == "active")
+        .filter(Tenant.slug == norm_slug, Tenant.status == "active")
         .first()
     )
+
+    if (tenant is None or tenant.doctor is None) and not is_web_proxied:
+        now = datetime.now(timezone.utc)
+        target_host = cfg.tenant_hostname(norm_slug)
+        dom = (
+            db.query(TenantDomain)
+            .options(joinedload(TenantDomain.tenant).joinedload(Tenant.doctor))
+            .filter(
+                TenantDomain.hostname == target_host,
+                TenantDomain.type == "redirect",
+                TenantDomain.expires_at.isnot(None),
+                TenantDomain.expires_at > now,
+            )
+            .first()
+        )
+        if dom is not None and dom.tenant is not None and dom.tenant.status == "active":
+            tenant = dom.tenant
+
     if not tenant or not tenant.doctor:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Doctor practice with link '{slug}' was not found.",
         )
+
+    set_db_tenant_context(db, tenant.id)
     return tenant

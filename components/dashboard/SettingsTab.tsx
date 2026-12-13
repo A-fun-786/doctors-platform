@@ -16,8 +16,10 @@ import StatusBanner from "@/components/ui/StatusBanner";
 import ClinicViewCard from "./settings/ClinicViewCard";
 import ClinicEditForm from "./settings/ClinicEditForm";
 import WorkingHoursSection from "./settings/WorkingHoursSection";
+import ClinicSubdomainSection from "./settings/ClinicSubdomainSection";
+import SecurityAuditLogSection from "./settings/SecurityAuditLogSection";
 
-export type SettingsSectionId = "clinic" | "working-hours";
+export type SettingsSectionId = "clinic" | "working-hours" | "subdomain" | "audit";
 
 export interface SettingsSectionDefinition {
   id: SettingsSectionId;
@@ -35,6 +37,16 @@ export const SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "working-hours",
     label: "Working Hours",
     description: "Clinic shift timings and weekly closed days.",
+  },
+  {
+    id: "subdomain",
+    label: "Clinic Address",
+    description: "Clinic subdomain workspace and 90-day rename redirect.",
+  },
+  {
+    id: "audit",
+    label: "Security & Audit Log",
+    description: "Activity trail for logins, handoffs, staff, and address changes.",
   },
 ];
 
@@ -426,6 +438,25 @@ export default function SettingsTab({
         onSuccess={showSaveSuccess}
         onError={setSaveError}
       />
+
+      {!isStaff && (
+        <>
+          <hr className="border-0 border-t border-slate-200/80" />
+          <ClinicSubdomainSection
+            currentSlug={
+              clinicSettings?.tenant_slug ||
+              doctor.tenant?.slug ||
+              profile?.tenant_slug ||
+              ""
+            }
+            isStaff={isStaff}
+            onSuccess={showSaveSuccess}
+            onError={(msg) => setSaveError(msg || null)}
+          />
+          <hr className="border-0 border-t border-slate-200/80" />
+          <SecurityAuditLogSection isStaff={isStaff} />
+        </>
+      )}
     </div>
   );
 }

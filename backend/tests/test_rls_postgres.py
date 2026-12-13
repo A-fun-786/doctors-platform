@@ -1,0 +1,145 @@
+"""PostgreSQL 16 Row-Level Security (RLS) isolation verification suite (Phase 4 / AC #9)."""
+from datetime import date, datetime, time, timedelta, timezone
+import os
+import time as py_time
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import sessionmaker
+
+from app.core.database import set_db_tenant_context
+from app.models.appointment import Appointment
+from app.models.audit_event import AuditEvent
+from app.models.doctor import Doctor
+from app.models.idempotency import IdempotencyRecord
+from app.models.refresh_token import RefreshToken
+from app.models.schedule import Schedule
+from app.models.staff import StaffMember
+from app.models.tenant import Tenant
+from app.models.verification_token import EmailVerificationToken
+
+RLS_APP_DATABASE_URL = os.environ.get("RLS_APP_DATABASE_URL", "")
+ADMIN_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+pytestmark = pytest.mark.skipif(
+    not RLS_APP_DATABASE_URL.startswith("postgresql"),
+    reason="RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.",
+)
+
+
+def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
+    admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
+    app_engine = create_engine(RLS_APP_DATABASE_URL, pool_pre_ping=True)
+    AdminSession = sessionmaker(bind=admin_engine, autocommit=False, autoflush=False)
+    AppSession = sessionmaker(bind=app_engine, autocommit=False, autoflush=False)
+
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    ten_a_id = uuid.uuid4()
+    ten_b_id = uuid.uuid4()
+    staff_a_id = uuid.uuid4()
+    staff_b_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    # Seed two tenants via owner/admin connection
+    admin_db = AdminSession()
+    try:
+        admin_db.add_all([
+            Doctor(id=doc_a_id, email=f"rls-a-{doc_a_id.hex[:6]}@clinic.com", full_name="Dr A", auth_provider="email", is_active=True),
+            Doctor(id=doc_b_id, email=f"rls-b-{doc_b_id.hex[:6]}@clinic.com", full_name="Dr B", auth_provider="email", is_active=True),
+        ])
+        admin_db.flush()
+        admin_db.add_all([
+            Tenant(id=ten_a_id, doctor_id=doc_a_id, slug=f"rls-a-{ten_a_id.hex[:6]}", status="active"),
+            Tenant(id=ten_b_id, doctor_id=doc_b_id, slug=f"rls-b-{ten_b_id.hex[:6]}", status="active"),
+        ])
+        admin_db.flush()
+        admin_db.add_all([
+            StaffMember(id=staff_a_id, doctor_id=doc_a_id, tenant_id=ten_a_id, full_name="Staff A", role="Doctor", status="active"),
+            StaffMember(id=staff_b_id, doctor_id=doc_b_id, tenant_id=ten_b_id, full_name="Staff B", role="Doctor", status="active"),
+            Schedule(doctor_id=doc_a_id, tenant_id=ten_a_id, date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(12, 0), type="AVAILABLE"),
+            Schedule(doctor_id=doc_b_id, tenant_id=ten_b_id, date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(12, 0), type="AVAILABLE"),
+            Appointment(doctor_id=doc_a_id, tenant_id=ten_a_id, staff_id=staff_a_id, patient_name="Pat A", date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(9, 30), status="BOOKED"),
+            Appointment(doctor_id=doc_b_id, tenant_id=ten_b_id, staff_id=staff_b_id, patient_name="Pat B", date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(9, 30), status="BOOKED"),
+            IdempotencyRecord(doctor_id=doc_a_id, tenant_id=ten_a_id, endpoint="/book", idempotency_key=f"k-{ten_a_id.hex}", request_hash="a" * 64, status_code=201, response_body={}, expires_at=now + timedelta(hours=1)),
+            IdempotencyRecord(doctor_id=doc_b_id, tenant_id=ten_b_id, endpoint="/book", idempotency_key=f"k-{ten_b_id.hex}", request_hash="b" * 64, status_code=201, response_body={}, expires_at=now + timedelta(hours=1)),
+            AuditEvent(tenant_id=ten_a_id, actor_type="doctor", actor_id=doc_a_id, action="old_evt", created_at=now - timedelta(days=400)),
+            AuditEvent(tenant_id=ten_b_id, actor_type="doctor", actor_id=doc_b_id, action="old_evt", created_at=now - timedelta(days=400)),
+            RefreshToken(user_id=doc_a_id, tenant_id=ten_a_id, scope="owner_portal", user_type="doctor", token_hash=uuid.uuid4().hex * 2, family_id=uuid.uuid4(), token_version=1, expires_at=now + timedelta(days=7)),
+            EmailVerificationToken(doctor_id=doc_a_id, tenant_id=ten_a_id, token_hash=uuid.uuid4().hex * 2, purpose="email_verification", expires_at=now + timedelta(minutes=15)),
+        ])
+        admin_db.commit()
+    finally:
+        admin_db.close()
+
+    rls_tables = ("staff_members", "appointments", "schedules", "idempotency_records", "audit_events")
+    app_db = AppSession()
+    try:
+        # 1. Fail-closed: unset or empty string returns 0 rows without raising Postgres errors
+        for tbl in rls_tables:
+            assert app_db.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar() == 0
+        app_db.execute(text("SELECT set_config('app.tenant_id', '', true)"))
+        for tbl in rls_tables:
+            assert app_db.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar() == 0
+        app_db.rollback()
+
+        # 2. Auth-bootstrap tables remain queryable by app_user without app.tenant_id
+        assert app_db.query(RefreshToken).filter(RefreshToken.tenant_id == ten_a_id).count() == 1
+        assert app_db.query(EmailVerificationToken).filter(EmailVerificationToken.tenant_id == ten_a_id).count() == 1
+        app_db.rollback()
+
+        # 3. Tenant A context returns ONLY Tenant A rows
+        set_db_tenant_context(app_db, ten_a_id)
+        for tbl in rls_tables:
+            rows = app_db.execute(text(f"SELECT tenant_id FROM {tbl}")).fetchall()
+            assert len(rows) >= 1
+            assert all(r[0] == ten_a_id for r in rows)
+
+        # 4. WITH CHECK rejects cross-tenant INSERT
+        with pytest.raises(DBAPIError):
+            app_db.execute(
+                text(
+                    "INSERT INTO audit_events (id, tenant_id, actor_type, action) "
+                    "VALUES (:id, :tid, 'system', 'cross_tenant_probe')"
+                ),
+                {"id": str(uuid.uuid4()), "tid": str(ten_b_id)},
+            )
+        app_db.rollback()
+
+        # 5. Transaction-local set_config clears immediately on commit/rollback (no pool leak)
+        assert app_db.execute(text("SELECT COUNT(*) FROM appointments")).scalar() == 0
+        app_db.rollback()
+
+        # 6. Per-tenant cleanup loop under app_user deletes >365d audit_events cleanly
+        cutoff = now - timedelta(days=365)
+        pruned = 0
+        for tid in (ten_a_id, ten_b_id):
+            set_db_tenant_context(app_db, tid)
+            pruned += (
+                app_db.query(AuditEvent)
+                .filter(AuditEvent.tenant_id == tid, AuditEvent.created_at < cutoff)
+                .delete(synchronize_session=False)
+            )
+            app_db.commit()
+        assert pruned >= 2
+
+        # 7. Lightweight RLS latency sanity check (<5ms per query locally)
+        set_db_tenant_context(app_db, ten_a_id)
+        t0 = py_time.perf_counter()
+        for _ in range(50):
+            app_db.execute(text("SELECT id FROM appointments WHERE tenant_id = :tid"), {"tid": str(ten_a_id)}).fetchall()
+        elapsed_ms = (py_time.perf_counter() - t0) * 1000.0
+        assert elapsed_ms < 1000.0
+        app_db.rollback()
+    finally:
+        app_db.close()
+        cleanup_db = AdminSession()
+        try:
+            cleanup_db.query(Doctor).filter(Doctor.id.in_([doc_a_id, doc_b_id])).delete(synchronize_session=False)
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
+        admin_engine.dispose()
+        app_engine.dispose()

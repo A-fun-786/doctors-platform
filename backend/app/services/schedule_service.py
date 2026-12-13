@@ -9,6 +9,7 @@ from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
+from app.models.tenant import Tenant
 from app.schemas.schedule import ScheduleCreateRequest, get_shifts_for_day, resolve_doctor_working_hours
 
 
@@ -87,10 +88,12 @@ def create_schedule_entries(
                         detail=f"Overlapping AVAILABLE schedule window detected on date {entry_date}",
                     )
 
+    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
     created_records: List[Schedule] = []
     for entry in entries:
         record = Schedule(
             doctor_id=doctor_id,
+            tenant_id=tenant_id,
             date=entry.date,
             start_time=entry.start_time,
             end_time=entry.end_time,

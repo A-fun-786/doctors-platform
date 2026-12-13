@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.core.storage import resolve_storage_url
@@ -26,7 +26,7 @@ FORBIDDEN_EMAIL_SUBSTRINGS = ["'", '"', "<", ">", ";", "--", "/*", "*/", "\\"]
 EMAIL_REGEX = re.compile(
     r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$"
 )
-USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$")
+USERNAME_REGEX = re.compile(r"^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+(?::\d{1,5})?)?$")
 
 COMMON_BREACHED_PASSWORDS = {
     "password",
@@ -189,6 +189,7 @@ def sanitize_phone(phone: Optional[str]) -> Optional[str]:
 class GoogleAuthRequest(BaseModel):
     """Payload sent by frontend containing Google ID Token."""
     credential: str
+    target_slug: Optional[str] = None
 
 
 class EmailRegisterRequest(BaseModel):
@@ -229,15 +230,17 @@ class EmailLoginRequest(BaseModel):
     email: str  # Functions as identifier: User ID (staff) or Email (admin/default)
     password: str
     portal_type: Optional[str] = None
+    login_tab: Optional[Literal["staff", "owner"]] = None
 
     @model_validator(mode="after")
     def validate_identifier(self) -> "EmailLoginRequest":
         cleaned = self.email.strip().lower()
-        if self.portal_type == "staff":
+        effective_tab = self.login_tab or ("staff" if self.portal_type == "staff" else None)
+        if effective_tab == "staff":
             if not (3 <= len(cleaned) <= 150 and USERNAME_REGEX.match(cleaned)):
                 raise ValueError("Invalid User ID or password")
         else:
-            # Default and Admin portals require a valid RFC-compliant email address
+            # Default and Owner portals require a valid RFC-compliant email address
             validate_email_id(cleaned)
         self.email = cleaned
         return self
@@ -322,6 +325,7 @@ class TenantResponse(BaseModel):
 
     id: uuid.UUID
     slug: str
+    status: str = "active"
     clinic_name: Optional[str] = None
     location: Optional[str] = None
     clinic_phone: Optional[str] = None
@@ -415,6 +419,8 @@ class AuthResponse(BaseModel):
     tenant: TenantResponse
     verification_email_sent: Optional[bool] = None
     verification_email_queued: Optional[bool] = None
+    handoff_code: Optional[str] = None
+    redirect_url: Optional[str] = None
 
     _refresh_token: Optional[str] = PrivateAttr(default=None)
     _cookie_access_token: Optional[str] = PrivateAttr(default=None)
@@ -454,8 +460,23 @@ class DoctorMeResponse(BaseModel):
     staff_id: Optional[uuid.UUID] = None
     can_manage_staff: Optional[bool] = True
     must_change_password: Optional[bool] = False
+    scope: Optional[str] = None
 
     @field_validator("avatar_url", mode="after")
     @classmethod
     def resolve_avatar_url(cls, v: Optional[str]) -> Optional[str]:
         return resolve_storage_url(v, prefix="avatars/")
+
+
+class HandoffCreateRequest(BaseModel):
+    target_scope: Optional[Literal["tenant", "owner_portal"]] = None
+
+
+class HandoffCreateResponse(BaseModel):
+    code: str
+    redirect_url: str
+    expires_in: int = 60
+
+
+class HandoffRedeemRequest(BaseModel):
+    code: str = Field(..., min_length=16, max_length=256)

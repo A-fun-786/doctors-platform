@@ -77,15 +77,31 @@ export function sanitizeClinicSlug(clinicName?: string | null, tenantSlug?: stri
   return cleaned || "clinic";
 }
 
-/** Derive a preview staff User ID in `name@clinicname.gosmartclinic.com` format. */
+export function getStaffBaseDomain(): string {
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "").trim().toLowerCase();
+  if (envBase) return envBase.replace(/\.+$/, "");
+  if (typeof window !== "undefined") {
+    const host = window.location.host.toLowerCase();
+    if (host.includes("localhost:3000")) return "localhost:3000";
+    if (host.endsWith("staging.gosmartclinic.com")) return "staging.gosmartclinic.com";
+  }
+  return "gosmartclinic.com";
+}
+
+/** Derive a preview staff User ID in `name@{slug}.{base_domain}` format. */
 export function derivePreviewUsername(
   fullName: string,
   clinicName?: string | null,
   tenantSlug?: string | null
 ): string {
   const raw = (fullName || "").toLowerCase().trim();
-  const clinicSlug = sanitizeClinicSlug(clinicName, tenantSlug);
-  const domain = `${clinicSlug}.gosmartclinic.com`;
+  const baseDomain = getStaffBaseDomain();
+  const cleanTenantSlug = (tenantSlug || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "");
+  const clinicDomainLabel = cleanTenantSlug || sanitizeClinicSlug(clinicName, tenantSlug);
+  const domain = `${clinicDomainLabel}.${baseDomain}`;
   if (!raw) return `username@${domain}`;
   const tokens = raw.match(/[a-z0-9]+/g) || [];
   const filtered = tokens.filter((t) => !HONORIFICS.has(t));

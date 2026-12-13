@@ -19,6 +19,8 @@ export interface ServicesConfig {
 export interface Tenant {
   id: string;
   slug: string;
+  status?: "pending" | "active" | "suspended" | "deleted";
+  slug_changed_at?: string | null;
   clinic_name?: string | null;
   location?: string | null;
   clinic_phone?: string | null;
@@ -53,6 +55,8 @@ export interface AuthResponse {
   tenant: Tenant;
   verification_email_sent?: boolean;
   verification_email_queued?: boolean;
+  handoff_code?: string | null;
+  redirect_url?: string | null;
 }
 
 export interface DoctorMeResponse {
@@ -74,6 +78,7 @@ export interface DoctorMeResponse {
   staff_id?: string | null;
   can_manage_staff?: boolean;
   must_change_password?: boolean;
+  scope?: "tenant" | "owner_portal";
 }
 
 export interface DoctorProfileResponse {
@@ -523,6 +528,8 @@ export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
 }
 
 export class SilentAuthError extends Error {
+  readonly status = 401;
+
   constructor(message = "Session unauthenticated") {
     super(message);
     this.name = "SilentAuthError";
@@ -622,7 +629,51 @@ export async function refreshSession(
  * Revoke the server-side refresh token family, clear HttpOnly cookies,
  * clean up any legacy storage keys, and notify open tabs.
  */
-export async function logoutSession(): Promise<void> {
+export function getClientTenantBaseDomain(): string {
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "").trim().toLowerCase();
+  if (envBase) return envBase.replace(/\.+$/, "");
+  if (typeof window !== "undefined") {
+    const host = window.location.host.toLowerCase();
+    if (host.includes("localhost:3000")) return "localhost:3000";
+    if (host.endsWith("staging.gosmartclinic.com")) return "staging.gosmartclinic.com";
+    if (host.endsWith("gosmartclinic.com")) return "gosmartclinic.com";
+    return host;
+  }
+  return process.env.NODE_ENV === "production" ? "gosmartclinic.com" : "localhost:3000";
+}
+
+function resolveOriginForHost(host: string): string {
+  const lower = host.trim().toLowerCase();
+  const isLocal =
+    lower === "localhost" ||
+    lower.startsWith("localhost:") ||
+    lower.endsWith(".localhost") ||
+    lower.includes(".localhost:") ||
+    lower === "127.0.0.1" ||
+    lower.startsWith("127.0.0.1:");
+  const proto = isLocal
+    ? "http:"
+    : typeof window !== "undefined"
+      ? window.location.protocol
+      : "https:";
+  return `${proto}//${lower}`;
+}
+
+export function buildClinicSubdomainUrl(slug: string, path = "/"): string {
+  const base = getClientTenantBaseDomain();
+  const cleanSlug = slug.trim().toLowerCase();
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${resolveOriginForHost(`${cleanSlug}.${base}`)}${cleanPath}`;
+}
+
+export function buildApexDomainUrl(path = "/"): string {
+  const base = getClientTenantBaseDomain();
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${resolveOriginForHost(base)}${cleanPath}`;
+}
+
+export async function logoutSession(options?: { everywhere?: boolean }): Promise<void> {
+  const everywhere = Boolean(options?.everywhere);
   try {
     await fetchWithTimeout(
       `${API_URL}/api/v1/auth/logout`,
@@ -630,9 +681,11 @@ export async function logoutSession(): Promise<void> {
         method: "POST",
         credentials: "include",
         headers: {
+          "Content-Type": "application/json",
           "X-Session-ID": logger.getSessionId(),
           "X-Requested-With": "XMLHttpRequest",
         },
+        body: JSON.stringify({ everywhere }),
       },
       DEFAULT_MUTATION_TIMEOUT_MS
     );
@@ -716,11 +769,13 @@ async function fetchWithTimeout(
 
 export class ApiError extends Error {
   status: number;
+  detail?: unknown;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, detail?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -878,8 +933,10 @@ export async function apiFetch<T = unknown>(
         }
 
         let errorDetail = `Request failed with status ${response.status}`;
+        let rawDetail: unknown = undefined;
         try {
           const errorData = await response.json();
+          rawDetail = errorData?.detail;
           if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
             errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
           } else if (errorData?.detail) {
@@ -890,6 +947,12 @@ export async function apiFetch<T = unknown>(
               errorDetail = firstErr?.msg
                 ? firstErr.msg.replace(/^Value error,\s*/i, "")
                 : JSON.stringify(errorData.detail);
+            } else if (
+              typeof errorData.detail === "object" &&
+              errorData.detail !== null &&
+              typeof (errorData.detail as { message?: unknown }).message === "string"
+            ) {
+              errorDetail = (errorData.detail as { message: string }).message;
             } else {
               errorDetail = JSON.stringify(errorData.detail);
             }
@@ -935,7 +998,7 @@ export async function apiFetch<T = unknown>(
           );
         }
 
-        throw new ApiError(errorDetail, response.status);
+        throw new ApiError(errorDetail, response.status, rawDetail);
       }
 
       logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
@@ -959,6 +1022,7 @@ export async function apiFetch<T = unknown>(
     if (
       err instanceof Error &&
       !(err instanceof ApiError) &&
+      !(err instanceof SilentAuthError) &&
       !err.message.includes("Session expired")
     ) {
       logger.error(
@@ -975,10 +1039,16 @@ export async function apiFetch<T = unknown>(
 /**
  * Authenticate or register a doctor using a Google ID token.
  */
-export async function authenticateWithGoogle(credential: string): Promise<AuthResponse> {
+export async function authenticateWithGoogle(
+  credential: string,
+  targetSlug?: string
+): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/google", {
     method: "POST",
-    body: JSON.stringify({ credential }),
+    body: JSON.stringify({
+      credential,
+      ...(targetSlug ? { target_slug: targetSlug } : {}),
+    }),
   });
   clearLegacyAuthStorage();
   broadcastAuthSessionEvent("login", {
@@ -1147,11 +1217,17 @@ export async function resetPassword(
 export async function loginWithEmail(
   email: string,
   password: string,
-  portalType?: "admin" | "staff"
+  portalType?: "admin" | "staff",
+  loginTab?: "staff" | "owner"
 ): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password, portal_type: portalType }),
+    body: JSON.stringify({
+      email,
+      password,
+      portal_type: portalType,
+      ...(loginTab ? { login_tab: loginTab } : {}),
+    }),
   });
   clearLegacyAuthStorage();
   broadcastAuthSessionEvent("login", {
@@ -1918,4 +1994,262 @@ export async function deleteStaffMember(staffId: string): Promise<void> {
     method: "DELETE",
     requireAuth: true,
   });
+}
+
+// ==========================================
+// Subdomain Branding, Handoff, Owner Insights & Slug Lifecycle
+// ==========================================
+
+export interface PublicTenantBrandingResponse {
+  slug: string;
+  status: "active" | "suspended";
+  clinic_name?: string | null;
+  clinic_logo_url?: string | null;
+  clinic_phone?: string | null;
+}
+
+export async function getPublicTenantBranding(): Promise<PublicTenantBrandingResponse> {
+  return apiFetch<PublicTenantBrandingResponse>("/api/v1/public/tenant-branding", {
+    method: "GET",
+  });
+}
+
+export interface AuthHandoffCreateResponse {
+  code: string;
+  redirect_url: string;
+  expires_in: number;
+}
+
+export async function createAuthHandoff(
+  targetScope: "tenant" | "owner_portal" = "tenant"
+): Promise<AuthHandoffCreateResponse> {
+  return apiFetch<AuthHandoffCreateResponse>("/api/v1/auth/handoff", {
+    method: "POST",
+    requireAuth: true,
+    body: JSON.stringify({ target_scope: targetScope }),
+  });
+}
+
+export async function redeemAuthHandoff(code: string): Promise<AuthResponse> {
+  const data = await apiFetch<AuthResponse>("/api/v1/auth/handoff/redeem", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
+  return data;
+}
+
+export interface OwnerInsightsKpis {
+  appointments_today: number;
+  appointments_7d: number;
+  appointments_30d: number;
+  booked_30d: number;
+  completed_30d: number;
+  cancelled_30d: number;
+  completion_rate_30d: number;
+  active_staff_count: number;
+  active_doctors_count: number;
+  staff_utilisation_30d: number;
+}
+
+export interface OwnerClinicProfileSummary {
+  tenant_id: string;
+  clinic_name?: string | null;
+  location?: string | null;
+  clinic_phone?: string | null;
+  clinic_logo_url?: string | null;
+  slug: string;
+  clinic_url?: string | null;
+}
+
+export interface OwnerInsightsResponse {
+  status: "pending" | "active" | "suspended" | "deleted";
+  onboarding_completed: boolean;
+  suggested_slugs: string[];
+  clinic: OwnerClinicProfileSummary;
+  services: OwnerServicesFlags;
+  kpis: OwnerInsightsKpis;
+}
+
+export interface OwnerOnboardingPayload {
+  clinic_name: string;
+  location: string;
+  clinic_phone: string;
+  slug: string;
+}
+
+export interface OwnerOnboardingResponse {
+  tenant_id: string;
+  status: "active";
+  clinic_name: string;
+  location: string;
+  clinic_phone: string;
+  slug: string;
+  clinic_url: string;
+}
+
+export interface OwnerServicesUpdatePayload {
+  service_appointment?: boolean;
+  service_video_consultation?: boolean;
+  service_medicine_inventory?: boolean;
+  service_lab_reports?: boolean;
+}
+
+export interface OwnerServicesFlags {
+  service_appointment: boolean;
+  service_video_consultation: boolean;
+  service_medicine_inventory: boolean;
+  service_lab_reports: boolean;
+}
+
+export interface OwnerStatusUpdatePayload {
+  status: "active" | "suspended" | "deleted";
+  reason?: string;
+}
+
+export interface OwnerStatusUpdateResponse {
+  tenant_id: string;
+  status: "pending" | "active" | "suspended" | "deleted";
+  slug: string;
+  hold_expires_at?: string | null;
+}
+
+export async function getOwnerInsights(): Promise<OwnerInsightsResponse> {
+  return apiFetch<OwnerInsightsResponse>("/api/v1/owner/insights", {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function submitOwnerOnboarding(
+  payload: OwnerOnboardingPayload,
+  method: "POST" | "PATCH" = "POST"
+): Promise<OwnerOnboardingResponse> {
+  return apiFetch<OwnerOnboardingResponse>("/api/v1/owner/onboarding", {
+    method,
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateOwnerServices(
+  payload: OwnerServicesUpdatePayload
+): Promise<OwnerServicesFlags> {
+  return apiFetch<OwnerServicesFlags>("/api/v1/owner/services", {
+    method: "PATCH",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateOwnerClinicStatus(
+  payload: OwnerStatusUpdatePayload
+): Promise<OwnerStatusUpdateResponse> {
+  return apiFetch<OwnerStatusUpdateResponse>("/api/v1/owner/status", {
+    method: "POST",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface SlugAvailabilityResponse {
+  available: boolean;
+  normalized_slug: string;
+  reason?: string | null;
+  suggestions: string[];
+  affected_staff_count: number;
+  has_android_build: boolean;
+}
+
+export interface StaffUsernameRewriteItem {
+  staff_id: string;
+  full_name: string;
+  old_username?: string | null;
+  new_username?: string | null;
+}
+
+export interface SlugRenameResponse {
+  old_slug: string;
+  new_slug: string;
+  new_url: string;
+  redirect_expires_at: string;
+  affected_staff_count: number;
+  has_android_build: boolean;
+  staff_rewrites: StaffUsernameRewriteItem[];
+  staff_instructions: string;
+}
+
+export interface AuditEventItem {
+  id: string;
+  tenant_id: string;
+  actor_type: string;
+  actor_id?: string | null;
+  action: string;
+  ip?: string | null;
+  user_agent?: string | null;
+  metadata?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface AuditEventsListResponse {
+  items: AuditEventItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditEventsQuery {
+  page?: number;
+  page_size?: number;
+  from_date?: string;
+  to_date?: string;
+  actor_type?: string;
+  actor_id?: string;
+  action?: string;
+}
+
+export async function checkTenantSlugAvailability(
+  slug: string
+): Promise<SlugAvailabilityResponse> {
+  const qs = new URLSearchParams({ slug });
+  return apiFetch<SlugAvailabilityResponse>(
+    `/api/v1/tenant/slug-availability?${qs.toString()}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function renameTenantSlug(slug: string): Promise<SlugRenameResponse> {
+  return apiFetch<SlugRenameResponse>("/api/v1/tenant/slug", {
+    method: "PATCH",
+    requireAuth: true,
+    body: JSON.stringify({ slug }),
+  });
+}
+
+export async function getTenantAuditEvents(
+  params: AuditEventsQuery = {}
+): Promise<AuditEventsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.page) qs.set("page", String(params.page));
+  if (params.page_size) qs.set("page_size", String(params.page_size));
+  if (params.from_date) qs.set("from_date", params.from_date);
+  if (params.to_date) qs.set("to_date", params.to_date);
+  if (params.actor_type) qs.set("actor_type", params.actor_type);
+  if (params.actor_id) qs.set("actor_id", params.actor_id);
+  if (params.action) qs.set("action", params.action);
+  const query = qs.toString();
+  return apiFetch<AuditEventsListResponse>(
+    `/api/v1/tenant/audit-events${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
 }

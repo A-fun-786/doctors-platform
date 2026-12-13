@@ -592,6 +592,8 @@ def test_production_settings_rejects_local_apk_builds_when_enabled(monkeypatch):
         EMAIL_BACKEND="resend",
         RESEND_API_KEY="re_valid_key",
         EMAIL_FROM="noreply@gosmartclinic.com",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
     )
 
     with pytest.raises(ValidationError, match="APK_BUILD_MODE must be 'webhook'"):

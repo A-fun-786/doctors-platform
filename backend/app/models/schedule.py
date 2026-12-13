@@ -25,6 +25,12 @@ class Schedule(Base, TimestampMixin):
         index=True,
         nullable=False,
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     date: Mapped[datetime.date] = mapped_column(
         Date,
         nullable=False,

@@ -189,9 +189,16 @@ export function validatePassword(password: string): PasswordValidation {
   };
 }
 
-function ResetQueryObserver({ onResetDetected }: { onResetDetected: () => void }) {
+function ResetQueryObserver({
+  onResetDetected,
+  onGoogleTargetDetected,
+}: {
+  onResetDetected: () => void;
+  onGoogleTargetDetected: (targetSlug: string) => void;
+}) {
   const searchParams = useSearchParams();
   const isReset = searchParams.get("reset") === "1";
+  const googleTarget = (searchParams.get("google_target") || "").trim().toLowerCase();
 
   useEffect(() => {
     if (isReset) {
@@ -199,12 +206,20 @@ function ResetQueryObserver({ onResetDetected }: { onResetDetected: () => void }
     }
   }, [isReset, onResetDetected]);
 
+  useEffect(() => {
+    if (googleTarget) {
+      onGoogleTargetDetected(googleTarget);
+    }
+  }, [googleTarget, onGoogleTargetDetected]);
+
   return null;
 }
 
 export default function EmailAuthForm({ mode, initialEmail = "", initialToken = "" }: EmailAuthFormProps) {
   const router = useRouter();
-  useRedirectIfAuthenticated(mode === "login" || mode === "register");
+  useRedirectIfAuthenticated(mode === "login" || mode === "register", {
+    skipIfQueryParam: "google_target",
+  });
   const [step, setStep] = useState<"auth" | "verify">(mode === "verify" ? "verify" : "auth");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState(initialEmail);
@@ -222,6 +237,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   const [googleScriptError, setGoogleScriptError] = useState(false);
   const [googleRetryCount, setGoogleRetryCount] = useState(0);
   const [resetSuccess, setResetSuccess] = useState(false);
+  const [googleTargetSlug, setGoogleTargetSlug] = useState<string | null>(null);
   const [verifiedRedirecting, setVerifiedRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -233,6 +249,9 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
 
   const handleResetDetected = useRef(() => {
     setResetSuccess(true);
+  }).current;
+  const handleGoogleTargetDetected = useRef((targetSlug: string) => {
+    setGoogleTargetSlug(targetSlug);
   }).current;
 
   // Cooldown countdown timer for resending verification code
@@ -249,12 +268,18 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
     try {
       setGoogleLoading(true);
       setError(null);
-      const authData = await authenticateWithGoogle(credential);
-      if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.replace("/onboarding");
-      } else {
-        router.replace("/dashboard");
+      const authData = await authenticateWithGoogle(
+        credential,
+        googleTargetSlug || undefined
+      );
+      if (authData?.redirect_url && authData?.handoff_code) {
+        const targetUrl = authData.redirect_url.includes("#code=")
+          ? authData.redirect_url
+          : `${authData.redirect_url}#code=${encodeURIComponent(authData.handoff_code)}`;
+        window.location.assign(targetUrl);
+        return;
       }
+      router.replace("/insights");
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -351,10 +376,8 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         email: authData?.doctor?.email,
       });
 
-      if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.replace("/onboarding");
-      } else {
-        router.replace("/dashboard");
+      if (authData?.doctor) {
+        router.replace("/insights");
       }
     } catch (err: unknown) {
       isVerifyingRef.current = false;
@@ -422,7 +445,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       mode,
     });
 
-    let loginPortalType: "admin" | "staff" = "admin";
+    const loginPortalType: "admin" | "staff" = "admin";
     if (mode === "register") {
       if (!cleanName || cleanName.length < 2) {
         setError("Please enter your full name (minimum 2 characters).");
@@ -450,20 +473,13 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
     } else {
       if (!cleanEmail || !password) {
         logger.warn("Auth", `Validation rejected empty credentials for ${mode}`);
-        setError("Please enter your email or Staff User ID and password.");
+        setError("Please enter your clinic owner email and password.");
         return;
       }
 
-      const lowerClean = cleanEmail.toLowerCase();
-      if (lowerClean.endsWith(".gosmartclinic.com") && isValidStaffUsername(cleanEmail)) {
-        loginPortalType = "staff";
-      } else if (isValidEmail(cleanEmail)) {
-        loginPortalType = "admin";
-      } else if (isValidStaffUsername(cleanEmail)) {
-        loginPortalType = "staff";
-      } else {
-        logger.warn("Auth", `Validation rejected invalid login identifier: ${cleanEmail}`);
-        setError("Please enter a valid email address or Staff User ID.");
+      if (!isValidEmail(cleanEmail)) {
+        logger.warn("Auth", `Validation rejected invalid owner email on apex: ${cleanEmail}`);
+        setError("Please sign in with your clinic owner email address. Staff sign in directly on their clinic web address.");
         return;
       }
     }
@@ -502,7 +518,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
           return;
         }
       } else {
-        authData = await loginWithEmail(cleanEmail.toLowerCase(), password, loginPortalType);
+        authData = await loginWithEmail(cleanEmail.toLowerCase(), password, loginPortalType, "owner");
         logger.info("Auth", `Authentication successful via email (${mode})`, {
           doctorId: authData?.doctor?.id,
           email: authData?.doctor?.email,
@@ -511,10 +527,8 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         });
       }
 
-      if (authData?.doctor && !authData.doctor.onboarding_completed) {
-        router.replace("/onboarding");
-      } else {
-        router.replace("/dashboard");
+      if (authData?.doctor) {
+        router.replace("/insights");
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Authentication failed. Please try again.";
@@ -655,14 +669,17 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 <p className="text-slate-600 text-sm mt-1">
                   {mode === "register"
                     ? "Enter your details to set up your isolated practice workspace."
-                    : "Sign in with your Clinic Administrator email or assigned Staff User ID."}
+                    : "Sign in with your Clinic Administrator email and password."}
                 </p>
               </div>
             </div>
 
             {mode === "login" && (
               <Suspense fallback={null}>
-                <ResetQueryObserver onResetDetected={handleResetDetected} />
+                <ResetQueryObserver
+                  onResetDetected={handleResetDetected}
+                  onGoogleTargetDetected={handleGoogleTargetDetected}
+                />
               </Suspense>
             )}
 
@@ -718,14 +735,14 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="email">
-                  {mode === "register" ? "Email Address" : "Email or Staff User ID"}
+                  {mode === "register" ? "Email Address" : "Clinic Owner Email"}
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id="email"
-                    type={mode === "register" ? "email" : "text"}
-                    autoComplete={mode === "register" ? "email" : "username"}
+                    type="email"
+                    autoComplete="email"
                     required
                     disabled={loading}
                     value={email}
@@ -733,16 +750,13 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                       setEmail(e.target.value);
                       if (error) setError(null);
                     }}
-                    placeholder={
-                      mode === "register" ? "doctor@example.com" : "doctor@example.com or name@clinic.gosmartclinic.com"
-                    }
+                    placeholder="doctor@example.com"
                     className="w-full h-11 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
                   />
                 </div>
                 {mode === "login" && (
                   <p className="mt-1.5 text-[11px] text-slate-500">
-                    Clinic staff: enter your assigned User ID (e.g.{" "}
-                    <span className="font-mono text-slate-700 font-medium">name@clinicname.gosmartclinic.com</span>).
+                    Clinic staff? Sign in directly on your clinic&apos;s web address.
                   </p>
                 )}
               </div>
@@ -777,17 +791,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                   </button>
                 </div>
                 {mode === "login" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
-                    <Link
-                      href={
-                        email.trim() && isValidStaffUsername(email.trim())
-                          ? `/staff/reset-password?u=${encodeURIComponent(email.trim())}`
-                          : "/staff/reset-password"
-                      }
-                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
-                    >
-                      Staff? Set up / reset password
-                    </Link>
+                  <div className="flex items-center justify-end gap-2 pt-1.5">
                     <Link
                       href="/auth/forgot-password"
                       className="text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
@@ -946,8 +950,8 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               <ShieldCheck className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
               <span>
                 {mode === "register"
-                  ? "Each doctor automatically receives an isolated tenant workspace with a unique practice slug."
-                  : "Practice owners and clinic staff authenticate into isolated clinic records."}
+                  ? "Each clinic owner automatically receives a dedicated clinic subdomain workspace."
+                  : "Clinic owners manage practice setup, insights, and billing securely on GoSmartClinic."}
               </span>
             </div>
 

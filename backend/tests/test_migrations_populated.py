@@ -318,13 +318,20 @@ def _assert_head_indexes_and_backfill(engine: sa.Engine, seeded: dict) -> uuid.U
         return booked_staff_id
 
 
-def _assert_overlap_enforcement(engine: sa.Engine, doc_id: uuid.UUID, staff_a_id: uuid.UUID, staff_b_id: uuid.UUID) -> None:
+def _assert_overlap_enforcement(
+    engine: sa.Engine,
+    doc_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    staff_a_id: uuid.UUID,
+    staff_b_id: uuid.UUID,
+) -> None:
     """Verify DB-level overlap rejection for same practitioner and permission for CANCELLED / sibling doctor."""
     now = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
     appts_tbl = sa.table(
         "appointments",
         sa.column("id", sa.Uuid()),
         sa.column("doctor_id", sa.Uuid()),
+        sa.column("tenant_id", sa.Uuid()),
         sa.column("staff_id", sa.Uuid()),
         sa.column("patient_name", sa.String()),
         sa.column("date", sa.Date()),
@@ -341,6 +348,7 @@ def _assert_overlap_enforcement(engine: sa.Engine, doc_id: uuid.UUID, staff_a_id
             appts_tbl.insert().values(
                 id=uuid.uuid4(),
                 doctor_id=doc_id,
+                tenant_id=tenant_id,
                 staff_id=staff_a_id,
                 patient_name="Slot Winner",
                 date=target_day,
@@ -359,6 +367,7 @@ def _assert_overlap_enforcement(engine: sa.Engine, doc_id: uuid.UUID, staff_a_id
                 appts_tbl.insert().values(
                     id=uuid.uuid4(),
                     doctor_id=doc_id,
+                    tenant_id=tenant_id,
                     staff_id=staff_a_id,
                     patient_name="Overlapping Booking",
                     date=target_day,
@@ -378,6 +387,7 @@ def _assert_overlap_enforcement(engine: sa.Engine, doc_id: uuid.UUID, staff_a_id
                     {
                         "id": uuid.uuid4(),
                         "doctor_id": doc_id,
+                        "tenant_id": tenant_id,
                         "staff_id": staff_a_id,
                         "patient_name": "Cancelled Overlap",
                         "date": target_day,
@@ -390,6 +400,7 @@ def _assert_overlap_enforcement(engine: sa.Engine, doc_id: uuid.UUID, staff_a_id
                     {
                         "id": uuid.uuid4(),
                         "doctor_id": doc_id,
+                        "tenant_id": tenant_id,
                         "staff_id": staff_b_id,
                         "patient_name": "Sibling Practitioner Slot",
                         "date": target_day,
@@ -441,6 +452,7 @@ def test_populated_sqlite_migration_017_through_head_and_overlap_triggers(tmp_pa
         _assert_overlap_enforcement(
             engine,
             doc_id=seeded["doc_id"],
+            tenant_id=seeded["tenant_id"],
             staff_a_id=seeded["staff_doc_id"],
             staff_b_id=backfilled_staff_id,
         )
@@ -521,6 +533,7 @@ def test_populated_postgres_migration_chain_and_gist_constraint():
         _assert_overlap_enforcement(
             engine,
             doc_id=seeded["doc_id"],
+            tenant_id=seeded["tenant_id"],
             staff_a_id=seeded["staff_doc_id"],
             staff_b_id=backfilled_staff_id,
         )
@@ -653,3 +666,7 @@ def test_postgres_offline_ddl_chain_024_to_head():
     assert "ix_refresh_tokens_user_type_user_id" in full_sql
     assert "ix_refresh_tokens_family_id" in full_sql
     assert "ix_refresh_tokens_expires_at" in full_sql
+    assert "CREATE TABLE tenant_domains" in full_sql
+    assert "CREATE TABLE audit_events" in full_sql
+    assert "FORCE ROW LEVEL SECURITY" in full_sql
+    assert "CREATE POLICY tenant_isolation ON appointments" in full_sql

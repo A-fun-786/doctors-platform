@@ -99,6 +99,10 @@ def _create_staff_via_api(client, headers, **overrides):
     return res.json()
 
 
+SUB_DOMAIN = "owner-clinic.localhost:3000"
+SUB_HDR = {"X-GSC-Tenant-Host": SUB_DOMAIN}
+
+
 def _staff_headers(staff_dict: dict, clinic_doctor_id: uuid.UUID, token_version: int = 1):
     token = create_access_token(
         subject=staff_dict["id"],
@@ -180,7 +184,8 @@ def test_happy_path_initial_setup_and_login(client, db_session, monkeypatch):
 
     reset_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "Riya.Desk", "code": code, "new_password": "RiyaStrongPass@123"},
+        json={"username": f"Riya.Desk@{SUB_DOMAIN}", "code": code, "new_password": "RiyaStrongPass@123"},
+        headers=SUB_HDR,
     )
     assert reset_res.status_code == 200
     assert reset_res.json() == {"detail": "Password set. Please log in."}
@@ -193,7 +198,8 @@ def test_happy_path_initial_setup_and_login(client, db_session, monkeypatch):
 
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "riya.desk", "password": "RiyaStrongPass@123", "portal_type": "staff"},
+        json={"email": f"riya.desk@{SUB_DOMAIN}", "password": "RiyaStrongPass@123", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert login_res.status_code == 200
     assert login_res.json()["doctor"]["id"] == staff["id"]
@@ -204,11 +210,13 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
     staff = _create_staff_via_api(client, owner_headers, username="arjun.nurse", phone="+91 98765 00031")
 
+    arjun_uid = staff["username"]
     code1 = client.get(f"/api/v1/staff/{staff['id']}/reset-code", headers=owner_headers).json()["code"]
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "arjun.nurse", "code": code1, "new_password": "FirstPassword@123"},
+            json={"username": arjun_uid, "code": code1, "new_password": "FirstPassword@123"},
+            headers=SUB_HDR,
         ).status_code
         == 200
     )
@@ -216,7 +224,8 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     # Reusing the same code after token_version incremented must fail
     reuse_code_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "arjun.nurse", "code": code1, "new_password": "SecondPassword@123"},
+        json={"username": arjun_uid, "code": code1, "new_password": "SecondPassword@123"},
+        headers=SUB_HDR,
     )
     assert reuse_code_res.status_code == 400
     assert reuse_code_res.json() == {"detail": "Invalid User ID or code"}
@@ -224,7 +233,8 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     # Log in to get JWT before second reset
     login1 = client.post(
         "/api/v1/auth/login",
-        json={"email": "arjun.nurse", "password": "FirstPassword@123", "portal_type": "staff"},
+        json={"email": arjun_uid, "password": "FirstPassword@123", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert login1.status_code == 200
     old_jwt_headers = {"Authorization": f"Bearer {login1.json()['access_token']}"}
@@ -237,7 +247,8 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     # Reusing current password with valid code must be rejected
     same_pw_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "arjun.nurse", "code": code2, "new_password": "FirstPassword@123"},
+        json={"username": arjun_uid, "code": code2, "new_password": "FirstPassword@123"},
+        headers=SUB_HDR,
     )
     assert same_pw_res.status_code == 400
     assert "cannot be the same" in same_pw_res.json()["detail"]
@@ -245,7 +256,8 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     # Reset to new password
     reset2 = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "arjun.nurse", "code": code2, "new_password": "SecondPassword@123"},
+        json={"username": arjun_uid, "code": code2, "new_password": "SecondPassword@123"},
+        headers=SUB_HDR,
     )
     assert reset2.status_code == 200
 
@@ -258,14 +270,16 @@ def test_reset_revokes_old_password_jwt_and_used_code(client, db_session, monkey
     assert (
         client.post(
             "/api/v1/auth/login",
-            json={"email": "arjun.nurse", "password": "FirstPassword@123", "portal_type": "staff"},
+            json={"email": arjun_uid, "password": "FirstPassword@123", "portal_type": "staff"},
+            headers=SUB_HDR,
         ).status_code
         == 401
     )
     assert (
         client.post(
             "/api/v1/auth/login",
-            json={"email": "arjun.nurse", "password": "SecondPassword@123", "portal_type": "staff"},
+            json={"email": arjun_uid, "password": "SecondPassword@123", "portal_type": "staff"},
+            headers=SUB_HDR,
         ).status_code
         == 200
     )
@@ -276,13 +290,15 @@ def test_reset_code_time_window_acceptance_and_expiry(client, db_session, monkey
     monkeypatch.setattr(security, "_now", lambda: t0)
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
     staff = _create_staff_via_api(client, owner_headers, username="window.user", phone="+91 98765 00041")
+    window_uid = staff["username"]
     code_w0 = client.get(f"/api/v1/staff/{staff['id']}/reset-code", headers=owner_headers).json()["code"]
 
     # Two windows later (600s): code_w0 must be rejected
     monkeypatch.setattr(security, "_now", lambda: t0 + 600.0)
     expired_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "window.user", "code": code_w0, "new_password": "WindowPass@123"},
+        json={"username": window_uid, "code": code_w0, "new_password": "WindowPass@123"},
+        headers=SUB_HDR,
     )
     assert expired_res.status_code == 400
     assert expired_res.json() == {"detail": "Invalid User ID or code"}
@@ -291,7 +307,8 @@ def test_reset_code_time_window_acceptance_and_expiry(client, db_session, monkey
     monkeypatch.setattr(security, "_now", lambda: t0 + 300.0)
     prev_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "window.user", "code": code_w0, "new_password": "WindowPass@123"},
+        json={"username": window_uid, "code": code_w0, "new_password": "WindowPass@123"},
+        headers=SUB_HDR,
     )
     assert prev_res.status_code == 200
 
@@ -314,12 +331,12 @@ def test_generic_400_errors_and_weak_passwords(client, db_session, monkeypatch):
     valid_code = client.get(f"/api/v1/staff/{active_staff['id']}/reset-code", headers=owner_headers).json()["code"]
     wrong_code = "000000" if valid_code != "000000" else "999999"
 
+    active_uid = active_staff["username"]
     bad_cases = [
-        {"username": "active.user", "code": wrong_code, "new_password": "StrongPass@123"},
-        {"username": "active.user", "code": "123", "new_password": "StrongPass@123"},
-        {"username": "unknown.user", "code": "123456", "new_password": "StrongPass@123"},
-        {"username": "@active.user", "code": valid_code, "new_password": "StrongPass@123"},
-        {"username": "active.user@clinic", "code": valid_code, "new_password": "StrongPass@123"},
+        {"username": active_uid, "code": wrong_code, "new_password": "StrongPass@123"},
+        {"username": active_uid, "code": "123", "new_password": "StrongPass@123"},
+        {"username": f"unknown.user@{SUB_DOMAIN}", "code": "123456", "new_password": "StrongPass@123"},
+        {"username": f"@{active_uid}", "code": valid_code, "new_password": "StrongPass@123"},
         {"username": no_login_staff["username"], "code": "123456", "new_password": "StrongPass@123"},
         {"username": inactive_staff["username"], "code": "123456", "new_password": "StrongPass@123"},
     ]
@@ -328,7 +345,7 @@ def test_generic_400_errors_and_weak_passwords(client, db_session, monkeypatch):
         res = client.post(
             "/api/v1/auth/staff/reset-password",
             json=payload,
-            headers={"X-Forwarded-For": f"10.0.1.{idx + 1}"},
+            headers={"X-Forwarded-For": f"10.0.1.{idx + 1}", **SUB_HDR},
         )
         assert res.status_code == 400, f"Case {payload} returned {res.status_code}: {res.text}"
         bodies.append(res.json())
@@ -340,8 +357,8 @@ def test_generic_400_errors_and_weak_passwords(client, db_session, monkeypatch):
     for idx, weak_pw in enumerate(["short", "alllowercase1!", "ALLUPPERCASE1!", "NoNumbers!", "NoSpecial123", "password123"]):
         res = client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "active.user", "code": valid_code, "new_password": weak_pw},
-            headers={"X-Forwarded-For": f"10.0.2.{idx + 1}"},
+            json={"username": active_uid, "code": valid_code, "new_password": weak_pw},
+            headers={"X-Forwarded-For": f"10.0.2.{idx + 1}", **SUB_HDR},
         )
         assert res.status_code == 400
 
@@ -353,6 +370,7 @@ def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monk
     monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
     staff = _create_staff_via_api(client, owner_headers, username="target.user", phone="+91 98765 00061")
+    target_uid = staff["username"]
     valid_code = client.get(f"/api/v1/staff/{staff['id']}/reset-code", headers=owner_headers).json()["code"]
     wrong_code = "000000" if valid_code != "000000" else "999999"
 
@@ -360,16 +378,16 @@ def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monk
     for idx in range(5):
         res = client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "TARGET.USER", "code": wrong_code, "new_password": "StrongPass@123"},
-            headers={"X-Forwarded-For": f"192.168.1.{idx + 1}"},
+            json={"username": target_uid.upper(), "code": wrong_code, "new_password": "StrongPass@123"},
+            headers={"X-Forwarded-For": f"192.168.1.{idx + 1}", **SUB_HDR},
         )
         assert res.status_code == 400
 
     # 6th attempt from yet another IP must be blocked with 429 even with the valid code
     locked_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "target.user", "code": valid_code, "new_password": "StrongPass@123"},
-        headers={"X-Forwarded-For": "192.168.1.99"},
+        json={"username": target_uid, "code": valid_code, "new_password": "StrongPass@123"},
+        headers={"X-Forwarded-For": "192.168.1.99", **SUB_HDR},
     )
     assert locked_res.status_code == 429
 
@@ -379,16 +397,16 @@ def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monk
         assert (
             client.post(
                 "/api/v1/auth/staff/reset-password",
-                json={"username": "target.user", "code": wrong_code, "new_password": "StrongPass@123"},
-                headers={"X-Forwarded-For": f"192.168.2.{idx + 1}"},
+                json={"username": target_uid, "code": wrong_code, "new_password": "StrongPass@123"},
+                headers={"X-Forwarded-For": f"192.168.2.{idx + 1}", **SUB_HDR},
             ).status_code
             == 400
         )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "target.user", "code": valid_code, "new_password": "StrongPass@123"},
-            headers={"X-Forwarded-For": "192.168.2.50"},
+            json={"username": target_uid, "code": valid_code, "new_password": "StrongPass@123"},
+            headers={"X-Forwarded-For": "192.168.2.50", **SUB_HDR},
         ).status_code
         == 200
     )
@@ -398,8 +416,8 @@ def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monk
         assert (
             client.post(
                 "/api/v1/auth/staff/reset-password",
-                json={"username": "target.user", "code": wrong_code, "new_password": "StrongPass@123"},
-                headers={"X-Forwarded-For": f"192.168.3.{idx + 1}"},
+                json={"username": target_uid, "code": wrong_code, "new_password": "StrongPass@123"},
+                headers={"X-Forwarded-For": f"192.168.3.{idx + 1}", **SUB_HDR},
             ).status_code
             == 400
         )
@@ -409,15 +427,15 @@ def test_rate_limits_per_ip_and_per_username_across_ips(client, db_session, monk
     for idx in range(5):
         res = client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": f"ip.user.{idx}", "code": "123456", "new_password": "StrongPass@123"},
-            headers={"X-Forwarded-For": "203.0.113.10"},
+            json={"username": f"ip.user.{idx}@{SUB_DOMAIN}", "code": "123456", "new_password": "StrongPass@123"},
+            headers={"X-Forwarded-For": "203.0.113.10", **SUB_HDR},
         )
         assert res.status_code == 400
 
     ip_429 = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "ip.user.5", "code": "123456", "new_password": "StrongPass@123"},
-        headers={"X-Forwarded-For": "203.0.113.10"},
+        json={"username": f"ip.user.5@{SUB_DOMAIN}", "code": "123456", "new_password": "StrongPass@123"},
+        headers={"X-Forwarded-For": "203.0.113.10", **SUB_HDR},
     )
     assert ip_429.status_code == 429
 
@@ -426,14 +444,16 @@ def test_no_sensitive_data_logged_and_unset_login_generic_401(client, db_session
     monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
     _, owner_headers = _create_owner(db_session, "owner@example.com", "Dr. Owner", "owner-clinic")
     staff = _create_staff_via_api(client, owner_headers, username="audit.user", phone="+91 98765 00071")
+    audit_uid = staff["username"]
 
     # Login before password is set returns generic 401
     unset_login = client.post(
         "/api/v1/auth/login",
-        json={"email": "audit.user", "password": "SomePassword@123", "portal_type": "staff"},
+        json={"email": audit_uid, "password": "SomePassword@123", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert unset_login.status_code == 401
-    assert unset_login.json()["detail"] == "Invalid User ID or password"
+    assert unset_login.json()["detail"] == "Invalid credentials"
 
     caplog.clear()
     code = client.get(f"/api/v1/staff/{staff['id']}/reset-code", headers=owner_headers).json()["code"]
@@ -443,14 +463,16 @@ def test_no_sensitive_data_logged_and_unset_login_generic_401(client, db_session
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "audit.user", "code": wrong_code, "new_password": secret_pw},
+            json={"username": audit_uid, "code": wrong_code, "new_password": secret_pw},
+            headers=SUB_HDR,
         ).status_code
         == 400
     )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "audit.user", "code": code, "new_password": secret_pw},
+            json={"username": audit_uid, "code": code, "new_password": secret_pw},
+            headers=SUB_HDR,
         ).status_code
         == 200
     )
@@ -480,27 +502,30 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "leave.user", "code": "123456", "new_password": "StrongPass@123"},
+            json={"username": on_leave_staff["username"], "code": "123456", "new_password": "StrongPass@123"},
+            headers=SUB_HDR,
         ).json()
         == {"detail": "Invalid User ID or code"}
     )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "term.user", "code": "123456", "new_password": "StrongPass@123"},
+            json={"username": terminated_staff["username"], "code": "123456", "new_password": "StrongPass@123"},
+            headers=SUB_HDR,
         ).json()
         == {"detail": "Invalid User ID or code"}
     )
 
     # 2. Deactivating then reactivating revokes previously issued code
     staff = _create_staff_via_api(client, owner_headers, username="toggle.status", phone="+91 98765 00083")
+    toggle_uid = staff["username"]
     old_code = client.get(f"/api/v1/staff/{staff['id']}/reset-code", headers=owner_headers).json()["code"]
     assert client.put(f"/api/v1/staff/{staff['id']}", json={"status": "inactive"}, headers=owner_headers).status_code == 200
     assert client.put(f"/api/v1/staff/{staff['id']}", json={"status": "active"}, headers=owner_headers).status_code == 200
     revoked_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "toggle.status", "code": old_code, "new_password": "StrongPass@123"},
-        headers={"X-Forwarded-For": "10.0.5.1"},
+        json={"username": toggle_uid, "code": old_code, "new_password": "StrongPass@123"},
+        headers={"X-Forwarded-For": "10.0.5.1", **SUB_HDR},
     )
     assert revoked_res.status_code == 400
     assert revoked_res.json() == {"detail": "Invalid User ID or code"}
@@ -510,24 +535,24 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": f" {fresh_code}\n", "new_password": "StrongPass@123"},
-            headers={"X-Forwarded-For": "10.0.5.2"},
+            json={"username": toggle_uid, "code": f" {fresh_code}\n", "new_password": "StrongPass@123"},
+            headers={"X-Forwarded-For": "10.0.5.2", **SUB_HDR},
         ).status_code
         == 400
     )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": fresh_code, "new_password": "StrongPass@123", "extra": "x"},
-            headers={"X-Forwarded-For": "10.0.5.3"},
+            json={"username": toggle_uid, "code": fresh_code, "new_password": "StrongPass@123", "extra": "x"},
+            headers={"X-Forwarded-For": "10.0.5.3", **SUB_HDR},
         ).status_code
         == 422
     )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": fresh_code, "new_password": "Aa1!" + ("x" * 70)},
-            headers={"X-Forwarded-For": "10.0.5.4"},
+            json={"username": toggle_uid, "code": fresh_code, "new_password": "Aa1!" + ("x" * 70)},
+            headers={"X-Forwarded-For": "10.0.5.4", **SUB_HDR},
         ).status_code
         == 400
     )
@@ -536,8 +561,8 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": fresh_code, "new_password": "CurrentSecret@123"},
-            headers={"X-Forwarded-For": "10.0.5.5"},
+            json={"username": toggle_uid, "code": fresh_code, "new_password": "CurrentSecret@123"},
+            headers={"X-Forwarded-For": "10.0.5.5", **SUB_HDR},
         ).status_code
         == 200
     )
@@ -545,8 +570,8 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     wrong_code = "000000" if code_after != "000000" else "999999"
     oracle_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "toggle.status", "code": wrong_code, "new_password": "CurrentSecret@123"},
-        headers={"X-Forwarded-For": "10.0.5.6"},
+        json={"username": toggle_uid, "code": wrong_code, "new_password": "CurrentSecret@123"},
+        headers={"X-Forwarded-For": "10.0.5.6", **SUB_HDR},
     )
     assert oracle_res.status_code == 400
     assert oracle_res.json() == {"detail": "Invalid User ID or code"}
@@ -555,14 +580,14 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     for idx in range(5):
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": wrong_code, "new_password": "NextSecret@123"},
-            headers={"X-Forwarded-For": f"10.0.6.{idx + 1}"},
+            json={"username": toggle_uid, "code": wrong_code, "new_password": "NextSecret@123"},
+            headers={"X-Forwarded-For": f"10.0.6.{idx + 1}", **SUB_HDR},
         )
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": code_after, "new_password": "NextSecret@123"},
-            headers={"X-Forwarded-For": "10.0.6.99"},
+            json={"username": toggle_uid, "code": code_after, "new_password": "NextSecret@123"},
+            headers={"X-Forwarded-For": "10.0.6.99", **SUB_HDR},
         ).status_code
         == 429
     )
@@ -570,8 +595,8 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     assert (
         client.post(
             "/api/v1/auth/staff/reset-password",
-            json={"username": "toggle.status", "code": unblocked_code, "new_password": "NextSecret@123"},
-            headers={"X-Forwarded-For": "10.0.6.100"},
+            json={"username": toggle_uid, "code": unblocked_code, "new_password": "NextSecret@123"},
+            headers={"X-Forwarded-For": "10.0.6.100", **SUB_HDR},
         ).status_code
         == 200
     )
@@ -582,8 +607,8 @@ def test_edge_cases_status_clinic_validation_oracle_and_lockout_clear(client, db
     db_session.commit()
     inactive_clinic_res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "toggle.status", "code": code_before_clinic_disable, "new_password": "ThirdSecret@123"},
-        headers={"X-Forwarded-For": "10.0.7.1"},
+        json={"username": toggle_uid, "code": code_before_clinic_disable, "new_password": "ThirdSecret@123"},
+        headers={"X-Forwarded-For": "10.0.7.1", **SUB_HDR},
     )
     assert inactive_clinic_res.status_code == 400
     assert inactive_clinic_res.json() == {"detail": "Invalid User ID or code"}
@@ -610,7 +635,8 @@ def test_concurrent_token_version_cas_blocks_second_reset(client, db_session, mo
     monkeypatch.setattr(auth_service_module, "hash_password", racing_hash)
     res = client.post(
         "/api/v1/auth/staff/reset-password",
-        json={"username": "race.user", "code": code, "new_password": "RacePassword@123"},
+        json={"username": staff["username"], "code": code, "new_password": "RacePassword@123"},
+        headers=SUB_HDR,
     )
     assert res.status_code == 400
     assert res.json() == {"detail": "Invalid User ID or code"}

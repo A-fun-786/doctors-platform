@@ -11,6 +11,7 @@ from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
+from app.models.tenant import Tenant
 from app.repositories.appointment_repository import AppointmentRepository
 from app.schemas.appointment import (
     AppointmentCreateRequest,
@@ -251,6 +252,7 @@ def _stage_appointment(
 
     appointment = Appointment(
         doctor_id=doctor_id,
+        tenant_id=staff.tenant_id,
         staff_id=payload.staff_id,
         patient_id=uuid.uuid4(),
         patient_name=payload.patient_name,
@@ -342,8 +344,10 @@ def create_appointment_with_idempotency(
 
     # Claim the idempotency slot before checking/inserting the appointment so
     # concurrent transactions serialize on the unique index instead of racing.
+    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
     record = idempotency_service.build_idempotency_record(
         doctor_id=doctor_id,
+        tenant_id=tenant_id,
         endpoint=endpoint,
         idempotency_key=normalized_key,
         request_hash=request_hash,

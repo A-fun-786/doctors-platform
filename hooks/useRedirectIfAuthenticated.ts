@@ -8,12 +8,23 @@ import { getOptionalCurrentDoctor } from "@/lib/api";
  * Redirects already-authenticated users away from auth pages on mount and
  * mobile browser Back-Forward Cache (bfcache) restoration (`pageshow`).
  */
-export function useRedirectIfAuthenticated(enabled = true) {
+export function useRedirectIfAuthenticated(
+  enabled = true,
+  options?: { skipIfQueryParam?: string }
+) {
   const router = useRouter();
   const [redirecting, setRedirecting] = useState(false);
+  const skipParam = options?.skipIfQueryParam;
 
   useEffect(() => {
     if (!enabled) return;
+    if (
+      skipParam &&
+      typeof window !== "undefined" &&
+      Boolean(new URLSearchParams(window.location.search).get(skipParam)?.trim())
+    ) {
+      return;
+    }
 
     let cancelled = false;
 
@@ -22,7 +33,11 @@ export function useRedirectIfAuthenticated(enabled = true) {
       if (cancelled || !me) return;
 
       setRedirecting(true);
-      const target = me.onboarding_completed ? "/dashboard" : "/onboarding";
+      if (me.scope === "owner_portal") {
+        router.replace("/insights");
+        return;
+      }
+      const target = me.scope === "tenant" || me.onboarding_completed ? "/dashboard" : "/insights";
       router.replace(target);
     };
 
@@ -39,7 +54,7 @@ export function useRedirectIfAuthenticated(enabled = true) {
       cancelled = true;
       window.removeEventListener("pageshow", handlePageShow);
     };
-  }, [enabled, router]);
+  }, [enabled, router, skipParam]);
 
   return { redirecting };
 }

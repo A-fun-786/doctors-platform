@@ -236,6 +236,8 @@ def test_production_settings_validation(monkeypatch):
         EMAIL_BACKEND="resend",
         RESEND_API_KEY="re_valid_test_key",
         EMAIL_FROM="noreply@gosmartclinic.com",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
     )
     assert prod.ENVIRONMENT == "production"
     assert prod.EMAIL_BACKEND == "resend"

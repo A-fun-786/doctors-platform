@@ -96,6 +96,17 @@ def headers_b(doctor_b):
 
 @pytest.fixture
 def tenant_a(db_session, doctor_a):
+    existing = db_session.query(Tenant).filter(Tenant.doctor_id == doctor_a.id).first()
+    if existing is not None:
+        existing.clinic_name = "Alice Clinic"
+        existing.slug = "dr-alice"
+        existing.status = "active"
+        existing.service_appointment = True
+        existing.service_medicine_inventory = True
+        existing.service_lab_reports = True
+        db_session.commit()
+        db_session.refresh(existing)
+        return existing
     t = Tenant(
         doctor_id=doctor_a.id,
         clinic_name="Alice Clinic",

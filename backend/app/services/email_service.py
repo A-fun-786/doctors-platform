@@ -295,6 +295,19 @@ class EmailService:
         """Dynamically replace backend (useful in unit/integration test suites)."""
         self._backend = backend
 
+    def build_owner_url(self, path: str = "/") -> str:
+        """Build an owner-account or billing URL pointing to the main GoSmartClinic apex domain."""
+        base = (self.settings.FRONTEND_URL or "").rstrip("/")
+        clean_path = f"/{path.lstrip('/')}" if path else "/"
+        return f"{base}{clean_path}"
+
+    def build_tenant_url(self, tenant_slug: str, path: str = "/") -> str:
+        """Build a tenant-scoped transactional URL pointing to `{slug}.{TENANT_BASE_DOMAIN}` (FR-14)."""
+        from app.core.config import tenant_base_url
+        base = tenant_base_url(tenant_slug, self.settings).rstrip("/")
+        clean_path = f"/{path.lstrip('/')}" if path else "/"
+        return f"{base}{clean_path}"
+
     def send_verification_email(
         self,
         to_email: str,
@@ -447,6 +460,39 @@ class EmailService:
 </body>
 </html>"""
 
+        return self.backend.send(
+            to_email=to_email,
+            subject=subject,
+            text_content=text_content,
+            html_content=html_content,
+        )
+
+    def send_appointment_confirmation_email(
+        self,
+        to_email: str,
+        patient_name: str,
+        clinic_name: str,
+        doctor_name: str,
+        appointment_date: str,
+        appointment_time: str,
+        tenant_slug: str,
+    ) -> bool:
+        """Dispatch a tenant-scoped patient appointment confirmation email linking to `{slug}.{TENANT_BASE_DOMAIN}`."""
+        clinic_url = self.build_tenant_url(tenant_slug, "/")
+        clean_patient = patient_name or "Patient"
+        subject = f"Appointment confirmed at {clinic_name}"
+        text_content = (
+            f"Hello {clean_patient},\n\n"
+            f"Your appointment with {doctor_name} at {clinic_name} is confirmed for "
+            f"{appointment_date} at {appointment_time}.\n\n"
+            f"Clinic portal: {clinic_url}\n"
+        )
+        html_content = (
+            f"<p>Hello <strong>{clean_patient}</strong>,</p>"
+            f"<p>Your appointment with <strong>{doctor_name}</strong> at <strong>{clinic_name}</strong> "
+            f"is confirmed for <strong>{appointment_date}</strong> at <strong>{appointment_time}</strong>.</p>"
+            f'<p><a href="{clinic_url}">Visit {clinic_name}</a></p>'
+        )
         return self.backend.send(
             to_email=to_email,
             subject=subject,

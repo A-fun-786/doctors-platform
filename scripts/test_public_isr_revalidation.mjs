@@ -32,20 +32,29 @@ function loadRevalidateRoute(mockNextCache) {
     },
   };
 
+  const purgedHosts = [];
+  const fakeTenantEdge = {
+    buildTenantHostname: (s) => `${s}.gosmartclinic.com`,
+    purgeTenantEdgeCache: async (hosts) => {
+      purgedHosts.push(...hosts);
+    },
+  };
+
   const sandboxRequire = (id) => {
     if (id === "node:crypto") return nodeCrypto;
     if (id === "next/cache") return mockNextCache;
     if (id === "next/server") return fakeNextServer;
+    if (id === "@/lib/tenant-edge") return fakeTenantEdge;
     throw new Error(`Unexpected import in revalidate test sandbox: ${id}`);
   };
 
   const fn = new Function("exports", "require", "module", outputText);
   fn(mod.exports, sandboxRequire, mod);
-  return mod.exports;
+  return { route: mod.exports, purgedHosts };
 }
 
 function loadSlugPageModule() {
-  const pageSource = fs.readFileSync(path.join(root, "app/[slug]/page.tsx"), "utf8");
+  const pageSource = fs.readFileSync(path.join(root, "app/tenant-site/[slug]/page.tsx"), "utf8");
   const { outputText } = ts.transpileModule(pageSource, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -79,6 +88,13 @@ function loadSlugPageModule() {
     },
   };
 
+  const fakeSeo = {
+    getServerApiUrl: () =>
+      (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
+    getTenantPublicUrl: (s) => `https://${s}.gosmartclinic.com`,
+    isStagingDomain: () => false,
+  };
+
   const sandboxRequire = (id) => {
     if (id === "react/jsx-runtime") return fakeJsxRuntime;
     if (id === "next/navigation") return fakeNextNavigation;
@@ -86,6 +102,7 @@ function loadSlugPageModule() {
       return { __esModule: true, default: FakePublicClinicPortal };
     }
     if (id === "@/config/brand.config") return fakeBrand;
+    if (id === "@/lib/seo") return fakeSeo;
     throw new Error(`Unexpected import in slug page test sandbox: ${id}`);
   };
 
@@ -132,23 +149,24 @@ async function runTests() {
   console.log("============================================================");
 
   try {
-    await testCase("app/[slug]/page.tsx and app/dr/[slug]/page.tsx are ISR Server Components", async () => {
-      const slugPage = fs.readFileSync(path.join(root, "app/[slug]/page.tsx"), "utf8");
+    await testCase("app/tenant-site/[slug]/page.tsx is ISR and legacy app/[slug]/page.tsx + app/dr/[slug]/page.tsx redirect cleanly", async () => {
+      const tenantSlugPage = fs.readFileSync(path.join(root, "app/tenant-site/[slug]/page.tsx"), "utf8");
+      const legacySlugPage = fs.readFileSync(path.join(root, "app/[slug]/page.tsx"), "utf8");
       const drSlugPage = fs.readFileSync(path.join(root, "app/dr/[slug]/page.tsx"), "utf8");
       const portalComponent = fs.readFileSync(
         path.join(root, "components/public-booking/PublicClinicPortal.tsx"),
         "utf8"
       );
 
-      assert.ok(!slugPage.trimStart().startsWith('"use client"'), "app/[slug]/page.tsx must not use 'use client'");
-      assert.ok(/export\s+const\s+revalidate\s*=\s*60\s*;/.test(slugPage), "app/[slug]/page.tsx must export revalidate = 60");
-      assert.ok(/export\s+async\s+function\s+generateMetadata/.test(slugPage), "app/[slug]/page.tsx must export generateMetadata");
-      assert.ok(slugPage.includes("tags: [`clinic-${slug}`]"), "app/[slug]/page.tsx must attach clinic-${slug} fetch tag");
-      assert.ok(slugPage.includes("notFound()"), "app/[slug]/page.tsx must invoke notFound() on 404");
-      assert.ok(slugPage.includes("throw new Error"), "app/[slug]/page.tsx must throw on 5xx for stale-while-revalidate safety");
+      assert.ok(!tenantSlugPage.trimStart().startsWith('"use client"'), "app/tenant-site/[slug]/page.tsx must not use 'use client'");
+      assert.ok(/export\s+const\s+revalidate\s*=\s*60\s*;/.test(tenantSlugPage), "app/tenant-site/[slug]/page.tsx must export revalidate = 60");
+      assert.ok(/export\s+async\s+function\s+generateMetadata/.test(tenantSlugPage), "app/tenant-site/[slug]/page.tsx must export generateMetadata");
+      assert.ok(tenantSlugPage.includes("tags: [`clinic-${slug}`]"), "app/tenant-site/[slug]/page.tsx must attach clinic-${slug} fetch tag");
+      assert.ok(tenantSlugPage.includes("notFound()"), "app/tenant-site/[slug]/page.tsx must invoke notFound() on 404");
+      assert.ok(tenantSlugPage.includes("throw new Error"), "app/tenant-site/[slug]/page.tsx must throw on 5xx for stale-while-revalidate safety");
 
-      assert.ok(/export\s+const\s+revalidate\s*=\s*60\s*;/.test(drSlugPage), "app/dr/[slug]/page.tsx must export revalidate = 60");
-      assert.ok(drSlugPage.includes("generateMetadata"), "app/dr/[slug]/page.tsx must re-export generateMetadata");
+      assert.ok(legacySlugPage.includes("permanentRedirect"), "app/[slug]/page.tsx must provide legacy permanentRedirect fallback");
+      assert.ok(drSlugPage.includes("../../[slug]/page"), "app/dr/[slug]/page.tsx must delegate to legacy redirect page");
 
       assert.ok(portalComponent.trimStart().startsWith('"use client"'), "PublicClinicPortal.tsx must be a Client Component");
       assert.ok(portalComponent.includes("initialDoctor"), "PublicClinicPortal must accept initialDoctor prop");
@@ -156,7 +174,7 @@ async function runTests() {
 
     await testCase("POST /api/revalidate rejects missing or invalid secret with 401", async () => {
       const calls = [];
-      const route = loadRevalidateRoute({
+      const { route } = loadRevalidateRoute({
         revalidateTag: (t) => calls.push(["tag", t]),
         revalidatePath: (p) => calls.push(["path", p]),
       });
@@ -176,9 +194,9 @@ async function runTests() {
       assert.deepEqual(calls, []);
     });
 
-    await testCase("POST /api/revalidate validates slug and revalidates tag and paths with 200", async () => {
+    await testCase("POST /api/revalidate validates slug, revalidates tag/paths, and purges edge hosts with 200", async () => {
       const calls = [];
-      const route = loadRevalidateRoute({
+      const { route, purgedHosts } = loadRevalidateRoute({
         revalidateTag: (t) => calls.push(["tag", t]),
         revalidatePath: (p) => calls.push(["path", p]),
       });
@@ -188,18 +206,22 @@ async function runTests() {
       const resBadSlug = await route.POST(makeRequest({ secret: "correct-secret-123", body: { slug: "../etc/passwd" } }));
       assert.equal(resBadSlug.status, 400);
 
-      const resOk = await route.POST(makeRequest({ secret: "correct-secret-123", body: { slug: "Dr-Jane-Doe" } }));
+      const resOk = await route.POST(
+        makeRequest({
+          secret: "correct-secret-123",
+          body: { slug: "Dr-Jane-Doe", old_slug: "old-jane", hosts: ["old-jane.gosmartclinic.com"] },
+        })
+      );
       assert.equal(resOk.status, 200);
-      assert.deepEqual(resOk.body, {
-        revalidated: true,
-        slug: "dr-jane-doe",
-        tag: "clinic-dr-jane-doe",
-      });
-      assert.deepEqual(calls, [
-        ["tag", "clinic-dr-jane-doe"],
-        ["path", "/dr-jane-doe"],
-        ["path", "/dr/dr-jane-doe"],
-      ]);
+      assert.equal(resOk.body.revalidated, true);
+      assert.equal(resOk.body.slug, "dr-jane-doe");
+      assert.equal(resOk.body.old_slug, "old-jane");
+      assert.equal(resOk.body.tag, "clinic-dr-jane-doe");
+      assert.ok(purgedHosts.includes("dr-jane-doe.gosmartclinic.com"));
+      assert.ok(purgedHosts.includes("old-jane.gosmartclinic.com"));
+      assert.ok(calls.some(([k, v]) => k === "tag" && v === "clinic-dr-jane-doe"));
+      assert.ok(calls.some(([k, v]) => k === "path" && v === "/tenant-site/dr-jane-doe"));
+      assert.ok(calls.some(([k, v]) => k === "path" && v === "/tenant-site/old-jane"));
     });
 
     await testCase("app/[slug]/page.tsx SSR and generateMetadata execute against live HTTP backend (200 / 404 / 500)", async () => {

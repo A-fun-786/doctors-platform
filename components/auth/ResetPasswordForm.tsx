@@ -96,10 +96,8 @@ export default function ResetPasswordForm({
       logger.info("Auth", "Password successfully reset and authenticated");
 
       setTimeout(() => {
-        if (authData?.doctor && !authData.doctor.onboarding_completed) {
-          router.replace("/onboarding");
-        } else {
-          router.replace("/dashboard");
+        if (authData?.doctor) {
+          router.replace("/insights");
         }
       }, 1500);
     } catch (err: unknown) {

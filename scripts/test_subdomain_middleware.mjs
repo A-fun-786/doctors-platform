@@ -1,0 +1,311 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import http from "node:http";
+import ts from "typescript";
+
+const root = process.cwd();
+
+function loadTsModule(relPath, customRequire = () => { throw new Error("Unexpected import"); }) {
+  const src = fs.readFileSync(path.join(root, relPath), "utf8");
+  const { outputText } = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, customRequire, mod);
+  return mod.exports;
+}
+
+const edgeMod = loadTsModule("lib/tenant-edge.ts");
+
+let passed = 0;
+let failed = 0;
+
+async function testCase(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ [PASS] ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  ❌ [FAIL] ${name}: ${err.message}`);
+    failed++;
+  }
+}
+
+console.log("============================================================");
+console.log("Subdomain Edge Middleware, Host Classification & SEO Suite");
+console.log("============================================================");
+
+// Mock internal tenant-resolve backend
+let resolveCalls = 0;
+const mockServer = http.createServer((req, res) => {
+  if (!req.url?.startsWith("/api/v1/internal/tenant-resolve")) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  resolveCalls++;
+  const secret = req.headers["x-gsc-proxy-secret"];
+  if (secret !== "edge-secret-123") {
+    res.writeHead(401);
+    res.end(JSON.stringify({ detail: "Unauthorized" }));
+    return;
+  }
+
+  const parsed = new URL(req.url, "http://127.0.0.1");
+  const host = (parsed.searchParams.get("host") || "").toLowerCase();
+
+  if (host === "apollo.gosmartclinic.com") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        tenant_id: "11111111-1111-1111-1111-111111111111",
+        slug: "apollo",
+        status: "active",
+        host_type: "primary",
+        redirect_to_host: null,
+        branding: { clinic_name: "Apollo Clinic", clinic_logo_url: null, clinic_phone: "+911234567890" },
+      })
+    );
+    return;
+  }
+
+  if (host === "old-apollo.gosmartclinic.com") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        tenant_id: "11111111-1111-1111-1111-111111111111",
+        slug: "apollo",
+        status: "active",
+        host_type: "redirect",
+        redirect_to_host: "apollo.gosmartclinic.com",
+        branding: { clinic_name: "Apollo Clinic", clinic_logo_url: null, clinic_phone: null },
+      })
+    );
+    return;
+  }
+
+  if (host === "paused.gosmartclinic.com") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        tenant_id: "22222222-2222-2222-2222-222222222222",
+        slug: "paused",
+        status: "suspended",
+        host_type: "primary",
+        redirect_to_host: null,
+        branding: { clinic_name: "Paused Care", clinic_logo_url: null, clinic_phone: "+919999888877" },
+      })
+    );
+    return;
+  }
+
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ detail: "Not found" }));
+});
+
+await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+const { port } = mockServer.address();
+const mockOpts = {
+  backendUrl: `http://127.0.0.1:${port}`,
+  proxySecret: "edge-secret-123",
+  baseDomain: "gosmartclinic.com",
+};
+
+try {
+  await testCase("classifyEdgeHostname distinguishes apex, www, subdomain, and unknown hosts", () => {
+    assert.equal(edgeMod.classifyEdgeHostname("gosmartclinic.com", "gosmartclinic.com").kind, "apex");
+    assert.equal(edgeMod.classifyEdgeHostname("www.gosmartclinic.com", "gosmartclinic.com").kind, "apex");
+    const sub = edgeMod.classifyEdgeHostname("apollo.gosmartclinic.com", "gosmartclinic.com");
+    assert.equal(sub.kind, "subdomain");
+    assert.equal(sub.slug, "apollo");
+    assert.equal(edgeMod.classifyEdgeHostname("a.b.gosmartclinic.com", "gosmartclinic.com").kind, "unknown");
+    assert.equal(edgeMod.classifyEdgeHostname("api.gosmartclinic.com", "gosmartclinic.com").kind, "unknown");
+    assert.equal(edgeMod.classifyEdgeHostname("evil.com", "gosmartclinic.com").kind, "unknown");
+  });
+
+  await testCase("strips spoofed X-GSC-* headers and injects trusted proxy headers on /api/v1/* (never /api/revalidate)", async () => {
+    const apiDecision = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "apollo.gosmartclinic.com", pathname: "/api/v1/auth/login", search: "", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(apiDecision.action, "rewrite");
+    assert.equal(apiDecision.isBackendProxy, true);
+    assert.ok(apiDecision.stripRequestHeaders.includes("x-gsc-tenant-host"));
+    assert.ok(apiDecision.stripRequestHeaders.includes("x-gsc-proxy-secret"));
+    assert.equal(apiDecision.injectRequestHeaders["x-gsc-tenant-host"], "apollo.gosmartclinic.com");
+    assert.equal(apiDecision.injectRequestHeaders["x-gsc-proxy-secret"], "edge-secret-123");
+
+    const revalDecision = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/api/revalidate", search: "", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(revalDecision.action, "next");
+    assert.equal(revalDecision.isBackendProxy, undefined);
+  });
+
+  await testCase("apex /dashboard, /staff/reset-password -> 404, /onboarding -> /insights, legacy /{slug} & /dr/{slug} -> 301", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const dash = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/dashboard", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(dash.action, "rewrite");
+    assert.equal(dash.target, "/apex-dashboard-not-found");
+    assert.equal(dash.status, 404);
+
+    const staffReset = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/staff/reset-password", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(staffReset.action, "rewrite");
+    assert.equal(staffReset.status, 404);
+
+    const onboarding = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/onboarding", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(onboarding.action, "redirect");
+    assert.equal(onboarding.target, "/insights");
+
+    const legacySlug = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/apollo", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(legacySlug.action, "redirect");
+    assert.equal(legacySlug.status, 301);
+    assert.equal(legacySlug.target, "https://apollo.gosmartclinic.com/");
+
+    const legacyDr = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/dr/old-apollo", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(legacyDr.action, "redirect");
+    assert.equal(legacyDr.status, 301);
+    assert.equal(legacyDr.target, "https://apollo.gosmartclinic.com/");
+  });
+
+  await testCase("unexpired subdomain redirect preserves path & query with 301 (AC #6)", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const redir = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "old-apollo.gosmartclinic.com", pathname: "/book", search: "?x=1", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(redir.action, "redirect");
+    assert.equal(redir.status, 301);
+    assert.equal(redir.target, "https://apollo.gosmartclinic.com/book?x=1");
+  });
+
+  await testCase("suspended subdomain rewrites /, /login, /staff/reset-password, and /dashboard cleanly", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const pub = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "paused.gosmartclinic.com", pathname: "/", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(pub.target, "/tenant-site/paused/unavailable");
+
+    const staff = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "paused.gosmartclinic.com", pathname: "/login", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(staff.target, "/tenant-site/paused/suspended-staff");
+
+    const dash = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "paused.gosmartclinic.com", pathname: "/dashboard", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(dash.target, "/tenant-site/paused/suspended-dashboard");
+  });
+
+  await testCase("unknown/deleted/pending subdomain returns branded 404, blocks internal paths, and sets Vary: Host", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const unknown = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "nonexistent.gosmartclinic.com", pathname: "/", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(unknown.action, "rewrite");
+    assert.equal(unknown.target, "/tenant-not-found");
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.responseHeaders.Vary, "Host");
+
+    const internalDirect = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/tenant-site/apollo", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(internalDirect.status, 404);
+    assert.equal(internalDirect.target, "/tenant-not-found");
+  });
+
+  await testCase("Edge tenant cache hits on second lookup and clears via purgeTenantEdgeCache", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const before = resolveCalls;
+    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+    assert.equal(resolveCalls - before, 1, "Second lookup should hit 60s edge cache");
+
+    await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"]);
+    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+    assert.equal(resolveCalls - before, 2, "Purge should force fresh backend resolve");
+
+    edgeMod.purgeLocalEdgeHostsFromRevalidatePayload({
+      slug: "apollo-care",
+      old_slug: "apollo",
+      hosts: ["custom.apollo.gosmartclinic.com"],
+    });
+    assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-1"), true);
+    assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-2"), false);
+  });
+
+  await testCase("Staging domain sets X-Robots-Tag: noindex, nofollow and robots.ts/sitemap.ts are host-aware", async () => {
+    const stagingRes = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "staging.gosmartclinic.com", pathname: "/", protocol: "https" },
+      { ...mockOpts, baseDomain: "staging.gosmartclinic.com" }
+    );
+    assert.equal(stagingRes.responseHeaders["X-Robots-Tag"], "noindex, nofollow");
+
+    let currentHost = "apollo.gosmartclinic.com";
+    const fakeHeaders = async () => ({ get: (k) => (k.toLowerCase() === "host" ? currentHost : null) });
+    const fakeSeo = {
+      getSiteUrl: () => "https://gosmartclinic.com",
+      getTenantPublicUrl: (slug) => `https://${slug}.gosmartclinic.com`,
+    };
+    const customReq = (id) => {
+      if (id === "next/headers") return { headers: fakeHeaders };
+      if (id === "@/lib/seo") return fakeSeo;
+      if (id === "@/lib/tenant-edge") return edgeMod;
+      throw new Error(`Unexpected import: ${id}`);
+    };
+
+    const origBase = process.env.TENANT_BASE_DOMAIN;
+    const origPubBase = process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN;
+    process.env.TENANT_BASE_DOMAIN = "gosmartclinic.com";
+    process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = "gosmartclinic.com";
+    try {
+      const robotsMod = loadTsModule("app/robots.ts", customReq);
+      const subRobots = await robotsMod.default();
+      assert.equal(subRobots.host, "https://apollo.gosmartclinic.com");
+      assert.ok(subRobots.rules[0].disallow.includes("/login"));
+
+      currentHost = "gosmartclinic.com";
+      const apexRobots = await robotsMod.default();
+      assert.equal(apexRobots.host, "https://gosmartclinic.com");
+      assert.ok(apexRobots.rules[0].disallow.includes("/insights"));
+    } finally {
+      if (origBase === undefined) delete process.env.TENANT_BASE_DOMAIN;
+      else process.env.TENANT_BASE_DOMAIN = origBase;
+      if (origPubBase === undefined) delete process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN;
+      else process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = origPubBase;
+    }
+  });
+} finally {
+  await new Promise((resolve) => mockServer.close(resolve));
+}
+
+console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);
+if (failed > 0) process.exit(1);

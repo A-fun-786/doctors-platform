@@ -3,9 +3,11 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.models.base import Base, TimestampMixin
+
+REFRESH_TOKEN_SCOPES = ("tenant", "owner_portal")
 
 
 class RefreshToken(Base, TimestampMixin):
@@ -20,6 +22,17 @@ class RefreshToken(Base, TimestampMixin):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
+        nullable=False,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    scope: Mapped[str] = mapped_column(
+        String(20),
+        default="tenant",
         nullable=False,
     )
     user_type: Mapped[str] = mapped_column(
@@ -58,4 +71,12 @@ class RefreshToken(Base, TimestampMixin):
         Index("ix_refresh_tokens_user_type_user_id", "user_type", "user_id"),
         Index("ix_refresh_tokens_family_id", "family_id"),
         Index("ix_refresh_tokens_expires_at", "expires_at"),
+        Index("ix_refresh_tokens_tenant_scope", "tenant_id", "scope"),
     )
+
+    @validates("scope")
+    def _validate_scope(self, _key: str, value: str) -> str:
+        norm = (value or "").strip().lower()
+        if norm not in REFRESH_TOKEN_SCOPES:
+            raise ValueError(f"Invalid RefreshToken scope '{value}'. Must be one of {REFRESH_TOKEN_SCOPES}.")
+        return norm

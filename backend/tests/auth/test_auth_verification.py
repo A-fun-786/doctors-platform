@@ -278,7 +278,8 @@ def test_layer2_end_to_end_registration_and_verification(client, db_session, mem
     reg_data = reg_res.json()
     assert reg_data["doctor"]["email_verified"] is False
     assert reg_data["doctor"]["email"] == "dr.robust@hospital.org"
-    assert reg_data["tenant"]["slug"].startswith("dr-robust-specialist")
+    assert reg_data["tenant"]["slug"].startswith("pending-")
+    assert reg_data["tenant"]["status"] == "pending"
 
     # Verify atomic DB creation
     doc = db_session.query(Doctor).filter(Doctor.email == "dr.robust@hospital.org").first()
@@ -537,7 +538,7 @@ def test_layer3_transaction_rollback_on_partial_failure(db_session):
     Monkeypatch Tenant creation or token insertion to fail mid-transaction;
     verify db.query(Doctor).count() == 0 and db.query(Tenant).count() == 0.
     """
-    with patch("app.services.auth_service.generate_unique_tenant_slug", side_effect=RuntimeError("Simulated slug crash")):
+    with patch("app.services.auth_service.generate_provisional_pending_slug", side_effect=RuntimeError("Simulated slug crash")):
         with pytest.raises(HTTPException) as exc_info:
             auth_service.register_email(
                 db=db_session,

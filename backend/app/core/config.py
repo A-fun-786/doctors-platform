@@ -110,7 +110,13 @@ class Settings(BaseSettings):
     RATE_LIMIT_PASSWORD_RESET: str = "3/minute"
     FRONTEND_URL: str = "http://localhost:3000"
     FRONTEND_REVALIDATE_URL: str = ""
+    REVALIDATE_URL: str = ""
     REVALIDATE_SECRET: str = ""
+
+    # Multi-Tenant Subdomain & Edge Proxy Configuration
+    TENANT_BASE_DOMAIN: str = ""
+    PROXY_SHARED_SECRET: str = ""
+    INTERNAL_MAINTENANCE_SECRET: str = ""
 
     # Feature Flags (Safe Production Boundaries)
     ENABLE_EXPERIMENTAL_CLINICAL_SERVICES: bool = False
@@ -124,7 +130,39 @@ class Settings(BaseSettings):
     def is_cookie_secure(self) -> bool:
         if self.COOKIE_SECURE is not None:
             return bool(self.COOKIE_SECURE)
-        return self.ENVIRONMENT.lower() == "production"
+        return self.ENVIRONMENT.lower() in {"production", "staging"}
+
+    @property
+    def access_cookie_name(self) -> str:
+        base = (self.ACCESS_COOKIE_NAME or "access_token").strip()
+        bare = base[len("__Host-"):] if base.startswith("__Host-") else base
+        return f"__Host-{bare}" if self.is_cookie_secure else bare
+
+    @property
+    def refresh_cookie_name(self) -> str:
+        base = (self.REFRESH_COOKIE_NAME or "refresh_token").strip()
+        bare = base[len("__Host-"):] if base.startswith("__Host-") else base
+        return f"__Host-{bare}" if self.is_cookie_secure else bare
+
+    @property
+    def effective_revalidate_url(self) -> str:
+        explicit = (self.REVALIDATE_URL or self.FRONTEND_REVALIDATE_URL or "").strip()
+        if explicit:
+            return explicit
+        base = (self.FRONTEND_URL or "").strip().rstrip("/")
+        return f"{base}/api/revalidate" if base else ""
+
+    def tenant_hostname(self, slug: str) -> str:
+        clean_slug = (slug or "").strip().lower()
+        base_dom = (self.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
+        return f"{clean_slug}.{base_dom}"
+
+    def tenant_base_url(self, slug: str) -> str:
+        host = self.tenant_hostname(slug)
+        base_dom = (self.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
+        is_local = base_dom.startswith(("localhost", "127.0.0.1"))
+        scheme = "http" if (is_local and not self.is_cookie_secure) else "https"
+        return f"{scheme}://{host}"
 
     @field_validator("COOKIE_SAMESITE", mode="after")
     @classmethod
@@ -287,6 +325,27 @@ class Settings(BaseSettings):
                     "and APK_BUILD_MODE is 'webhook' in production."
                 )
 
+        env_lower = self.ENVIRONMENT.lower().strip()
+        if not (self.TENANT_BASE_DOMAIN or "").strip():
+            if env_lower == "production":
+                self.TENANT_BASE_DOMAIN = "gosmartclinic.com"
+            elif env_lower == "staging":
+                self.TENANT_BASE_DOMAIN = "staging.gosmartclinic.com"
+            else:
+                self.TENANT_BASE_DOMAIN = "localhost:3000"
+        else:
+            self.TENANT_BASE_DOMAIN = self.TENANT_BASE_DOMAIN.strip().lower()
+
+        if env_lower in {"production", "staging"}:
+            if (self.COOKIE_DOMAIN or "").strip():
+                raise ValueError(
+                    "COOKIE_DOMAIN must be empty in production and staging (cookies must remain host-only)."
+                )
+            if not (self.REDIS_URL or "").strip():
+                raise ValueError("REDIS_URL must be set in production and staging.")
+            if not (self.PROXY_SHARED_SECRET or "").strip():
+                raise ValueError("PROXY_SHARED_SECRET must be set in production and staging.")
+
         if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
             raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")
 
@@ -297,3 +356,9 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def tenant_base_url(slug: str, settings_obj: Optional[Settings] = None) -> str:
+    """Return the canonical scheme + subdomain origin for a clinic slug."""
+    cfg = settings_obj or get_settings()
+    return cfg.tenant_base_url(slug)
