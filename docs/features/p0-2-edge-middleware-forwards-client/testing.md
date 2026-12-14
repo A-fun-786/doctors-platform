@@ -71,3 +71,21 @@ Approved plan: `docs/features/p0-2-edge-middleware-forwards-client/00_execution_
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-2-edge-middleware-forwards-client/phase_03_02_qa_r1.md`
+- Summary: Phase 3 QA and cross-phase holistic review passed with zero code defects. Verified scripts/verify_edge_proxy_upstream_host.mjs and scripts/test_verify_edge_proxy_upstream_host.mjs (8/8 checks pass, including under conflicting outer VERIFY_* env overrides and ad-hoc edge-case probes), full backend pytest suite (486 passed, 2 Postgres-only skips under SQLite), npm test (all 10 frontend suites including test:subdomains), npx tsc --noEmit, npm run lint, and NEXT_PUBLIC_API_URL="" npm run build (Middleware 86.5 kB). Cross-phase audit across develop...HEAD confirmed Phase 1 (host deletion on isBackendProxy), Phase 2 (strict X-GSC-Tenant-Host resolution & fail-closed CSRF/proxy checks), and Phase 3 (E2E verification CLI) align without process-local multi-worker regressions, and issues.md has no open items. Live test_vercel_preview_staging_to_railway_e2e remains not_run (blocked pending push/deployment because VERIFY_APEX_URL and VERIFY_TENANT_URL are unset and staging.gosmartclinic.com has no DNS records). QA report written to docs/features/p0-2-edge-middleware-forwards-client/phase_03_02_qa_r1.md.
+- Tests executed:
+  - [passed] `test_verify_script_local_mock_edge_and_upstream_rejection` (integration)
+  - [passed] `test_verify_script_outer_env_isolation` (integration)
+  - [passed] `adhoc_verify_script_edge_cases` (unit)
+  - [passed] `backend/tests` (integration)
+  - [passed] `test_full_local_frontend_suite` (integration)
+  - [passed] `test_tsc_noemit` (integration)
+  - [passed] `test_npm_lint` (integration)
+  - [passed] `test_next_build` (integration)
+  - [not_run] `test_vercel_preview_staging_to_railway_e2e` (e2e)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

@@ -17,3 +17,16 @@ Approved plan: `docs/features/p0-2-edge-middleware-forwards-client/00_execution_
 - **CSRF & Secret Enforcement (`backend/app/core/csrf.py`, `backend/app/api/deps.py`):**
   - `validate_cookie_csrf()` trusts `https://<X-GSC-Tenant-Host>` when `X-GSC-Proxy-Secret` matches and `COOKIE_SECURE=true`, even with Railway `Host` (`api.gosmartclinic.com` / `*.up.railway.app`), and blocks untrusted or cross-tenant `Origin` headers with `403`.
   - **Phase 3 Verification Implications:** When probing Vercel Preview/Staging -> Railway E2E (`scripts/verify_edge_proxy_upstream_host.mjs`), healthy proxied subdomain `/api/v1/public/tenant-branding` and `/api/v1/health` requests return `200` JSON, whereas direct unproxied or blocked `/api/v1/internal/*` requests return `404` (Edge rewrite) or `403` (backend proxy guard), distinguishable from Railway upstream `404 Application not found` (`x-railway-fallback`).
+
+## Phase 3: Regression Gate & Vercel Preview/Staging to Railway E2E Verification
+- **Live Verification CLI (`scripts/verify_edge_proxy_upstream_host.mjs`):**
+  - Exports `parseArgs`, `normalizeBaseUrl`, `detectRailwayFallback`, `hasVaryHost`, `verifyEdgeProxyUpstreamHost`, and `formatUsage`.
+  - Accepts `--apex-url` (`VERIFY_APEX_URL`), optional `--tenant-url` (`VERIFY_TENANT_URL`), optional `--vercel-bypass-secret` (`VERIFY_VERCEL_BYPASS_SECRET` / `VERCEL_AUTOMATION_BYPASS_SECRET`), and `--timeout-ms` (`VERIFY_TIMEOUT_MS`, default `10000`). Exits `2` with usage if `--apex-url` is missing or malformed.
+  - Validates non-destructively (with `redirect: "manual"` and `AbortController` timeouts cleared in `finally`):
+    - `/api/v1/health` (apex & tenant): HTTP `200` JSON (`status === "healthy"`, `service === "doctor-platform-api"`), rejecting `x-railway-fallback` / `"Application not found"`.
+    - `/api/v1/public/tenant-branding` (tenant): HTTP `200` JSON (`slug`, `clinic_name`, `status` in `active|suspended`), rejecting Railway fallback markers.
+    - `/api/v1/internal/tenant-resolve` (apex & tenant): HTTP `404` without Railway fallback markers.
+    - `/` (apex & tenant): HTTP `200` `text/html` with `Vary` containing `Host`.
+- **Fixture Suite & Regression Gate (`scripts/test_verify_edge_proxy_upstream_host.mjs`, `package.json`):**
+  - Wired `node scripts/test_verify_edge_proxy_upstream_host.mjs` (`8/8` checks) into `npm run test:subdomains` / `npm test`.
+  - Verified full local regression gate passes: `pytest backend/tests` (`486 passed, 2 skipped` Postgres-only under SQLite), `npm test`, `npx tsc --noEmit`, `npm run lint`, and `NEXT_PUBLIC_API_URL="" npm run build` (`Middleware` `86.5 kB`). Live `test_vercel_preview_staging_to_railway_e2e` remains pending push/deployment to a live Vercel Preview/Staging URL.
