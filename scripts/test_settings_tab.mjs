@@ -54,11 +54,20 @@ const workingHoursFormSrc = readRel("components/dashboard/settings/WorkingHoursF
 const workingHoursSectionSrc = readRel("components/dashboard/settings/WorkingHoursSection.tsx");
 
 describe("Settings Tab Admin-Only Visibility & Staff Privacy Guards", () => {
-  test("DashboardShell gates Settings nav item behind !isStaff", () => {
+  test("DashboardShell gates Clinic Settings inside ProfileDropdownMenu behind !isStaff and removes it from sidebar nav", () => {
+    assert.ok(
+      !dashboardShellSrc.includes('desktopNavItems.push({ id: "settings"'),
+      "Settings must be moved out of desktopNavItems sidebar navigation"
+    );
     assert.match(
       dashboardShellSrc,
-      /if\s*\(\s*!isStaff\s*\)\s*\{\s*desktopNavItems\.push\(\{\s*id:\s*"settings"/,
-      "Settings nav item must be gated behind !isStaff"
+      /!isStaff\s*&&\s*onNavigateSettings[\s\S]*?Clinic Settings/,
+      "Clinic Settings action inside ProfileDropdownMenu must be gated behind !isStaff"
+    );
+    assert.match(
+      dashboardShellSrc,
+      /onNavigateSettings=\{\s*!isStaff\s*\?\s*\(\)\s*=>\s*\{[\s\S]*?onTabChange\("settings"\)/,
+      "onNavigateSettings handler must be gated behind !isStaff"
     );
   });
 
