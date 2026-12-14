@@ -1,5 +1,5 @@
 # Agent Guidelines & Repository Architecture (AGENTS.md)
-*Last updated: December 9, 2026*
+*Last updated: December 13, 2026*
 
 ## Quick Verification Commands
 Always run these before and after changes:
@@ -35,6 +35,11 @@ Always run these before and after changes:
   - Header & Date Picker: [`components/dashboard/calendar/views/CalendarHeader.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/views/CalendarHeader.tsx)
   - Agenda View: [`components/dashboard/calendar/views/AgendaView.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/views/AgendaView.tsx)
   - Details Drawer: [`components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx)
+- **Frontend Configuration, Branding, Theme & Domain SSOT:**
+  - Brand, Assets, Metadata & Storage Keys: [`config/brand.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/config/brand.config.ts) (`PRIMARY_BRAND_NAME`, `BRAND_CONFIG`), [`components/brand/BrandLogo.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/brand/BrandLogo.tsx)
+  - Theme & Color Tokens: [`config/theme.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/config/theme.config.ts) (`HOSPITAL_THEME_COLORS`), [`tailwind.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/tailwind.config.ts), [`app/globals.css`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/globals.css)
+  - Domain, URL & API Resolution: [`lib/seo.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/seo.ts) (Server Components/Route Handlers), [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) (Client helpers), [`lib/tenant-edge.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/tenant-edge.ts) (Edge Middleware, zero-import), [`lib/staffUtils.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/staffUtils.ts) (Staff User ID domain preview, zero-import)
+  - Regression Gate: [`scripts/test_subdomain_config_ssot.mjs`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/test_subdomain_config_ssot.mjs) (`npm run test:subdomains`)
 
 ## Core Conventions & Rules
 
@@ -63,6 +68,9 @@ Always run these before and after changes:
 - **Calendar Preloading & Scheduling Locks (`#87`, `#91`)**: Keep `get_doctor_calendar()` preloading `doctor`, `target_staff`/active staff doctors, `schedules`, and `appointments` into `generate_available_slots()` to preserve `O(1)` query counts, and preserve `lock_doctor_for_scheduling(db, doctor_id)` on booking, rescheduling, schedule, and working-hours mutations plus `_increment_doctor_failed_attempts()` atomic SQL updates in `auth_service.py`.
 - **Rate Limiter, Proxy Headers & Frontend `apiFetch` Resilience (`#101`, `#95`)**: Keep `Limiter(..., strategy="moving-window")` and `TRUSTED_PROXY_COUNT > 0` header gating in `backend/app/core/rate_limit.py`; preserve `AbortController` timeouts and `GET`-only bounded retries in `lib/api.ts` (never auto-retry `POST`/`PUT`/`PATCH`/`DELETE`). See [`docs/production/architecture_hardening_log.md`](docs/production/architecture_hardening_log.md).
 - **Local Date Derivation**: Construct calendar query dates from local client date components (`getFullYear()`, `getMonth()`, `getDate()`) to avoid UTC midnight skew across different time zones.
+- **Frontend Single Source of Truth (SSOT) for Brand & Metadata**: For any frontend page, component, manifest, or metadata change, consume `BRAND_CONFIG` from `config/brand.config.ts` (`name`, `slug`, `domain`, `stagingDomain`, `siteUrl`, `tagline`, `description`, `assets`, `defaultClinicLogo`, `defaultLogo`, `getMetadataIcons()`, `poweredBy`, `backToHome`, `copyright()`, `storage.*`, `android.*`, `formatMetaTitle()`). In shared modules mocked in standalone script tests (e.g., `lib/api.ts`), guard nested reads with optional chaining (e.g., `BRAND_CONFIG?.assets?.emblem`).
+- **Frontend SSOT for Theme, Colors & Surfaces**: Style all frontend UI using semantic Tailwind tokens bound to `HOSPITAL_THEME_COLORS` in `config/theme.config.ts` via `tailwind.config.ts` (`brand-*` 50–950, `bg-hospital-surface`, `bg-hospital-card`, `border-hospital-border`, `text-hospital-textMain`, `text-hospital-textMuted`, `text-hospital-textSubtle`) or CSS custom properties (`var(--brand-*)`, `var(--hospital-*)`) in `app/globals.css`. Use shared primitives (`@/components/ui/Badge`, `@/components/ui/StatusBanner`) and reserve `amber-*` / `rose-*` strictly for semantic warning / error / destructive states.
+- **Frontend SSOT for Domains, URLs & API Endpoints**: Resolve clinic/apex domains and backend URLs exclusively through canonical helpers—`getClientTenantBaseDomain()`, `buildClinicSubdomainUrl()`, and `buildApexDomainUrl()` in `lib/api.ts` for client code, and `getTenantBaseDomain()`, `getSiteUrl()`, `getTenantPublicUrl()`, and `getServerApiUrl()` in `lib/seo.ts` for server code (keeping `TENANT_BASE_DOMAIN` ahead of `NEXT_PUBLIC_TENANT_BASE_DOMAIN`). Keep zero-import runtime modules (`lib/tenant-edge.ts`, `lib/staffUtils.ts`, `lib/staffReset.ts`) free of `@/config/brand.config` TSX imports and derive fallback domains from `process.env.NEXT_PUBLIC_BRAND_NAME` using the identical `brandSlug` normalization and symmetric `NODE_ENV === "production" ? defaultDomain : "localhost:3000"` rule. Verify SSOT compliance with `npm run test:subdomains` (included in `npm test`).
 
 ### Don'ts:
 - **Do NOT allow owners to set or view staff passwords (Issue #97)**: Staff passwords are set only via the code-based Forgot-password page (`/staff/reset-password`); owners never set or see staff passwords, and only issue time-limited 6-digit setup/reset codes via `GET /api/v1/staff/{id}/reset-code`.
@@ -82,6 +90,9 @@ Always run these before and after changes:
 - **Do NOT reintroduce dynamic text in toolbar buttons**: Do not put dynamic dates inside button labels (e.g. `Day (Nov 6)`). Keep button labels static (`Day`, `Agenda`, `All`, `Confirmed`).
 - **Do NOT commit temporary seeding scripts**: Keep `scripts/` clean of temporary dummy data generators.
 - **Do NOT bypass sandbox or security constraints**: Rely on documented API methods and tests in `:memory:` or isolated DB sessions.
+- **Do NOT hardcode brand strings, domains, assets, or storage keys in frontend code**: Never embed literal brand names (`"GoSmart Clinic"`, `"GoSmartClinic"`), product domains (`"gosmartclinic.com"`), logo/favicon paths, or `localStorage` key names directly in pages, components, or helpers—always source them from `config/brand.config.ts` (`BRAND_CONFIG`) or canonical `lib/seo.ts` / `lib/api.ts` helpers.
+- **Do NOT hardcode colors or off-theme Tailwind palettes in frontend UI**: Never introduce raw `#hex` colors or `emerald-*`, `teal-*`, `cyan-*`, `sky-*`, `blue-*`, or `indigo-*` utility classes in frontend components/pages; always use `brand-*`, `hospital-*`, or `var(--brand-*)` / `var(--hospital-*)` tokens backed by `config/theme.config.ts`.
+- **Do NOT import React TSX config modules into Edge or zero-import runtime helpers**: Never import `@/config/brand.config` inside `lib/tenant-edge.ts`, `lib/staffUtils.ts`, `lib/staffReset.ts`, or `middleware.ts`, and never set a non-empty `NEXT_PUBLIC_API_URL` in production builds (enforced by `next.config.mjs`).
 
 ## Open Questions / Known Tech Debt
 - Staff members currently inherit clinic working hours; individual shift schedules per staff doctor are designed for future release.
