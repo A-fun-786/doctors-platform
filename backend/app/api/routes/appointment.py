@@ -97,6 +97,7 @@ def list_appointments(
     to_date: Optional[date] = Query(None, alias="to", description="Filter to date"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
+    cursor: Optional[str] = Query(None, description="Opaque keyset pagination cursor"),
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
@@ -113,7 +114,7 @@ def list_appointments(
     if is_staff_doctor(current_doctor):
         staff_id = current_doctor._current_staff.id
 
-    items, total = appointment_service.list_appointments(
+    items, total, next_cursor, has_more = appointment_service.list_appointments(
         doctor_id=current_doctor.id,
         status_filter=status,
         staff_id=staff_id,
@@ -121,6 +122,7 @@ def list_appointments(
         to_date=to_date,
         page=page,
         page_size=page_size,
+        cursor=cursor,
         db=db,
     )
     return AppointmentListResponse(
@@ -128,6 +130,8 @@ def list_appointments(
         page=page,
         page_size=page_size,
         total=total,
+        next_cursor=next_cursor,
+        has_more=has_more,
     )
 
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 import {
   Users,
   Plus,
@@ -41,6 +42,8 @@ import {
   deleteStaffMember,
   suggestStaffUsername,
   isDoctorRole,
+  buildClinicSubdomainUrl,
+  getClientTenantBaseDomain,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
 import PortalLoginAccessCard from "./PortalLoginAccessCard";
@@ -123,6 +126,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setEditingStaff(null);
     setEditCustomRole("");
   };
+
+  useBackOverlay(Boolean(selectedStaff || editingStaff), () => {
+    if (editingStaff) {
+      cancelEditingStaff();
+    } else {
+      setSelectedStaff(null);
+    }
+  });
+  useBackOverlay(isAddStaffOpen, () => setIsAddStaffOpen(false));
+  useBackOverlay(Boolean(credentialsModal), () => setCredentialsModal(null));
 
   const copyToClipboard = async (text: string, idKey: string) => {
     if (!text || !navigator.clipboard?.writeText) return;
@@ -259,8 +272,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     const trimmedAddUsername = staffForm.username.trim();
-    if (trimmedAddUsername && (trimmedAddUsername.length < 3 || trimmedAddUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedAddUsername))) {
-      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
+    if (trimmedAddUsername && (trimmedAddUsername.length < 3 || trimmedAddUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+(?::\d+)?)?$/.test(trimmedAddUsername))) {
+      const domainHint = doctor.tenant?.slug
+        ? `${doctor.tenant.slug}.${getClientTenantBaseDomain()}`
+        : `clinic.${getClientTenantBaseDomain()}`;
+      setErrorMsg(`Staff User ID must be 3-150 characters (e.g. name@${domainHint}).`);
       return;
     }
 
@@ -351,8 +367,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     const trimmedEditUsername = (editingStaff.username || "").trim();
-    if (trimmedEditUsername && (trimmedEditUsername.length < 3 || trimmedEditUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+)?$/.test(trimmedEditUsername))) {
-      setErrorMsg("Staff User ID must be 3-150 characters (e.g. name@clinicname.gosmartclinic.com).");
+    if (trimmedEditUsername && (trimmedEditUsername.length < 3 || trimmedEditUsername.length > 150 || !/^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9.-]+(?::\d+)?)?$/.test(trimmedEditUsername))) {
+      const domainHint = doctor.tenant?.slug
+        ? `${doctor.tenant.slug}.${getClientTenantBaseDomain()}`
+        : `clinic.${getClientTenantBaseDomain()}`;
+      setErrorMsg(`Staff User ID must be 3-150 characters (e.g. name@${domainHint}).`);
       return;
     }
 
@@ -1424,6 +1443,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <StaffResetCodeCard
                       key={selectedStaff.id}
                       staff={selectedStaff}
+                      clinicSlug={doctor.tenant?.slug}
                       defaultOpen={autoOpenCodeCardForStaffId === selectedStaff.id}
                     />
                   )}
@@ -1768,13 +1788,21 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             </div>
 
             <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
-              <div className="flex justify-between text-xs">
-                <span className="text-slate-500 font-medium">Portal URL:</span>
-                <span className="font-semibold text-slate-800">/login (Staff tab)</span>
+              <div className="flex justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-medium shrink-0">Portal URL:</span>
+                <span className="font-semibold text-slate-800 text-right break-all">
+                  {doctor.tenant?.slug
+                    ? `${buildClinicSubdomainUrl(doctor.tenant.slug, "/login")} (Staff tab)`
+                    : "/login (Staff tab)"}
+                </span>
               </div>
-              <div className="flex justify-between text-xs">
-                <span className="text-slate-500 font-medium">Password Setup:</span>
-                <span className="font-mono font-semibold text-brand-700">/staff/reset-password</span>
+              <div className="flex justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-medium shrink-0">Password Setup:</span>
+                <span className="font-mono font-semibold text-brand-700 text-right break-all">
+                  {doctor.tenant?.slug
+                    ? buildClinicSubdomainUrl(doctor.tenant.slug, "/staff/reset-password")
+                    : "/staff/reset-password"}
+                </span>
               </div>
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-500 font-medium">Staff User ID:</span>

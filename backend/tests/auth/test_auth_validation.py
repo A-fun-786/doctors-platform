@@ -366,7 +366,7 @@ def test_auth_service_login_calls_dummy_hash_on_missing_user(db_session, monkeyp
         auth_service.login_email(db_session, "nonexistent@example.com", "SomePassword123!")
 
     assert exc.value.status_code == 401
-    assert "Invalid email or password" in exc.value.detail
+    assert "Invalid credentials" in exc.value.detail
     # Must have called verify_password with DUMMY_BCRYPT_HASH to neutralize timing attack
     mock_verify.assert_called_once_with("SomePassword123!", DUMMY_BCRYPT_HASH)
 

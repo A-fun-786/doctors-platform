@@ -1,5 +1,5 @@
 export const OTP_LENGTH = 6;
-export const STAFF_USERNAME_REGEX = /^(?=.{3,}$)[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)?$/;
+export const STAFF_USERNAME_REGEX = /^(?=.{3,}$)[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d{1,5})?)?$/;
 export const RATE_LIMIT_MESSAGE =
   "Too many attempts. Ask your clinic admin for a fresh code and try again in a few minutes.";
 
@@ -113,6 +113,17 @@ export function applyOtpBackspace(digits: string[], index: number): OtpUpdateRes
   return { digits: [...digits], nextFocus: 0 };
 }
 
+function getStaffResetBaseDomain(): string {
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (envBase) return envBase;
+  const raw = process.env.NEXT_PUBLIC_BRAND_NAME || "GoSmart Clinic";
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]/g, "") || "gosmartclinic";
+  return `${slug}.com`;
+}
+
 /** Validates staff reset form inputs prior to API submission. */
 export function validateStaffResetInput(params: {
   username: string;
@@ -130,7 +141,8 @@ export function validateStaffResetInput(params: {
     return "Staff User ID cannot start with '@'. Enter the User ID assigned by your clinic.";
   }
   if (!STAFF_USERNAME_REGEX.test(cleanUsername)) {
-    return "Enter a valid Staff User ID (e.g. name@clinicname.gosmartclinic.com or your clinic-assigned ID).";
+    const baseDomain = getStaffResetBaseDomain();
+    return `Enter a valid Staff User ID (e.g. name@clinic.${baseDomain} or your clinic-assigned ID).`;
   }
   if (!/^\d{6}$/.test(params.code)) {
     return "Please enter the full 6-digit code from your clinic administrator.";

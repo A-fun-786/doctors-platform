@@ -24,6 +24,12 @@ class EmailVerificationToken(Base, TimestampMixin):
         ForeignKey("doctors.id", ondelete="CASCADE"),
         nullable=False,
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     token_hash: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
@@ -48,6 +54,8 @@ class EmailVerificationToken(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_email_verification_tokens_doctor_purpose", "doctor_id", "purpose"),
         Index("ix_email_verification_tokens_token_hash", "token_hash"),
+        Index("ix_email_verification_tokens_expires_at", "expires_at"),
+        Index("ix_evt_doctor_purpose_expires", "doctor_id", "purpose", "expires_at"),
         Index(
             "ix_evt_doctor_purpose_reset",
             "doctor_id",

@@ -1,0 +1,99 @@
+name: Daily Maintenance Cleanup
+
+on:
+  schedule:
+    # Daily at 03:00 UTC (staggered 1 hour after nightly 02:00 UTC dr-backup.yml)
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  maintenance-cleanup:
+    name: Prune Expired Tenant Domains & Old Audit Events
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Maintenance Cleanup Secrets
+        id: check-secrets
+        env:
+          MAINTENANCE_BACKEND_URL: ${{ secrets.MAINTENANCE_BACKEND_URL }}
+          INTERNAL_MAINTENANCE_SECRET: ${{ secrets.INTERNAL_MAINTENANCE_SECRET }}
+        run: |
+          missing=()
+          for var in MAINTENANCE_BACKEND_URL INTERNAL_MAINTENANCE_SECRET; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("${var}")
+            fi
+          done
+
+          if [ ${#missing[@]} -gt 0 ]; then
+            if [ "${{ github.ref }}" = "refs/heads/production" ] && [ "${{ github.event.repository.fork }}" != "true" ]; then
+              echo "::error::Missing required maintenance cleanup secrets on production branch: ${missing[*]}"
+              exit 1
+            fi
+            echo "::notice::Skipping maintenance cleanup: missing secrets (${missing[*]}) in non-production/fork environment."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Maintenance Cleanup Endpoint
+        if: steps.check-secrets.outputs.configured == 'true'
+        env:
+          MAINTENANCE_BACKEND_URL: ${{ secrets.MAINTENANCE_BACKEND_URL }}
+          INTERNAL_MAINTENANCE_SECRET: ${{ secrets.INTERNAL_MAINTENANCE_SECRET }}
+        run: |
+          set -euo pipefail
+
+          BASE_URL="${MAINTENANCE_BACKEND_URL}"
+          while [[ "${BASE_URL}" == */ ]]; do
+            BASE_URL="${BASE_URL%/}"
+          done
+          ENDPOINT="${BASE_URL}/api/v1/internal/maintenance/cleanup"
+
+          RESP_FILE="$(mktemp)"
+          trap 'rm -f "${RESP_FILE}"' EXIT
+
+          HTTP_STATUS="$(
+            curl -sS --connect-timeout 10 --max-time 120 \
+              -X POST "${ENDPOINT}" \
+              -H "X-GSC-Internal-Secret: ${INTERNAL_MAINTENANCE_SECRET}" \
+              -o "${RESP_FILE}" \
+              -w "%{http_code}"
+          )"
+
+          if [ "${HTTP_STATUS}" != "200" ]; then
+            echo "::error::Maintenance cleanup failed with HTTP ${HTTP_STATUS}"
+            cat "${RESP_FILE}" || true
+            exit 1
+          fi
+
+          python3 - "${RESP_FILE}" <<'EOF'
+          import json
+          import sys
+          from pathlib import Path
+
+          payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if not isinstance(payload, dict):
+              raise SystemExit("Unexpected non-object JSON response from maintenance cleanup.")
+
+          deleted_domains = int(payload.get("deleted_expired_domains", 0))
+          deleted_audit = int(payload.get("deleted_old_audit_events", 0))
+          failed_tenants = payload.get("failed_tenants")
+          if not isinstance(failed_tenants, int) or isinstance(failed_tenants, bool):
+              raise SystemExit("Missing or invalid integer 'failed_tenants' in cleanup response.")
+
+          print(
+              f"Maintenance cleanup summary: deleted_expired_domains={deleted_domains}, "
+              f"deleted_old_audit_events={deleted_audit}, failed_tenants={failed_tenants}"
+          )
+          if failed_tenants > 0:
+              print(f"::error::Maintenance cleanup reported failed_tenants={failed_tenants}")
+              sys.exit(1)
+          EOF

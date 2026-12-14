@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import List, Union
+from typing import List, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,8 +31,13 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform"
     )
+    MIGRATION_DATABASE_URL: Optional[str] = None
+    RUN_MIGRATIONS_ON_STARTUP: bool = False
+    ALLOW_BYPASSRLS_RUNTIME_ROLE: bool = False
     DB_POOL_SIZE: int = 3
     DB_MAX_OVERFLOW: int = 5
+    DB_POOL_TIMEOUT: int = 10
+    DB_CONNECT_TIMEOUT: int = 5
     CORS_ORIGINS: Union[List[str], str] = "http://localhost:3000"
 
     # Authentication & Security
@@ -44,12 +49,20 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "docspace-super-secret-jwt-key-minimum-32-chars-for-hs256"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_COOKIE_NAME: str = "access_token"
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    COOKIE_SECURE: Optional[bool] = None
+    COOKIE_SAMESITE: str = "lax"
+    COOKIE_DOMAIN: Optional[str] = None
     BCRYPT_ROUNDS: int = 12
 
     # Rate Limiting & Proxy Trust (SlowAPI)
     RATE_LIMIT_GLOBAL: str = "100/minute"
     RATE_LIMIT_AUTH: str = "5/minute"
     RATE_LIMIT_AUTH_GOOGLE: str = "10/minute"
+    RATE_LIMIT_AUTH_REFRESH: str = "30/minute"
     RATE_LIMIT_SCHEDULE: str = "30/minute"
     RATE_LIMIT_APPOINTMENT: str = "20/minute"
     RATE_LIMIT_STAFF_RESET: str = "5/minute"
@@ -99,10 +112,86 @@ class Settings(BaseSettings):
     RATE_LIMIT_RESEND_VERIFICATION: str = "3/minute"
     RATE_LIMIT_PASSWORD_RESET: str = "3/minute"
     FRONTEND_URL: str = "http://localhost:3000"
+    FRONTEND_REVALIDATE_URL: str = ""
+    REVALIDATE_URL: str = ""
+    REVALIDATE_SECRET: str = ""
+
+    # Multi-Tenant Subdomain & Edge Proxy Configuration
+    TENANT_BASE_DOMAIN: str = ""
+    PROXY_SHARED_SECRET: str = ""
+    INTERNAL_MAINTENANCE_SECRET: str = ""
 
     # Feature Flags (Safe Production Boundaries)
     ENABLE_EXPERIMENTAL_CLINICAL_SERVICES: bool = False
     ENABLE_ANDROID_APK_BUILDS: bool = False
+    MAX_CONCURRENT_APK_BUILDS: int = 1
+    APK_BUILD_MODE: str = "local"  # "local", "webhook", or "disabled"
+    APK_BUILD_WEBHOOK_URL: str = ""
+    APK_BUILD_WEBHOOK_SECRET: str = ""
+
+    @property
+    def is_cookie_secure(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return bool(self.COOKIE_SECURE)
+        return (self.ENVIRONMENT or "").strip().lower() in {"production", "staging"}
+
+    @property
+    def access_cookie_name(self) -> str:
+        base = (self.ACCESS_COOKIE_NAME or "access_token").strip()
+        bare = base[len("__Host-"):] if base.startswith("__Host-") else base
+        return f"__Host-{bare}" if self.is_cookie_secure else bare
+
+    @property
+    def refresh_cookie_name(self) -> str:
+        base = (self.REFRESH_COOKIE_NAME or "refresh_token").strip()
+        bare = base[len("__Host-"):] if base.startswith("__Host-") else base
+        return f"__Host-{bare}" if self.is_cookie_secure else bare
+
+    @property
+    def effective_revalidate_url(self) -> str:
+        explicit = (self.REVALIDATE_URL or self.FRONTEND_REVALIDATE_URL or "").strip()
+        if explicit:
+            return explicit
+        base = (self.FRONTEND_URL or "").strip().rstrip("/")
+        return f"{base}/api/revalidate" if base else ""
+
+    def tenant_hostname(self, slug: str) -> str:
+        clean_slug = (slug or "").strip().lower()
+        base_dom = (self.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
+        return f"{clean_slug}.{base_dom}"
+
+    def tenant_base_url(self, slug: str) -> str:
+        host = self.tenant_hostname(slug)
+        base_dom = (self.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
+        is_local = base_dom.startswith(("localhost", "127.0.0.1"))
+        scheme = "http" if (is_local and not self.is_cookie_secure) else "https"
+        return f"{scheme}://{host}"
+
+    @field_validator("COOKIE_SAMESITE", mode="after")
+    @classmethod
+    def validate_cookie_samesite(cls, v: str) -> str:
+        val = (v or "lax").lower().strip()
+        if val not in {"lax", "strict", "none"}:
+            raise ValueError("COOKIE_SAMESITE must be one of 'lax', 'strict', or 'none'.")
+        return val
+
+    @field_validator("MAX_CONCURRENT_APK_BUILDS", mode="after")
+    @classmethod
+    def validate_max_concurrent_apk_builds(cls, v: int) -> int:
+        if int(v) < 1:
+            raise ValueError("MAX_CONCURRENT_APK_BUILDS must be at least 1.")
+        return int(v)
+
+    @field_validator("APK_BUILD_MODE", mode="after")
+    @classmethod
+    def validate_apk_build_mode(cls, v: str) -> str:
+        mode = (v or "").lower().strip()
+        allowed = {"local", "webhook", "disabled"}
+        if mode not in allowed:
+            raise ValueError(
+                f"Invalid APK_BUILD_MODE '{v}'. Supported modes are: {', '.join(sorted(allowed))}."
+            )
+        return mode
 
     @field_validator("CLINIC_TIMEZONE", mode="after")
     @classmethod
@@ -130,6 +219,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
+        env_lower = (self.ENVIRONMENT or "").strip().lower()
         email_backend = self.EMAIL_BACKEND.lower().strip()
         all_backends = {"console", "memory", "smtp", "resend", "ses"}
         if email_backend not in all_backends:
@@ -140,7 +230,7 @@ class Settings(BaseSettings):
         if email_backend == "resend" and (not self.RESEND_API_KEY or not self.RESEND_API_KEY.strip()):
             raise ValueError("RESEND_API_KEY must be set when EMAIL_BACKEND is 'resend'.")
 
-        if self.ENVIRONMENT.lower() == "production":
+        if env_lower == "production":
             if self.ALLOW_MOCK_AUTH:
                 raise ValueError("ALLOW_MOCK_AUTH must be False in production.")
             insecure_keys = {
@@ -153,8 +243,40 @@ class Settings(BaseSettings):
                 raise ValueError("A secure JWT_SECRET_KEY (>= 32 chars) must be set in production.")
             if not self.GOOGLE_CLIENT_ID or not self.GOOGLE_CLIENT_ID.strip():
                 raise ValueError("GOOGLE_CLIENT_ID must be set in production.")
-            if self.DATABASE_URL.startswith("sqlite"):
-                raise ValueError("SQLite is not supported in production. Use PostgreSQL DATABASE_URL.")
+
+        migration_db_url = (self.MIGRATION_DATABASE_URL or "").strip()
+        self.MIGRATION_DATABASE_URL = migration_db_url or None
+
+        if env_lower in {"production", "staging"}:
+            from app.core.db_roles import extract_db_username, validate_postgres_url
+
+            self.DATABASE_URL = validate_postgres_url(
+                self.DATABASE_URL, field_name="DATABASE_URL"
+            )
+            if migration_db_url:
+                migration_db_url = validate_postgres_url(
+                    migration_db_url, field_name="MIGRATION_DATABASE_URL"
+                )
+                self.MIGRATION_DATABASE_URL = migration_db_url
+            if self.RUN_MIGRATIONS_ON_STARTUP:
+                if not migration_db_url:
+                    raise ValueError(
+                        "MIGRATION_DATABASE_URL must be set when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+                runtime_user = extract_db_username(self.DATABASE_URL)
+                migration_user = extract_db_username(migration_db_url)
+                if not runtime_user or not migration_user:
+                    raise ValueError(
+                        "DATABASE_URL and MIGRATION_DATABASE_URL must include explicit database usernames "
+                        "when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+                if runtime_user == migration_user:
+                    raise ValueError(
+                        "MIGRATION_DATABASE_URL must use a distinct migration/owner database role from "
+                        "runtime DATABASE_URL when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+
+        if env_lower == "production":
             if not self.CORS_ORIGINS:
                 raise ValueError("CORS_ORIGINS must not be empty in production.")
             if "*" in self.CORS_ORIGINS:
@@ -192,9 +314,6 @@ class Settings(BaseSettings):
                 if non_local_origins:
                     self.FRONTEND_URL = non_local_origins[0]
 
-            if "TRUSTED_PROXY_COUNT" not in self.model_fields_set and self.TRUSTED_PROXY_COUNT == 0:
-                self.TRUSTED_PROXY_COUNT = 1
-
             if "REQUIRE_EMAIL_VERIFICATION" not in self.model_fields_set:
                 self.REQUIRE_EMAIL_VERIFICATION = True
 
@@ -219,6 +338,51 @@ class Settings(BaseSettings):
             if not self.S3_ACCESS_KEY_ID or not self.S3_SECRET_ACCESS_KEY:
                 raise ValueError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND is 's3'.")
 
+        if self.APK_BUILD_WEBHOOK_URL and not self.APK_BUILD_WEBHOOK_URL.strip().startswith(("http://", "https://")):
+            raise ValueError("APK_BUILD_WEBHOOK_URL must start with http:// or https://.")
+
+        if env_lower == "production" and self.ENABLE_ANDROID_APK_BUILDS:
+            if self.APK_BUILD_MODE != "webhook":
+                raise ValueError(
+                    "When ENABLE_ANDROID_APK_BUILDS is True in production, APK_BUILD_MODE must be 'webhook' "
+                    "(local in-process Gradle builds are not permitted in production)."
+                )
+            if not self.APK_BUILD_WEBHOOK_URL or not self.APK_BUILD_WEBHOOK_URL.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_URL must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
+            if not self.APK_BUILD_WEBHOOK_SECRET or not self.APK_BUILD_WEBHOOK_SECRET.strip():
+                raise ValueError(
+                    "APK_BUILD_WEBHOOK_SECRET must be set when ENABLE_ANDROID_APK_BUILDS is True "
+                    "and APK_BUILD_MODE is 'webhook' in production."
+                )
+
+        if not (self.TENANT_BASE_DOMAIN or "").strip():
+            if env_lower == "production":
+                self.TENANT_BASE_DOMAIN = "gosmartclinic.com"
+            elif env_lower == "staging":
+                self.TENANT_BASE_DOMAIN = "staging.gosmartclinic.com"
+            else:
+                self.TENANT_BASE_DOMAIN = "localhost:3000"
+        else:
+            self.TENANT_BASE_DOMAIN = self.TENANT_BASE_DOMAIN.strip().lower()
+
+        if env_lower in {"production", "staging"}:
+            if (self.COOKIE_DOMAIN or "").strip():
+                raise ValueError(
+                    "COOKIE_DOMAIN must be empty in production and staging (cookies must remain host-only)."
+                )
+            if not (self.REDIS_URL or "").strip():
+                raise ValueError("REDIS_URL must be set in production and staging.")
+            if not (self.PROXY_SHARED_SECRET or "").strip():
+                raise ValueError("PROXY_SHARED_SECRET must be set in production and staging.")
+            if "TRUSTED_PROXY_COUNT" not in self.model_fields_set and self.TRUSTED_PROXY_COUNT == 0:
+                self.TRUSTED_PROXY_COUNT = 2
+
+        if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
+            raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")
+
         return self
 
 
@@ -226,3 +390,9 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def tenant_base_url(slug: str, settings_obj: Optional[Settings] = None) -> str:
+    """Return the canonical scheme + subdomain origin for a clinic slug."""
+    cfg = settings_obj or get_settings()
+    return cfg.tenant_base_url(slug)

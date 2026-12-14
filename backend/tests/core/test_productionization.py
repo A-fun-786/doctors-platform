@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.exc import OperationalError
 
 from app.core import time as clinic_time
 from app.core.database import Base, create_session_with_retry
@@ -550,22 +549,18 @@ def test_public_slot_caching_and_invalidation(client, auth_doctor, test_db):
     assert len(slots2) == 4
 
 
-def test_database_retry_mechanism():
-    """Verify create_session_with_retry retries on transient OperationalError."""
-    attempt_count = 0
-
-    def mock_session():
-        nonlocal attempt_count
-        attempt_count += 1
-        if attempt_count < 3:
-            raise OperationalError("transient failure", params=None, orig=Exception("DB reset"))
-        mock_sess = MagicMock()
-        return mock_sess
-
-    with patch("app.core.database.SessionLocal", side_effect=mock_session):
+def test_database_pool_pre_ping_and_session_creation():
+    """Verify database engine uses pool_pre_ping=True and create_session_with_retry creates a clean session."""
+    from app.core.database import engine
+    assert engine.pool._pre_ping is True
+    assert not hasattr(create_session_with_retry, "retry"), (
+        "create_session_with_retry must not wrap lazy SessionLocal() in a misleading no-op retry"
+    )
+    mock_sess = MagicMock()
+    with patch("app.core.database.SessionLocal", return_value=mock_sess) as mock_factory:
         sess = create_session_with_retry()
-        assert sess is not None
-        assert attempt_count == 3
+        assert sess is mock_sess
+        mock_factory.assert_called_once_with()
 
 
 def test_jwt_uses_token_version_claim_and_uploads_sanitize_images(client, auth_doctor, tmp_path, monkeypatch):
@@ -666,49 +661,70 @@ def test_purge_expired_idempotency_records_respects_batch_size_and_active_rows(a
 
 
 def test_slot_cache_uses_redis_when_configured_and_falls_back(monkeypatch):
-    """Verify slot cache uses Redis when available and gracefully falls back to memory on error."""
+    """Verify O(1) versioned slot cache uses Redis INCR when available and falls back to memory on error."""
     import uuid
     from app.core import cache as cache_mod
 
     store: dict[str, str] = {}
+    scan_calls = 0
 
     class FakeRedis:
         def get(self, k):
             return store.get(k)
 
+        def mget(self, keys):
+            return [store.get(k) for k in keys]
+
         def setex(self, k, ttl, val):
             store[k] = val
 
-        def scan_iter(self, match="*", count=100):
-            prefix = match.rstrip("*")
-            return [k for k in list(store.keys()) if k.startswith(prefix)]
+        def incr(self, k):
+            nxt = int(store.get(k, "0")) + 1
+            store[k] = str(nxt)
+            return nxt
 
         def delete(self, *keys):
             for k in keys:
                 store.pop(k, None)
 
+        def scan_iter(self, match="*", count=100):
+            nonlocal scan_calls
+            scan_calls += 1
+            raise AssertionError("O(1) versioned slot cache invalidation must not invoke Redis SCAN")
+
     doc_id = uuid.uuid4()
+    staff_id = uuid.uuid4()
     query_date = date(2026, 12, 10)
     slots = [{"start": "09:00", "end": "09:30"}]
+    staff_slots = [{"start": "09:30", "end": "10:00"}]
 
     fake = FakeRedis()
     monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: fake)
     cache_mod.set_cached_slots(doc_id, query_date, slots)
+    cache_mod.set_cached_slots(doc_id, query_date, staff_slots, staff_id=staff_id)
     assert cache_mod.get_cached_slots(doc_id, query_date) == slots
-    assert len(store) == 1
+    assert cache_mod.get_cached_slots(doc_id, query_date, staff_id=staff_id) == staff_slots
 
     cache_mod.invalidate_slot_cache(doc_id)
+    assert scan_calls == 0
+    assert store.get(f"slot_ver:{doc_id}") == "1"
     assert cache_mod.get_cached_slots(doc_id, query_date) is None
-    assert len(store) == 0
+    assert cache_mod.get_cached_slots(doc_id, query_date, staff_id=staff_id) is None
 
     class BrokenRedis:
         def get(self, k):
             raise RuntimeError("redis down")
 
+        def mget(self, keys):
+            raise RuntimeError("redis down")
+
         def setex(self, k, ttl, val):
             raise RuntimeError("redis down")
 
-        def scan_iter(self, **kwargs):
+        def incr(self, k):
+            raise RuntimeError("redis down")
+
+        def delete(self, *keys):
             raise RuntimeError("redis down")
 
     monkeypatch.setattr(cache_mod, "_get_redis_client", lambda: BrokenRedis())

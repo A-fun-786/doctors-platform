@@ -2,9 +2,9 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, production]
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, production]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -51,6 +51,10 @@ jobs:
         run: |
           ruff check backend/
 
+      - name: Test AI Code Review Runner
+        run: |
+          python -m unittest scripts/ai_review/test_run_review.py -v
+
       - name: Security Audit (Python)
         run: |
           pip-audit -r backend/requirements.txt
@@ -61,6 +65,37 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+          alembic check
+
+      - name: Provision Non-Owner PostgreSQL Role for RLS Verification
+        env:
+          MIGRATION_DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          APP_USER_PASSWORD: "app_user_ci"
+          RLS_APP_DATABASE_URL: "postgresql+psycopg://app_user:app_user_ci@localhost:5432/doctor_platform_ci"
+        run: |
+          PYTHON_BIN="python"
+          if [ -x "./backend/.venv/bin/python" ]; then
+            PYTHON_BIN="./backend/.venv/bin/python"
+          fi
+          "$PYTHON_BIN" scripts/provision_rls_app_user.py --role app_user --allow-weak-password
+          "$PYTHON_BIN" scripts/provision_rls_app_user.py --role app_user --verify-only --app-url "$RLS_APP_DATABASE_URL"
+          (
+            cd backend
+            DATABASE_URL="$RLS_APP_DATABASE_URL" MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check
+          )
+
+      - name: Run PostgreSQL RLS Lifecycle Suite (app_user)
+        env:
+          JWT_SECRET_KEY: "ci-dummy-jwt-secret-minimum-32-chars-hs256"
+          ENVIRONMENT: "test"
+          DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          TEST_DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          RLS_APP_DATABASE_URL: "postgresql+psycopg://app_user:app_user_ci@localhost:5432/doctor_platform_ci"
+          REQUIRE_POSTGRES_RLS_TESTS: "true"
+          ALLOW_MOCK_AUTH: "true"
+        run: |
+          cd backend
+          python -m pytest tests/test_rls_postgres.py -v -rs --noconftest
 
       - name: Run Backend Pytest Suite with Coverage
         env:
@@ -68,6 +103,8 @@ jobs:
           ENVIRONMENT: "test"
           DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
           TEST_DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          RLS_APP_DATABASE_URL: "postgresql+psycopg://app_user:app_user_ci@localhost:5432/doctor_platform_ci"
+          REQUIRE_POSTGRES_RLS_TESTS: "true"
           ALLOW_MOCK_AUTH: "true"
         run: |
           cd backend
@@ -129,7 +166,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry (GHCR)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/production')
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -148,7 +185,8 @@ jobs:
         with:
           images: ${{ steps.image-name.outputs.image }}
           tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/production') }}
+            type=raw,value=production,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/production' }}
             type=sha,prefix=sha-,format=short
 
       - name: Build and Push Docker Image
@@ -156,7 +194,7 @@ jobs:
         with:
           context: ./backend
           file: ./backend/Dockerfile
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/production') }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

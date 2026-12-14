@@ -14,8 +14,30 @@ Write-Host "==================================================" -ForegroundColor
 
 $envLocal = Join-Path $rootDir ".env.development.local"
 if (-not (Test-Path $envLocal)) {
-    Set-Content -Path $envLocal -Value "NEXT_PUBLIC_API_URL=http://localhost:8000"
-    Write-Host "[i] Created .env.development.local pointing to http://localhost:8000" -ForegroundColor Gray
+    Set-Content -Path $envLocal -Value @(
+        "# Keep NEXT_PUBLIC_API_URL empty so browser requests use same-origin /api/v1/* proxy",
+        "NEXT_PUBLIC_API_URL=",
+        "BACKEND_INTERNAL_URL=http://127.0.0.1:8000"
+    )
+    Write-Host "[i] Created .env.development.local using same-origin /api/v1/* proxy -> http://127.0.0.1:8000" -ForegroundColor Gray
+} else {
+    $envLines = @(Get-Content -Path $envLocal)
+    $updated = $false
+    $newLines = @(foreach ($line in $envLines) {
+        if ($line -match '^NEXT_PUBLIC_API_URL=http://(localhost|127\.0\.0\.1):8000\s*$') {
+            $updated = $true
+            "NEXT_PUBLIC_API_URL="
+        } else {
+            $line
+        }
+    })
+    if ($updated) {
+        if (-not ($newLines | Where-Object { $_ -match '^BACKEND_INTERNAL_URL=' })) {
+            $newLines += "BACKEND_INTERNAL_URL=http://127.0.0.1:8000"
+        }
+        Set-Content -Path $envLocal -Value $newLines
+        Write-Host "[i] Migrated .env.development.local to same-origin /api/v1/* proxy -> http://127.0.0.1:8000" -ForegroundColor Gray
+    }
 }
 
 # 1. Check Backend (Port 8000)

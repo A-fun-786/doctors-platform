@@ -15,14 +15,19 @@ import {
   Activity,
   Users,
   Settings,
+  BarChart3,
+  ExternalLink,
 } from "lucide-react";
 import {
   DoctorMeResponse,
   DoctorProfileResponse,
   DEFAULT_CLINIC_LOGO,
+  buildApexDomainUrl,
+  createAuthHandoff,
 } from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
+import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 
 export type DashboardTabId =
@@ -62,6 +67,7 @@ interface ProfileDropdownMenuProps {
   initials: string;
   isStaff?: boolean;
   onNavigateProfile: () => void;
+  onOpenPortal?: () => void;
   onLogout: () => void;
   className?: string;
 }
@@ -76,6 +82,7 @@ function ProfileDropdownMenu({
   initials,
   isStaff = false,
   onNavigateProfile,
+  onOpenPortal,
   onLogout,
   className = "w-[268px] mt-2.5",
 }: ProfileDropdownMenuProps) {
@@ -153,6 +160,27 @@ function ProfileDropdownMenu({
 
       <div className="border-t border-slate-100 my-1" />
 
+      {!isStaff && onOpenPortal && (
+        <button
+          type="button"
+          onClick={onOpenPortal}
+          className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-brand-50 border border-slate-100 hover:border-brand-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+              <BarChart3 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900">Owner Portal</div>
+              <div className="text-[10px] text-slate-500 truncate">
+                Plan, analytics &amp; billing
+              </div>
+            </div>
+          </div>
+          <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-brand-700 shrink-0 ml-1.5" />
+        </button>
+      )}
+
       {/* 3. Sign Out Action Button */}
       <button
         type="button"
@@ -165,10 +193,10 @@ function ProfileDropdownMenu({
           </div>
           <div className="min-w-0">
             <div className="text-xs font-bold text-rose-700 group-hover:text-rose-800 transition-colors">
-              Sign Out
+              {isStaff ? "Sign Out" : "Log out everywhere"}
             </div>
             <div className="text-[10px] text-rose-500/80 truncate">
-              End your session
+              {isStaff ? "End your session" : "Sign out of all portals"}
             </div>
           </div>
         </div>
@@ -189,8 +217,26 @@ export default function DashboardShell({
   children,
 }: DashboardShellProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [openingPortal, setOpeningPortal] = useState(false);
+
+  const handleOpenOwnerPortal = async () => {
+    if (isStaff || openingPortal) return;
+    setOpeningPortal(true);
+    try {
+      const res = await createAuthHandoff("owner_portal");
+      const targetUrl = res.redirect_url.includes("#code=")
+        ? res.redirect_url
+        : `${res.redirect_url}#code=${encodeURIComponent(res.code)}`;
+      window.location.assign(targetUrl);
+    } catch {
+      window.location.assign(buildApexDomainUrl("/portal"));
+    } finally {
+      setOpeningPortal(false);
+    }
+  };
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const mobileProfileMenuRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -384,6 +430,10 @@ export default function DashboardShell({
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
                 }}
+                onOpenPortal={() => {
+                  setIsProfileMenuOpen(false);
+                  void handleOpenOwnerPortal();
+                }}
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
                   onLogout();
@@ -470,6 +520,10 @@ export default function DashboardShell({
                 onNavigateProfile={() => {
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
+                }}
+                onOpenPortal={() => {
+                  setIsProfileMenuOpen(false);
+                  void handleOpenOwnerPortal();
                 }}
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
@@ -590,14 +644,27 @@ export default function DashboardShell({
             </nav>
 
             {/* Drawer Footer Logout */}
-            <div className="p-4 border-t border-slate-100 pb-safe">
+            <div className="p-4 border-t border-slate-100 pb-safe space-y-2">
+              {!isStaff && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    void handleOpenOwnerPortal();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-brand-800 bg-brand-50 hover:bg-brand-100 rounded-xl border border-brand-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                >
+                  <BarChart3 className="w-4 h-4 text-brand-700" aria-hidden="true" />
+                  <span>Owner Portal</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onLogout}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
               >
                 <LogOut className="w-4 h-4 text-red-600" aria-hidden="true" />
-                <span>Logout</span>
+                <span>{isStaff ? "Logout" : "Log out everywhere"}</span>
               </button>
             </div>
           </div>
@@ -671,6 +738,27 @@ export default function DashboardShell({
                 </button>
               );
             })}
+            {!isStaff && (
+              <button
+                type="button"
+                onClick={() => void handleOpenOwnerPortal()}
+                disabled={openingPortal}
+                title="Owner Portal"
+                className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-brand-700 hover:text-brand-800 hover:bg-brand-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer ${
+                  isSidebarCollapsed
+                    ? "justify-center p-3"
+                    : "justify-between px-3.5 py-2.5"
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <BarChart3 className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
+                  {!isSidebarCollapsed && <span className="truncate">Owner Portal</span>}
+                </span>
+                {!isSidebarCollapsed && (
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0 text-brand-500" aria-hidden="true" />
+                )}
+              </button>
+            )}
           </nav>
         </aside>
 

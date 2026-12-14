@@ -1,11 +1,11 @@
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from limits import parse as parse_rate_limit
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_doctor, require_doctor_owner, get_db
-from app.core.cache import invalidate_slot_cache
+from app.core.cache import invalidate_slot_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -19,6 +19,7 @@ from app.schemas.staff import (
     StaffResetCodeResponse,
     StaffSuggestUsernameResponse,
 )
+from app.services.audit_service import record_audit_event
 from app.services.staff_service import StaffService, generate_unique_staff_username
 
 router = APIRouter(prefix="/staff", tags=["Staff Management"])
@@ -115,12 +116,16 @@ def list_staff(
 )
 def create_staff(
     payload: StaffMemberCreate,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
     service = StaffService(db)
     created = service.create_staff(current_doctor.id, payload)
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return created
 
 
@@ -130,6 +135,7 @@ def create_staff(
     summary="Get one-time password setup / reset code for a staff member",
 )
 def get_staff_reset_code(
+    request: Request,
     staff_id: uuid.UUID,
     response: Response,
     current_doctor: Doctor = Depends(require_doctor_owner),
@@ -163,6 +169,17 @@ def get_staff_reset_code(
     login_fail_item = parse_rate_limit(settings.STAFF_LOGIN_MAX_FAILS)
     limiter._limiter.clear(login_fail_item, f"staff-login-fail:{staff.username.lower()}")
     code, expires_at = current_reset_code(staff)
+    if current_doctor.tenant is not None:
+        record_audit_event(
+            db,
+            tenant_id=current_doctor.tenant.id,
+            actor_type="doctor",
+            actor_id=current_doctor.id,
+            action="staff_reset_code_issued",
+            request=request,
+            metadata={"staff_id": str(staff.id), "username": staff.username},
+            commit=True,
+        )
     response.headers["Cache-Control"] = "no-store"
     logger.info(
         "staff_reset_code_generated",
@@ -203,6 +220,7 @@ def get_staff_member(
 def update_staff_member(
     staff_id: uuid.UUID,
     payload: StaffMemberUpdate,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
@@ -211,6 +229,9 @@ def update_staff_member(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return updated
 
 
@@ -221,6 +242,7 @@ def update_staff_member(
 )
 def delete_staff_member(
     staff_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     current_doctor: Doctor = Depends(require_doctor_owner),
     db: Session = Depends(get_db),
 ):
@@ -229,4 +251,7 @@ def delete_staff_member(
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
     invalidate_slot_cache(current_doctor.id)
+    tenant = getattr(current_doctor, "tenant", None)
+    if tenant and tenant.slug:
+        background_tasks.add_task(trigger_public_clinic_revalidation, tenant.slug)
     return None

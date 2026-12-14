@@ -230,20 +230,31 @@ def test_staff_update_and_delete(client, test_doctor_and_auth):
     assert get_res.status_code == 404
 
 
-def _provision_staff_password_via_code(client, headers, staff_id: str, username: str, password: str) -> None:
+def _provision_staff_password_via_code(
+    client,
+    headers,
+    staff_id: str,
+    username: str,
+    password: str,
+    sub_hdr: dict | None = None,
+) -> None:
     """Provision or reset a staff member's password via the Issue #97 one-time code flow."""
     code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=headers)
     assert code_res.status_code == 200, code_res.text
     code = code_res.json()["code"]
+    req_hdr = sub_hdr or {"X-GSC-Tenant-Host": username.split("@", 1)[1]}
     reset_res = client.post(
         "/api/v1/auth/staff/reset-password",
         json={"username": username, "code": code, "new_password": password},
+        headers=req_hdr,
     )
     assert reset_res.status_code == 200, reset_res.text
 
 
 def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_session):
-    _, headers = test_doctor_and_auth
+    doc, headers = test_doctor_and_auth
+    expected_domain = f"{doc.tenant.slug}.localhost:3000"
+    sub_hdr = {"X-GSC-Tenant-Host": expected_domain}
 
     # 1. Create a staff member with initial details
     create_res = client.post(
@@ -265,13 +276,14 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
     staff_data = create_res.json()
     staff_id = staff_data["id"]
     initial_username = staff_data["username"]
-    assert initial_username == "rohit.sharma@apolloheartclinic.gosmartclinic.com"
+    assert initial_username == f"rohit.sharma@{expected_domain}"
     assert staff_data["has_password"] is False
     assert staff_data["must_change_password"] is False
 
-    _provision_staff_password_via_code(client, headers, staff_id, initial_username, "InitialPass@123")
+    _provision_staff_password_via_code(client, headers, staff_id, initial_username, "InitialPass@123", sub_hdr)
 
     # 2. Edit Profile: Update personal, contact, compensation, and notes
+    rohit_senior_uid = f"rohit.senior@{expected_domain}"
     edit_res = client.put(
         f"/api/v1/staff/{staff_id}",
         json={
@@ -297,17 +309,18 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
     assert updated["base_salary_paise"] == 8500000
     assert updated["emergency_contact"] == "Ritika S (+919876588889)"
     assert updated["notes"] == "Promoted to Senior Consultant, currently on scheduled leave"
-    assert updated["username"] == "rohit.senior"
+    assert updated["username"] == rohit_senior_uid
     assert updated["has_password"] is True
 
     # 3. Verify login is rejected while on_leave
     on_leave_res = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "rohit.senior",
+            "email": rohit_senior_uid,
             "password": "InitialPass@123",
             "portal_type": "staff",
         },
+        headers=sub_hdr,
     )
     assert on_leave_res.status_code == 401
     assert "Staff account is inactive" in on_leave_res.json()["detail"]
@@ -318,29 +331,31 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
         json={"status": "active"},
         headers=headers,
     )
-    _provision_staff_password_via_code(client, headers, staff_id, "rohit.senior", "UpdatedPass@456")
+    _provision_staff_password_via_code(client, headers, staff_id, rohit_senior_uid, "UpdatedPass@456", sub_hdr)
 
     # 5. Verify login succeeds with updated username and new password
     login_res = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "rohit.senior",
+            "email": rohit_senior_uid,
             "password": "UpdatedPass@456",
             "portal_type": "staff",
         },
+        headers=sub_hdr,
     )
     assert login_res.status_code == 200
-    assert login_res.json()["doctor"]["username"] == "rohit.senior"
+    assert login_res.json()["doctor"]["username"] == rohit_senior_uid
     assert login_res.json()["doctor"]["role"] == "Senior Consultant"
 
     # 6. Verify old password fails
     old_pw_res = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "rohit.senior",
+            "email": rohit_senior_uid,
             "password": "InitialPass@123",
             "portal_type": "staff",
         },
+        headers=sub_hdr,
     )
     assert old_pw_res.status_code == 401
 
@@ -381,13 +396,14 @@ def test_staff_edit_profile_comprehensive(client, test_doctor_and_auth, db_sessi
     disabled_login_res = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "rohit.senior",
+            "email": rohit_senior_uid,
             "password": "UpdatedPass@456",
             "portal_type": "staff",
         },
+        headers=sub_hdr,
     )
     assert disabled_login_res.status_code == 401
-    assert "Invalid User ID or password" in disabled_login_res.json()["detail"]
+    assert "Invalid credentials" in disabled_login_res.json()["detail"]
 
 
 def test_staff_multi_tenant_isolation(client, test_doctor_and_auth, other_doctor_and_auth):
@@ -536,9 +552,10 @@ def test_staff_phone_and_email_validation(client, test_doctor_and_auth):
 
 
 def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):
-    _, headers = test_doctor_and_auth
+    doc, headers = test_doctor_and_auth
+    expected_domain = f"{doc.tenant.slug}.localhost:3000"
 
-    # Sending username with '@' on creation must be rejected (Issue #69)
+    # Sending username with leading '@' on creation must be rejected (Issue #69 / #108)
     res = client.post(
         "/api/v1/staff",
         json={
@@ -551,19 +568,33 @@ def test_staff_username_at_symbol_normalization(client, test_doctor_and_auth):
     )
     assert res.status_code == 422
 
-    # Creating with exact User ID (both domain-qualified and legacy alphanumeric) succeeds
+    # Foreign domain must be rejected with 400
+    foreign_res = client.post(
+        "/api/v1/staff",
+        json={
+            "full_name": "Prefix Test",
+            "phone": "+91 98765 43210",
+            "role": "Receptionist",
+            "username": "prefix.user@otherclinic.gosmartclinic.com",
+        },
+        headers=headers,
+    )
+    assert foreign_res.status_code == 400
+
+    # Creating with exact clinic-locked domain User ID succeeds
+    valid_uid = f"prefix.user@{expected_domain}"
     valid_res = client.post(
         "/api/v1/staff",
         json={
             "full_name": "Prefix Test",
             "phone": "+91 98765 43210",
             "role": "Receptionist",
-            "username": "prefix.user@apolloheartclinic.gosmartclinic.com",
+            "username": valid_uid,
         },
         headers=headers,
     )
     assert valid_res.status_code == 201
-    assert valid_res.json()["username"] == "prefix.user@apolloheartclinic.gosmartclinic.com"
+    assert valid_res.json()["username"] == valid_uid
     staff_id = valid_res.json()["id"]
 
     # Updating username with leading '@' must still be rejected
@@ -849,7 +880,8 @@ def test_case_insensitive_username_uniqueness_enforced(client, test_doctor_and_a
     Issue #35 & #69: Staff username uniqueness must be strictly case-insensitive,
     and '@' in usernames must be rejected on create/update.
     """
-    _, headers = test_doctor_and_auth
+    doc, headers = test_doctor_and_auth
+    expected_domain = f"{doc.tenant.slug}.localhost:3000"
 
     # 0. Attempt to create staff with '@' in username -> rejected with 422
     res_at = client.post(
@@ -864,7 +896,7 @@ def test_case_insensitive_username_uniqueness_enforced(client, test_doctor_and_a
     )
     assert res_at.status_code == 422
 
-    # 1. Create staff with mixed-case username JohnDoe
+    # 1. Create staff with mixed-case username JohnDoe (locked to clinic domain)
     res1 = client.post(
         "/api/v1/staff",
         json={
@@ -877,7 +909,7 @@ def test_case_insensitive_username_uniqueness_enforced(client, test_doctor_and_a
         headers=headers,
     )
     assert res1.status_code == 201
-    assert res1.json()["username"] == "johndoe"
+    assert res1.json()["username"] == f"johndoe@{expected_domain}"
 
     # 2. Attempt to create another staff with lowercase johndoe
     res2 = client.post(
@@ -1146,8 +1178,9 @@ def test_staff_optional_phone_create_and_clear(client, test_doctor_and_auth):
 
 
 def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
-    """Issue #108: Automatic & unique Staff User ID generation endpoint and edge cases."""
-    _, headers = test_doctor_and_auth
+    """Issue #108 + Subdomain Lock: Automatic & unique Staff User ID generation locked to tenant slug."""
+    doc, headers = test_doctor_and_auth
+    expected_domain = f"{doc.tenant.slug}.localhost:3000"
 
     # 1. Suggest username for a standard name
     s1 = client.get(
@@ -1156,7 +1189,7 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         headers=headers,
     )
     assert s1.status_code == 200
-    assert s1.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+    assert s1.json()["username"] == f"priya.nair@{expected_domain}"
 
     # 2. Create first Priya Nair (auto-generated username)
     c1 = client.post(
@@ -1165,7 +1198,7 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         headers=headers,
     )
     assert c1.status_code == 201
-    assert c1.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+    assert c1.json()["username"] == f"priya.nair@{expected_domain}"
     priya_id = c1.json()["id"]
 
     # 3. Suggest again -> must avoid collision and append incremental number (priya.nair1@...)
@@ -1175,7 +1208,7 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         headers=headers,
     )
     assert s2.status_code == 200
-    assert s2.json()["username"] == "priya.nair1@apolloheartclinic.gosmartclinic.com"
+    assert s2.json()["username"] == f"priya.nair1@{expected_domain}"
 
     # 4. Suggest with exclude_staff_id=priya_id -> returns priya.nair@... (own ID not a collision)
     s3 = client.get(
@@ -1184,7 +1217,7 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         headers=headers,
     )
     assert s3.status_code == 200
-    assert s3.json()["username"] == "priya.nair@apolloheartclinic.gosmartclinic.com"
+    assert s3.json()["username"] == f"priya.nair@{expected_domain}"
 
     # 5. Edge cases: short names (<3 chars), punctuation-only, very long names
     for edge_name in ["Li", "A", "A B", "...", "VeryLongFirstNameExceedingThirtyChars VeryLongLastNameExceedingThirtyChars"]:
@@ -1196,7 +1229,7 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         assert res.status_code == 200
         uname = res.json()["username"]
         assert 3 <= len(uname) <= 150, f"Invalid length for {edge_name!r}: {uname!r}"
-        assert uname.endswith("@apolloheartclinic.gosmartclinic.com")
+        assert uname.endswith(f"@{expected_domain}")
 
         created = client.post(
             "/api/v1/staff",
@@ -1205,4 +1238,55 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         )
         assert created.status_code == 201
         assert 3 <= len(created.json()["username"]) <= 150
-        assert created.json()["username"].endswith("@apolloheartclinic.gosmartclinic.com")
+        assert created.json()["username"].endswith(f"@{expected_domain}")
+
+
+def test_create_staff_integrity_retry_rebinds_rls_and_records_audit(db_session, test_doctor_and_auth, monkeypatch):
+    """On auto-generated username collision retry after rollback, re-bind RLS tenant context and re-record audit event."""
+    from sqlalchemy.exc import IntegrityError
+    from app.models.audit_event import AuditEvent
+    from app.schemas.staff import StaffMemberCreate
+    from app.services import staff_service as staff_service_mod
+    from app.services.staff_service import StaffService
+
+    doctor, _ = test_doctor_and_auth
+    tenant = db_session.query(Tenant).filter(Tenant.doctor_id == doctor.id).one()
+    svc = StaffService(db_session)
+
+    rls_calls = []
+    orig_set_ctx = staff_service_mod.set_db_tenant_context
+
+    def tracked_set_ctx(db, tid):
+        rls_calls.append(tid)
+        return orig_set_ctx(db, tid)
+
+    monkeypatch.setattr(staff_service_mod, "set_db_tenant_context", tracked_set_ctx)
+
+    orig_commit = db_session.commit
+    commit_state = {"calls": 0}
+
+    def commit_with_first_conflict():
+        commit_state["calls"] += 1
+        if commit_state["calls"] == 1:
+            raise IntegrityError("INSERT INTO staff_members ...", {}, Exception("uq_staff_username_lower"))
+        return orig_commit()
+
+    monkeypatch.setattr(db_session, "commit", commit_with_first_conflict)
+
+    created = svc.create_staff(
+        doctor.id,
+        StaffMemberCreate(full_name="Retry Nurse", role="Nurse", can_login=True),
+    )
+
+    assert commit_state["calls"] == 2
+    assert created.username.startswith("staff.")
+    # Initial bind, post-rollback retry bind before commit, and post-commit bind before refresh
+    assert rls_calls.count(tenant.id) >= 3
+
+    audits = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.tenant_id == tenant.id, AuditEvent.action == "staff_created")
+        .all()
+    )
+    assert len(audits) == 1
+    assert audits[0].metadata_json["username"] == created.username

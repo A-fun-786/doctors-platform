@@ -230,6 +230,8 @@ When a patient visits `/[slug]` or `/dr/[slug]`:
 ```
 Patient Browser → GET "/[slug]" or "/dr/[slug]" (e.g. /dr-rajesh-kumar)
   └── Next.js App Router matches app/[slug]/page.tsx (or alias app/dr/[slug]/page.tsx)
+        ├── Server Component exports generateMetadata() (canonical "/[slug]", OpenGraph, Twitter)
+        └── Renders PatientDoctorClient (app/[slug]/PatientDoctorClient.tsx)
         ├── Calls getPublicDoctorProfile(slug) → GET /api/v1/public/tenants/{slug}
         │     ├── If tenant not found (404) → renders custom "Practice Not Found" card
         │     └── If active tenant (200) → receives public doctor info + enabled services
@@ -256,6 +258,13 @@ Patient Browser → GET "/[slug]" or "/dr/[slug]" (e.g. /dr-rajesh-kumar)
                     └── reports      → Diagnostic report uploader (PDF/scans), test category, clinical symptoms
               └── Success state with booking reference ID, "Submit Another", and "Return to Practice Home"
 ```
+
+#### SEO & Search Indexing Configuration
+- **`lib/seo.ts`**: Centralizes `SITE_URL` (`NEXT_PUBLIC_SITE_URL`, defaulting to `https://gosmartclinic.com`) and `getServerApiUrl()`.
+- **`app/robots.ts`**: Generates `/robots.txt` allowing public routes while disallowing `/dashboard`, `/onboarding`, `/staff/`, and `/api/`, and pointing to `${SITE_URL}/sitemap.xml`.
+- **`app/sitemap.ts`**: Generates `/sitemap.xml` for public entry routes (`/`, `/register`, `/login`).
+- **`app/layout.tsx`**: Sets `metadataBase`, canonical URL, `robots` (`index: true, follow: true`), `openGraph`, and `twitter` metadata.
+- **Private route `noindex` layouts**: `app/dashboard/layout.tsx`, `app/onboarding/layout.tsx`, and `app/staff/reset-password/layout.tsx` set `robots: { index: false, follow: false }`.
 
 ### 4.3 Navigation linkages inside the app
 
@@ -1399,5 +1408,6 @@ For deep-dive technical specifications and design systems, refer to the followin
 - **[DashboardShell Refactoring Guide](file:///Users/emanur/doctors-platform/docs/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
 - **[Appointment System Specification](file:///Users/emanur/doctors-platform/docs/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
 - **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`, buffered logo upload).
-- **[Productionization Progress & Architecture Log](./productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
+- **[Productionization Progress & Architecture Log](./production/productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
+- **[Architecture Milestone Hardening Log](./production/architecture_hardening_log.md)**: Detailed technical record for Issues `#87`, `#88`, `#90`, `#91`, `#93`, `#94`, `#95`, and `#101` (calendar N+1 elimination, moving-window rate limiting, scheduling row locks, atomic lockouts, APK workspace cleanup, container healthchecks, and `apiFetch` timeout/retry resilience).
 

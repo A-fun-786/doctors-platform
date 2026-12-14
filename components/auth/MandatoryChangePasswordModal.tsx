@@ -8,7 +8,7 @@ import {
   AlertCircle,
   Loader2,
 } from "lucide-react";
-import { changePassword, removeAuthToken, DoctorMeResponse } from "@/lib/api";
+import { changePassword, logoutSession, DoctorMeResponse } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import {
   evaluatePasswordStrength,
@@ -78,11 +78,11 @@ export default function MandatoryChangePasswordModal({
     }
   };
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
     logger.action("Auth", "User clicked cancel on password change", {
       userId: doctor.id,
     });
-    removeAuthToken();
+    await logoutSession();
     router.replace("/login");
   };
 

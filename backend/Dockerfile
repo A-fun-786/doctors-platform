@@ -31,16 +31,17 @@ ENV PATH="/opt/venv/bin:$PATH" \
 # Copy backend application source
 COPY --chown=appuser:appuser . /app
 
-# Ensure uploads and builds directories exist and are owned by appuser
+# Ensure uploads and builds directories exist, are owned by appuser, and entrypoint is executable
 RUN mkdir -p /app/uploads /app/builds && \
-    chown -R appuser:appuser /app/uploads /app/builds
+    chown -R appuser:appuser /app/uploads /app/builds && \
+    chmod 755 /app/entrypoint.sh
 
 USER appuser
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/v1/health')" || exit 1
+    CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/v1/health/database', timeout=4)" || exit 1
 
-CMD ["sh", "-c", "if [ \"${RUN_MIGRATIONS_ON_STARTUP:-true}\" = \"true\" ]; then alembic upgrade head; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=*"]
+CMD ["/app/entrypoint.sh"]
 

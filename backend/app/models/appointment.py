@@ -26,6 +26,12 @@ class Appointment(Base, TimestampMixin):
         index=True,
         nullable=False,
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     staff_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
         ForeignKey("staff_members.id", ondelete="RESTRICT"),
@@ -113,6 +119,7 @@ class Appointment(Base, TimestampMixin):
         Index("ix_appointments_doctor_status", "doctor_id", "status"),
         Index("ix_appointments_doctor_staff", "doctor_id", "staff_id"),
         Index("ix_appointments_doctor_date_status", "doctor_id", "date", "status"),
+        Index("ix_appointments_tenant_date_status", "tenant_id", "date", "status"),
     )
 
     doctor: Mapped["Doctor"] = relationship(

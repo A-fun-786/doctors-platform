@@ -1,3 +1,4 @@
+import uuid
 import pytest
 
 from app.models.doctor import Doctor
@@ -75,14 +76,15 @@ def test_google_auth_new_doctor_registration(client, db_session):
     assert data["doctor"]["full_name"] == "Dr. Ahmed Khan"
     assert data["doctor"]["avatar_url"] == "https://lh3.googleusercontent.com/photo.jpg"
     assert data["doctor"]["auth_provider"] == "google"
-    assert data["tenant"]["slug"] == "dr-ahmed-khan"
+    assert data["tenant"]["slug"].startswith("pending-")
+    assert data["tenant"]["status"] == "pending"
 
     # Verify DB persistence
     doctor = db_session.query(Doctor).filter(Doctor.email == "ahmed@example.com").first()
     assert doctor is not None
     assert doctor.provider_id == "google-sub-101"
     assert doctor.tenant is not None
-    assert doctor.tenant.slug == "dr-ahmed-khan"
+    assert doctor.tenant.slug == data["tenant"]["slug"]
 
 
 def test_google_auth_existing_doctor_login(client, db_session):
@@ -400,7 +402,7 @@ def test_login_authentication_with_valid_and_invalid_credentials(client, db_sess
         json={"email": "nonexistent.doc@example.com", "password": "SecurePassword123!"},
     )
     assert not_found.status_code == 401
-    assert "Invalid email or password" in not_found.json()["detail"]
+    assert "Invalid credentials" in not_found.json()["detail"]
 
     # Login with existing email ID but wrong password returns 401 Unauthorized
     wrong_pw = client.post(
@@ -408,7 +410,7 @@ def test_login_authentication_with_valid_and_invalid_credentials(client, db_sess
         json={"email": "verified.doc@example.com", "password": "WrongPassword999!"},
     )
     assert wrong_pw.status_code == 401
-    assert "Invalid email or password" in wrong_pw.json()["detail"]
+    assert "Invalid credentials" in wrong_pw.json()["detail"]
 
     # Login with mixed-case and padded whitespace succeeds (normalized properly)
     success_resp = client.post(
@@ -429,7 +431,12 @@ def test_doctor_registration_rejects_existing_staff_email(client, db_session):
         json={"email": "host.doctor@clinic.com", "password": "ClinicSecure123!"},
     )
     assert host_doc_resp.status_code == 201
-    host_token = host_doc_resp.json()["access_token"]
+    host_doc_id = host_doc_resp.json()["doctor"]["id"]
+    host_tenant = db_session.query(Tenant).filter(Tenant.doctor_id == uuid.UUID(host_doc_id)).first()
+    host_tenant.status = "active"
+    host_tenant.slug = "host-clinic"
+    db_session.commit()
+    host_token = create_access_token(host_doc_id)
     host_headers = {"Authorization": f"Bearer {host_token}"}
 
     # 2. Add a staff member with can_login=True and a specific email
@@ -466,7 +473,12 @@ def test_doctor_google_auth_rejects_existing_staff_email(client, db_session):
         json={"email": "host2.doctor@clinic.com", "password": "HostPassword123!"},
     )
     assert host_doc_resp.status_code == 201
-    host_token = host_doc_resp.json()["access_token"]
+    host_doc_id = host_doc_resp.json()["doctor"]["id"]
+    host_tenant = db_session.query(Tenant).filter(Tenant.doctor_id == uuid.UUID(host_doc_id)).first()
+    host_tenant.status = "active"
+    host_tenant.slug = "host2-clinic"
+    db_session.commit()
+    host_token = create_access_token(host_doc_id)
     host_headers = {"Authorization": f"Bearer {host_token}"}
 
     # 2. Add a staff member with can_login=True

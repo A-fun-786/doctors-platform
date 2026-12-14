@@ -7,10 +7,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import time as clinic_time
+from app.core.database import set_db_tenant_context
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
+from app.models.tenant import Tenant
 from app.repositories.appointment_repository import AppointmentRepository
 from app.schemas.appointment import (
     AppointmentCreateRequest,
@@ -19,6 +21,7 @@ from app.schemas.appointment import (
 )
 from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
+from app.services.schedule_service import lock_doctor_for_scheduling
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +191,7 @@ def _stage_appointment(
     Validate appointment constraints and stage a new Appointment on the session
     without committing.
     """
+    lock_doctor_for_scheduling(db, doctor_id)
     staff = (
         db.query(StaffMember)
         .filter(
@@ -249,6 +253,7 @@ def _stage_appointment(
 
     appointment = Appointment(
         doctor_id=doctor_id,
+        tenant_id=staff.tenant_id,
         staff_id=payload.staff_id,
         patient_id=uuid.uuid4(),
         patient_name=payload.patient_name,
@@ -290,12 +295,15 @@ def create_appointment(
         db=db,
         now=now,
     )
+    tenant_id = appointment.tenant_id
     try:
         db.commit()
+        set_db_tenant_context(db, tenant_id)
         db.refresh(appointment)
         return appointment
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Slot already booked for this doctor",
@@ -340,8 +348,10 @@ def create_appointment_with_idempotency(
 
     # Claim the idempotency slot before checking/inserting the appointment so
     # concurrent transactions serialize on the unique index instead of racing.
+    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
     record = idempotency_service.build_idempotency_record(
         doctor_id=doctor_id,
+        tenant_id=tenant_id,
         endpoint=endpoint,
         idempotency_key=normalized_key,
         request_hash=request_hash,
@@ -353,6 +363,7 @@ def create_appointment_with_idempotency(
         db.flush()
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         existing_record = idempotency_service.lookup_idempotency_record(
             db=db,
             doctor_id=doctor_id,
@@ -381,11 +392,14 @@ def create_appointment_with_idempotency(
         record.appointment_id = appointment.id
         record.response_body = response_data.model_dump(mode="json")
         db.commit()
+        set_db_tenant_context(db, tenant_id)
     except HTTPException:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         existing_record = idempotency_service.lookup_idempotency_record(
             db=db,
             doctor_id=doctor_id,
@@ -404,8 +418,10 @@ def create_appointment_with_idempotency(
     try:
         if idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now) > 0:
             db.commit()
+            set_db_tenant_context(db, tenant_id)
     except Exception:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         logger.warning("Best-effort idempotency record purge failed", exc_info=True)
 
     return response_data, False
@@ -448,8 +464,10 @@ def cancel_appointment(
             detail="Only BOOKED appointments can be cancelled",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.status = "CANCELLED"
     db.commit()
+    set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
     return appointment
 
@@ -491,8 +509,10 @@ def complete_appointment(
             detail="Only BOOKED appointments can be completed",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.status = "COMPLETED"
     db.commit()
+    set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
     return appointment
 
@@ -549,6 +569,8 @@ def reschedule_appointment(
                 detail="Selected staff member is not a clinical practitioner",
             )
 
+    lock_doctor_for_scheduling(db, doctor_id)
+
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
         slot_date=payload.date,
@@ -579,6 +601,7 @@ def reschedule_appointment(
             detail="Target slot already occupied for this doctor",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.date = payload.date
     appointment.start_time = payload.start_time
     appointment.end_time = payload.end_time
@@ -590,10 +613,12 @@ def reschedule_appointment(
         appointment.notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
     try:
         db.commit()
+        set_db_tenant_context(db, tenant_id)
         db.refresh(appointment)
         return appointment
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Target slot already occupied for this doctor",
@@ -626,19 +651,27 @@ def list_appointments(
     page_size: int,
     db: Session,
     staff_id: Optional[uuid.UUID] = None,
-) -> Tuple[List[Appointment], int]:
+    cursor: Optional[str] = None,
+) -> Tuple[List[Appointment], int, Optional[str], bool]:
     """
-    Retrieve paginated appointments for doctor with optional status, date, and staff filters.
+    Retrieve paginated appointments for doctor with optional status, date, staff, and cursor filters.
     """
-    return AppointmentRepository(db).list_for_doctor(
-        doctor_id=doctor_id,
-        status_filter=status_filter,
-        staff_id=staff_id,
-        from_date=from_date,
-        to_date=to_date,
-        page=page,
-        page_size=page_size,
-    )
+    try:
+        return AppointmentRepository(db).list_for_doctor_paginated(
+            doctor_id=doctor_id,
+            status_filter=status_filter,
+            staff_id=staff_id,
+            from_date=from_date,
+            to_date=to_date,
+            page=page,
+            page_size=page_size,
+            cursor=cursor,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc) or "Invalid pagination cursor.",
+        ) from exc
 
 
 def list_practitioners(

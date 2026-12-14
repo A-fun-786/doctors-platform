@@ -145,7 +145,7 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
       setBuildTaskId(res.task_id);
       setBuildStatus({
         task_id: res.task_id,
-        status: "preparing",
+        status: res.status ?? "preparing",
         progress: 15,
         app_name: res.app_name,
         package_name: res.package_name,

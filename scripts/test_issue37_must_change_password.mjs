@@ -152,7 +152,7 @@ it("3.2 auth.py exposes POST /change-password endpoint", () => {
 const apiPath = path.join(projectRoot, "lib", "api.ts");
 const apiSource = fs.readFileSync(apiPath, "utf-8");
 
-it("4.1 lib/api.ts exports changePassword helper with auth token refresh", () => {
+it("4.1 lib/api.ts exports changePassword helper with cookie session broadcast", () => {
   assert.ok(
     apiSource.includes("export async function changePassword("),
     "lib/api.ts must export changePassword"
@@ -162,8 +162,8 @@ it("4.1 lib/api.ts exports changePassword helper with auth token refresh", () =>
     "changePassword must call /api/v1/auth/change-password"
   );
   assert.ok(
-    apiSource.includes("setAuthToken(data.access_token)"),
-    "changePassword must update stored token on success"
+    apiSource.includes('broadcastAuthSessionEvent("session_changed"'),
+    "changePassword must broadcast rotated session across tabs"
   );
 });
 

@@ -2,13 +2,12 @@ import { logger } from "./logger";
 import { BRAND_CONFIG } from "@/config/brand.config";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
-const TOKEN_STORAGE_KEY = BRAND_CONFIG.storage.authTokenKey;
 
 export const DEFAULT_DOCTOR_AVATAR =
   "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=400&auto=format&fit=crop&q=80";
 
-export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG.assets.emblem;
-export const DEFAULT_FULL_LOGO = BRAND_CONFIG.assets.logo;
+export const DEFAULT_CLINIC_LOGO = BRAND_CONFIG?.assets?.emblem || "/emblem-only.png";
+export const DEFAULT_FULL_LOGO = BRAND_CONFIG?.assets?.logo || "/logo.png";
 
 export interface ServicesConfig {
   appointment: boolean;
@@ -20,6 +19,8 @@ export interface ServicesConfig {
 export interface Tenant {
   id: string;
   slug: string;
+  status?: "pending" | "active" | "suspended" | "deleted";
+  slug_changed_at?: string | null;
   clinic_name?: string | null;
   location?: string | null;
   clinic_phone?: string | null;
@@ -53,6 +54,9 @@ export interface AuthResponse {
   doctor: Doctor;
   tenant: Tenant;
   verification_email_sent?: boolean;
+  verification_email_queued?: boolean;
+  handoff_code?: string | null;
+  redirect_url?: string | null;
 }
 
 export interface DoctorMeResponse {
@@ -74,6 +78,7 @@ export interface DoctorMeResponse {
   staff_id?: string | null;
   can_manage_staff?: boolean;
   must_change_password?: boolean;
+  scope?: "tenant" | "owner_portal";
 }
 
 export interface DoctorProfileResponse {
@@ -325,6 +330,7 @@ export interface AppointmentFilterParams {
   to?: string;
   page?: number;
   page_size?: number;
+  cursor?: string;
 }
 
 export interface AppointmentListResponse {
@@ -332,6 +338,8 @@ export interface AppointmentListResponse {
   page: number;
   page_size: number;
   total: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
 }
 
 // Calendar types
@@ -371,71 +379,133 @@ export interface DoctorCalendarResponse {
   dates: CalendarDay[];
 }
 
-/**
- * Retrieve saved JWT access token from localStorage (client-side only).
- */
-export function getAuthToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY);
-  if (currentToken) return currentToken;
-  // Backward compatibility: check legacy token key and auto-migrate
-  const legacyToken = localStorage.getItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
-  if (legacyToken) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, legacyToken);
-    return legacyToken;
-  }
-  return null;
-}
-
-/**
- * Store JWT access token in localStorage.
- */
-export function setAuthToken(token: string): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(TOKEN_STORAGE_KEY, token);
-}
-
-/**
- * Remove JWT access token from localStorage (Logout).
- */
-export function removeAuthToken(): void {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
-  localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
-}
-
 export const AUTH_FORBIDDEN_EVENT = "dp:auth-forbidden";
+export const AUTH_SESSION_EXPIRED_EVENT = "dp:auth-session-expired";
+export const AUTH_BROADCAST_CHANNEL = "clinic_auth_session";
 
-/**
- * Returns true if a StorageEvent key affects the active authentication token.
- */
-export function isAuthStorageKey(key: string | null): boolean {
-  return (
-    key === null ||
-    key === TOKEN_STORAGE_KEY ||
-    key === BRAND_CONFIG.storage.legacyAuthTokenKey
-  );
+export type AuthSessionEventType = "login" | "logout" | "session_changed" | "session_refreshed";
+
+export interface AuthSessionMessage {
+  type: AuthSessionEventType;
+  actorId?: string | null;
+  userType?: string | null;
+  senderTabId?: string;
+  timestamp: number;
+}
+
+const TAB_INSTANCE_ID = `tab_${Math.random().toString(36).slice(2, 10)}`;
+const REFRESH_LOCK_NAME = "clinic_auth_refresh_lock";
+let crossTabRefreshOkSeq = 0;
+let crossTabRefreshFailedSeq = 0;
+let crossTabRefreshChannel: BroadcastChannel | null = null;
+
+function ensureCrossTabRefreshListener(): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  if (crossTabRefreshChannel) return;
+  try {
+    crossTabRefreshChannel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    crossTabRefreshChannel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
+      const msg = event?.data;
+      if (!msg?.type || msg.senderTabId === TAB_INSTANCE_ID) return;
+      if (msg.type === "session_refreshed") {
+        crossTabRefreshOkSeq += 1;
+      } else if (msg.type === "logout") {
+        crossTabRefreshFailedSeq += 1;
+      }
+    };
+  } catch {
+    crossTabRefreshChannel = null;
+  }
+}
+
+async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function") {
+    return navigator.locks.request(REFRESH_LOCK_NAME, async () => fn());
+  }
+  return fn();
 }
 
 /**
- * Subscribe to cross-tab authentication token changes via the browser `storage` event.
- * Returns an unsubscribe cleanup function.
+ * Remove any legacy localStorage JWT keys left over from pre-cookie builds.
+ */
+export function clearLegacyAuthStorage(): void {
+  if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+  try {
+    window.localStorage.removeItem(BRAND_CONFIG.storage.authTokenKey);
+    window.localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
+  } catch {
+    // Ignore storage access errors in restricted browser contexts
+  }
+}
+
+/**
+ * Broadcast an authentication lifecycle event across browser tabs via BroadcastChannel.
+ */
+export function broadcastAuthSessionEvent(
+  type: AuthSessionEventType,
+  meta?: { actorId?: string | null; userType?: string | null }
+): void {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+    const message: AuthSessionMessage = {
+      type,
+      actorId: meta?.actorId ?? null,
+      userType: meta?.userType ?? null,
+      senderTabId: TAB_INSTANCE_ID,
+      timestamp: Date.now(),
+    };
+    channel.postMessage(message);
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors in restricted contexts
+  }
+}
+
+/**
+ * Subscribe to cross-tab authentication session changes via BroadcastChannel("clinic_auth_session")
+ * and same-tab session expiry events. Returns an unsubscribe cleanup function.
  */
 export function subscribeToAuthSessionChanges(
-  onSessionChange: (newToken: string | null) => void
+  onSessionChange: (event: AuthSessionMessage) => void
 ): () => void {
   if (typeof window === "undefined") return () => {};
-  const handleStorage = (event: StorageEvent) => {
-    if (!isAuthStorageKey(event.key)) return;
-    onSessionChange(getAuthToken());
+
+  let channel: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel(AUTH_BROADCAST_CHANNEL);
+      channel.onmessage = (event: MessageEvent<AuthSessionMessage>) => {
+        if (event?.data?.type) {
+          onSessionChange(event.data);
+        }
+      };
+    } catch {
+      channel = null;
+    }
+  }
+
+  const handleSameTabExpired = () => {
+    onSessionChange({
+      type: "logout",
+      actorId: null,
+      userType: null,
+      timestamp: Date.now(),
+    });
   };
-  window.addEventListener("storage", handleStorage);
-  return () => window.removeEventListener("storage", handleStorage);
+  window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSameTabExpired);
+
+  return () => {
+    if (channel) {
+      channel.close();
+    }
+    window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSameTabExpired);
+  };
 }
 
 /**
  * Subscribe to authenticated 403 Forbidden API responses so the active shell
- * can verify whether the stored session changed in another tab.
+ * can verify whether the active session changed in another tab.
  */
 export function subscribeToForbiddenResponses(
   onForbidden: () => void
@@ -449,16 +519,280 @@ export function subscribeToForbiddenResponses(
 export interface ApiFetchOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   requireAuth?: boolean;
+  silentAuth?: boolean;
   token?: string;
+  timeoutMs?: number;
+  retries?: number;
+  retryDelayMs?: number;
+  _retriedAfterRefresh?: boolean;
+}
+
+export class SilentAuthError extends Error {
+  readonly status = 401;
+
+  constructor(message = "Session unauthenticated") {
+    super(message);
+    this.name = "SilentAuthError";
+  }
+}
+
+const NON_REFRESHABLE_AUTH_ENDPOINTS = new Set([
+  "/api/v1/auth/login",
+  "/api/v1/auth/register",
+  "/api/v1/auth/google",
+  "/api/v1/auth/verify-email",
+  "/api/v1/auth/reset-password",
+  "/api/v1/auth/refresh",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/staff/reset-password",
+]);
+
+function getEndpointPathname(endpoint: string): string {
+  try {
+    if (endpoint.startsWith("http://") || endpoint.startsWith("https://")) {
+      return new URL(endpoint).pathname.replace(/\/+$/, "");
+    }
+    return endpoint.split("?")[0].replace(/\/+$/, "");
+  } catch {
+    return endpoint.split("?")[0].replace(/\/+$/, "");
+  }
+}
+
+function isNonRefreshableAuthEndpoint(endpoint: string): boolean {
+  return NON_REFRESHABLE_AUTH_ENDPOINTS.has(getEndpointPathname(endpoint));
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * Single-flight silent session refresh via HttpOnly refresh cookie.
+ * Deduplicates concurrent 401 callers both within the current tab and across
+ * open browser tabs (via Web Locks + BroadcastChannel coordination) so two
+ * tabs never replay the same rotated refresh token.
+ */
+export async function refreshSession(
+  seenCrossTabRefreshOkSeq: number = crossTabRefreshOkSeq,
+  seenCrossTabRefreshFailedSeq: number = crossTabRefreshFailedSeq
+): Promise<boolean> {
+  ensureCrossTabRefreshListener();
+
+  if (crossTabRefreshOkSeq > seenCrossTabRefreshOkSeq) {
+    return true;
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  refreshInFlight = withCrossTabRefreshLock(async (): Promise<boolean> => {
+    // Allow queued BroadcastChannel messages from a just-finished lock holder to flush
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    if (crossTabRefreshOkSeq > seenCrossTabRefreshOkSeq) {
+      return true;
+    }
+    if (crossTabRefreshFailedSeq > seenCrossTabRefreshFailedSeq) {
+      return false;
+    }
+
+    try {
+      const response = await fetchWithTimeout(
+        `${API_URL}/api/v1/auth/refresh`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "X-Request-ID": requestId,
+            "X-Session-ID": logger.getSessionId(),
+            "X-Requested-With": "XMLHttpRequest",
+          },
+        },
+        DEFAULT_MUTATION_TIMEOUT_MS
+      );
+      void response.body?.cancel().catch(() => {});
+      if (!response.ok) {
+        return false;
+      }
+      broadcastAuthSessionEvent("session_refreshed");
+      return true;
+    } catch {
+      return false;
+    }
+  }).finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+/**
+ * Revoke the server-side refresh token family, clear HttpOnly cookies,
+ * clean up any legacy storage keys, and notify open tabs.
+ */
+function matchesHostDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+export function getClientTenantBaseDomain(): string {
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (envBase) return envBase;
+  const defaultDomain =
+    (BRAND_CONFIG?.domain || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "") || "gosmartclinic.com";
+  const stagingDomain =
+    (BRAND_CONFIG?.stagingDomain || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\.+$/, "") || `staging.${defaultDomain}`;
+  if (typeof window !== "undefined") {
+    const host = window.location.host.toLowerCase().replace(/\.+$/, "");
+    if (matchesHostDomain(host, "localhost:3000")) return "localhost:3000";
+    if (matchesHostDomain(host, stagingDomain)) return stagingDomain;
+    if (matchesHostDomain(host, defaultDomain)) return defaultDomain;
+    if (host) return host;
+  }
+  return process.env.NODE_ENV === "production" ? defaultDomain : "localhost:3000";
+}
+
+function resolveOriginForHost(host: string): string {
+  const lower = host.trim().toLowerCase();
+  const isLocal =
+    lower === "localhost" ||
+    lower.startsWith("localhost:") ||
+    lower.endsWith(".localhost") ||
+    lower.includes(".localhost:") ||
+    lower === "127.0.0.1" ||
+    lower.startsWith("127.0.0.1:");
+  const proto = isLocal
+    ? "http:"
+    : typeof window !== "undefined"
+      ? window.location.protocol
+      : "https:";
+  return `${proto}//${lower}`;
+}
+
+export function buildClinicSubdomainUrl(slug: string, path = "/"): string {
+  const base = getClientTenantBaseDomain();
+  const cleanSlug = slug.trim().toLowerCase();
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${resolveOriginForHost(`${cleanSlug}.${base}`)}${cleanPath}`;
+}
+
+export function buildApexDomainUrl(path = "/"): string {
+  const base = getClientTenantBaseDomain();
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  return `${resolveOriginForHost(base)}${cleanPath}`;
+}
+
+export async function logoutSession(options?: { everywhere?: boolean }): Promise<void> {
+  const everywhere = Boolean(options?.everywhere);
+  try {
+    await fetchWithTimeout(
+      `${API_URL}/api/v1/auth/logout`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Session-ID": logger.getSessionId(),
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({ everywhere }),
+      },
+      DEFAULT_MUTATION_TIMEOUT_MS
+    );
+  } catch {
+    // Best-effort network call; always clear client session state
+  } finally {
+    clearLegacyAuthStorage();
+    broadcastAuthSessionEvent("logout");
+  }
+}
+
+const DEFAULT_GET_TIMEOUT_MS = 10_000;
+const DEFAULT_MUTATION_TIMEOUT_MS = 20_000;
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+
+function delay(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const callerSignal = init.signal;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new Error("Request timed out. Please check your connection and try again.");
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (callerSignal) callerSignal.removeEventListener("abort", onCallerAbort);
+  }
 }
 
 export class ApiError extends Error {
   status: number;
+  detail?: unknown;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, detail?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -470,10 +804,27 @@ export async function apiFetch<T = unknown>(
   endpoint: string,
   options: ApiFetchOptions = {}
 ): Promise<T> {
-  const { requireAuth = false, token, headers = {}, ...customInit } = options;
+  const {
+    requireAuth = false,
+    silentAuth = false,
+    token,
+    headers = {},
+    timeoutMs,
+    retries,
+    retryDelayMs,
+    _retriedAfterRefresh = false,
+    ...customInit
+  } = options;
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const method = (customInit.method || "GET").toUpperCase();
   const url = endpoint.startsWith("http") ? endpoint : `${API_URL}${endpoint}`;
+  const effectiveTimeoutMs =
+    timeoutMs ??
+    (method === "GET" || method === "HEAD"
+      ? DEFAULT_GET_TIMEOUT_MS
+      : DEFAULT_MUTATION_TIMEOUT_MS);
+  const maxRetries = method === "GET" ? Math.max(0, retries ?? 2) : 0;
+  const baseRetryDelayMs = Math.max(0, retryDelayMs ?? 250);
 
   const requestHeaders: Record<string, string> = {
     "X-Request-ID": requestId,
@@ -481,13 +832,8 @@ export async function apiFetch<T = unknown>(
     ...headers,
   };
 
-  if (requireAuth) {
-    const authToken = token || getAuthToken();
-    if (!authToken) {
-      logger.warn("ApiClient", `Protected request attempted without token: ${method} ${endpoint}`, { requestId });
-      throw new Error("No authentication token found");
-    }
-    requestHeaders["Authorization"] = `Bearer ${authToken}`;
+  if (requireAuth && token) {
+    requestHeaders["Authorization"] = `Bearer ${token}`;
   }
 
   let body = customInit.body;
@@ -503,6 +849,11 @@ export async function apiFetch<T = unknown>(
     requestHeaders["Content-Type"] = "application/json";
   }
 
+  if (requireAuth) {
+    ensureCrossTabRefreshListener();
+  }
+  const seenCrossTabRefreshOkSeq = crossTabRefreshOkSeq;
+  const seenCrossTabRefreshFailedSeq = crossTabRefreshFailedSeq;
   const startTime = performance.now();
   logger.api("ApiClient", `Outgoing ${method} ${endpoint}`, {
     method,
@@ -511,104 +862,184 @@ export async function apiFetch<T = unknown>(
   });
 
   try {
-    const response = await fetch(url, {
-      ...customInit,
-      body,
-      headers: requestHeaders,
-    });
-
-    const durationMs = performance.now() - startTime;
-
-    if (!response.ok) {
-      if (requireAuth && response.status === 401) {
-        removeAuthToken();
-        logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
-          status: response.status,
-          durationMs,
-          requestId,
-        });
-        throw new Error("Session expired. Please log in again.");
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        const maxJitter = Math.min(100, baseRetryDelayMs);
+        const jitter = maxJitter > 0 ? Math.floor(Math.random() * maxJitter) : 0;
+        const backoff = Math.min(2000, baseRetryDelayMs * 2 ** (attempt - 1)) + jitter;
+        await delay(backoff, customInit.signal);
       }
 
-      let errorDetail = `Request failed with status ${response.status}`;
+      let response: Response;
       try {
-        const errorData = await response.json();
-        if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
-          errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
-        } else if (errorData?.detail) {
-          if (typeof errorData.detail === "string") {
-            errorDetail = errorData.detail;
-          } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
-            const firstErr = errorData.detail[0];
-            errorDetail = firstErr?.msg
-              ? firstErr.msg.replace(/^Value error,\s*/i, "")
-              : JSON.stringify(errorData.detail);
-          } else {
-            errorDetail = JSON.stringify(errorData.detail);
-          }
-        } else if (errorData?.error && typeof errorData.error === "string") {
-          errorDetail = errorData.error;
+        response = await fetchWithTimeout(
+          url,
+          {
+            ...customInit,
+            credentials: customInit.credentials ?? "include",
+            body,
+            headers: requestHeaders,
+          },
+          effectiveTimeoutMs
+        );
+      } catch (fetchErr: unknown) {
+        if (attempt < maxRetries && !customInit.signal?.aborted) {
+          logger.warn("ApiClient", `Retrying ${method} ${endpoint} after network/timeout error`, {
+            attempt: attempt + 1,
+            maxRetries,
+            requestId,
+          });
+          continue;
         }
-      } catch {
-        // Fallback to generic message
+        throw fetchErr;
       }
 
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After") || response.headers.get("retry-after");
-        let cooldownMsg = "";
-        if (retryAfter) {
-          const seconds = parseInt(retryAfter, 10);
-          if (!isNaN(seconds) && seconds > 0) {
-            cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
-          }
-        }
-        if (errorDetail.startsWith("Request failed with status 429")) {
-          errorDetail = cooldownMsg || "Too many requests. Please wait a moment before trying again.";
-        } else if (cooldownMsg && !errorDetail.toLowerCase().includes("wait") && !errorDetail.toLowerCase().includes("second")) {
-          errorDetail = `${errorDetail}. ${cooldownMsg}`;
-        }
-      }
-
-      logger.api(
-        "ApiClient",
-        `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
-        { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
-        response.status >= 500 ? new Error(errorDetail) : undefined
-      );
+      const durationMs = performance.now() - startTime;
 
       if (
-        requireAuth &&
-        response.status === 403 &&
-        typeof window !== "undefined"
+        !response.ok &&
+        RETRYABLE_STATUS_CODES.has(response.status) &&
+        attempt < maxRetries &&
+        !customInit.signal?.aborted
       ) {
-        window.dispatchEvent(
-          new CustomEvent(AUTH_FORBIDDEN_EVENT, {
-            detail: { endpoint, status: response.status, message: errorDetail },
-          })
-        );
+        void response.body?.cancel().catch(() => {});
+        logger.warn("ApiClient", `Retrying ${method} ${endpoint} after HTTP ${response.status}`, {
+          attempt: attempt + 1,
+          maxRetries,
+          status: response.status,
+          requestId,
+        });
+        continue;
       }
 
-      throw new ApiError(errorDetail, response.status);
+      if (!response.ok) {
+        if (requireAuth && response.status === 401) {
+          if (
+            !_retriedAfterRefresh &&
+            !token &&
+            !isNonRefreshableAuthEndpoint(endpoint)
+          ) {
+            void response.body?.cancel().catch(() => {});
+            const refreshed = await refreshSession(
+              seenCrossTabRefreshOkSeq,
+              seenCrossTabRefreshFailedSeq
+            );
+            if (refreshed) {
+              return apiFetch<T>(endpoint, {
+                ...options,
+                _retriedAfterRefresh: true,
+              });
+            }
+          }
+
+          if (silentAuth) {
+            throw new SilentAuthError();
+          }
+
+          clearLegacyAuthStorage();
+          broadcastAuthSessionEvent("logout");
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent(AUTH_SESSION_EXPIRED_EVENT));
+          }
+          logger.warn("ApiClient", `Session expired (${response.status}) on ${method} ${endpoint}`, {
+            status: response.status,
+            durationMs,
+            requestId,
+          });
+          throw new Error("Session expired. Please log in again.");
+        }
+
+        let errorDetail = `Request failed with status ${response.status}`;
+        let rawDetail: unknown = undefined;
+        try {
+          const errorData = await response.json();
+          rawDetail = errorData?.detail;
+          if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
+            errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
+          } else if (errorData?.detail) {
+            if (typeof errorData.detail === "string") {
+              errorDetail = errorData.detail;
+            } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
+              const firstErr = errorData.detail[0];
+              errorDetail = firstErr?.msg
+                ? firstErr.msg.replace(/^Value error,\s*/i, "")
+                : JSON.stringify(errorData.detail);
+            } else if (
+              typeof errorData.detail === "object" &&
+              errorData.detail !== null &&
+              typeof (errorData.detail as { message?: unknown }).message === "string"
+            ) {
+              errorDetail = (errorData.detail as { message: string }).message;
+            } else {
+              errorDetail = JSON.stringify(errorData.detail);
+            }
+          } else if (errorData?.error && typeof errorData.error === "string") {
+            errorDetail = errorData.error;
+          }
+        } catch {
+          // Fallback to generic message
+        }
+
+        if (response.status === 429) {
+          const retryAfter = response.headers.get("Retry-After") || response.headers.get("retry-after");
+          let cooldownMsg = "";
+          if (retryAfter) {
+            const seconds = parseInt(retryAfter, 10);
+            if (!isNaN(seconds) && seconds > 0) {
+              cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
+            }
+          }
+          if (errorDetail.startsWith("Request failed with status 429")) {
+            errorDetail = cooldownMsg || "Too many requests. Please wait a moment before trying again.";
+          } else if (cooldownMsg && !errorDetail.toLowerCase().includes("wait") && !errorDetail.toLowerCase().includes("second")) {
+            errorDetail = `${errorDetail}. ${cooldownMsg}`;
+          }
+        }
+
+        logger.api(
+          "ApiClient",
+          `API Error ${response.status} ${method} ${endpoint}: ${errorDetail}`,
+          { method, url: endpoint, status: response.status, durationMs, requestId, errorDetail },
+          response.status >= 500 ? new Error(errorDetail) : undefined
+        );
+
+        if (
+          requireAuth &&
+          response.status === 403 &&
+          typeof window !== "undefined"
+        ) {
+          window.dispatchEvent(
+            new CustomEvent(AUTH_FORBIDDEN_EVENT, {
+              detail: { endpoint, status: response.status, message: errorDetail },
+            })
+          );
+        }
+
+        throw new ApiError(errorDetail, response.status, rawDetail);
+      }
+
+      logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
+        method,
+        url: endpoint,
+        status: response.status,
+        durationMs,
+        requestId,
+      });
+
+      if (response.status === 204) {
+        return undefined as unknown as T;
+      }
+
+      return (await response.json()) as T;
     }
 
-    logger.api("ApiClient", `Response ${response.status} ${method} ${endpoint}`, {
-      method,
-      url: endpoint,
-      status: response.status,
-      durationMs,
-      requestId,
-    });
-
-    if (response.status === 204) {
-      return undefined as unknown as T;
-    }
-
-    return (await response.json()) as T;
+    throw new Error("Request failed after maximum retry attempts");
   } catch (err: unknown) {
     const durationMs = performance.now() - startTime;
     if (
       err instanceof Error &&
       !(err instanceof ApiError) &&
+      !(err instanceof SilentAuthError) &&
       !err.message.includes("Session expired")
     ) {
       logger.error(
@@ -625,12 +1056,22 @@ export async function apiFetch<T = unknown>(
 /**
  * Authenticate or register a doctor using a Google ID token.
  */
-export async function authenticateWithGoogle(credential: string): Promise<AuthResponse> {
+export async function authenticateWithGoogle(
+  credential: string,
+  targetSlug?: string
+): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/google", {
     method: "POST",
-    body: JSON.stringify({ credential }),
+    body: JSON.stringify({
+      credential,
+      ...(targetSlug ? { target_slug: targetSlug } : {}),
+    }),
   });
-  setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -672,8 +1113,12 @@ export async function registerWithEmail(
       full_name: fullNameValue?.trim() || undefined,
     }),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  if (data?.doctor?.email_verified) {
+    broadcastAuthSessionEvent("login", {
+      actorId: data.doctor.id,
+      userType: (data.doctor as { user_type?: string }).user_type ?? "doctor",
+    });
   }
   return data;
 }
@@ -710,9 +1155,11 @@ export async function verifyEmail(
     method: "POST",
     body: JSON.stringify(bodyPayload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -773,9 +1220,11 @@ export async function resetPassword(
     method: "POST",
     body: JSON.stringify(bodyPayload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -785,25 +1234,54 @@ export async function resetPassword(
 export async function loginWithEmail(
   email: string,
   password: string,
-  portalType?: "admin" | "staff"
+  portalType?: "admin" | "staff",
+  loginTab?: "staff" | "owner"
 ): Promise<AuthResponse> {
   const data = await apiFetch<AuthResponse>("/api/v1/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password, portal_type: portalType }),
+    body: JSON.stringify({
+      email,
+      password,
+      portal_type: portalType,
+      ...(loginTab ? { login_tab: loginTab } : {}),
+    }),
   });
-  setAuthToken(data.access_token);
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
 /**
  * Fetch the currently authenticated doctor profile and tenant workspace.
  */
-export async function getCurrentDoctor(token?: string): Promise<DoctorMeResponse> {
+export async function getCurrentDoctor(
+  token?: string,
+  options: Pick<ApiFetchOptions, "silentAuth"> = {}
+): Promise<DoctorMeResponse> {
   return apiFetch<DoctorMeResponse>("/api/v1/auth/me", {
     method: "GET",
     requireAuth: true,
+    silentAuth: options.silentAuth,
     token,
   });
+}
+
+/**
+ * Silent session probe for auth pages and bfcache restoration.
+ * Returns null when unauthenticated without dispatching logout/session-expired events.
+ */
+export async function getOptionalCurrentDoctor(): Promise<DoctorMeResponse | null> {
+  try {
+    return await getCurrentDoctor(undefined, { silentAuth: true });
+  } catch (err: unknown) {
+    if (err instanceof SilentAuthError) {
+      return null;
+    }
+    return null;
+  }
 }
 
 export interface ChangePasswordPayload {
@@ -823,7 +1301,7 @@ export interface StaffCodeResetResponse {
 
 /**
  * Self-service password change for authenticated staff or doctors.
- * Clears must_change_password and updates stored session token.
+ * Clears must_change_password and notifies other tabs of the rotated session.
  */
 export async function changePassword(
   payload: ChangePasswordPayload
@@ -833,9 +1311,11 @@ export async function changePassword(
     requireAuth: true,
     body: JSON.stringify(payload),
   });
-  if (data?.access_token) {
-    setAuthToken(data.access_token);
-  }
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("session_changed", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
   return data;
 }
 
@@ -1142,6 +1622,7 @@ export async function getDoctorAppointments(
   if (filters?.to) params.set("to", filters.to);
   if (filters?.page) params.set("page", String(filters.page));
   if (filters?.page_size) params.set("page_size", String(filters.page_size));
+  if (filters?.cursor) params.set("cursor", filters.cursor);
 
   const queryStr = params.toString() ? `?${params.toString()}` : "";
   return apiFetch<AppointmentListResponse>(`/api/v1/doctor/appointments${queryStr}`, {
@@ -1230,17 +1711,19 @@ export interface AppPreviewResponse {
   builds_enabled?: boolean;
 }
 
+export type AppBuildStatus = "preparing" | "queued" | "compiling" | "completed" | "failed";
+
 export interface AppBuildStartResponse {
   message: string;
   task_id: string;
-  status: string;
+  status: AppBuildStatus;
   app_name: string;
   package_name: string;
 }
 
 export interface AppBuildStatusResponse {
   task_id: string;
-  status: "preparing" | "compiling" | "completed" | "failed";
+  status: AppBuildStatus;
   progress: number;
   app_name: string;
   package_name: string;
@@ -1528,4 +2011,262 @@ export async function deleteStaffMember(staffId: string): Promise<void> {
     method: "DELETE",
     requireAuth: true,
   });
+}
+
+// ==========================================
+// Subdomain Branding, Handoff, Owner Portal & Slug Lifecycle
+// ==========================================
+
+export interface PublicTenantBrandingResponse {
+  slug: string;
+  status: "active" | "suspended";
+  clinic_name?: string | null;
+  clinic_logo_url?: string | null;
+  clinic_phone?: string | null;
+}
+
+export async function getPublicTenantBranding(): Promise<PublicTenantBrandingResponse> {
+  return apiFetch<PublicTenantBrandingResponse>("/api/v1/public/tenant-branding", {
+    method: "GET",
+  });
+}
+
+export interface AuthHandoffCreateResponse {
+  code: string;
+  redirect_url: string;
+  expires_in: number;
+}
+
+export async function createAuthHandoff(
+  targetScope: "tenant" | "owner_portal" = "tenant"
+): Promise<AuthHandoffCreateResponse> {
+  return apiFetch<AuthHandoffCreateResponse>("/api/v1/auth/handoff", {
+    method: "POST",
+    requireAuth: true,
+    body: JSON.stringify({ target_scope: targetScope }),
+  });
+}
+
+export async function redeemAuthHandoff(code: string): Promise<AuthResponse> {
+  const data = await apiFetch<AuthResponse>("/api/v1/auth/handoff/redeem", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+  clearLegacyAuthStorage();
+  broadcastAuthSessionEvent("login", {
+    actorId: data?.doctor?.id,
+    userType: (data?.doctor as { user_type?: string } | undefined)?.user_type ?? "doctor",
+  });
+  return data;
+}
+
+export interface OwnerPortalKpis {
+  appointments_today: number;
+  appointments_7d: number;
+  appointments_30d: number;
+  booked_30d: number;
+  completed_30d: number;
+  cancelled_30d: number;
+  completion_rate_30d: number;
+  active_staff_count: number;
+  active_doctors_count: number;
+  staff_utilisation_30d: number;
+}
+
+export interface OwnerClinicProfileSummary {
+  tenant_id: string;
+  clinic_name?: string | null;
+  location?: string | null;
+  clinic_phone?: string | null;
+  clinic_logo_url?: string | null;
+  slug: string;
+  clinic_url?: string | null;
+}
+
+export interface OwnerPortalResponse {
+  status: "pending" | "active" | "suspended" | "deleted";
+  onboarding_completed: boolean;
+  suggested_slugs: string[];
+  clinic: OwnerClinicProfileSummary;
+  services: OwnerServicesFlags;
+  kpis: OwnerPortalKpis;
+}
+
+export interface OwnerOnboardingPayload {
+  clinic_name: string;
+  location: string;
+  clinic_phone: string;
+  slug: string;
+}
+
+export interface OwnerOnboardingResponse {
+  tenant_id: string;
+  status: "active";
+  clinic_name: string;
+  location: string;
+  clinic_phone: string;
+  slug: string;
+  clinic_url: string;
+}
+
+export interface OwnerServicesUpdatePayload {
+  service_appointment?: boolean;
+  service_video_consultation?: boolean;
+  service_medicine_inventory?: boolean;
+  service_lab_reports?: boolean;
+}
+
+export interface OwnerServicesFlags {
+  service_appointment: boolean;
+  service_video_consultation: boolean;
+  service_medicine_inventory: boolean;
+  service_lab_reports: boolean;
+}
+
+export interface OwnerStatusUpdatePayload {
+  status: "active" | "suspended" | "deleted";
+  reason?: string;
+}
+
+export interface OwnerStatusUpdateResponse {
+  tenant_id: string;
+  status: "pending" | "active" | "suspended" | "deleted";
+  slug: string;
+  hold_expires_at?: string | null;
+}
+
+export async function getOwnerPortal(): Promise<OwnerPortalResponse> {
+  return apiFetch<OwnerPortalResponse>("/api/v1/owner/portal", {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function submitOwnerOnboarding(
+  payload: OwnerOnboardingPayload,
+  method: "POST" | "PATCH" = "POST"
+): Promise<OwnerOnboardingResponse> {
+  return apiFetch<OwnerOnboardingResponse>("/api/v1/owner/onboarding", {
+    method,
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateOwnerServices(
+  payload: OwnerServicesUpdatePayload
+): Promise<OwnerServicesFlags> {
+  return apiFetch<OwnerServicesFlags>("/api/v1/owner/services", {
+    method: "PATCH",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateOwnerClinicStatus(
+  payload: OwnerStatusUpdatePayload
+): Promise<OwnerStatusUpdateResponse> {
+  return apiFetch<OwnerStatusUpdateResponse>("/api/v1/owner/status", {
+    method: "POST",
+    requireAuth: true,
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface SlugAvailabilityResponse {
+  available: boolean;
+  normalized_slug: string;
+  reason?: string | null;
+  suggestions: string[];
+  affected_staff_count: number;
+  has_android_build: boolean;
+}
+
+export interface StaffUsernameRewriteItem {
+  staff_id: string;
+  full_name: string;
+  old_username?: string | null;
+  new_username?: string | null;
+}
+
+export interface SlugRenameResponse {
+  old_slug: string;
+  new_slug: string;
+  new_url: string;
+  redirect_expires_at: string;
+  affected_staff_count: number;
+  has_android_build: boolean;
+  staff_rewrites: StaffUsernameRewriteItem[];
+  staff_instructions: string;
+}
+
+export interface AuditEventItem {
+  id: string;
+  tenant_id: string;
+  actor_type: string;
+  actor_id?: string | null;
+  action: string;
+  ip?: string | null;
+  user_agent?: string | null;
+  metadata?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface AuditEventsListResponse {
+  items: AuditEventItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditEventsQuery {
+  page?: number;
+  page_size?: number;
+  from_date?: string;
+  to_date?: string;
+  actor_type?: string;
+  actor_id?: string;
+  action?: string;
+}
+
+export async function checkTenantSlugAvailability(
+  slug: string
+): Promise<SlugAvailabilityResponse> {
+  const qs = new URLSearchParams({ slug });
+  return apiFetch<SlugAvailabilityResponse>(
+    `/api/v1/tenant/slug-availability?${qs.toString()}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function renameTenantSlug(slug: string): Promise<SlugRenameResponse> {
+  return apiFetch<SlugRenameResponse>("/api/v1/tenant/slug", {
+    method: "PATCH",
+    requireAuth: true,
+    body: JSON.stringify({ slug }),
+  });
+}
+
+export async function getTenantAuditEvents(
+  params: AuditEventsQuery = {}
+): Promise<AuditEventsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.page) qs.set("page", String(params.page));
+  if (params.page_size) qs.set("page_size", String(params.page_size));
+  if (params.from_date) qs.set("from_date", params.from_date);
+  if (params.to_date) qs.set("to_date", params.to_date);
+  if (params.actor_type) qs.set("actor_type", params.actor_type);
+  if (params.actor_id) qs.set("actor_id", params.actor_id);
+  if (params.action) qs.set("action", params.action);
+  const query = qs.toString();
+  return apiFetch<AuditEventsListResponse>(
+    `/api/v1/tenant/audit-events${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
 }

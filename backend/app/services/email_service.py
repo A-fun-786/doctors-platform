@@ -1,10 +1,12 @@
 import abc
 import smtplib
+import threading
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
+import httpx
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -16,6 +18,31 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 
 logger = get_logger("email_service")
+
+_RESEND_HTTP_TIMEOUT = httpx.Timeout(5.0, connect=3.0, read=5.0)
+_resend_client_lock = threading.Lock()
+_resend_http_client: Optional[httpx.Client] = None
+
+
+def get_resend_http_client() -> httpx.Client:
+    """Return the shared thread-safe httpx.Client for Resend API dispatches."""
+    global _resend_http_client
+    with _resend_client_lock:
+        if _resend_http_client is None or _resend_http_client.is_closed:
+            _resend_http_client = httpx.Client(timeout=_RESEND_HTTP_TIMEOUT)
+        return _resend_http_client
+
+
+def close_resend_http_client() -> None:
+    """Close the shared Resend httpx.Client cleanly on application shutdown."""
+    global _resend_http_client
+    with _resend_client_lock:
+        if _resend_http_client is not None:
+            try:
+                if not _resend_http_client.is_closed:
+                    _resend_http_client.close()
+            finally:
+                _resend_http_client = None
 
 
 class BaseEmailBackend(abc.ABC):
@@ -168,8 +195,6 @@ class ResendEmailBackend(BaseEmailBackend):
         text_content: str,
         html_content: Optional[str] = None,
     ) -> bool:
-        import httpx
-
         api_key = self.settings.RESEND_API_KEY
         if not api_key:
             logger.warning("Resend API key missing; email suppressed", to=to_email)
@@ -189,15 +214,15 @@ class ResendEmailBackend(BaseEmailBackend):
         if html_content:
             payload["html"] = html_content
 
-        with httpx.Client(timeout=10.0) as client:
-            response = client.post("https://api.resend.com/emails", json=payload, headers=headers)
-            if response.status_code in (200, 201):
-                logger.info("Email delivered via Resend API", to=to_email)
-                return True
-            else:
-                logger.error("Resend API failed", status_code=response.status_code, body=response.text)
-                response.raise_for_status()
-                return False
+        client = get_resend_http_client()
+        response = client.post("https://api.resend.com/emails", json=payload, headers=headers)
+        if response.status_code in (200, 201):
+            logger.info("Email delivered via Resend API", to=to_email)
+            return True
+        else:
+            logger.error("Resend API failed", status_code=response.status_code, body=response.text)
+            response.raise_for_status()
+            return False
 
 
 class SESEmailBackend(BaseEmailBackend):
@@ -269,6 +294,19 @@ class EmailService:
     def set_backend(self, backend: BaseEmailBackend) -> None:
         """Dynamically replace backend (useful in unit/integration test suites)."""
         self._backend = backend
+
+    def build_owner_url(self, path: str = "/") -> str:
+        """Build an owner-account or billing URL pointing to the main GoSmartClinic apex domain."""
+        base = (self.settings.FRONTEND_URL or "").rstrip("/")
+        clean_path = f"/{path.lstrip('/')}" if path else "/"
+        return f"{base}{clean_path}"
+
+    def build_tenant_url(self, tenant_slug: str, path: str = "/") -> str:
+        """Build a tenant-scoped transactional URL pointing to `{slug}.{TENANT_BASE_DOMAIN}` (FR-14)."""
+        from app.core.config import tenant_base_url
+        base = tenant_base_url(tenant_slug, self.settings).rstrip("/")
+        clean_path = f"/{path.lstrip('/')}" if path else "/"
+        return f"{base}{clean_path}"
 
     def send_verification_email(
         self,
@@ -422,6 +460,39 @@ class EmailService:
 </body>
 </html>"""
 
+        return self.backend.send(
+            to_email=to_email,
+            subject=subject,
+            text_content=text_content,
+            html_content=html_content,
+        )
+
+    def send_appointment_confirmation_email(
+        self,
+        to_email: str,
+        patient_name: str,
+        clinic_name: str,
+        doctor_name: str,
+        appointment_date: str,
+        appointment_time: str,
+        tenant_slug: str,
+    ) -> bool:
+        """Dispatch a tenant-scoped patient appointment confirmation email linking to `{slug}.{TENANT_BASE_DOMAIN}`."""
+        clinic_url = self.build_tenant_url(tenant_slug, "/")
+        clean_patient = patient_name or "Patient"
+        subject = f"Appointment confirmed at {clinic_name}"
+        text_content = (
+            f"Hello {clean_patient},\n\n"
+            f"Your appointment with {doctor_name} at {clinic_name} is confirmed for "
+            f"{appointment_date} at {appointment_time}.\n\n"
+            f"Clinic portal: {clinic_url}\n"
+        )
+        html_content = (
+            f"<p>Hello <strong>{clean_patient}</strong>,</p>"
+            f"<p>Your appointment with <strong>{doctor_name}</strong> at <strong>{clinic_name}</strong> "
+            f"is confirmed for <strong>{appointment_date}</strong> at <strong>{appointment_time}</strong>.</p>"
+            f'<p><a href="{clinic_url}">Visit {clinic_name}</a></p>'
+        )
         return self.backend.send(
             to_email=to_email,
             subject=subject,

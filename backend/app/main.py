@@ -20,7 +20,12 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import setup_logging, get_logger
-from app.core.rate_limit import limiter, rate_limit_exceeded_handler, get_client_ip
+from app.core.rate_limit import (
+    limiter,
+    rate_limit_exceeded_handler,
+    get_client_ip,
+    parse_xff_hops,
+)
 from app.core.sentry import init_sentry
 
 # Initialize structured logging and Sentry prior to app bootstrap
@@ -28,33 +33,82 @@ setup_logging()
 init_sentry()
 
 logger = get_logger("http")
-settings = get_settings()
+_MODULE_SETTINGS = get_settings()
+settings = _MODULE_SETTINGS
 
-is_production = settings.ENVIRONMENT.lower() == "production"
+is_production = (settings.ENVIRONMENT or "").strip().lower() == "production"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and graceful shutdown."""
-    if is_production:
-        if settings.STORAGE_BACKEND.lower() == "local":
+    active_settings = settings if settings is not _MODULE_SETTINGS else get_settings()
+    env_lower = (active_settings.ENVIRONMENT or "").lower().strip()
+    if env_lower in {"production", "staging"}:
+        from app.core.database import engine
+        from app.core.db_roles import verify_runtime_rls_role
+
+        verify_runtime_rls_role(
+            engine,
+            allow_bypass=bool(getattr(active_settings, "ALLOW_BYPASSRLS_RUNTIME_ROLE", False)),
+        )
+
+    if env_lower == "production":
+        if active_settings.STORAGE_BACKEND.lower() == "local":
             logger.warning(
                 "production_local_storage_active",
                 message="STORAGE_BACKEND is 'local' in production; uploaded files will not persist across ephemeral container restarts.",
             )
-        if not settings.REDIS_URL or not settings.REDIS_URL.strip():
+        if not active_settings.REDIS_URL or not active_settings.REDIS_URL.strip():
             logger.warning(
                 "production_in_memory_cache_active",
                 message="REDIS_URL is not configured; rate limiting and slot cache are isolated per worker process.",
             )
-        if not settings.SENTRY_DSN or not settings.SENTRY_DSN.strip():
+        if not active_settings.SENTRY_DSN or not active_settings.SENTRY_DSN.strip():
             logger.warning(
                 "production_sentry_disabled",
                 message="SENTRY_DSN is not configured in production; centralized error tracking is disabled.",
             )
+    if env_lower in {"production", "staging"}:
+        trusted_proxy_count = int(getattr(active_settings, "TRUSTED_PROXY_COUNT", 0) or 0)
+        if trusted_proxy_count < 2:
+            logger.warning(
+                "production_low_trusted_proxy_count",
+                trusted_proxy_count=trusted_proxy_count,
+                environment=env_lower,
+                message=(
+                    "TRUSTED_PROXY_COUNT is below 2; in Browser -> Vercel Edge -> Railway deployments "
+                    "multiple end users behind the same Edge PoP may share one rate-limit bucket."
+                ),
+            )
+        if not (getattr(active_settings, "INTERNAL_MAINTENANCE_SECRET", "") or "").strip():
+            logger.warning(
+                "production_maintenance_secret_missing",
+                environment=env_lower,
+                message=(
+                    "INTERNAL_MAINTENANCE_SECRET is not configured; scheduled internal maintenance "
+                    "cleanup endpoints will reject requests."
+                ),
+            )
+    try:
+        from app.services.app_build_service import BUILDS_DIR, prune_old_build_artifacts
+        if BUILDS_DIR.exists():
+            prune_old_build_artifacts()
+    except Exception as e:
+        logger.warning("startup_apk_artifact_prune_failed", error=str(e))
     yield
-    # Graceful shutdown: drain DB engine pool and flush Sentry telemetry
+    # Graceful shutdown: drain DB engine pool, close pooled HTTP clients, and flush Sentry telemetry
     logger.info("server_shutdown_starting", message="Draining database connection pool and flushing telemetry")
+    try:
+        from app.services.email_service import close_resend_http_client
+        close_resend_http_client()
+    except Exception as e:
+        logger.warning("resend_http_client_close_failed", error=str(e))
+    try:
+        from app.core.security import close_google_http_session
+        close_google_http_session()
+    except Exception as e:
+        logger.warning("google_http_session_close_failed", error=str(e))
     try:
         from app.core.database import engine
         engine.dispose()
@@ -115,6 +169,7 @@ async def request_lifecycle_middleware(request: Request, call_next):
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
         client_ip = get_client_ip(request)
+        xff_hop_count = len(parse_xff_hops(request))
 
         log_data = {
             "request_id": request_id,
@@ -123,6 +178,7 @@ async def request_lifecycle_middleware(request: Request, call_next):
             "status_code": response.status_code,
             "duration_ms": duration_ms,
             "client_ip": client_ip,
+            "xff_hop_count": xff_hop_count,
         }
         if hasattr(request.state, "actor_type"):
             log_data["actor_type"] = request.state.actor_type
@@ -150,6 +206,7 @@ async def request_lifecycle_middleware(request: Request, call_next):
     except Exception as exc:
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
         client_ip = get_client_ip(request)
+        xff_hop_count = len(parse_xff_hops(request))
         logger.error(
             "http_request_unhandled_exception",
             request_id=request_id,
@@ -157,6 +214,7 @@ async def request_lifecycle_middleware(request: Request, call_next):
             path=request.url.path,
             duration_ms=duration_ms,
             client_ip=client_ip,
+            xff_hop_count=xff_hop_count,
             error=str(exc),
             exc_info=True,
         )

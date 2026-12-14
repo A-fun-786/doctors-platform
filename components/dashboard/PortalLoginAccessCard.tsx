@@ -13,6 +13,7 @@ import {
   Lock,
   Users,
 } from "lucide-react";
+import { buildClinicSubdomainUrl, getClientTenantBaseDomain } from "@/lib/api";
 import { derivePreviewUsername } from "@/lib/staffUtils";
 
 export interface PortalLoginAccessCardProps {
@@ -226,7 +227,11 @@ export default function PortalLoginAccessCard({
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
                 <span>
                   Staff User ID cannot start with &apos;@&apos;. Enter a valid
-                  User ID (e.g. name@clinic.gosmartclinic.com).
+                  User ID (e.g.{" "}
+                  {clinicSlug
+                    ? `name@${clinicSlug}.${getClientTenantBaseDomain()}`
+                    : `name@clinic.${getClientTenantBaseDomain()}`}
+                  ).
                 </span>
               </p>
             )}
@@ -255,7 +260,11 @@ export default function PortalLoginAccessCard({
               ) : (
                 <p className="leading-relaxed">
                   Unique alphanumeric User ID used to log in at{" "}
-                  <code className="text-brand-700 font-semibold">/login</code>{" "}
+                  <code className="text-brand-700 font-semibold">
+                    {clinicSlug
+                      ? buildClinicSubdomainUrl(clinicSlug, "/login")
+                      : "/login"}
+                  </code>{" "}
                   (e.g.{" "}
                   <span className="inline-block font-mono text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
                     {resolvedPreview}
@@ -312,7 +321,9 @@ export default function PortalLoginAccessCard({
                 <p>
                   3. Staff enter their User ID and code at{" "}
                   <code className="text-brand-700 font-semibold">
-                    /staff/reset-password
+                    {clinicSlug
+                      ? buildClinicSubdomainUrl(clinicSlug, "/staff/reset-password")
+                      : "/staff/reset-password"}
                   </code>{" "}
                   to set their own password.
                 </p>

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 
 interface CalendarDrawerProps {
   isOpen: boolean;
@@ -22,19 +23,7 @@ export default function CalendarDrawer({
 }: CalendarDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useOverlayBehavior({ isOpen, onClose, lockBodyScroll: false });
 
   // Trap body scroll on mobile only to prevent background jumping
   useEffect(() => {

@@ -1,5 +1,14 @@
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.API_URL || "http://127.0.0.1:8000";
 const isProd = process.env.NODE_ENV === "production";
+if (isProd && (process.env.NEXT_PUBLIC_API_URL || "").trim() !== "") {
+  throw new Error(
+    "NEXT_PUBLIC_API_URL must be empty in production builds so browser requests use same-origin /api/v1/* proxy."
+  );
+}
+const apiUrl =
+  (process.env.BACKEND_INTERNAL_URL || "").trim() ||
+  (process.env.API_URL || "").trim() ||
+  (process.env.NEXT_PUBLIC_API_URL || "").trim() ||
+  "http://127.0.0.1:8000";
 const storageDomain = (process.env.NEXT_PUBLIC_STORAGE_DOMAIN || "").trim();
 const mediaOrigin = (() => {
   const raw = process.env.NEXT_PUBLIC_S3_PUBLIC_DOMAIN || process.env.S3_PUBLIC_CUSTOM_DOMAIN || "";
@@ -18,7 +27,6 @@ const connectSrcList = [
   "https://api.gosmartclinic.com",
   "https://accounts.google.com",
   "https://*.sentry.io",
-  "https://backend-production-b26c.up.railway.app",
   ...(apiUrl && !apiUrl.includes("localhost") && !apiUrl.includes("127.0.0.1") ? [apiUrl] : []),
   ...(isProd ? [] : ["https://*.railway.app", "http://127.0.0.1:8000", "http://localhost:8000"]),
 ];
@@ -26,7 +34,7 @@ const connectSrcList = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: isProd ? ".next" : ".next-dev",
-  ...(isProd ? { output: "standalone" } : {}),
+  ...(isProd && process.env.BUILD_STANDALONE === "true" ? { output: "standalone" } : {}),
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },
@@ -43,11 +51,10 @@ const nextConfig = {
     ],
   },
   async rewrites() {
+    if (isProd) {
+      return [];
+    }
     return [
-      {
-        source: "/api/:path*",
-        destination: `${apiUrl}/api/:path*`,
-      },
       {
         source: "/uploads/:path*",
         destination: `${apiUrl}/uploads/:path*`,

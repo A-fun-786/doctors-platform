@@ -54,4 +54,5 @@ def get_doctor_calendar(
         to_date=to_date,
         db=db,
         staff_id=staff_id,
+        doctor=current_doctor,
     )

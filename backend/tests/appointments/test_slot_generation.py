@@ -50,6 +50,14 @@ def auth_headers(test_doctor):
 
 @pytest.fixture
 def test_tenant(db_session, test_doctor):
+    existing = db_session.query(Tenant).filter(Tenant.doctor_id == test_doctor.id).first()
+    if existing is not None:
+        existing.slug = "dr-ahmed"
+        existing.clinic_name = "Dr. Ahmed Clinic"
+        existing.status = "active"
+        db_session.commit()
+        db_session.refresh(existing)
+        return existing
     tenant = Tenant(
         doctor_id=test_doctor.id,
         slug="dr-ahmed",

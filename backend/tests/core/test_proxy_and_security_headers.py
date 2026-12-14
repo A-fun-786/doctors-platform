@@ -2,13 +2,20 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from app.core.config import Settings
-from app.core.rate_limit import get_client_ip
+from app.core.config import Settings, get_settings
+from app.core.rate_limit import get_client_ip, parse_xff_hops
 from app.main import app
 
 
-def test_production_cors_validation():
+def test_production_cors_validation(monkeypatch):
     """Verify production settings validate and protect CORS_ORIGINS."""
+    import os
+
+    settings_fields = set(Settings.model_fields.keys())
+    for env_key in list(os.environ):
+        if env_key.upper() in settings_fields:
+            monkeypatch.delenv(env_key, raising=False)
+
     # Wildcard origin is rejected in production
     with pytest.raises(ValueError, match="CORS_ORIGINS cannot contain wildcard"):
         Settings(
@@ -57,6 +64,8 @@ def test_production_cors_validation():
         EMAIL_BACKEND="resend",
         RESEND_API_KEY="re_test_key_placeholder",
         EMAIL_FROM="noreply@gosmartclinic.com",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
     )
     assert prod_settings.CORS_ORIGINS == [
         "https://doctors.example.com",
@@ -64,9 +73,12 @@ def test_production_cors_validation():
     ]
 
 
-def test_get_client_ip_resolution():
-    """Verify get_client_ip accurately parses proxy headers."""
-    # Case 1: X-Forwarded-For with multiple proxy hops
+def test_get_client_ip_resolution(monkeypatch):
+    """Verify get_client_ip accurately parses trusted proxy headers."""
+    from app.core.config import get_settings
+
+    # Case 1: X-Forwarded-For with 3 trusted proxy hops -> leftmost client IP
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 3)
     scope = {
         "type": "http",
         "headers": [
@@ -77,7 +89,8 @@ def test_get_client_ip_resolution():
     request = Request(scope)
     assert get_client_ip(request) == "203.0.113.195"
 
-    # Case 2: Single IP in X-Forwarded-For
+    # Case 2: Single IP in X-Forwarded-For with 1 trusted proxy
+    monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
     scope = {
         "type": "http",
         "headers": [
@@ -88,7 +101,7 @@ def test_get_client_ip_resolution():
     request = Request(scope)
     assert get_client_ip(request) == "198.51.100.42"
 
-    # Case 3: X-Real-IP fallback when X-Forwarded-For is absent
+    # Case 3: X-Real-IP fallback when X-Forwarded-For is absent (trusted proxy)
     scope = {
         "type": "http",
         "headers": [
@@ -118,9 +131,33 @@ def test_get_client_ip_resolution():
     assert get_client_ip(request) == "127.0.0.1"
 
 
-def test_get_client_ip_trusted_proxy_count_anti_spoofing(monkeypatch):
-    """When TRUSTED_PROXY_COUNT=1 (production default), client-spoofed leftmost XFF hops are ignored."""
+def test_get_client_ip_ignores_spoofed_headers_when_untrusted(monkeypatch):
+    """When TRUSTED_PROXY_COUNT <= 0, X-Forwarded-For and X-Real-IP headers are ignored."""
     from app.core.config import get_settings
+
+    for untrusted_count in (0, -1):
+        monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", untrusted_count)
+        scope = {
+            "type": "http",
+            "headers": [
+                (b"x-forwarded-for", b"1.2.3.4, 203.0.113.195"),
+                (b"x-real-ip", b"198.51.100.99"),
+            ],
+            "client": ("192.168.1.50", 55210),
+        }
+        assert get_client_ip(Request(scope)) == "192.168.1.50"
+
+
+def test_limiter_uses_moving_window_strategy():
+    """Rate limiter must use moving-window strategy to prevent boundary burst exploits."""
+    from app.core.rate_limit import limiter
+    from limits.strategies import MovingWindowRateLimiter
+
+    assert isinstance(limiter._limiter, MovingWindowRateLimiter)
+
+
+def test_get_client_ip_trusted_proxy_count_anti_spoofing(monkeypatch):
+    """When TRUSTED_PROXY_COUNT=1 (single-proxy deployment), client-spoofed leftmost XFF hops are ignored."""
     monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 1)
 
     scope = {
@@ -132,6 +169,101 @@ def test_get_client_ip_trusted_proxy_count_anti_spoofing(monkeypatch):
     }
     request = Request(scope)
     assert get_client_ip(request) == "203.0.113.195"
+
+
+def test_get_client_ip_two_hop_edge_chain_and_spoof_resistance(monkeypatch):
+    """Under TRUSTED_PROXY_COUNT=2, distinct clients behind a shared Edge hop stay isolated and spoofing fails."""
+    get_settings.cache_clear()
+    try:
+        monkeypatch.setattr(get_settings(), "TRUSTED_PROXY_COUNT", 2)
+
+        # Two users sharing the same Vercel Edge egress IP (76.76.21.99)
+        req_user_a = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"198.51.100.10, 76.76.21.99")],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        req_user_b = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"203.0.113.55, 76.76.21.99")],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        assert parse_xff_hops(req_user_a) == ["198.51.100.10", "76.76.21.99"]
+        assert get_client_ip(req_user_a) == "198.51.100.10"
+        assert get_client_ip(req_user_b) == "203.0.113.55"
+
+        # Client-spoofed leftmost hop is ignored while Vercel Edge hop is stripped
+        req_spoofed = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"1.2.3.4, 198.51.100.10, 76.76.21.99")],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        assert parse_xff_hops(req_spoofed) == ["1.2.3.4", "198.51.100.10", "76.76.21.99"]
+        assert get_client_ip(req_spoofed) == "198.51.100.10"
+
+        # Multiple X-Forwarded-For header entries are combined left-to-right
+        req_multi_header = Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"x-forwarded-for", b"1.2.3.4"),
+                    (b"x-forwarded-for", b"198.51.100.10, 76.76.21.99"),
+                ],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        assert parse_xff_hops(req_multi_header) == ["1.2.3.4", "198.51.100.10", "76.76.21.99"]
+        assert get_client_ip(req_multi_header) == "198.51.100.10"
+
+        # Fewer hops than TRUSTED_PROXY_COUNT clamps cleanly to index 0
+        req_short = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"198.51.100.10")],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        assert get_client_ip(req_short) == "198.51.100.10"
+
+        # Empty/whitespace XFF falls back to X-Real-IP, then request.client.host, then loopback
+        req_real_ip_fallback = Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"x-forwarded-for", b" ,   "),
+                    (b"x-real-ip", b"198.51.100.99"),
+                ],
+                "client": ("10.0.0.5", 8000),
+            }
+        )
+        assert parse_xff_hops(req_real_ip_fallback) == []
+        assert get_client_ip(req_real_ip_fallback) == "198.51.100.99"
+
+        req_client_fallback = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"   ")],
+                "client": ("192.168.1.50", 55210),
+            }
+        )
+        assert get_client_ip(req_client_fallback) == "192.168.1.50"
+
+        req_loopback_fallback = Request(
+            {
+                "type": "http",
+                "headers": [],
+                "client": None,
+            }
+        )
+        assert get_client_ip(req_loopback_fallback) == "127.0.0.1"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_cors_preflight_and_access_control():

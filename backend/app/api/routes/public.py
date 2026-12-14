@@ -4,12 +4,15 @@ from typing import List, Optional, Tuple
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_active_tenant_by_slug
+from app.api.deps import get_active_tenant_by_slug, resolve_host_tenant
 from app.core.cache import invalidate_slot_cache
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.host_context import HostContext
 from app.core.rate_limit import limiter
+from app.core.storage import resolve_storage_url
 from app.schemas.appointment import AppointmentCreateRequest, PractitionerResponse
+from app.schemas.tenant import PublicTenantBrandingResponse
 from app.schemas.profile import (
     AppointmentBookingRequest,
     AppointmentBookingResponse,
@@ -71,13 +74,42 @@ def _parse_slot_times(
     return start_t, end_t
 
 
+@router.get("/tenant-branding", response_model=PublicTenantBrandingResponse)
+def get_public_tenant_branding(
+    host_ctx: HostContext = Depends(resolve_host_tenant),
+) -> PublicTenantBrandingResponse:
+    """
+    Resolve public clinic branding (name, logo, contact phone, active/suspended status)
+    strictly from the verified Edge-proxied `X-GSC-Tenant-Host` subdomain.
+    """
+    tenant = host_ctx.tenant
+    if not host_ctx.is_subdomain or tenant is None or tenant.status not in ("active", "suspended"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Clinic workspace not found for this address.",
+        )
+
+    clinic_name = tenant.clinic_name or (tenant.doctor.full_name if tenant.doctor else tenant.slug)
+    logo_url = resolve_storage_url(tenant.clinic_logo_url) if tenant.clinic_logo_url else None
+    clinic_phone = tenant.clinic_phone or (tenant.doctor.phone if tenant.doctor else None)
+
+    return PublicTenantBrandingResponse(
+        slug=tenant.slug,
+        status=tenant.status,  # type: ignore[arg-type]
+        clinic_name=clinic_name,
+        clinic_logo_url=logo_url,
+        clinic_phone=clinic_phone,
+    )
+
+
 @router.get("/tenants/{slug}", response_model=PublicDoctorProfileResponse)
 def get_public_doctor_profile(
+    request: Request,
     slug: str,
     db: Session = Depends(get_db),
 ) -> PublicDoctorProfileResponse:
     """Retrieve public practice details and active services for the patient-facing webpage."""
-    tenant = get_active_tenant_by_slug(slug, db)
+    tenant = get_active_tenant_by_slug(slug, db, request)
     doctor = tenant.doctor
     experimental_enabled = get_settings().ENABLE_EXPERIMENTAL_CLINICAL_SERVICES
 
@@ -107,11 +139,12 @@ def get_public_doctor_profile(
     summary="Public List of Clinic Practitioners",
 )
 def get_public_practitioners(
+    request: Request,
     slug: str,
     db: Session = Depends(get_db),
 ) -> List[PractitionerResponse]:
     """Retrieve active practitioners and specialists available at this practice."""
-    tenant = get_active_tenant_by_slug(slug, db)
+    tenant = get_active_tenant_by_slug(slug, db, request)
     practitioners = appointment_service.list_practitioners(
         doctor_id=tenant.doctor.id,
         db=db,
@@ -133,7 +166,7 @@ def book_public_appointment(
     db: Session = Depends(get_db),
 ) -> AppointmentBookingResponse:
     """Book a real persisted patient appointment on a doctor's public practice portal."""
-    tenant = get_active_tenant_by_slug(slug, db)
+    tenant = get_active_tenant_by_slug(slug, db, request)
 
     is_video = payload.appointment_type == "video_consultation"
     if is_video and not tenant.service_video_consultation:
@@ -244,12 +277,13 @@ def book_public_appointment(
     status_code=status.HTTP_201_CREATED,
 )
 def upload_lab_report(
+    request: Request,
     slug: str,
     payload: ReportUploadRequest,
     db: Session = Depends(get_db),
 ) -> ReportUploadResponse:
     """Submit a lab test report from the patient-facing webpage."""
-    tenant = get_active_tenant_by_slug(slug, db)
+    tenant = get_active_tenant_by_slug(slug, db, request)
 
     if not tenant.service_lab_reports:
         raise HTTPException(
@@ -278,12 +312,13 @@ def upload_lab_report(
     status_code=status.HTTP_201_CREATED,
 )
 def order_medicine(
+    request: Request,
     slug: str,
     payload: MedicineOrderRequest,
     db: Session = Depends(get_db),
 ) -> MedicineOrderResponse:
     """Submit a medicine order or prescription delivery request from the patient-facing webpage."""
-    tenant = get_active_tenant_by_slug(slug, db)
+    tenant = get_active_tenant_by_slug(slug, db, request)
 
     if not tenant.service_medicine_inventory:
         raise HTTPException(

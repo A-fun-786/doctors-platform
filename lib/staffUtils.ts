@@ -77,15 +77,50 @@ export function sanitizeClinicSlug(clinicName?: string | null, tenantSlug?: stri
   return cleaned || "clinic";
 }
 
-/** Derive a preview staff User ID in `name@clinicname.gosmartclinic.com` format. */
+function matchesHostDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function getDefaultBrandDomain(): string {
+  const raw = (process.env.NEXT_PUBLIC_BRAND_NAME || "").trim() || "GoSmart Clinic";
+  const slug = raw.toLowerCase().replace(/[^a-z0-9]/g, "") || "gosmartclinic";
+  return `${slug}.com`;
+}
+
+export function getStaffBaseDomain(baseDomainOverride?: string): string {
+  const override = (baseDomainOverride || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (override) return override;
+  const envBase = (process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, "");
+  if (envBase) return envBase;
+  const defaultDomain = getDefaultBrandDomain();
+  const stagingDomain = `staging.${defaultDomain}`;
+  if (typeof window !== "undefined") {
+    const host = window.location.host.toLowerCase().replace(/\.+$/, "");
+    if (matchesHostDomain(host, "localhost:3000")) return "localhost:3000";
+    if (matchesHostDomain(host, stagingDomain)) return stagingDomain;
+    if (matchesHostDomain(host, defaultDomain)) return defaultDomain;
+  }
+  return process.env.NODE_ENV === "production" ? defaultDomain : "localhost:3000";
+}
+
+/** Derive a preview staff User ID in `name@{slug}.{base_domain}` format. */
 export function derivePreviewUsername(
   fullName: string,
   clinicName?: string | null,
-  tenantSlug?: string | null
+  tenantSlug?: string | null,
+  baseDomainOverride?: string
 ): string {
   const raw = (fullName || "").toLowerCase().trim();
-  const clinicSlug = sanitizeClinicSlug(clinicName, tenantSlug);
-  const domain = `${clinicSlug}.gosmartclinic.com`;
+  const baseDomain = getStaffBaseDomain(baseDomainOverride);
+  const cleanTenantSlug = (tenantSlug || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "");
+  const clinicDomainLabel = cleanTenantSlug || sanitizeClinicSlug(clinicName, tenantSlug);
+  const domain = `${clinicDomainLabel}.${baseDomain}`;
   if (!raw) return `username@${domain}`;
   const tokens = raw.match(/[a-z0-9]+/g) || [];
   const filtered = tokens.filter((t) => !HONORIFICS.has(t));

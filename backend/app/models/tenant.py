@@ -1,11 +1,15 @@
 import uuid
-from typing import Optional, TYPE_CHECKING
-from sqlalchemy import Boolean, ForeignKey, String, Text, Uuid
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from datetime import datetime
+from typing import List, Optional, TYPE_CHECKING
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.models.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.doctor import Doctor
+    from app.models.tenant_domain import TenantDomain
+
+TENANT_STATUSES = ("pending", "active", "suspended", "deleted")
 
 
 class Tenant(Base, TimestampMixin):
@@ -30,6 +34,10 @@ class Tenant(Base, TimestampMixin):
         unique=True,
         index=True,
         nullable=False,
+    )
+    slug_changed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     status: Mapped[str] = mapped_column(
         String(50),
@@ -89,3 +97,16 @@ class Tenant(Base, TimestampMixin):
         "Doctor",
         back_populates="tenant",
     )
+
+    domains: Mapped[List["TenantDomain"]] = relationship(
+        "TenantDomain",
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+    )
+
+    @validates("status")
+    def _validate_status(self, _key: str, value: str) -> str:
+        norm = (value or "").strip().lower()
+        if norm not in TENANT_STATUSES:
+            raise ValueError(f"Invalid tenant status '{value}'. Must be one of {TENANT_STATUSES}.")
+        return norm
