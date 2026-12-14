@@ -45,3 +45,48 @@ Approved plan: `docs/features/p0-1-postgresql-force-row-level-secu/00_execution_
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_02_02_qa_r1.md`
+- Summary: Phase 2 QA PASS: schedule_service.py and auth_service.py properly preserve/re-bind transaction-local app.tenant_id across commit() and rollback() boundaries and avoid post-expire lazy reloads on staff_members. All 18 simulated-RLS tests, 74 targeted regression tests (schedule, staff auth, staff reset code, RLS helpers, tenant isolation), ruff check, and 501/501 non-PostgreSQL backend tests pass with local .env* isolation intact (2 PostgreSQL-only tests skipped awaiting Phase 3).
+- Tests executed:
+  - [passed] `backend/tests/test_rls_post_transaction_rebind.py` (pytest)
+  - [passed] `backend/tests/appointments/test_schedule.py backend/tests/test_staff_auth.py backend/tests/test_staff_reset_code.py backend/tests/test_rls_cross_tenant_helpers.py backend/tests/test_tenant_auth_isolation.py` (pytest)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/app/services/schedule_service.py backend/app/services/auth_service.py backend/tests/test_rls_post_transaction_rebind.py` (cli)
+- Findings:
+  - [LOW] delete_schedule_entry queries Schedule before binding RLS context, relying on caller/route dependencies (require_doctor_owner -> get_current_doctor). HTTP callers are protected and direct unbound calls fail closed (404).
+  - [LOW] reset_staff_password_with_code only calls set_db_tenant_context(db, host_tenant.id) when host_ctx is provided; HTTP route always supplies host_ctx via resolve_host_tenant, while direct callers omitting host_ctx on an unbound session fail closed.
+  - [LOW] Live PostgreSQL app_user (NOBYPASSRLS) execution was skipped in local SQLite run (2 PostgreSQL-only tests skipped across full suite); Phase 3 covers live PostgreSQL lifecycle verification.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_02_04_qa_r2.md`
+- Summary: Phase 2 Round-2 QA PASS: Prior issues LOW-01 (delete_schedule_entry pre-query RLS binding) and LOW-02 (reset_staff_password_with_code host_ctx=None username-domain RLS resolution) are resolved cleanly without regressions. Adversarial audit confirmed non-RLS bootstrap queries, fail-closed unknown/redirect/hold domain handling, cross-doctor isolation, .env* test isolation, and multi-worker safety. All 19 simulated-RLS tests, 74 targeted regression tests, ruff check, and 502/502 non-PostgreSQL backend tests pass (2 PostgreSQL-only tests skipped awaiting Phase 3).
+- Tests executed:
+  - [passed] `backend/tests/test_rls_post_transaction_rebind.py` (pytest)
+  - [passed] `backend/tests/appointments/test_schedule.py backend/tests/test_staff_auth.py backend/tests/test_staff_reset_code.py backend/tests/test_rls_cross_tenant_helpers.py backend/tests/test_tenant_auth_isolation.py` (pytest)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/app/services/schedule_service.py backend/app/services/auth_service.py backend/tests/test_rls_post_transaction_rebind.py` (cli)
+- Findings:
+  - [LOW] Live PostgreSQL app_user (NOBYPASSRLS) execution was skipped in local SQLite run (2 PostgreSQL-only tests skipped across full suite); Phase 3 covers live PostgreSQL lifecycle verification.
+  - [LOW] In reset_staff_password_with_code, when host_ctx=None (direct Python call only; HTTP always supplies host_ctx and raises 403), resolve_tenant_for_hostname matches suspended tenants with host_type='primary' and binds tenant context without checking tenant.status == 'active'.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 3 Re-Verify (Round 3: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_02_06_qa_r3.md`
+- Summary: Phase 2 Round-3 QA PASS: Prior issue LOW-04 is resolved—when host_ctx=None, reset_staff_password_with_code now rejects suspended tenants with HTTP 403 before binding RLS or querying StaffMember and only binds RLS for active primary tenants. All 19 simulated-RLS tests, 74 targeted regression tests, ruff check, and 502/502 non-PostgreSQL backend tests pass with local .env* isolation intact (2 PostgreSQL-only tests skipped awaiting Phase 3).
+- Tests executed:
+  - [passed] `backend/tests/test_rls_post_transaction_rebind.py` (pytest)
+  - [passed] `backend/tests/appointments/test_schedule.py backend/tests/test_staff_auth.py backend/tests/test_staff_reset_code.py backend/tests/test_rls_cross_tenant_helpers.py backend/tests/test_tenant_auth_isolation.py` (pytest)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/app/services/schedule_service.py backend/app/services/auth_service.py backend/tests/test_rls_post_transaction_rebind.py` (cli)
+- Findings:
+  - [LOW] Live PostgreSQL app_user (NOBYPASSRLS) execution was skipped in local SQLite run (2 PostgreSQL-only tests skipped across full suite); Phase 3 covers live PostgreSQL lifecycle verification.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

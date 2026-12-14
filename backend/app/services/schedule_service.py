@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core import time as clinic_time
+from app.core.database import set_db_tenant_context
 from app.models.schedule import Schedule
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
@@ -55,6 +56,9 @@ def create_schedule_entries(
         if entry.type == "AVAILABLE":
             available_by_date.setdefault(entry.date, []).append(entry)
 
+    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
+    set_db_tenant_context(db, tenant_id)
+
     for entry_date, date_entries in available_by_date.items():
         # Check internal batch collisions
         for i in range(len(date_entries)):
@@ -88,7 +92,6 @@ def create_schedule_entries(
                         detail=f"Overlapping AVAILABLE schedule window detected on date {entry_date}",
                     )
 
-    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
     created_records: List[Schedule] = []
     for entry in entries:
         record = Schedule(
@@ -104,6 +107,7 @@ def create_schedule_entries(
         created_records.append(record)
 
     db.commit()
+    set_db_tenant_context(db, tenant_id)
     for record in created_records:
         db.refresh(record)
 
@@ -147,6 +151,8 @@ def delete_schedule_entry(
     Raises 404 if not found or owned by another doctor.
     """
     lock_doctor_for_scheduling(db, doctor_id)
+    tenant_id = db.query(Tenant.id).filter(Tenant.doctor_id == doctor_id).scalar()
+    set_db_tenant_context(db, tenant_id)
     record = (
         db.query(Schedule)
         .filter(Schedule.id == schedule_id)
@@ -159,8 +165,10 @@ def delete_schedule_entry(
             detail="Schedule entry not found",
         )
 
+    resolved_tenant_id = record.tenant_id or tenant_id
     db.delete(record)
     db.commit()
+    set_db_tenant_context(db, resolved_tenant_id)
 
 
 def generate_available_slots(

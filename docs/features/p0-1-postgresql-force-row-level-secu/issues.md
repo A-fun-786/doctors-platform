@@ -1,3 +1,3 @@
 # Feature Issues: P0-1. PostgreSQL FORCE ROW LEVEL SECURITY Cra...
 
-_No open issues._
+- [DEFERRED] [LOW] `[feat:p0-1-postgresql-force-row-level-secu:eaf42c49]` (Phase 2): Live PostgreSQL app_user (NOBYPASSRLS) execution was skipped in local SQLite run (2 PostgreSQL-only tests skipped across full suite); Phase 3 covers live PostgreSQL lifecycle verification.

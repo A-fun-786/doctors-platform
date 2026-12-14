@@ -9,12 +9,14 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine, delete, event, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Query, Session, sessionmaker
 from sqlalchemy.sql.elements import TextClause
 
 import app.core.database as db_mod
-from app.core import time as clinic_time
+from app.core import security, time as clinic_time
 from app.core.config import get_settings
+from app.core.host_context import HostContext, ResolvedTenantHost
+from app.core.rate_limit import limiter
 from app.models.appointment import Appointment
 from app.models.audit_event import AuditEvent
 from app.models.base import Base
@@ -24,7 +26,9 @@ from app.models.schedule import Schedule
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
 from app.schemas.appointment import AppointmentCreateRequest, AppointmentRescheduleRequest
-from app.services import appointment_service, idempotency_service
+from app.schemas.schedule import ScheduleCreateRequest
+from app.services import appointment_service, auth_service, idempotency_service, schedule_service
+from app.services.auth_service import AuthService
 
 RLS_PROTECTED_MODELS = (
     StaffMember,
@@ -222,11 +226,20 @@ def db_session(db_session):
 
 @pytest.fixture(autouse=True)
 def _isolate_phase1_env_and_state(monkeypatch: pytest.MonkeyPatch):
-    """Isolate tests from local .env settings, wall clock, purge throttle state, and RLS listeners."""
+    """Isolate tests from local .env settings, wall clock, rate limiter, purge throttle, and RLS listeners."""
     monkeypatch.setenv("ALLOW_MOCK_AUTH", "true")
     monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "false")
     monkeypatch.setenv("IDEMPOTENCY_TTL_SECONDS", "3600")
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-rls-rebind-secret-key-at-least-32-chars")
+    monkeypatch.setenv("TENANT_BASE_DOMAIN", "gosmartclinic.com")
+    monkeypatch.setenv("RATE_LIMIT_AUTH", "100/minute")
+    monkeypatch.setenv("STAFF_RESET_MAX_FAILS", "5/15 minutes")
+    monkeypatch.setenv("STAFF_LOGIN_MAX_FAILS", "5/15 minutes")
     get_settings.cache_clear()
+    isolated_settings = get_settings()
+    monkeypatch.setattr(auth_service, "settings", isolated_settings)
+    monkeypatch.setattr(security, "settings", isolated_settings)
+    limiter.reset()
     monkeypatch.setattr(
         clinic_time,
         "get_clinic_now",
@@ -234,6 +247,7 @@ def _isolate_phase1_env_and_state(monkeypatch: pytest.MonkeyPatch):
     )
     monkeypatch.setattr(idempotency_service, "_last_purge_monotonic", None)
     yield
+    limiter.reset()
     get_settings.cache_clear()
 
 
@@ -896,3 +910,408 @@ def test_idempotency_http_conflict_rollback_rebinds_rls(db_session, monkeypatch)
     )
     assert rollback_idx < rebind_after_rollback_idx
     assert harness.current_tenant_id == tenant.id
+
+
+# =============================================================================
+# Phase 2: Schedule Creation & Staff Password Reset Post-Transaction RLS Tests
+# =============================================================================
+
+
+def _prepare_staff_login_credentials(
+    db: Session,
+    tenant: Tenant,
+    staff: StaffMember,
+    local_part: str = "staffuser",
+    password: str = "InitialPass123!",
+    must_change_password: bool = True,
+) -> StaffMember:
+    staff.username = f"{local_part}@{tenant.slug}.gosmartclinic.com"
+    staff.hashed_password = security.hash_password(password)
+    staff.must_change_password = must_change_password
+    staff.token_version = 1
+    staff.status = "active"
+    staff.can_login = True
+    db.commit()
+    return staff
+
+
+def _make_subdomain_host_ctx(tenant: Tenant) -> HostContext:
+    hostname = f"{tenant.slug}.gosmartclinic.com"
+    return HostContext(
+        kind="subdomain",
+        hostname=hostname,
+        slug=tenant.slug,
+        is_proxied=False,
+        resolved=ResolvedTenantHost(
+            hostname=hostname,
+            host_type="primary",
+            tenant=tenant,
+        ),
+    )
+
+
+def test_create_schedule_entries_single_and_bulk_rebinds_rls_before_refresh(db_session, monkeypatch):
+    """
+    Verify create_schedule_entries (single AVAILABLE and bulk LEAVE/HOLIDAY) binds RLS
+    defensively for direct calls and re-binds strictly after db.commit() before db.refresh(record).
+    """
+    doc, tenant, _staff = _seed_clinic_fixture(db_session)
+
+    # 1. Single AVAILABLE entry (direct service call starting with initial_tenant_id=None)
+    single_harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service))
+
+    single_created = schedule_service.create_schedule_entries(
+        doctor_id=doc.id,
+        entries=[
+            ScheduleCreateRequest(
+                date=date(2026, 11, 20),
+                start_time=time(9, 0),
+                end_time=time(12, 0),
+                type="AVAILABLE",
+                reason="Morning OPD",
+            )
+        ],
+        db=db_session,
+    )
+
+    assert len(single_created) == 1
+    assert single_created[0].tenant_id == tenant.id
+    assert single_harness.current_tenant_id == tenant.id
+
+    commit_idx = single_harness.events.index(("commit", None))
+    rebind_idx = single_harness.events.index(("set_db_tenant_context", tenant.id), commit_idx + 1)
+    refresh_idx = single_harness.events.index(("refresh", "Schedule"), commit_idx + 1)
+    assert commit_idx < rebind_idx < refresh_idx
+
+    # 2. Bulk LEAVE + HOLIDAY entries
+    bulk_harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=tenant.id
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service))
+
+    bulk_created = schedule_service.create_schedule_entries(
+        doctor_id=doc.id,
+        entries=[
+            ScheduleCreateRequest(
+                date=date(2026, 11, 21),
+                start_time=time(9, 0),
+                end_time=time(17, 0),
+                type="LEAVE",
+                reason="Conference",
+            ),
+            ScheduleCreateRequest(
+                date=date(2026, 11, 22),
+                start_time=time(0, 0),
+                end_time=time(23, 59),
+                type="HOLIDAY",
+                reason="Clinic Holiday",
+            ),
+        ],
+        db=db_session,
+    )
+
+    assert len(bulk_created) == 2
+    assert all(rec.tenant_id == tenant.id for rec in bulk_created)
+    assert bulk_harness.current_tenant_id == tenant.id
+
+    bulk_commit_idx = bulk_harness.events.index(("commit", None))
+    bulk_rebind_idx = bulk_harness.events.index(
+        ("set_db_tenant_context", tenant.id), bulk_commit_idx + 1
+    )
+    first_refresh_idx = bulk_harness.events.index(("refresh", "Schedule"), bulk_commit_idx + 1)
+    second_refresh_idx = bulk_harness.events.index(("refresh", "Schedule"), first_refresh_idx + 1)
+    assert bulk_commit_idx < bulk_rebind_idx < first_refresh_idx < second_refresh_idx
+
+
+def test_delete_schedule_entry_rebinds_rls_after_commit(db_session, monkeypatch):
+    """
+    Verify delete_schedule_entry captures tenant_id pre-delete and re-binds RLS context
+    after db.commit() so subsequent RLS queries in the same session succeed.
+    """
+    doc, tenant, _staff = _seed_clinic_fixture(db_session)
+    created = schedule_service.create_schedule_entries(
+        doctor_id=doc.id,
+        entries=[
+            ScheduleCreateRequest(
+                date=date(2026, 11, 23),
+                start_time=time(14, 0),
+                end_time=time(16, 0),
+                type="BLOCKED",
+                reason="Admin block",
+            )
+        ],
+        db=db_session,
+    )
+    schedule_id = created[0].id
+
+    harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service))
+
+    schedule_service.delete_schedule_entry(
+        doctor_id=doc.id,
+        schedule_id=schedule_id,
+        db=db_session,
+    )
+
+    pre_bind_idx = harness.events.index(("set_db_tenant_context", tenant.id))
+    query_idx = harness.events.index(("query", "Schedule"))
+    commit_idx = harness.events.index(("commit", None))
+    rebind_idx = harness.events.index(("set_db_tenant_context", tenant.id), commit_idx + 1)
+    assert pre_bind_idx < query_idx < commit_idx < rebind_idx
+    assert harness.current_tenant_id == tenant.id
+    assert db_session.query(Schedule).filter(Schedule.id == schedule_id).first() is None
+
+
+def test_reset_staff_password_optimistic_lock_failure_rebinds_rls_without_lazy_reload(
+    db_session, monkeypatch
+):
+    """
+    Force updated_rows == 0 in reset_staff_password_with_code; verify db.rollback() ->
+    set_db_tenant_context(db, staff_tenant_id), zero post-rollback SELECTs on staff_members,
+    and clean HTTP 400 'Invalid User ID or code'.
+    """
+    doc, tenant, staff = _seed_clinic_fixture(db_session)
+    _prepare_staff_login_credentials(db_session, tenant, staff, local_part="raceuser")
+    staff_id = staff.id
+    host_ctx = _make_subdomain_host_ctx(tenant)
+
+    monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
+    code, _ = security.current_reset_code(staff)
+
+    harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    orig_query_update = Query.update
+
+    def forced_optimistic_lock_miss(self, *args, **kwargs):
+        entities = [desc.get("entity") for desc in getattr(self, "column_descriptions", [])]
+        if StaffMember in entities:
+            return 0
+        return orig_query_update(self, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "update", forced_optimistic_lock_miss)
+
+    logged_warnings: list[tuple[str, dict]] = []
+    orig_warn = auth_service.logger.warning
+    monkeypatch.setattr(
+        auth_service.logger,
+        "warning",
+        lambda event_name, **kw: (logged_warnings.append((event_name, kw)), orig_warn(event_name, **kw)),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        AuthService.reset_staff_password_with_code(
+            db=db_session,
+            username=staff.username,
+            code=code,
+            new_password="NewStrongPassword123!",
+            host_ctx=host_ctx,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Invalid User ID or code"
+
+    rollback_idx = harness.events.index(("rollback", None))
+    rebind_idx = harness.events.index(("set_db_tenant_context", tenant.id), rollback_idx + 1)
+    assert rollback_idx < rebind_idx
+    assert harness.current_tenant_id == tenant.id
+
+    post_rollback_events = harness.events[rollback_idx + 1 :]
+    assert not any(
+        kind in ("query", "execute", "lazy_reload") and target == "StaffMember"
+        for kind, target in post_rollback_events
+    )
+    assert any(
+        ev == "staff_reset_password_failed" and kw.get("staff_id") == str(staff_id)
+        for ev, kw in logged_warnings
+    )
+
+
+def test_reset_staff_password_success_rebinds_rls_and_avoids_expired_reload(
+    db_session, monkeypatch
+):
+    """
+    Run full reset_staff_password_with_code success path; verify db.commit() ->
+    set_db_tenant_context(db, staff_tenant_id) and zero lazy SELECT crashes on staff.id
+    after db.expire(staff).
+    """
+    doc, tenant, staff = _seed_clinic_fixture(db_session)
+    _prepare_staff_login_credentials(db_session, tenant, staff, local_part="resetok")
+    staff_id = staff.id
+    host_ctx = _make_subdomain_host_ctx(tenant)
+
+    monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
+    code, _ = security.current_reset_code(staff)
+
+    harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    logged_infos: list[tuple[str, dict]] = []
+    orig_info = auth_service.logger.info
+    monkeypatch.setattr(
+        auth_service.logger,
+        "info",
+        lambda event_name, **kw: (logged_infos.append((event_name, kw)), orig_info(event_name, **kw)),
+    )
+
+    resp = AuthService.reset_staff_password_with_code(
+        db=db_session,
+        username=staff.username,
+        code=code,
+        new_password="NewStrongPassword123!",
+        host_ctx=host_ctx,
+    )
+
+    assert resp.detail == "Password set. Please log in."
+
+    commit_idx = harness.events.index(("commit", None))
+    rebind_idx = harness.events.index(("set_db_tenant_context", tenant.id), commit_idx + 1)
+    assert commit_idx < rebind_idx
+    assert harness.current_tenant_id == tenant.id
+
+    post_commit_events = harness.events[commit_idx + 1 :]
+    assert not any(
+        kind == "lazy_reload" and target == "StaffMember" for kind, target in post_commit_events
+    )
+    assert any(
+        ev == "staff_reset_password_succeeded" and kw.get("staff_id") == str(staff_id)
+        for ev, kw in logged_infos
+    )
+
+    # Subsequent RLS-protected read in same session succeeds under active re-bound context
+    refreshed_staff = db_session.query(StaffMember).filter(StaffMember.id == staff_id).one()
+    assert refreshed_staff.token_version == 2
+    assert refreshed_staff.must_change_password is False
+
+
+def test_login_email_subdomain_staff_sets_rls_context_before_query(db_session, monkeypatch):
+    """
+    Verify AuthService.login_email on a subdomain staff tab invokes
+    set_db_tenant_context(db, host_tenant.id) before querying StaffMember.
+    """
+    doc, tenant, staff = _seed_clinic_fixture(db_session)
+    _prepare_staff_login_credentials(
+        db_session,
+        tenant,
+        staff,
+        local_part="frontdesk",
+        password="ValidStaffPassword123!",
+        must_change_password=False,
+    )
+    staff_id = staff.id
+    staff_username = staff.username
+    host_ctx = _make_subdomain_host_ctx(tenant)
+
+    harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    auth_resp = AuthService.login_email(
+        db=db_session,
+        email=staff_username,
+        password="ValidStaffPassword123!",
+        login_tab="staff",
+        host_ctx=host_ctx,
+    )
+
+    assert auth_resp.access_token
+    assert auth_resp.doctor.username == staff_username
+    assert auth_resp.doctor.staff_id == staff_id
+    assert auth_resp.tenant.id == tenant.id
+
+    bind_idx = harness.events.index(("set_db_tenant_context", tenant.id))
+    staff_query_idx = harness.events.index(("query", "StaffMember"))
+    assert bind_idx < staff_query_idx
+
+    first_commit_idx = harness.events.index(("commit", None))
+    rebind_after_commit_idx = harness.events.index(
+        ("set_db_tenant_context", tenant.id), first_commit_idx + 1
+    )
+    assert first_commit_idx < rebind_after_commit_idx
+
+
+def test_reset_staff_password_without_host_ctx_binds_rls_from_username_domain(
+    db_session, monkeypatch
+):
+    """
+    Verify direct AuthService.reset_staff_password_with_code calls with host_ctx=None
+    resolve the tenant from the username domain and bind RLS context before querying
+    StaffMember and after db.commit(), while unknown domains fail closed.
+    """
+    doc, tenant, staff = _seed_clinic_fixture(db_session)
+    _prepare_staff_login_credentials(db_session, tenant, staff, local_part="directreset")
+    staff_id = staff.id
+    staff_username = staff.username
+
+    monkeypatch.setattr(security, "_now", lambda: 1_700_000_100.0)
+    code, _ = security.current_reset_code(staff)
+
+    harness = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    resp = AuthService.reset_staff_password_with_code(
+        db=db_session,
+        username=staff_username,
+        code=code,
+        new_password="NewStrongPassword123!",
+        host_ctx=None,
+    )
+
+    assert resp.detail == "Password set. Please log in."
+    pre_bind_idx = harness.events.index(("set_db_tenant_context", tenant.id))
+    staff_query_idx = harness.events.index(("query", "StaffMember"))
+    commit_idx = harness.events.index(("commit", None))
+    rebind_idx = harness.events.index(("set_db_tenant_context", tenant.id), commit_idx + 1)
+    assert pre_bind_idx < staff_query_idx < commit_idx < rebind_idx
+    assert harness.current_tenant_id == tenant.id
+
+    refreshed = db_session.query(StaffMember).filter(StaffMember.id == staff_id).one()
+    assert refreshed.token_version == 2
+    assert refreshed.must_change_password is False
+
+    # Unknown tenant domain with host_ctx=None fails closed with generic 400 (unbound session stays safe)
+    harness_unknown = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None, enforce=False
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    with pytest.raises(HTTPException) as exc_info:
+        AuthService.reset_staff_password_with_code(
+            db=db_session,
+            username="nobody@unknown-clinic.gosmartclinic.com",
+            code="123456",
+            new_password="NewStrongPassword123!",
+            host_ctx=None,
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Invalid User ID or code"
+    assert harness_unknown.current_tenant_id is None
+
+    # Suspended tenant with host_ctx=None raises 403 without binding RLS or querying StaffMember
+    tenant.status = "suspended"
+    db_session.commit()
+    harness_suspended = SimulatedRLSHarness(
+        db_session, expected_tenant_id=tenant.id, initial_tenant_id=None
+    ).install(monkeypatch, service_modules=(appointment_service, schedule_service, auth_service))
+
+    with pytest.raises(HTTPException) as suspended_exc:
+        AuthService.reset_staff_password_with_code(
+            db=db_session,
+            username=staff_username,
+            code=code,
+            new_password="NewStrongPassword123!",
+            host_ctx=None,
+        )
+
+    assert suspended_exc.value.status_code == 403
+    assert "inactive" in suspended_exc.value.detail.lower()
+    assert harness_suspended.current_tenant_id is None
+    assert not any(
+        ev[0] == "set_db_tenant_context" or (ev[0] == "query" and ev[1] == "StaffMember")
+        for ev in harness_suspended.events
+    )
