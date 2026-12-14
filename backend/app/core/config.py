@@ -278,9 +278,6 @@ class Settings(BaseSettings):
                 if non_local_origins:
                     self.FRONTEND_URL = non_local_origins[0]
 
-            if "TRUSTED_PROXY_COUNT" not in self.model_fields_set and self.TRUSTED_PROXY_COUNT == 0:
-                self.TRUSTED_PROXY_COUNT = 1
-
             if "REQUIRE_EMAIL_VERIFICATION" not in self.model_fields_set:
                 self.REQUIRE_EMAIL_VERIFICATION = True
 
@@ -345,6 +342,8 @@ class Settings(BaseSettings):
                 raise ValueError("REDIS_URL must be set in production and staging.")
             if not (self.PROXY_SHARED_SECRET or "").strip():
                 raise ValueError("PROXY_SHARED_SECRET must be set in production and staging.")
+            if "TRUSTED_PROXY_COUNT" not in self.model_fields_set and self.TRUSTED_PROXY_COUNT == 0:
+                self.TRUSTED_PROXY_COUNT = 2
 
         if self.COOKIE_SAMESITE == "none" and not self.is_cookie_secure:
             raise ValueError("COOKIE_SECURE must be True when COOKIE_SAMESITE is 'none'.")

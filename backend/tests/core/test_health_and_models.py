@@ -111,15 +111,15 @@ def test_doctor_tenant_relationship(db_session):
 
 
 def test_production_settings_validation(monkeypatch):
+    import os
     from app.core.config import Settings
     from pydantic import ValidationError
 
     # Clear environment variables to test pure defaults without CI env pollution
-    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
-    monkeypatch.delenv("ALLOW_MOCK_AUTH", raising=False)
-    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    settings_fields = set(Settings.model_fields.keys())
+    for env_key in list(os.environ):
+        if env_key.upper() in settings_fields:
+            monkeypatch.delenv(env_key, raising=False)
 
     # Default secret must fail in production
     with pytest.raises(ValidationError, match="JWT_SECRET_KEY"):
@@ -289,5 +289,59 @@ def test_production_settings_validation(monkeypatch):
         EMAIL_BACKEND="memory",
     )
     assert dev_memory.EMAIL_BACKEND == "memory"
+
+
+def test_trusted_proxy_count_defaults_to_two_in_prod_and_staging(monkeypatch):
+    """TRUSTED_PROXY_COUNT defaults to 2 in production/staging when unset, 0 in dev/test, and preserves explicit overrides."""
+    import os
+    from app.core.config import Settings, get_settings
+
+    settings_fields = set(Settings.model_fields.keys())
+    for key in list(os.environ):
+        if key.upper() in settings_fields:
+            monkeypatch.delenv(key, raising=False)
+
+    prod_base = dict(
+        ENVIRONMENT="production",
+        ALLOW_MOCK_AUTH=False,
+        JWT_SECRET_KEY="a" * 32,
+        GOOGLE_CLIENT_ID="valid-id",
+        DATABASE_URL="postgresql+psycopg://user:pass@localhost:5432/db",
+        CORS_ORIGINS="https://gosmartclinic.com",
+        EMAIL_BACKEND="resend",
+        RESEND_API_KEY="re_valid_test_key",
+        EMAIL_FROM="noreply@gosmartclinic.com",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
+    )
+    staging_base = dict(
+        ENVIRONMENT="staging",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-staging-ok",
+    )
+
+    get_settings.cache_clear()
+    try:
+        assert Settings(_env_file=None, ENVIRONMENT="development").TRUSTED_PROXY_COUNT == 0
+        assert Settings(_env_file=None, ENVIRONMENT="test").TRUSTED_PROXY_COUNT == 0
+        assert Settings(_env_file=None, **prod_base).TRUSTED_PROXY_COUNT == 2
+        assert Settings(_env_file=None, **staging_base).TRUSTED_PROXY_COUNT == 2
+
+        for explicit_count in (0, 1, 3):
+            assert (
+                Settings(_env_file=None, TRUSTED_PROXY_COUNT=explicit_count, **prod_base).TRUSTED_PROXY_COUNT
+                == explicit_count
+            )
+            assert (
+                Settings(_env_file=None, TRUSTED_PROXY_COUNT=explicit_count, **staging_base).TRUSTED_PROXY_COUNT
+                == explicit_count
+            )
+
+        monkeypatch.setenv("TRUSTED_PROXY_COUNT", "1")
+        assert Settings(_env_file=None, **prod_base).TRUSTED_PROXY_COUNT == 1
+        assert Settings(_env_file=None, **staging_base).TRUSTED_PROXY_COUNT == 1
+    finally:
+        get_settings.cache_clear()
+
 
 

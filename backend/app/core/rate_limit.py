@@ -9,21 +9,37 @@ from app.core.logging import get_logger
 settings = get_settings()
 logger = get_logger("rate_limit")
 
+def parse_xff_hops(request: Request) -> list[str]:
+    """Return stripped non-empty X-Forwarded-For hops in left-to-right order."""
+    if hasattr(request.headers, "getlist"):
+        raw_values = request.headers.getlist("X-Forwarded-For")
+    else:
+        single = request.headers.get("X-Forwarded-For")
+        raw_values = [single] if single else []
+
+    hops: list[str] = []
+    for header_val in raw_values:
+        for ip in header_val.split(","):
+            stripped = ip.strip()
+            if stripped:
+                hops.append(stripped)
+    return hops
+
+
 def get_client_ip(request: Request) -> str:
     """
     Extract the client IP address considering trusted reverse proxy headers
     (X-Forwarded-For, X-Real-IP), falling back to request.client.host.
-    Proxy headers are only honored when TRUSTED_PROXY_COUNT > 0 (default 1 in
-    production), selecting the rightmost untrusted hop to prevent header spoofing.
+    Proxy headers are only honored when TRUSTED_PROXY_COUNT > 0 (default 2 in
+    production and staging for Browser -> Vercel Edge -> Railway -> FastAPI),
+    selecting the rightmost untrusted hop to prevent header spoofing.
     """
     trusted_count = int(getattr(get_settings(), "TRUSTED_PROXY_COUNT", 0) or 0)
     if trusted_count > 0:
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            hops = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
-            if hops:
-                idx = max(0, len(hops) - trusted_count)
-                return hops[idx]
+        hops = parse_xff_hops(request)
+        if hops:
+            idx = max(0, len(hops) - trusted_count)
+            return hops[idx]
 
         real_ip = request.headers.get("X-Real-IP")
         if real_ip and real_ip.strip():
