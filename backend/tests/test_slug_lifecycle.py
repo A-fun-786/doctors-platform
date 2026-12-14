@@ -55,6 +55,7 @@ def test_slug_validation_rules():
         "www",
         "api",
         "portal",
+        "insights",
         "dashboard",
         "gosmartclinic",
         "apollo-gosmartclinic",
@@ -311,4 +312,54 @@ def test_deleted_tenant_90_day_hold_and_maintenance_cleanup(client, db_session, 
         assert ok_after is True
     finally:
         monkeypatch.delenv("INTERNAL_MAINTENANCE_SECRET", raising=False)
+        get_settings.cache_clear()
+
+
+def test_internal_tenant_resolve_secret_guard(client, monkeypatch):
+    _owner_token, _ = _register_owner(client, "guard@apollo.com")
+    onb_res = client.post(
+        "/api/v1/owner/onboarding",
+        json={
+            "clinic_name": "Guard Clinic",
+            "location": "Pune, India",
+            "clinic_phone": "+91 98765 43211",
+            "slug": "guard-clinic",
+        },
+        headers={"Authorization": f"Bearer {_owner_token}"},
+    )
+    assert onb_res.status_code == 200, onb_res.text
+
+    try:
+        # Configured secret enforces constant-time header match
+        monkeypatch.setenv("PROXY_SHARED_SECRET", "proxy-secret-min-32-chars-test-ok")
+        get_settings.cache_clear()
+        assert (
+            client.get("/api/v1/internal/tenant-resolve?host=guard-clinic.localhost:3000").status_code
+            == 401
+        )
+        assert (
+            client.get(
+                "/api/v1/internal/tenant-resolve?host=guard-clinic.localhost:3000",
+                headers={"X-GSC-Proxy-Secret": "wrong-secret"},
+            ).status_code
+            == 401
+        )
+        ok_res = client.get(
+            "/api/v1/internal/tenant-resolve?host=guard-clinic.localhost:3000",
+            headers={"X-GSC-Proxy-Secret": "proxy-secret-min-32-chars-test-ok"},
+        )
+        assert ok_res.status_code == 200
+        assert ok_res.json()["slug"] == "guard-clinic"
+
+        # Non-dev/test environments fail closed when PROXY_SHARED_SECRET is unset
+        monkeypatch.delenv("PROXY_SHARED_SECRET", raising=False)
+        monkeypatch.setenv("ENVIRONMENT", "preview")
+        get_settings.cache_clear()
+        assert (
+            client.get("/api/v1/internal/tenant-resolve?host=guard-clinic.localhost:3000").status_code
+            == 401
+        )
+    finally:
+        monkeypatch.delenv("PROXY_SHARED_SECRET", raising=False)
+        monkeypatch.setenv("ENVIRONMENT", "test")
         get_settings.cache_clear()

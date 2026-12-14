@@ -168,6 +168,31 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
         app_db.rollback()
 
         # 8. Cross-tenant SECURITY DEFINER email-shadowing helper works under NOBYPASSRLS
+        #    and is locked down from PUBLIC while owned by a SUPERUSER/BYPASSRLS role.
+        pub_priv_email = app_db.execute(
+            text("SELECT has_function_privilege('public', 'public.rls_staff_login_email_exists(text, uuid)', 'EXECUTE')")
+        ).scalar()
+        pub_priv_user = app_db.execute(
+            text("SELECT has_function_privilege('public', 'public.rls_conflicting_staff_usernames(uuid, text)', 'EXECUTE')")
+        ).scalar()
+        assert pub_priv_email is False
+        assert pub_priv_user is False
+
+        owner_privs = app_db.execute(
+            text(
+                """
+                SELECT p.proname, (r.rolsuper OR r.rolbypassrls) AS can_bypass
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                JOIN pg_roles AS r ON r.oid = p.proowner
+                WHERE n.nspname = 'public'
+                  AND p.proname IN ('rls_staff_login_email_exists', 'rls_conflicting_staff_usernames')
+                """
+            )
+        ).fetchall()
+        assert len(owner_privs) == 2
+        assert all(row[1] is True for row in owner_privs)
+
         staff_a_email = f"staff-a-{staff_a_id.hex[:6]}@clinic.com"
         assert staff_login_email_exists(app_db, staff_a_email.upper()) is True
         assert staff_login_email_exists(app_db, staff_a_email, exclude_staff_id=staff_a_id) is False

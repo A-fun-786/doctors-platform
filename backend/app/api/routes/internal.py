@@ -29,6 +29,7 @@ def internal_tenant_resolve(
     cfg = get_settings()
     expected = (cfg.PROXY_SHARED_SECRET or "").strip()
     provided = request.headers.get("x-gsc-proxy-secret")
+    env_lower = (cfg.ENVIRONMENT or "").strip().lower()
 
     if expected:
         if not secrets_match(provided, expected):
@@ -36,10 +37,11 @@ def internal_tenant_resolve(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid internal proxy secret.",
             )
-    elif provided is not None and provided.strip() != "":
-        # In dev/test without PROXY_SHARED_SECRET set, allow empty header; reject arbitrary non-empty secret?
-        # Wait: Next.js dev middleware may send empty secret when PROXY_SHARED_SECRET is unset.
-        pass
+    elif env_lower not in {"development", "test"}:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Internal proxy secret is not configured.",
+        )
 
     resolved = resolve_tenant_for_hostname(db, host, settings_obj=cfg)
     if resolved is None:

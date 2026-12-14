@@ -477,6 +477,21 @@ export async function evaluateEdgeRequest(
 
   const stripRequestHeaders = [TENANT_HOST_HEADER, PROXY_SECRET_HEADER];
   const classification = classifyEdgeHostname(input.rawHost, baseDomain);
+  const collapsedPathLower = pathname.replace(/\/+/g, "/").toLowerCase();
+
+  // 0. Never proxy internal backend-only endpoints (/api/v1/internal/*) from external clients
+  if (
+    collapsedPathLower === "/api/v1/internal" ||
+    collapsedPathLower.startsWith("/api/v1/internal/")
+  ) {
+    return {
+      action: "rewrite",
+      target: "/tenant-not-found",
+      status: 404,
+      stripRequestHeaders,
+      responseHeaders,
+    };
+  }
 
   // 1. Proxy /api/v1/* directly to FastAPI with trusted Edge headers (never proxy /api/revalidate)
   if (pathname === "/api/v1" || pathname.startsWith("/api/v1/")) {
@@ -543,6 +558,16 @@ export async function evaluateEdgeRequest(
         action: "redirect",
         target: `/portal${search}`,
         status: 307,
+        stripRequestHeaders,
+        responseHeaders,
+      };
+    }
+
+    if (pathname === "/insights" || pathname.startsWith("/insights/")) {
+      return {
+        action: "redirect",
+        target: `/portal${search}`,
+        status: 308,
         stripRequestHeaders,
         responseHeaders,
       };

@@ -31,6 +31,35 @@ def upgrade() -> None:
     if op.get_context().dialect.name != "postgresql":
         return
 
+    # Under FORCE ROW LEVEL SECURITY, SECURITY DEFINER functions execute with their
+    # owner's privileges and still obey RLS unless the owner has SUPERUSER or BYPASSRLS.
+    op.execute(
+        """
+        DO $$
+        DECLARE
+            v_can_bypass BOOLEAN;
+            v_force_rls BOOLEAN;
+        BEGIN
+            SELECT (r.rolsuper OR r.rolbypassrls)
+              INTO v_can_bypass
+              FROM pg_roles AS r
+             WHERE r.rolname = current_user;
+
+            SELECT c.relforcerowsecurity
+              INTO v_force_rls
+              FROM pg_class AS c
+              JOIN pg_namespace AS n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'public' AND c.relname = 'staff_members';
+
+            IF COALESCE(v_force_rls, FALSE) AND NOT COALESCE(v_can_bypass, FALSE) THEN
+                RAISE EXCEPTION
+                    'Migration role "%" must have SUPERUSER or BYPASSRLS so SECURITY DEFINER RLS helpers can query across tenants under FORCE ROW LEVEL SECURITY.',
+                    current_user;
+            END IF;
+        END $$;
+        """
+    )
+
     op.execute(
         """
         CREATE OR REPLACE FUNCTION public.rls_staff_login_email_exists(
@@ -54,7 +83,7 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        "GRANT EXECUTE ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) TO PUBLIC;"
+        "REVOKE ALL ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) FROM PUBLIC;"
     )
 
     op.execute(
@@ -78,7 +107,18 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        "GRANT EXECUTE ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) TO PUBLIC;"
+        "REVOKE ALL ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) FROM PUBLIC;"
+    )
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+                GRANT EXECUTE ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) TO app_user;
+                GRANT EXECUTE ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) TO app_user;
+            END IF;
+        END $$;
+        """
     )
 
 

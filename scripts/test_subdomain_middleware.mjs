@@ -208,6 +208,29 @@ try {
     );
     assert.equal(revalDecision.action, "next");
     assert.equal(revalDecision.isBackendProxy, undefined);
+
+    for (const internalPath of [
+      "/api/v1/internal",
+      "/api/v1/internal/tenant-resolve",
+      "/api/v1/internal/maintenance/cleanup",
+      "/api/v1//INTERNAL/tenant-resolve",
+    ]) {
+      const blockedInternal = await edgeMod.evaluateEdgeRequest(
+        {
+          rawHost: "gosmartclinic.com",
+          pathname: internalPath,
+          search: "?host=apollo.gosmartclinic.com",
+          protocol: "https",
+        },
+        mockOpts
+      );
+      assert.equal(blockedInternal.action, "rewrite", `Expected rewrite for ${internalPath}`);
+      assert.equal(blockedInternal.target, "/tenant-not-found");
+      assert.equal(blockedInternal.status, 404);
+      assert.equal(blockedInternal.isBackendProxy, undefined);
+      assert.equal(blockedInternal.injectRequestHeaders, undefined);
+      assert.ok(blockedInternal.stripRequestHeaders.includes("x-gsc-proxy-secret"));
+    }
   });
 
   await testCase("apex /dashboard, /staff/reset-password -> 404, /onboarding -> /portal, legacy /{slug} & /dr/{slug} -> 301", async () => {
@@ -233,6 +256,22 @@ try {
     );
     assert.equal(onboarding.action, "redirect");
     assert.equal(onboarding.target, "/portal");
+
+    const insights = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/insights", search: "?tab=setup", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(insights.action, "redirect");
+    assert.equal(insights.status, 308);
+    assert.equal(insights.target, "/portal?tab=setup");
+
+    const insightsSub = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/insights/overview", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(insightsSub.action, "redirect");
+    assert.equal(insightsSub.status, 308);
+    assert.equal(insightsSub.target, "/portal");
 
     const legacySlug = await edgeMod.evaluateEdgeRequest(
       { rawHost: "gosmartclinic.com", pathname: "/apollo", protocol: "https" },

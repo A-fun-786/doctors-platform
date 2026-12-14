@@ -43,15 +43,19 @@ function it(desc, fn) {
 // ------------------------------------------------------------------
 const authServicePath = path.join(projectRoot, "backend", "app", "services", "auth_service.py");
 const authServiceSource = fs.readFileSync(authServicePath, "utf-8");
+const databasePath = path.join(projectRoot, "backend", "app", "core", "database.py");
+const databaseSource = fs.readFileSync(databasePath, "utf-8");
 
 it("1.1 register_email checks existing login-enabled staff email before creating doctor", () => {
+  const usesHelper = authServiceSource.includes("staff_login_email_exists(db, email)");
+  const usesInline = authServiceSource.includes("conflicting_staff = db.query(StaffMember).filter(");
   assert.ok(
-    authServiceSource.includes("conflicting_staff = db.query(StaffMember).filter("),
-    "register_email must query StaffMember for existing email"
+    usesHelper || usesInline,
+    "register_email must check StaffMember email via staff_login_email_exists or direct query"
   );
   assert.ok(
-    authServiceSource.includes("StaffMember.can_login.is_(True)"),
-    "register_email must filter for can_login.is_(True)"
+    (usesHelper ? databaseSource : authServiceSource).includes("StaffMember.can_login.is_(True)"),
+    "staff email conflict check must filter for can_login.is_(True)"
   );
   assert.ok(
     authServiceSource.includes("An account with this email address already exists as a clinic staff member"),
@@ -65,8 +69,10 @@ it("1.2 register_email enforces case-insensitivity on both doctor and staff look
     "Doctor lookup in register_email must be case-insensitive"
   );
   assert.ok(
-    authServiceSource.includes("func.lower(StaffMember.email) == email.lower()"),
-    "Staff lookup in register_email must be case-insensitive"
+    authServiceSource.includes("func.lower(StaffMember.email) == email.lower()") ||
+      (databaseSource.includes("func.lower(StaffMember.email) == norm_email") &&
+        databaseSource.includes("norm_email = (email or \"\").strip().lower()")),
+    "Staff lookup in register_email / staff_login_email_exists must be case-insensitive"
   );
 });
 

@@ -28,6 +28,7 @@ RESERVED_SLUGS: Set[str] = {
     "register",
     "dashboard",
     "portal",
+    "insights",
     "onboarding",
     "billing",
     "staging",
