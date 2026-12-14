@@ -832,23 +832,42 @@ def test_dockerfile_compose_and_env_example_alignment():
         for line in (BACKEND_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    entrypoint_ignored = False
-    for pattern in dockerignore_lines:
-        is_negation = pattern.startswith("!")
-        raw_pat = (pattern[1:] if is_negation else pattern).strip().lstrip("/").rstrip("/")
-        if fnmatch.fnmatch("entrypoint.sh", raw_pat):
-            entrypoint_ignored = not is_negation
-    assert not entrypoint_ignored, "backend/.dockerignore must not exclude entrypoint.sh from build context"
+    for required_ctx_path in (
+        "entrypoint.sh",
+        "requirements.txt",
+        "alembic.ini",
+        "alembic/env.py",
+        "app/main.py",
+    ):
+        assert (BACKEND_DIR / required_ctx_path).is_file(), f"Missing {required_ctx_path} in backend/"
+        path_parts = Path(required_ctx_path).parts
+        ancestors = [
+            "/".join(path_parts[: idx + 1]) for idx in range(len(path_parts))
+        ]
+        ignored = False
+        for pattern in dockerignore_lines:
+            is_negation = pattern.startswith("!")
+            raw_pat = (pattern[1:] if is_negation else pattern).strip().lstrip("/").rstrip("/")
+            if any(fnmatch.fnmatch(candidate, raw_pat) for candidate in ancestors):
+                ignored = not is_negation
+        assert not ignored, f"backend/.dockerignore must not exclude {required_ctx_path} from build context"
 
     compose_data = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     backend_service = compose_data["services"]["backend"]
     assert backend_service["build"]["context"] == "./backend"
     assert backend_service["build"]["dockerfile"] == "Dockerfile"
+    assert (REPO_ROOT / backend_service["build"]["context"] / backend_service["build"]["dockerfile"]).is_file()
+    frontend_service = compose_data["services"]["frontend"]
+    assert (REPO_ROOT / frontend_service["build"]["context"] / frontend_service["build"]["dockerfile"]).is_file()
     assert backend_service["depends_on"]["postgres"]["condition"] == "service_healthy"
     assert "./backend/.env" in backend_service["env_file"]
     backend_env = backend_service["environment"]
     assert backend_env["RUN_MIGRATIONS_ON_STARTUP"] == "${RUN_MIGRATIONS_ON_STARTUP:-true}"
     assert "@postgres:5432/" in backend_env["DATABASE_URL"]
+    top_level_volumes = set((compose_data.get("volumes") or {}).keys())
+    assert {"postgres_data", "backend_uploads"}.issubset(top_level_volumes)
+    assert "backend_uploads:/app/uploads" in backend_service.get("volumes", [])
+    assert "/app/uploads" in dockerfile_text
 
     ci_data = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     build_steps = [

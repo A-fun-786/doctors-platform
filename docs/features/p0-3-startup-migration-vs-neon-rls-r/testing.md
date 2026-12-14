@@ -256,3 +256,19 @@ PY
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Post-Feature Issue Sweep (QA) (Round 4: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/sweep_fix_qa.md`
+- Summary: Post-feature issue sweep QA verification completed for p0-3-startup-migration-vs-neon-rls-r. Re-ran targeted P0-3 tests (62 passed), ruff check (passed), sh -n backend/entrypoint.sh (passed), and full backend suite (541 passed, 3 skipped in test_rls_postgres.py without RLS_APP_DATABASE_URL). P2-QA-LOW-001 remains deferred locally due to missing docker CLI on host, with strengthened structural/CI/hermetic mitigations passing. Cross-phase audit of git diff develop...HEAD --stat and p0-3-startup-migration-vs-neon-rls-r_summary.md found no scaling, multi-worker, or config validation contradictions. Appended ## Issue Sweep — QA Verification to docs/features/p0-3-startup-migration-vs-neon-rls-r/sweep_fix_qa.md.
+- Tests executed:
+  - [failed (not found; P2-QA-LOW-001 host constraint confirmed)] `which docker docker-compose podman colima orbctl` (cli)
+  - [passed] `sh -n backend/entrypoint.sh` (cli)
+  - [passed] `ruff check backend/ scripts/provision_rls_app_user.py` (ruff)
+  - [passed (62 passed)] `backend/tests/core/test_rls_role_separation.py backend/tests/core/test_phase6_ops_and_dr.py` (pytest)
+  - [passed (541 passed, 3 skipped in test_rls_postgres.py without RLS_APP_DATABASE_URL)] `backend/tests` (pytest)
+- Findings:
+  - [LOW] Still open/deferred locally: docker, docker-compose, podman, colima, and orbctl are absent on this macOS host, so live `docker build` and `docker compose config` could not run locally; static/structural assertions in test_dockerfile_compose_and_env_example_alignment and hermetic sh entrypoint tests pass.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
