@@ -26,6 +26,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const classification = classifyEdgeHostname(rawHost);
   if (classification.kind === "subdomain" && classification.slug) {
     const resolved = await resolveEdgeTenant(classification.normalizedHost);
+    if (resolved.backendUnavailable) {
+      throw new Error(
+        `Tenant lookup temporarily unavailable for sitemap (HTTP ${resolved.statusCode ?? 503})`
+      );
+    }
     if (!resolved.found || resolved.status !== "active" || resolved.host_type !== "primary") {
       return [];
     }

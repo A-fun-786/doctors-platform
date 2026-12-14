@@ -7,11 +7,14 @@ export const TENANT_HOST_HEADER = "x-gsc-tenant-host";
 export const PROXY_SECRET_HEADER = "x-gsc-proxy-secret";
 export const EDGE_CACHE_TTL_SECONDS = 60;
 export const EDGE_CACHE_TTL_MS = EDGE_CACHE_TTL_SECONDS * 1000;
+export const DEFAULT_KV_TIMEOUT_MS = 1000;
+export const DEFAULT_EDGE_RESOLVE_TIMEOUT_MS = 4000;
 
 export const INTERNAL_ONLY_PATH_PREFIXES = [
   "/tenant-site",
   "/tenant-not-found",
   "/apex-dashboard-not-found",
+  "/service-unavailable",
 ];
 
 export type HostKind = "apex" | "subdomain" | "unknown";
@@ -30,12 +33,20 @@ export interface EdgeTenantBranding {
 
 export interface EdgeTenantResolution {
   found: boolean;
+  backendUnavailable?: boolean;
+  statusCode?: number;
   tenant_id?: string;
   slug?: string;
   status?: "active" | "suspended";
   host_type?: "primary" | "redirect";
   redirect_to_host?: string | null;
   branding?: EdgeTenantBranding;
+}
+
+export interface PurgeTenantEdgeCacheResult {
+  backend: "kv" | "memory";
+  purged: number;
+  ok: boolean;
 }
 
 interface CacheEntry {
@@ -171,6 +182,8 @@ export function buildTenantHostname(slug: string, baseDomainOverride?: string): 
   return `${slug.trim().toLowerCase()}.${base}`;
 }
 
+let warnedPartialKvConfig = false;
+
 function getKvRestConfig(): { url: string; token: string } | null {
   const url = (
     process.env.KV_REST_API_URL ||
@@ -184,27 +197,66 @@ function getKvRestConfig(): { url: string; token: string } | null {
     process.env.UPSTASH_REDIS_REST_TOKEN ||
     ""
   ).trim();
+  if (Boolean(url) !== Boolean(token)) {
+    if (!warnedPartialKvConfig) {
+      warnedPartialKvConfig = true;
+      console.warn(
+        "[tenant-edge] Partial KV REST config detected (only URL or token is set); falling back to process-local memory cache."
+      );
+    }
+    return null;
+  }
   if (!url || !token) return null;
   return { url, token };
+}
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const effectiveTimeout = timeoutMs > 0 ? timeoutMs : DEFAULT_EDGE_RESOLVE_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function readEdgeCache(
   key: string,
   fetchImpl: typeof fetch,
-  now: number
+  now: number,
+  kvTimeoutMs: number = DEFAULT_KV_TIMEOUT_MS
 ): Promise<EdgeTenantResolution | null> {
   const kv = getKvRestConfig();
   if (kv) {
     try {
-      const resp = await fetchImpl(`${kv.url}/get/${encodeURIComponent(key)}`, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${kv.token}` },
-        cache: "no-store",
-      });
+      const resp = await fetchWithTimeout(
+        fetchImpl,
+        `${kv.url}/get/${encodeURIComponent(key)}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${kv.token}` },
+          cache: "no-store",
+        },
+        kvTimeoutMs
+      );
       if (resp.ok) {
         const data = (await resp.json()) as { result?: string | null };
         if (typeof data?.result === "string" && data.result.length > 0) {
-          return JSON.parse(data.result) as EdgeTenantResolution;
+          const parsed = JSON.parse(data.result) as EdgeTenantResolution;
+          if (
+            parsed &&
+            typeof parsed === "object" &&
+            typeof parsed.found === "boolean" &&
+            !parsed.backendUnavailable
+          ) {
+            return parsed;
+          }
         }
       }
     } catch {
@@ -226,20 +278,33 @@ async function writeEdgeCache(
   key: string,
   value: EdgeTenantResolution,
   fetchImpl: typeof fetch,
-  now: number
+  now: number,
+  kvTimeoutMs: number = DEFAULT_KV_TIMEOUT_MS
 ): Promise<void> {
+  if (value.backendUnavailable) return;
+
   const kv = getKvRestConfig();
   if (kv) {
     try {
-      await fetchImpl(
-        `${kv.url}/set/${encodeURIComponent(key)}/${encodeURIComponent(
-          JSON.stringify(value)
-        )}?EX=${EDGE_CACHE_TTL_SECONDS}`,
+      await fetchWithTimeout(
+        fetchImpl,
+        kv.url,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${kv.token}` },
+          headers: {
+            Authorization: `Bearer ${kv.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify([
+            "SET",
+            key,
+            JSON.stringify(value),
+            "EX",
+            EDGE_CACHE_TTL_SECONDS,
+          ]),
           cache: "no-store",
-        }
+        },
+        kvTimeoutMs
       );
     } catch {
       // Non-fatal cache write failure
@@ -293,34 +358,62 @@ export function purgeLocalEdgeHostsFromRevalidatePayload(body: unknown): void {
 
 export async function purgeTenantEdgeCache(
   hosts: string[],
-  fetchImpl: typeof fetch = fetch
-): Promise<void> {
+  fetchImpl: typeof fetch = fetch,
+  kvTimeoutMs: number = DEFAULT_KV_TIMEOUT_MS
+): Promise<PurgeTenantEdgeCacheResult> {
   const uniqueHosts = Array.from(
     new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))
   );
-  if (uniqueHosts.length === 0) return;
-
-  for (const h of uniqueHosts) {
-    localMemoryCache.delete(getTenantCacheKey(h));
+  const kv = getKvRestConfig();
+  if (uniqueHosts.length === 0) {
+    return { backend: kv ? "kv" : "memory", purged: 0, ok: true };
   }
 
-  const kv = getKvRestConfig();
-  if (!kv) return;
+  let localDeleted = 0;
+  const keys: string[] = [];
+  for (const h of uniqueHosts) {
+    const key = getTenantCacheKey(h);
+    keys.push(key);
+    if (localMemoryCache.delete(key)) {
+      localDeleted++;
+    }
+  }
 
-  await Promise.all(
-    uniqueHosts.map(async (h) => {
-      const key = getTenantCacheKey(h);
-      try {
-        await fetchImpl(`${kv.url}/del/${encodeURIComponent(key)}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${kv.token}` },
-          cache: "no-store",
-        });
-      } catch {
-        // Non-fatal cache purge failure
+  if (!kv) {
+    return { backend: "memory", purged: localDeleted, ok: true };
+  }
+
+  try {
+    const resp = await fetchWithTimeout(
+      fetchImpl,
+      kv.url,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${kv.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(["DEL", ...keys]),
+        cache: "no-store",
+      },
+      kvTimeoutMs
+    );
+    if (!resp.ok) {
+      return { backend: "kv", purged: 0, ok: false };
+    }
+    let deleted = keys.length;
+    try {
+      const data = (await resp.json()) as { result?: unknown };
+      if (typeof data?.result === "number") {
+        deleted = data.result;
       }
-    })
-  );
+    } catch {
+      // Non-JSON 200 response from KV still indicates DEL succeeded
+    }
+    return { backend: "kv", purged: deleted, ok: true };
+  } catch {
+    return { backend: "kv", purged: 0, ok: false };
+  }
 }
 
 export interface ResolveEdgeTenantOptions {
@@ -330,6 +423,8 @@ export interface ResolveEdgeTenantOptions {
   baseDomain?: string;
   now?: number;
   bypassCache?: boolean;
+  timeoutMs?: number;
+  kvTimeoutMs?: number;
 }
 
 export async function resolveEdgeTenant(
@@ -344,10 +439,12 @@ export async function resolveEdgeTenant(
   }
 
   const now = options.now ?? Date.now();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_EDGE_RESOLVE_TIMEOUT_MS;
+  const kvTimeoutMs = options.kvTimeoutMs ?? DEFAULT_KV_TIMEOUT_MS;
   const cacheKey = getTenantCacheKey(normHost);
 
   if (!options.bypassCache) {
-    const cached = await readEdgeCache(cacheKey, fetchImpl, now);
+    const cached = await readEdgeCache(cacheKey, fetchImpl, now, kvTimeoutMs);
     if (cached !== null) {
       return cached;
     }
@@ -361,39 +458,57 @@ export async function resolveEdgeTenant(
   }
 
   try {
-    const resp = await fetchImpl(
+    const resp = await fetchWithTimeout(
+      fetchImpl,
       `${backendUrl}/api/v1/internal/tenant-resolve?host=${encodeURIComponent(normHost)}`,
       {
         method: "GET",
         headers,
         cache: "no-store",
-      }
+      },
+      timeoutMs
     );
 
     if (resp.status === 404) {
-      const notFound: EdgeTenantResolution = { found: false };
-      await writeEdgeCache(cacheKey, notFound, fetchImpl, now);
+      const notFound: EdgeTenantResolution = { found: false, statusCode: 404 };
+      await writeEdgeCache(cacheKey, notFound, fetchImpl, now, kvTimeoutMs);
       return notFound;
     }
 
     if (!resp.ok) {
-      return { found: false };
+      return { found: false, backendUnavailable: true, statusCode: resp.status };
     }
 
-    const body = (await resp.json()) as Omit<EdgeTenantResolution, "found">;
+    let body: unknown;
+    try {
+      body = await resp.json();
+    } catch {
+      return { found: false, backendUnavailable: true, statusCode: resp.status };
+    }
+
+    if (
+      !body ||
+      typeof body !== "object" ||
+      typeof (body as { slug?: unknown }).slug !== "string" ||
+      !(body as { slug: string }).slug.trim()
+    ) {
+      return { found: false, backendUnavailable: true, statusCode: resp.status };
+    }
+
+    const typed = body as Omit<EdgeTenantResolution, "found">;
     const resolved: EdgeTenantResolution = {
       found: true,
-      tenant_id: body.tenant_id,
-      slug: body.slug,
-      status: body.status,
-      host_type: body.host_type,
-      redirect_to_host: body.redirect_to_host ?? null,
-      branding: body.branding,
+      tenant_id: typed.tenant_id,
+      slug: typed.slug,
+      status: typed.status,
+      host_type: typed.host_type,
+      redirect_to_host: typed.redirect_to_host ?? null,
+      branding: typed.branding,
     };
-    await writeEdgeCache(cacheKey, resolved, fetchImpl, now);
+    await writeEdgeCache(cacheKey, resolved, fetchImpl, now, kvTimeoutMs);
     return resolved;
   } catch {
-    return { found: false };
+    return { found: false, backendUnavailable: true };
   }
 }
 
@@ -493,6 +608,24 @@ export function normalizeEdgePathname(rawPathname: string): string | null {
   return `/${segments.join("/")}`;
 }
 
+function buildServiceUnavailableDecision(
+  stripRequestHeaders: string[],
+  responseHeaders: Record<string, string>
+): EdgeRoutingDecision {
+  return {
+    action: "rewrite",
+    target: "/service-unavailable",
+    status: 503,
+    stripRequestHeaders,
+    responseHeaders: {
+      ...responseHeaders,
+      "Retry-After": "15",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
+    },
+  };
+}
+
 export async function evaluateEdgeRequest(
   input: EdgeRoutingInput,
   options: ResolveEdgeTenantOptions = {}
@@ -538,6 +671,37 @@ export async function evaluateEdgeRequest(
       action: "rewrite",
       target: "/tenant-not-found",
       status: 404,
+      stripRequestHeaders,
+      responseHeaders,
+    };
+  }
+
+  // 0b. Keep Next.js static internals and /api/revalidate passing through directly
+  if (
+    pathname === "/_next" ||
+    pathname.startsWith("/_next/") ||
+    pathname === "/api/revalidate" ||
+    pathname.startsWith("/api/revalidate/")
+  ) {
+    return {
+      action: "next",
+      target: `${rawPathname}${search}`,
+      stripRequestHeaders,
+      responseHeaders: staging ? { "X-Robots-Tag": "noindex, nofollow" } : {},
+    };
+  }
+
+  const apexOrigin = buildHostOrigin(baseDomain, protocol);
+
+  // 0c. Canonicalize www.<baseDomain> -> https://<baseDomain> (308 Permanent Redirect)
+  // Prevents splitting host-only __Host- cookies between www and apex.
+  if (!baseDomain.startsWith("www.") && classification.normalizedHost === `www.${baseDomain}`) {
+    const canonicalPath =
+      rawPathname.endsWith("/") && pathname !== "/" ? `${pathname}/` : pathname;
+    return {
+      action: "redirect",
+      target: `${apexOrigin}${canonicalPath}${search}`,
+      status: 308,
       stripRequestHeaders,
       responseHeaders,
     };
@@ -601,9 +765,7 @@ export async function evaluateEdgeRequest(
     };
   }
 
-  const apexOrigin = buildHostOrigin(baseDomain, protocol);
-
-  // 5. Apex / www host routing
+  // 5. Apex host routing
   if (classification.kind === "apex") {
     if (pathname === "/onboarding") {
       return {
@@ -663,6 +825,9 @@ export async function evaluateEdgeRequest(
       const candidateSlug = legacyMatch[1].toLowerCase();
       const candidateHost = buildTenantHostname(candidateSlug, baseDomain);
       const resolved = await resolveEdgeTenant(candidateHost, options);
+      if (resolved.backendUnavailable) {
+        return buildServiceUnavailableDecision(stripRequestHeaders, responseHeaders);
+      }
       if (resolved.found) {
         if (resolved.host_type === "redirect" && resolved.redirect_to_host) {
           return {
@@ -695,6 +860,9 @@ export async function evaluateEdgeRequest(
 
   // 6. Clinic Subdomain routing ({slug}.{baseDomain})
   const resolved = await resolveEdgeTenant(classification.normalizedHost, options);
+  if (resolved.backendUnavailable) {
+    return buildServiceUnavailableDecision(stripRequestHeaders, responseHeaders);
+  }
   if (!resolved.found) {
     return {
       action: "rewrite",

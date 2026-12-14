@@ -25,6 +25,11 @@ export default async function LegacyClinicRedirectPage({
 
   const baseDomain = getTenantBaseDomain();
   const resolved = await resolveEdgeTenant(`${slug}.${baseDomain}`);
+  if (resolved.backendUnavailable) {
+    throw new Error(
+      `Tenant lookup temporarily unavailable (HTTP ${resolved.statusCode ?? 503})`
+    );
+  }
   if (!resolved.found) {
     notFound();
   }

@@ -62,7 +62,9 @@ export async function POST(request: NextRequest) {
     hostsToPurge.add(buildTenantHostname(rawOldSlug));
   }
 
-  await purgeTenantEdgeCache(Array.from(hostsToPurge));
+  const purgeResult = await purgeTenantEdgeCache(Array.from(hostsToPurge));
+  const edgeCacheBackend = purgeResult?.backend ?? "memory";
+  const kvPurged = edgeCacheBackend === "kv" && Boolean(purgeResult?.ok);
 
   return NextResponse.json(
     {
@@ -71,6 +73,8 @@ export async function POST(request: NextRequest) {
       ...(rawOldSlug ? { old_slug: rawOldSlug } : {}),
       tag,
       purged_hosts: Array.from(hostsToPurge),
+      edge_cache_backend: edgeCacheBackend,
+      kv_purged: kvPurged,
     },
     { status: 200 }
   );

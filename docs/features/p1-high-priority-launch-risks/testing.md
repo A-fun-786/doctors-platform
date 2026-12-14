@@ -46,3 +46,20 @@ Approved plan: `docs/features/p1-high-priority-launch-risks/00_execution_plan.md
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p1-high-priority-launch-risks/phase_02_02_qa_r1.md`
+- Summary: Phase 2 QA review passed with zero issues. Verified KV REST read/write/batched DEL and 1000ms AbortController timeout fail-open behavior, 503 /service-unavailable handling on non-404 backend errors/timeouts/bad-JSON across Edge middleware and sibling Next.js routes (manifest, sitemap, legacy slug redirect), www. -> apex 308 canonicalization with open-redirect and self-redirect guards, and full env isolation under polluted KV/domain variables. Wrote QA report to docs/features/p1-high-priority-launch-risks/phase_02_02_qa_r1.md.
+- Tests executed:
+  - [pass] `scripts/test_subdomain_config_ssot.mjs` (unit)
+  - [pass] `scripts/test_subdomain_middleware.mjs` (mock)
+  - [pass] `scripts/test_public_isr_revalidation.mjs` (mock)
+  - [pass] `scripts/test_subdomain_auth_ui.mjs` (unit)
+  - [pass] `npm test` (integration)
+  - [pass] `npx tsc --noEmit` (unit)
+  - [pass] `npm run lint` (unit)
+  - [pass] `npm run build` (integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

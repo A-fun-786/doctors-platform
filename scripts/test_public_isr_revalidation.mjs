@@ -33,10 +33,12 @@ function loadRevalidateRoute(mockNextCache) {
   };
 
   const purgedHosts = [];
+  let purgeReturnValue = { backend: "memory", purged: 0, ok: true };
   const fakeTenantEdge = {
     buildTenantHostname: (s) => `${s}.gosmartclinic.com`,
     purgeTenantEdgeCache: async (hosts) => {
       purgedHosts.push(...hosts);
+      return typeof purgeReturnValue === "function" ? purgeReturnValue(hosts) : purgeReturnValue;
     },
   };
 
@@ -50,7 +52,33 @@ function loadRevalidateRoute(mockNextCache) {
 
   const fn = new Function("exports", "require", "module", outputText);
   fn(mod.exports, sandboxRequire, mod);
-  return { route: mod.exports, purgedHosts };
+  return {
+    route: mod.exports,
+    purgedHosts,
+    setPurgeReturn: (val) => {
+      purgeReturnValue = val;
+    },
+  };
+}
+
+function loadTsWithMocks(relPath, mocks) {
+  const src = fs.readFileSync(path.join(root, relPath), "utf8");
+  const { outputText } = ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  const sandboxRequire = (id) => {
+    if (id in mocks) return mocks[id];
+    throw new Error(`Unexpected import in ${relPath} sandbox: ${id}`);
+  };
+  const fn = new Function("exports", "require", "module", outputText);
+  fn(mod.exports, sandboxRequire, mod);
+  return mod.exports;
 }
 
 function loadSlugPageModule() {
@@ -196,7 +224,7 @@ async function runTests() {
 
     await testCase("POST /api/revalidate validates slug, revalidates tag/paths, and purges edge hosts with 200", async () => {
       const calls = [];
-      const { route, purgedHosts } = loadRevalidateRoute({
+      const { route, purgedHosts, setPurgeReturn } = loadRevalidateRoute({
         revalidateTag: (t) => calls.push(["tag", t]),
         revalidatePath: (p) => calls.push(["path", p]),
       });
@@ -206,6 +234,7 @@ async function runTests() {
       const resBadSlug = await route.POST(makeRequest({ secret: "correct-secret-123", body: { slug: "../etc/passwd" } }));
       assert.equal(resBadSlug.status, 400);
 
+      setPurgeReturn((hosts) => ({ backend: "kv", purged: hosts.length, ok: true }));
       const resOk = await route.POST(
         makeRequest({
           secret: "correct-secret-123",
@@ -217,11 +246,109 @@ async function runTests() {
       assert.equal(resOk.body.slug, "dr-jane-doe");
       assert.equal(resOk.body.old_slug, "old-jane");
       assert.equal(resOk.body.tag, "clinic-dr-jane-doe");
+      assert.equal(resOk.body.edge_cache_backend, "kv");
+      assert.equal(resOk.body.kv_purged, true);
       assert.ok(purgedHosts.includes("dr-jane-doe.gosmartclinic.com"));
       assert.ok(purgedHosts.includes("old-jane.gosmartclinic.com"));
       assert.ok(calls.some(([k, v]) => k === "tag" && v === "clinic-dr-jane-doe"));
       assert.ok(calls.some(([k, v]) => k === "path" && v === "/tenant-site/dr-jane-doe"));
       assert.ok(calls.some(([k, v]) => k === "path" && v === "/tenant-site/old-jane"));
+
+      setPurgeReturn({ backend: "memory", purged: 0, ok: true });
+      const resMem = await route.POST(
+        makeRequest({ secret: "correct-secret-123", body: { slug: "dr-jane-doe" } })
+      );
+      assert.equal(resMem.status, 200);
+      assert.equal(resMem.body.edge_cache_backend, "memory");
+      assert.equal(resMem.body.kv_purged, false);
+    });
+
+    await testCase("test_manifest_sitemap_and_legacy_page_handle_backend_unavailable", async () => {
+      let currentResolution = { found: false, backendUnavailable: true, statusCode: 503 };
+      const fakeTenantEdge = {
+        classifyEdgeHostname: () => ({ kind: "subdomain", normalizedHost: "apollo.gosmartclinic.com", slug: "apollo" }),
+        isStagingEnvironment: () => false,
+        buildHostOrigin: (h) => `https://${h}`,
+        resolveEdgeTenant: async () => currentResolution,
+      };
+      const fakeNextServer = {
+        NextResponse: {
+          json(body, init = {}) {
+            return { status: init.status || 200, headers: init.headers || {}, body };
+          },
+        },
+      };
+      const fakeBrand = {
+        BRAND_CONFIG: {
+          name: "GoSmartClinic",
+          description: "Digital Healthcare Platform",
+          assets: { icon192: "/icon-192.png", icon512: "/icon-512.png" },
+        },
+      };
+      const fakeTheme = {
+        HOSPITAL_THEME_COLORS: {
+          hospital: { cardBg: "#ffffff" },
+          brand: { 600: "#0d9488" },
+        },
+      };
+
+      const manifestMod = loadTsWithMocks("app/manifest.webmanifest/route.ts", {
+        "next/server": fakeNextServer,
+        "@/config/brand.config": fakeBrand,
+        "@/config/theme.config": fakeTheme,
+        "@/lib/tenant-edge": fakeTenantEdge,
+      });
+      const manifestRes = await manifestMod.GET({
+        headers: { get: (k) => (k.toLowerCase() === "host" ? "apollo.gosmartclinic.com" : null) },
+        nextUrl: { host: "apollo.gosmartclinic.com" },
+      });
+      assert.equal(manifestRes.status, 503);
+      assert.equal(manifestRes.headers["Retry-After"], "15");
+      assert.equal(manifestRes.headers["Cache-Control"], "no-store");
+
+      const sitemapMod = loadTsWithMocks("app/sitemap.ts", {
+        "next/headers": { headers: async () => ({ get: () => "apollo.gosmartclinic.com" }) },
+        "@/lib/seo": {
+          getSiteUrl: () => "https://gosmartclinic.com",
+          getTenantPublicUrl: (s) => `https://${s}.gosmartclinic.com`,
+        },
+        "@/lib/tenant-edge": fakeTenantEdge,
+      });
+      await assert.rejects(
+        () => sitemapMod.default(),
+        (err) => err instanceof Error && err.message.includes("503")
+      );
+
+      const fakeNextNav = {
+        notFound() {
+          const err = new Error("NEXT_NOT_FOUND");
+          err.digest = "NEXT_NOT_FOUND";
+          throw err;
+        },
+        permanentRedirect(url) {
+          const err = new Error(`NEXT_REDIRECT:${url}`);
+          err.digest = "NEXT_REDIRECT";
+          throw err;
+        },
+      };
+      const legacySlugMod = loadTsWithMocks("app/[slug]/page.tsx", {
+        "next/navigation": fakeNextNav,
+        "@/lib/seo": {
+          getTenantBaseDomain: () => "gosmartclinic.com",
+          getTenantPublicUrl: (s) => `https://${s}.gosmartclinic.com`,
+        },
+        "@/lib/tenant-edge": fakeTenantEdge,
+      });
+      await assert.rejects(
+        () => legacySlugMod.default({ params: Promise.resolve({ slug: "apollo" }) }),
+        (err) => err instanceof Error && err.message.includes("503") && err.digest !== "NEXT_NOT_FOUND"
+      );
+
+      currentResolution = { found: false, statusCode: 404 };
+      await assert.rejects(
+        () => legacySlugMod.default({ params: Promise.resolve({ slug: "missing" }) }),
+        (err) => err && err.digest === "NEXT_NOT_FOUND"
+      );
     });
 
     await testCase("app/[slug]/page.tsx SSR and generateMetadata execute against live HTTP backend (200 / 404 / 500)", async () => {

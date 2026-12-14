@@ -9,6 +9,19 @@ export async function GET(request: NextRequest) {
 
   if (classification.kind === "subdomain" && classification.slug) {
     const resolved = await resolveEdgeTenant(classification.normalizedHost);
+    if (resolved.backendUnavailable) {
+      return NextResponse.json(
+        { error: "Service temporarily unavailable" },
+        {
+          status: 503,
+          headers: {
+            Vary: "Host",
+            "Retry-After": "15",
+            "Cache-Control": "no-store",
+          },
+        }
+      );
+    }
     const clinicName =
       resolved.found && resolved.branding?.clinic_name
         ? resolved.branding.clinic_name

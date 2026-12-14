@@ -110,13 +110,106 @@ const mockServer = http.createServer((req, res) => {
   res.end(JSON.stringify({ detail: "Not found" }));
 });
 
-await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
 const { port } = mockServer.address();
 const mockOpts = {
   backendUrl: `http://127.0.0.1:${port}`,
   proxySecret: "edge-secret-123",
   baseDomain: "gosmartclinic.com",
 };
+
+// Dynamic backend behavior for 503 / timeout / bad-JSON / recovery tests
+let flakyMode = "503";
+const flakyMockServer = http.createServer((req, res) => {
+  if (!req.url?.startsWith("/api/v1/internal/tenant-resolve")) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  const parsed = new URL(req.url, "http://127.0.0.1");
+  const host = (parsed.searchParams.get("host") || "").toLowerCase();
+  if (host === "confirmed-missing.gosmartclinic.com") {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Not found" }));
+    return;
+  }
+  if (flakyMode === "503") {
+    res.writeHead(503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Service unavailable" }));
+    return;
+  }
+  if (flakyMode === "500") {
+    res.writeHead(500, { "Content-Type": "text/plain" });
+    res.end("Internal Server Error");
+    return;
+  }
+  if (flakyMode === "401") {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ detail: "Invalid secret" }));
+    return;
+  }
+  if (flakyMode === "bad-json") {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<html><body>502 Bad Gateway</body></html>");
+    return;
+  }
+  if (flakyMode === "missing-slug") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (flakyMode === "timeout") {
+    setTimeout(() => {
+      if (!res.writableEnded) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ slug: "flaky", status: "active", host_type: "primary" }));
+      }
+    }, 350);
+    return;
+  }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(
+    JSON.stringify({
+      tenant_id: "33333333-3333-3333-3333-333333333333",
+      slug: "flaky",
+      status: "active",
+      host_type: "primary",
+      redirect_to_host: null,
+      branding: { clinic_name: "Flaky Clinic", clinic_logo_url: null, clinic_phone: null },
+    })
+  );
+});
+await new Promise((resolve) => flakyMockServer.listen(0, "127.0.0.1", resolve));
+const { port: flakyPort } = flakyMockServer.address();
+const flakyOpts = {
+  backendUrl: `http://127.0.0.1:${flakyPort}`,
+  proxySecret: "edge-secret-123",
+  baseDomain: "gosmartclinic.com",
+  timeoutMs: 80,
+};
+
+async function withKvEnv(overrides, fn) {
+  const keys = [
+    "KV_REST_API_URL",
+    "KV_REST_API_TOKEN",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+  ];
+  const prev = {};
+  for (const k of keys) prev[k] = process.env[k];
+  try {
+    for (const k of keys) {
+      if (overrides[k] === undefined) delete process.env[k];
+      else process.env[k] = overrides[k];
+    }
+    return await fn();
+  } finally {
+    for (const k of keys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  }
+}
 
 try {
   await testCase("getBackendInternalUrl falls back safely when NEXT_PUBLIC_API_URL is empty", () => {
@@ -344,26 +437,315 @@ try {
     );
     assert.equal(internalDirect.status, 404);
     assert.equal(internalDirect.target, "/tenant-not-found");
+
+    const serviceUnavailableDirect = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/service-unavailable", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(serviceUnavailableDirect.status, 404);
+    assert.equal(serviceUnavailableDirect.target, "/tenant-not-found");
+  });
+
+  await testCase("test_www_host_canonicalizes_to_apex_308_and_prevents_open_redirect", async () => {
+    const cases = [
+      { rawHost: "www.gosmartclinic.com", pathname: "/", search: "", expected: "https://gosmartclinic.com/" },
+      { rawHost: "www.GoSmartClinic.com:443", pathname: "/portal", search: "?tab=setup", expected: "https://gosmartclinic.com/portal?tab=setup" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/robots.txt", search: "", expected: "https://gosmartclinic.com/robots.txt" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/sitemap.xml", search: "", expected: "https://gosmartclinic.com/sitemap.xml" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/apollo", search: "", expected: "https://gosmartclinic.com/apollo" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/api/v1/auth/login", search: "", expected: "https://gosmartclinic.com/api/v1/auth/login" },
+      { rawHost: "www.gosmartclinic.com", pathname: "//evil.com", search: "", expected: "https://gosmartclinic.com/evil.com" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/%2f/evil.com", search: "", expected: "https://gosmartclinic.com/evil.com" },
+    ];
+    for (const c of cases) {
+      const dec = await edgeMod.evaluateEdgeRequest(
+        { rawHost: c.rawHost, pathname: c.pathname, search: c.search, protocol: "https" },
+        mockOpts
+      );
+      assert.equal(dec.action, "redirect", `Expected redirect for ${c.rawHost}${c.pathname}`);
+      assert.equal(dec.status, 308);
+      assert.equal(dec.target, c.expected);
+      assert.equal(dec.responseHeaders.Vary, "Host");
+      assert.equal(dec.isBackendProxy, undefined);
+    }
+
+    const stagingWww = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "www.staging.gosmartclinic.com", pathname: "/login", search: "", protocol: "https" },
+      { ...mockOpts, baseDomain: "staging.gosmartclinic.com" }
+    );
+    assert.equal(stagingWww.action, "redirect");
+    assert.equal(stagingWww.status, 308);
+    assert.equal(stagingWww.target, "https://staging.gosmartclinic.com/login");
+    assert.equal(stagingWww.responseHeaders["X-Robots-Tag"], "noindex, nofollow");
+
+    const wwwNext = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "www.gosmartclinic.com", pathname: "/_next/static/chunk.js", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(wwwNext.action, "next");
+
+    const wwwReval = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "www.gosmartclinic.com", pathname: "/api/revalidate", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(wwwReval.action, "next");
+
+    const wwwInternal = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "www.gosmartclinic.com", pathname: "/api/v1/internal/tenant-resolve", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(wwwInternal.action, "rewrite");
+    assert.equal(wwwInternal.status, 404);
+    assert.equal(wwwInternal.target, "/tenant-not-found");
+
+    // Guard against infinite redirect when baseDomain itself starts with www.
+    const selfWwwBase = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "www.gosmartclinic.com", pathname: "/login", protocol: "https" },
+      { ...mockOpts, baseDomain: "www.gosmartclinic.com" }
+    );
+    assert.notEqual(selfWwwBase.action, "redirect");
+  });
+
+  await testCase("test_resolve_edge_tenant_503_on_backend_error_timeout_or_bad_json_and_recovers", async () => {
+    await withKvEnv({}, async () => {
+      for (const mode of ["503", "500", "401", "bad-json", "missing-slug", "timeout"]) {
+        flakyMode = mode;
+        edgeMod.clearLocalTenantEdgeCache();
+        const res = await edgeMod.resolveEdgeTenant("flaky.gosmartclinic.com", flakyOpts);
+        assert.equal(res.found, false, `Expected found=false in mode=${mode}`);
+        assert.equal(res.backendUnavailable, true, `Expected backendUnavailable=true in mode=${mode}`);
+
+        const subDecision = await edgeMod.evaluateEdgeRequest(
+          { rawHost: "flaky.gosmartclinic.com", pathname: "/", protocol: "https" },
+          flakyOpts
+        );
+        assert.equal(subDecision.action, "rewrite");
+        assert.equal(subDecision.target, "/service-unavailable");
+        assert.equal(subDecision.status, 503);
+        assert.equal(subDecision.responseHeaders["Retry-After"], "15");
+        assert.equal(subDecision.responseHeaders["Cache-Control"], "no-store");
+        assert.equal(subDecision.responseHeaders["X-Robots-Tag"], "noindex, nofollow");
+        assert.equal(subDecision.responseHeaders.Vary, "Host");
+
+        const legacyDecision = await edgeMod.evaluateEdgeRequest(
+          { rawHost: "gosmartclinic.com", pathname: "/flaky", protocol: "https" },
+          flakyOpts
+        );
+        assert.equal(legacyDecision.action, "rewrite");
+        assert.equal(legacyDecision.target, "/service-unavailable");
+        assert.equal(legacyDecision.status, 503);
+        assert.equal(legacyDecision.responseHeaders["Retry-After"], "15");
+        assert.equal(legacyDecision.responseHeaders["Cache-Control"], "no-store");
+      }
+
+      // Confirmed 404 still caches and renders 404 /tenant-not-found
+      const missingRes = await edgeMod.resolveEdgeTenant("confirmed-missing.gosmartclinic.com", flakyOpts);
+      assert.equal(missingRes.found, false);
+      assert.equal(missingRes.backendUnavailable, undefined);
+      assert.equal(missingRes.statusCode, 404);
+      const missingDec = await edgeMod.evaluateEdgeRequest(
+        { rawHost: "confirmed-missing.gosmartclinic.com", pathname: "/", protocol: "https" },
+        flakyOpts
+      );
+      assert.equal(missingDec.status, 404);
+      assert.equal(missingDec.target, "/tenant-not-found");
+
+      // Immediate recovery on next request once backend returns 200 (no poisoned cache)
+      flakyMode = "ok";
+      const recoveredSub = await edgeMod.evaluateEdgeRequest(
+        { rawHost: "flaky.gosmartclinic.com", pathname: "/", protocol: "https" },
+        flakyOpts
+      );
+      assert.equal(recoveredSub.action, "rewrite");
+      assert.equal(recoveredSub.target, "/tenant-site/flaky");
+      assert.equal(recoveredSub.status, undefined);
+
+      const recoveredLegacy = await edgeMod.evaluateEdgeRequest(
+        { rawHost: "gosmartclinic.com", pathname: "/dr/flaky", protocol: "https" },
+        flakyOpts
+      );
+      assert.equal(recoveredLegacy.action, "redirect");
+      assert.equal(recoveredLegacy.status, 301);
+      assert.equal(recoveredLegacy.target, "https://flaky.gosmartclinic.com/");
+    });
+  });
+
+  await testCase("test_kv_rest_edge_cache_read_write_purge_and_timeout_fail_open", async () => {
+    // 1. Partial KV config warns once per isolate and falls back cleanly to local memory
+    const warnings = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    try {
+      await withKvEnv({ KV_REST_API_URL: "http://127.0.0.1:9999" }, async () => {
+        edgeMod.clearLocalTenantEdgeCache();
+        const r1 = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+        const r2 = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+        assert.equal(r1.found, true);
+        assert.equal(r2.found, true);
+        assert.equal(warnings.length, 1, "Expected partial KV config warning once per isolate");
+      });
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // 2. Mock Upstash KV REST server
+    const kvStore = new Map();
+    const kvCommands = [];
+    let kvBehavior = "ok";
+
+    const kvServer = http.createServer(async (req, res) => {
+      if (req.headers.authorization !== "Bearer kv-token-123") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      if (kvBehavior === "timeout") {
+        setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ result: null }));
+          }
+        }, 250);
+        return;
+      }
+      if (kvBehavior === "error") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "KV down" }));
+        return;
+      }
+
+      if (req.method === "GET" && req.url?.startsWith("/get/")) {
+        const key = decodeURIComponent(req.url.slice("/get/".length));
+        kvCommands.push(["GET", key]);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ result: kvStore.has(key) ? kvStore.get(key) : null }));
+        return;
+      }
+
+      if (req.method === "POST" && req.url === "/") {
+        const chunks = [];
+        for await (const ch of req) chunks.push(ch);
+        const cmd = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        kvCommands.push(cmd);
+        if (cmd[0] === "SET") {
+          const [, key, val, exFlag, ttl] = cmd;
+          assert.equal(exFlag, "EX");
+          assert.equal(ttl, 60);
+          kvStore.set(key, val);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ result: "OK" }));
+          return;
+        }
+        if (cmd[0] === "DEL") {
+          let deleted = 0;
+          for (const k of cmd.slice(1)) {
+            if (kvStore.delete(k)) deleted++;
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ result: deleted }));
+          return;
+        }
+      }
+
+      res.writeHead(400);
+      res.end();
+    });
+
+    await new Promise((resolve) => kvServer.listen(0, "127.0.0.1", resolve));
+    const { port: kvPort } = kvServer.address();
+
+    try {
+      await withKvEnv(
+        {
+          KV_REST_API_URL: `http://127.0.0.1:${kvPort}`,
+          KV_REST_API_TOKEN: "kv-token-123",
+        },
+        async () => {
+          edgeMod.clearLocalTenantEdgeCache();
+          const beforeBackendCalls = resolveCalls;
+
+          // First resolve misses KV, fetches backend, writes via POST / JSON ["SET", ...]
+          const first = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
+            ...mockOpts,
+            kvTimeoutMs: 100,
+          });
+          assert.equal(first.found, true);
+          assert.equal(resolveCalls - beforeBackendCalls, 1);
+          assert.ok(kvStore.has("tenant-host:apollo.gosmartclinic.com"));
+          assert.ok(kvCommands.some((c) => c[0] === "SET" && c[1] === "tenant-host:apollo.gosmartclinic.com"));
+
+          // Clear local memory cache and resolve again -> must hit KV with 0 backend calls
+          edgeMod.clearLocalTenantEdgeCache();
+          const second = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
+            ...mockOpts,
+            kvTimeoutMs: 100,
+          });
+          assert.equal(second.found, true);
+          assert.equal(second.branding?.clinic_name, "Apollo Clinic");
+          assert.equal(resolveCalls - beforeBackendCalls, 1, "Second lookup should hit KV REST cache");
+
+          // Batched DEL via purgeTenantEdgeCache
+          const purgeRes = await edgeMod.purgeTenantEdgeCache(
+            ["apollo.gosmartclinic.com", "old-apollo.gosmartclinic.com"],
+            fetch,
+            100
+          );
+          assert.deepEqual(purgeRes, { backend: "kv", purged: 1, ok: true });
+          assert.ok(!kvStore.has("tenant-host:apollo.gosmartclinic.com"));
+          assert.ok(
+            kvCommands.some(
+              (c) =>
+                c[0] === "DEL" &&
+                c.includes("tenant-host:apollo.gosmartclinic.com") &&
+                c.includes("tenant-host:old-apollo.gosmartclinic.com")
+            )
+          );
+
+          // After KV purge, next resolve hits backend again
+          await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
+            ...mockOpts,
+            kvTimeoutMs: 100,
+          });
+          assert.equal(resolveCalls - beforeBackendCalls, 2);
+
+          // KV timeout and KV 500 fail open cleanly without throwing
+          for (const failMode of ["timeout", "error"]) {
+            kvBehavior = failMode;
+            const res = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
+              ...mockOpts,
+              kvTimeoutMs: 60,
+            });
+            assert.equal(res.found, true, `Expected fail-open backend resolve when KV=${failMode}`);
+            const failPurge = await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"], fetch, 60);
+            assert.deepEqual(failPurge, { backend: "kv", purged: 0, ok: false });
+          }
+        }
+      );
+    } finally {
+      await new Promise((resolve) => kvServer.close(resolve));
+    }
   });
 
   await testCase("Edge tenant cache hits on second lookup and clears via purgeTenantEdgeCache", async () => {
-    edgeMod.clearLocalTenantEdgeCache();
-    const before = resolveCalls;
-    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
-    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
-    assert.equal(resolveCalls - before, 1, "Second lookup should hit 60s edge cache");
+    await withKvEnv({}, async () => {
+      edgeMod.clearLocalTenantEdgeCache();
+      const before = resolveCalls;
+      await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+      await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+      assert.equal(resolveCalls - before, 1, "Second lookup should hit 60s edge cache");
 
-    await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"]);
-    await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
-    assert.equal(resolveCalls - before, 2, "Purge should force fresh backend resolve");
+      await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"]);
+      await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+      assert.equal(resolveCalls - before, 2, "Purge should force fresh backend resolve");
 
-    edgeMod.purgeLocalEdgeHostsFromRevalidatePayload({
-      slug: "apollo-care",
-      old_slug: "apollo",
-      hosts: ["custom.apollo.gosmartclinic.com"],
+      edgeMod.purgeLocalEdgeHostsFromRevalidatePayload({
+        slug: "apollo-care",
+        old_slug: "apollo",
+        hosts: ["custom.apollo.gosmartclinic.com"],
+      });
+      assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-1"), true);
+      assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-2"), false);
     });
-    assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-1"), true);
-    assert.equal(edgeMod.constantTimeSecretMatch("sec-1", "sec-2"), false);
   });
 
   await testCase("Staging domain sets X-Robots-Tag: noindex, nofollow and robots.ts/sitemap.ts are host-aware", async () => {
@@ -409,6 +791,7 @@ try {
   });
 } finally {
   await new Promise((resolve) => mockServer.close(resolve));
+  await new Promise((resolve) => flakyMockServer.close(resolve));
 }
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);

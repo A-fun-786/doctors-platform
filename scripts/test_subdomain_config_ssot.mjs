@@ -27,8 +27,8 @@ function loadComponent(relPath, mocks = {}) {
     if (id === "lucide-react") return lucideReact;
     return nodeRequire(id);
   };
-  const fn = new Function("exports", "require", "module", outputText);
-  fn(mod.exports, customRequire, mod);
+  const fn = new Function("exports", "require", "module", "React", outputText);
+  fn(mod.exports, customRequire, mod, mocks.react || React);
   return mod.exports;
 }
 
@@ -395,6 +395,7 @@ await testCase("test_staff_utils_and_reset_domain_fallback_zero_import", async (
 const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "app/apex-dashboard-not-found/page.tsx",
   "app/tenant-not-found/page.tsx",
+  "app/service-unavailable/page.tsx",
   "app/onboarding/page.tsx",
   "app/portal/page.tsx",
   "app/auth/handoff/page.tsx",
@@ -431,6 +432,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
 const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "app/apex-dashboard-not-found/page.tsx",
   "app/tenant-not-found/page.tsx",
+  "app/service-unavailable/page.tsx",
   "app/portal/page.tsx",
   "app/auth/handoff/page.tsx",
   "app/tenant-site/[slug]/layout.tsx",
@@ -686,6 +688,48 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
   // Staff cannot render ClinicSubdomainSection
   const subStaffHtml = renderSubdomainAvailable({ currentSlug: "apollo", isStaff: true });
   assert.equal(subStaffHtml, "");
+});
+
+await testCase("test_service_unavailable_page_ssot_and_internal_block", async () => {
+  const src = fs.readFileSync(path.join(root, "app/service-unavailable/page.tsx"), "utf8");
+  assert.ok(!/\bfetch\s*\(|resolveEdgeTenant/.test(src), "service-unavailable page must make zero backend fetches");
+  assert.ok(src.includes("bg-hospital-surface") && src.includes("bg-brand-600"));
+
+  const rebrandConfig = {
+    BRAND_CONFIG: {
+      name: "RebrandMed Health",
+      formatMetaTitle: (t) => (t ? `${t} - RebrandMed Health` : "RebrandMed Health"),
+    },
+  };
+  const mod = loadComponent("app/service-unavailable/page.tsx", {
+    "next/link": {
+      __esModule: true,
+      default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+    },
+    "@/config/brand.config": rebrandConfig,
+    "@/components/brand/BrandLogo": {
+      __esModule: true,
+      default: () => React.createElement("div", { "data-testid": "brand-logo" }, "RebrandMed Health"),
+    },
+  });
+  assert.equal(mod.metadata.title, "Service Temporarily Unavailable - RebrandMed Health");
+  assert.deepEqual(mod.metadata.robots, { index: false, follow: false });
+
+  const html = renderToStaticMarkup(React.createElement(mod.default));
+  assert.ok(html.includes("RebrandMed Health"));
+  assert.ok(!HARDCODED_BRAND_RE.test(html));
+  assert.ok(!HARDCODED_PALETTE_RE.test(html));
+
+  const edgeMod = loadTsModule("lib/tenant-edge.ts");
+  assert.ok(edgeMod.INTERNAL_ONLY_PATH_PREFIXES.includes("/service-unavailable"));
+  const directHit = await edgeMod.evaluateEdgeRequest({
+    rawHost: "gosmartclinic.com",
+    pathname: "/service-unavailable",
+    protocol: "https",
+  });
+  assert.equal(directHit.action, "rewrite");
+  assert.equal(directHit.status, 404);
+  assert.equal(directHit.target, "/tenant-not-found");
 });
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);
