@@ -137,3 +137,22 @@ Approved plan: `docs/features/p1-high-priority-launch-risks/00_execution_plan.md
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_maintenance_cleanup_under_postgres_app_user_rls`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Post-Sync Verify (develop moved) (Round 5: PASS)
+- Detailed report: `docs/features/p1-high-priority-launch-risks/post_sync_verify.md`
+- Summary: Post-sync verification for p1-high-priority-launch-risks after merging develop (36df3a4 into f27e594, HEAD 5c3dff3) passed with zero regressions or semantic conflicts. Backend pytest (555 passed, 4 skipped PostgreSQL-only tests in local SQLite mode), ruff check, full npm test suite, tsc --noEmit, next lint, next build (21/21 static pages, 87.3 kB middleware), check_release_branches.sh, and git diff --check all passed. Documented in docs/features/p1-high-priority-launch-risks/post_sync_verify.md.
+- Tests executed:
+  - [passed (555 passed, 4 skipped: 1 Postgres-only migration test and 3 RLS_APP_DATABASE_URL/TEST_POSTGRES_URL tests)] `backend/tests` (pytest)
+  - [passed] `backend` (ruff)
+  - [passed (all suites exited 0; test_subdomain_config_ssot 14/14, test_subdomain_middleware 22/22, test_subdomain_auth_ui 8/8, test_verify_edge_proxy_upstream_host 8/8, test_legal_pages 8/8, test_public_isr_revalidation 5/5)] `package.json#test` (npm test)
+  - [passed] `tsconfig.json` (tsc)
+  - [passed] `npm run lint` (next lint)
+  - [passed (21/21 static pages, Middleware 87.3 kB)] `npm run build` (next build)
+  - [passed] `scripts/check_release_branches.sh` (bash)
+  - [passed] `HEAD` (git diff --check)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_maintenance_cleanup_under_postgres_app_user_rls`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
