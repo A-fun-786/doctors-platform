@@ -64,6 +64,14 @@ export const BRAND_CONFIG = {
     ],
   }),
 
+  // Canonical Contact Emails (Single Source of Truth)
+  contact: {
+    supportEmail:
+      (process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "").trim() || `support@${brandSlug}.com`,
+    privacyEmail:
+      (process.env.NEXT_PUBLIC_PRIVACY_EMAIL || "").trim() || `privacy@${brandSlug}.com`,
+  },
+
   // Dynamic UI Strings
   poweredBy: `Powered by ${PRIMARY_BRAND_NAME}`,
   backToHome: `Back to ${PRIMARY_BRAND_NAME} Home`,

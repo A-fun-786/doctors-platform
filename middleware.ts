@@ -64,6 +64,8 @@ export async function middleware(request: NextRequest) {
   } else if (decision.action === "rewrite") {
     let dest: URL;
     if (decision.isBackendProxy) {
+      // Strip incoming frontend Host so Vercel Edge sets upstream Host/:authority from `dest`
+      requestHeaders.delete("host");
       dest = new URL(decision.target);
     } else {
       dest = request.nextUrl.clone();

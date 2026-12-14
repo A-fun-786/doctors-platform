@@ -27,7 +27,6 @@ const connectSrcList = [
   "https://api.gosmartclinic.com",
   "https://accounts.google.com",
   "https://*.sentry.io",
-  "https://backend-production-b26c.up.railway.app",
   ...(apiUrl && !apiUrl.includes("localhost") && !apiUrl.includes("127.0.0.1") ? [apiUrl] : []),
   ...(isProd ? [] : ["https://*.railway.app", "http://127.0.0.1:8000", "http://localhost:8000"]),
 ];

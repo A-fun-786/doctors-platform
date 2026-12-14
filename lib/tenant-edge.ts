@@ -542,6 +542,8 @@ const APEX_KNOWN_PATHS = new Set([
   "/login",
   "/verify-email",
   "/portal",
+  "/privacy",
+  "/terms",
   "/auth/forgot-password",
   "/auth/reset-password",
   "/auth/handoff",
@@ -722,7 +724,7 @@ export async function evaluateEdgeRequest(
       target: `${backendUrl}${proxyPath}${search}`,
       isBackendProxy: true,
       injectRequestHeaders,
-      stripRequestHeaders,
+      stripRequestHeaders: [...stripRequestHeaders, "host"],
       responseHeaders,
     };
   }
@@ -807,7 +809,7 @@ export async function evaluateEdgeRequest(
       };
     }
 
-    if (APEX_KNOWN_PATHS.has(pathname)) {
+    if (APEX_KNOWN_PATHS.has(collapsedPathLower)) {
       return {
         action: "next",
         target: `${rawPathname}${search}`,
@@ -884,6 +886,16 @@ export async function evaluateEdgeRequest(
   }
 
   const resolvedSlug = resolved.slug || classification.slug!;
+
+  if (collapsedPathLower === "/privacy" || collapsedPathLower === "/terms") {
+    return {
+      action: "redirect",
+      target: `${apexOrigin}${collapsedPathLower}${search}`,
+      status: 307,
+      stripRequestHeaders,
+      responseHeaders,
+    };
+  }
 
   if (resolved.status === "suspended") {
     if (pathname === "/register") {

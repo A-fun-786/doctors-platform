@@ -33,16 +33,26 @@ setup_logging()
 init_sentry()
 
 logger = get_logger("http")
-settings = get_settings()
+_MODULE_SETTINGS = get_settings()
+settings = _MODULE_SETTINGS
 
-is_production = settings.ENVIRONMENT.lower() == "production"
+is_production = (settings.ENVIRONMENT or "").strip().lower() == "production"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and graceful shutdown."""
-    active_settings = get_settings()
+    active_settings = settings if settings is not _MODULE_SETTINGS else get_settings()
     env_lower = (active_settings.ENVIRONMENT or "").lower().strip()
+    if env_lower in {"production", "staging"}:
+        from app.core.database import engine
+        from app.core.db_roles import verify_runtime_rls_role
+
+        verify_runtime_rls_role(
+            engine,
+            allow_bypass=bool(getattr(active_settings, "ALLOW_BYPASSRLS_RUNTIME_ROLE", False)),
+        )
+
     if env_lower == "production":
         if active_settings.STORAGE_BACKEND.lower() == "local":
             logger.warning(
@@ -60,17 +70,18 @@ async def lifespan(app: FastAPI):
                 message="SENTRY_DSN is not configured in production; centralized error tracking is disabled.",
             )
     if env_lower in {"production", "staging"}:
-        if int(getattr(active_settings, "TRUSTED_PROXY_COUNT", 0) or 0) < 2:
+        trusted_proxy_count = int(getattr(active_settings, "TRUSTED_PROXY_COUNT", 0) or 0)
+        if trusted_proxy_count < 2:
             logger.warning(
                 "production_low_trusted_proxy_count",
-                trusted_proxy_count=active_settings.TRUSTED_PROXY_COUNT,
+                trusted_proxy_count=trusted_proxy_count,
                 environment=env_lower,
                 message=(
                     "TRUSTED_PROXY_COUNT is below 2; in Browser -> Vercel Edge -> Railway deployments "
                     "multiple end users behind the same Edge PoP may share one rate-limit bucket."
                 ),
             )
-        if not (active_settings.INTERNAL_MAINTENANCE_SECRET or "").strip():
+        if not (getattr(active_settings, "INTERNAL_MAINTENANCE_SECRET", "") or "").strip():
             logger.warning(
                 "production_maintenance_secret_missing",
                 environment=env_lower,

@@ -83,7 +83,7 @@ flowchart LR
    - **Host:** `ep-cool-dream-b433f1sa.c-6.us-east-2.aws.neon.tech`
    - **Default DB:** `neondb`
 2. **Schema Migration Execution (Alembic `001`–`031`):**
-   - Run migrations using the **direct owner connection (`DIRECT_DATABASE_URL`)** (never PgBouncer `-pooler` or `app_user`), because migrations `030_enable_postgres_rls` and `031_rls_cross_tenant_helpers` require `SUPERUSER` / `BYPASSRLS` to enable `FORCE ROW LEVEL SECURITY` and install `SECURITY DEFINER` cross-tenant helper functions (`rls_staff_login_email_exists`, `rls_conflicting_staff_usernames`).
+   - Run migrations using the **direct owner connection (`MIGRATION_DATABASE_URL`)** (never PgBouncer `-pooler` or `app_user`), because migrations `030_enable_postgres_rls` and `031_rls_cross_tenant_helpers` require `SUPERUSER` / `BYPASSRLS` to enable `FORCE ROW LEVEL SECURITY` and install `SECURITY DEFINER` cross-tenant helper functions (`rls_staff_login_email_exists`, `rls_conflicting_staff_usernames`).
    - `alembic/env.py` automatically creates/widens `alembic_version.version_num` to `VARCHAR(128)` on PostgreSQL to prevent revision ID length truncation.
    - Notable milestone migrations across `001`–`031`:
      - `001`–`013`: Foundation, auth providers, onboarding, appointments & active-slot partial unique index, working hours, email verification, password reset, `token_version`.
@@ -157,9 +157,9 @@ flowchart LR
 
 ### 2. SQLAlchemy Dialect Driver Matching
 * **Problem:** Standard `postgresql://` URIs cause SQLAlchemy to invoke `psycopg2`. The codebase uses the modern `psycopg` (v3).
-* **Resolution:** Formatted the connection URI to explicitly specify the driver dialect:
+* **Resolution:** Formatted the connection URI to explicitly specify the driver dialect (using the least-privilege `app_user` role via `-pooler` for runtime traffic, and `neondb_owner` strictly for out-of-band `MIGRATION_DATABASE_URL`):
   ```
-  postgresql+psycopg://neondb_owner:...@ep-cool-dream-b433f1sa.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require
+  postgresql+psycopg://app_user:...@ep-cool-dream-b433f1sa-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require
   ```
 
 ### 3. Pydantic Production Validation Enforcement
@@ -187,9 +187,10 @@ flowchart LR
 | Variable | Value / Format | Purpose |
 |---|---|---|
 | `ENVIRONMENT` | `production` (or `staging`) | Enables production security policies, strict validation, and `TRUSTED_PROXY_COUNT=2` default |
-| `DATABASE_URL` | `postgresql+psycopg://app_user:<redacted>@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require` | Runtime connection as non-owner `app_user` (`NOBYPASSRLS`) via Neon PgBouncer `-pooler` |
-| `DIRECT_DATABASE_URL` | `postgresql+psycopg://neondb_owner:<redacted>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require` | Direct non-pooler owner URI used only in CI/CD / operator migrations (`alembic upgrade head` `001`–`031`) |
-| `RUN_MIGRATIONS_ON_STARTUP` | `false` | Prevents multi-replica startup migration races and `app_user` DDL permission failures |
+| `DATABASE_URL` | `postgresql+psycopg://app_user:<redacted>@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require` | Runtime connection to Neon PostgreSQL using least-privilege `app_user` (`NOBYPASSRLS`) via PgBouncer `-pooler` (never use `neondb_owner` at runtime) |
+| `MIGRATION_DATABASE_URL` | `postgresql+psycopg://neondb_owner:<redacted>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require` | Direct non-pooler owner URI used only in CI/CD / operator migrations (`alembic upgrade head` `001`–`031`); never attach to runtime Railway containers |
+| `RUN_MIGRATIONS_ON_STARTUP` | `false` | Disables container-boot `alembic upgrade head` (matches `backend/Dockerfile` default); prevents multi-replica races and `app_user` DDL failures |
+| `ALLOW_BYPASSRLS_RUNTIME_ROLE` | `false` | Fail-closed startup guard (`app/main.py`) rejecting `SUPERUSER`/`BYPASSRLS` runtime roles; set `true` only temporarily during staged cutover |
 | `DB_POOL_SIZE` | `10` | SQLAlchemy persistent pool size per worker (recommended with Neon `-pooler`) |
 | `DB_MAX_OVERFLOW` | `10` | SQLAlchemy burst overflow connections per worker (recommended with Neon `-pooler`) |
 | `DB_POOL_TIMEOUT` | `10` | Fail-fast pool checkout timeout (seconds) to avoid worker stalls |
@@ -300,8 +301,8 @@ railway logs --service backend
 # Check backend health through Vercel Edge
 curl -s https://gosmartclinic.com/api/v1/health
 
-# Run migrations as direct owner (never via -pooler or app_user)
-DATABASE_URL="$DIRECT_DATABASE_URL" python3 -m alembic upgrade head
+# Run migrations out-of-band before deploying new replicas (uses direct neondb_owner role via MIGRATION_DATABASE_URL, never runtime app_user)
+(cd backend && MIGRATION_DATABASE_URL="postgresql+psycopg://neondb_owner:<password>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require" python3 -m alembic upgrade head)
 
 # Verify release branch alignment (develop -> main -> production)
 ./scripts/check_release_branches.sh --verify-reconciled

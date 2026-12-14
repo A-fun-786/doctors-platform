@@ -1,9 +1,56 @@
-"""Comprehensive tests for subdomain host-only cookies, JWT scope/tenant isolation, CSRF, and logout (Phase 1)."""
+"""Comprehensive tests for subdomain host-only cookies, JWT scope/tenant isolation, CSRF, and logout."""
+from contextlib import contextmanager
 from http.cookies import SimpleCookie
 
+from fastapi import Request
+
 from app.core.config import get_settings
+from app.core.host_context import build_host_context, classify_hostname
+from app.core.rate_limit import limiter
 from app.core.security import decode_access_token, hash_refresh_token
 from app.models.refresh_token import RefreshToken
+
+
+_TEST_PROXY_SECRET = "edge-proxy-secret-min-32-characters"
+
+
+@contextmanager
+def _isolated_proxy_env(
+    monkeypatch,
+    *,
+    base_domain: str = "gosmartclinic.com",
+    proxy_secret: str = _TEST_PROXY_SECRET,
+    cookie_secure: str = "true",
+    environment: str = "test",
+    cors_origins: str = "http://localhost:3000",
+    frontend_url: str = "http://localhost:3000",
+    cookie_domain: str = "",
+    cookie_samesite: str = "lax",
+):
+    monkeypatch.setenv("TENANT_BASE_DOMAIN", base_domain)
+    monkeypatch.setenv("PROXY_SHARED_SECRET", proxy_secret)
+    monkeypatch.setenv("COOKIE_SECURE", cookie_secure)
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("CORS_ORIGINS", cors_origins)
+    monkeypatch.setenv("FRONTEND_URL", frontend_url)
+    monkeypatch.setenv("COOKIE_DOMAIN", cookie_domain)
+    monkeypatch.setenv("COOKIE_SAMESITE", cookie_samesite)
+    get_settings.cache_clear()
+    try:
+        yield
+    finally:
+        for key in (
+            "TENANT_BASE_DOMAIN",
+            "PROXY_SHARED_SECRET",
+            "COOKIE_SECURE",
+            "ENVIRONMENT",
+            "CORS_ORIGINS",
+            "FRONTEND_URL",
+            "COOKIE_DOMAIN",
+            "COOKIE_SAMESITE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        get_settings.cache_clear()
 
 
 def _extract_cookies(response) -> dict[str, dict[str, str]]:
@@ -327,3 +374,492 @@ def test_google_subdomain_owner_constraint_and_refresh_scope_isolation_and_logou
     finally:
         monkeypatch.delenv("PROXY_SHARED_SECRET", raising=False)
         get_settings.cache_clear()
+
+
+def test_proxied_subdomain_requests_succeed_with_railway_upstream_host(client, db_session, monkeypatch):
+    """
+    When Edge middleware strips client `Host` on /api/v1/* rewrites, Railway delivers
+    `Host: api.gosmartclinic.com` or `Host: <service>.up.railway.app` while tenant identity
+    is carried in `X-GSC-Tenant-Host` + `X-GSC-Proxy-Secret`.
+    """
+    with _isolated_proxy_env(monkeypatch, base_domain="gosmartclinic.com"):
+        apex_hdr = {
+            "Host": "api.gosmartclinic.com",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "gosmartclinic.com",
+        }
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": "railway.sub@clinic.com", "password": "StrongPassword123!", "full_name": "Dr. Apollo"},
+            headers=apex_hdr,
+        )
+        assert reg.status_code == 201
+        portal_tok = reg.json()["access_token"]
+        onb = client.post(
+            "/api/v1/owner/onboarding",
+            json={
+                "clinic_name": "Apollo Clinic",
+                "location": "Pune",
+                "clinic_phone": "+91 98765 00000",
+                "slug": "apollo",
+            },
+            headers={"Authorization": f"Bearer {portal_tok}", **apex_hdr},
+        )
+        assert onb.status_code == 200
+        assert onb.json()["clinic_url"] == "https://apollo.gosmartclinic.com"
+        client.cookies.clear()
+
+        for upstream_host in ("api.gosmartclinic.com", "backend-production.up.railway.app"):
+            sub_hdr = {
+                "Host": upstream_host,
+                "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+                "X-GSC-Tenant-Host": "apollo.gosmartclinic.com",
+            }
+            branding = client.get("/api/v1/public/tenant-branding", headers=sub_hdr)
+            assert branding.status_code == 200, branding.text
+            assert branding.json()["slug"] == "apollo"
+            assert branding.json()["clinic_name"] == "Apollo Clinic"
+
+            pub_profile = client.get("/api/v1/public/tenants/apollo", headers=sub_hdr)
+            assert pub_profile.status_code == 200, pub_profile.text
+            assert pub_profile.json()["slug"] == "apollo"
+
+            client.cookies.clear()
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"email": "railway.sub@clinic.com", "password": "StrongPassword123!", "login_tab": "owner"},
+                headers=sub_hdr,
+            )
+            assert login.status_code == 200, login.text
+            cookies = _extract_cookies(login)
+            assert "__Host-access_token" in cookies
+            assert "__Host-refresh_token" in cookies
+            assert cookies["__Host-access_token"]["secure"] is True
+
+            # Use HttpOnly cookies only (no Authorization Bearer header) to exercise cookie auth + CSRF
+            client.cookies.clear()
+            client.cookies.set("__Host-access_token", cookies["__Host-access_token"]["value"], path="/")
+            client.cookies.set("__Host-refresh_token", cookies["__Host-refresh_token"]["value"], path="/")
+
+            me = client.get("/api/v1/auth/me", headers=sub_hdr)
+            assert me.status_code == 200, me.text
+
+            csrf_headers = {**sub_hdr, "Origin": "https://apollo.gosmartclinic.com"}
+            prof = client.put(
+                "/api/v1/doctor/profile",
+                json={"bio": f"Updated via {upstream_host}"},
+                headers=csrf_headers,
+            )
+            assert prof.status_code == 200, prof.text
+            assert prof.json()["bio"] == f"Updated via {upstream_host}"
+
+            refresh = client.post("/api/v1/auth/refresh", headers=csrf_headers)
+            assert refresh.status_code == 200, refresh.text
+            assert refresh.json()["refreshed"] is True
+
+            # Update cookies with rotated tokens for Referer-only & cookie-CSRF logout checks
+            rotated_cookies = _extract_cookies(refresh)
+            client.cookies.clear()
+            client.cookies.set("__Host-access_token", rotated_cookies["__Host-access_token"]["value"], path="/")
+            client.cookies.set("__Host-refresh_token", rotated_cookies["__Host-refresh_token"]["value"], path="/")
+
+            # Valid Referer (without Origin) for verified X-GSC-Tenant-Host succeeds
+            prof_ref = client.put(
+                "/api/v1/doctor/profile",
+                json={"bio": f"Referer via {upstream_host}"},
+                headers={**sub_hdr, "Referer": "https://apollo.gosmartclinic.com/dashboard"},
+            )
+            assert prof_ref.status_code == 200, prof_ref.text
+
+            # Cookie-authenticated logout under Railway Host + CSRF Origin succeeds and revokes tokens
+            logout_res = client.post("/api/v1/auth/logout", headers=csrf_headers)
+            assert logout_res.status_code == 200, logout_res.text
+            cleared = _extract_cookies(logout_res)
+            assert cleared["__Host-access_token"]["value"] == ""
+            assert cleared["__Host-refresh_token"]["value"] == ""
+            assert db_session.query(RefreshToken).filter(RefreshToken.revoked_at.is_(None)).count() == 0
+
+    # Also verify staging domain + .up.railway.app Host compatibility
+    with _isolated_proxy_env(monkeypatch, base_domain="staging.gosmartclinic.com"):
+        staging_hdr = {
+            "Host": "backend-staging.up.railway.app",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "apollo.staging.gosmartclinic.com",
+        }
+        client.cookies.clear()
+        branding = client.get("/api/v1/public/tenant-branding", headers=staging_hdr)
+        assert branding.status_code == 200, branding.text
+        assert branding.json()["slug"] == "apollo"
+
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "railway.sub@clinic.com", "password": "StrongPassword123!", "login_tab": "owner"},
+            headers=staging_hdr,
+        )
+        assert login.status_code == 200, login.text
+        cookies = _extract_cookies(login)
+        client.cookies.clear()
+        client.cookies.set("__Host-access_token", cookies["__Host-access_token"]["value"], path="/")
+        prof = client.put(
+            "/api/v1/doctor/profile",
+            json={"bio": "Updated via staging"},
+            headers={**staging_hdr, "Origin": "https://apollo.staging.gosmartclinic.com"},
+        )
+        assert prof.status_code == 200, prof.text
+
+
+def test_proxied_apex_requests_succeed_with_railway_upstream_host(client, db_session, monkeypatch):
+    """
+    Apex owner-portal auth, onboarding, cookie auth, and CSRF must resolve `kind == 'apex'`
+    strictly from `X-GSC-Tenant-Host` even when Railway sets `Host: api.gosmartclinic.com`
+    or `Host: backend-production.up.railway.app`.
+    """
+    with _isolated_proxy_env(monkeypatch, base_domain="gosmartclinic.com"):
+        cfg = get_settings()
+        assert "https://gosmartclinic.com" not in cfg.CORS_ORIGINS
+        assert "https://www.gosmartclinic.com" not in cfg.CORS_ORIGINS
+
+        apex_api_hdr = {
+            "Host": "api.gosmartclinic.com",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "gosmartclinic.com",
+        }
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": "railway.apex@clinic.com", "password": "StrongPassword123!", "full_name": "Dr. Apex"},
+            headers=apex_api_hdr,
+        )
+        assert reg.status_code == 201, reg.text
+        cookies = _extract_cookies(reg)
+        assert "__Host-access_token" in cookies
+        assert "__Host-refresh_token" in cookies
+
+        client.cookies.clear()
+        client.cookies.set("__Host-access_token", cookies["__Host-access_token"]["value"], path="/")
+        client.cookies.set("__Host-refresh_token", cookies["__Host-refresh_token"]["value"], path="/")
+
+        portal = client.get("/api/v1/owner/portal", headers=apex_api_hdr)
+        assert portal.status_code == 200, portal.text
+
+        csrf_apex_hdr = {**apex_api_hdr, "Origin": "https://gosmartclinic.com"}
+        onb = client.post(
+            "/api/v1/owner/onboarding",
+            json={
+                "clinic_name": "Apex Care",
+                "location": "Bengaluru",
+                "clinic_phone": "+91 98765 11111",
+                "slug": "apex-care",
+            },
+            headers=csrf_apex_hdr,
+        )
+        assert onb.status_code == 200, onb.text
+        assert onb.json()["clinic_url"] == "https://apex-care.gosmartclinic.com"
+
+        railway_apex_hdr = {
+            "Host": "backend-production.up.railway.app",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "gosmartclinic.com",
+            "Origin": "https://gosmartclinic.com",
+        }
+        svc = client.patch(
+            "/api/v1/owner/services",
+            json={"service_video_consultation": False},
+            headers=railway_apex_hdr,
+        )
+        assert svc.status_code == 200, svc.text
+        assert svc.json()["service_video_consultation"] is False
+
+        refresh = client.post("/api/v1/auth/refresh", headers=csrf_apex_hdr)
+        assert refresh.status_code == 200, refresh.text
+        assert refresh.json()["refreshed"] is True
+
+        www_portal = client.get(
+            "/api/v1/owner/portal",
+            headers={
+                "Host": "api.gosmartclinic.com",
+                "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+                "X-GSC-Tenant-Host": "www.gosmartclinic.com",
+            },
+        )
+        assert www_portal.status_code == 200, www_portal.text
+
+        www_svc = client.patch(
+            "/api/v1/owner/services",
+            json={"service_video_consultation": True},
+            headers={
+                "Host": "api.gosmartclinic.com",
+                "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+                "X-GSC-Tenant-Host": "www.gosmartclinic.com",
+                "Origin": "https://www.gosmartclinic.com",
+            },
+        )
+        assert www_svc.status_code == 200, www_svc.text
+        assert www_svc.json()["service_video_consultation"] is True
+
+
+def test_railway_upstream_host_fails_closed_without_valid_proxy_secret_or_tenant_host(client, db_session, monkeypatch):
+    """
+    With Railway upstream `Host: api.gosmartclinic.com`:
+    (a) missing or wrong `X-GSC-Proxy-Secret` fails closed with 403;
+    (b) missing/empty `X-GSC-Tenant-Host` classifies `api.gosmartclinic.com` (and `*.up.railway.app`)
+        as `unknown` (never apex or clinic subdomain) and is rejected across tenant & owner routes;
+    (c) untrusted `Origin: https://evil.com` on cookie-authenticated mutations fails closed with 403.
+    """
+    with _isolated_proxy_env(monkeypatch, base_domain="gosmartclinic.com"):
+        cfg = get_settings()
+        assert classify_hostname("api.gosmartclinic.com", cfg) == ("unknown", "api.gosmartclinic.com", None)
+        assert classify_hostname("admin.gosmartclinic.com", cfg) == ("unknown", "admin.gosmartclinic.com", None)
+        assert classify_hostname("backend-production.up.railway.app", cfg) == (
+            "unknown",
+            "backend-production.up.railway.app",
+            None,
+        )
+
+        apex_hdr = {
+            "Host": "api.gosmartclinic.com",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "gosmartclinic.com",
+        }
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": "failclosed@clinic.com", "password": "StrongPassword123!", "full_name": "Dr. Guard"},
+            headers=apex_hdr,
+        )
+        assert reg.status_code == 201
+        portal_tok = reg.json()["access_token"]
+        onb = client.post(
+            "/api/v1/owner/onboarding",
+            json={
+                "clinic_name": "Apollo Guard",
+                "location": "Pune",
+                "clinic_phone": "+91 98765 22222",
+                "slug": "apollo",
+            },
+            headers={"Authorization": f"Bearer {portal_tok}", **apex_hdr},
+        )
+        assert onb.status_code == 200
+
+        # Verify second clinic ("fortis") for cross-tenant replay tests with Railway upstream Host
+        reg_b = client.post(
+            "/api/v1/auth/register",
+            json={"email": "fortis.guard@clinic.com", "password": "StrongPassword123!", "full_name": "Dr. Fortis"},
+            headers=apex_hdr,
+        )
+        assert reg_b.status_code == 201
+        portal_b_tok = reg_b.json()["access_token"]
+        onb_b = client.post(
+            "/api/v1/owner/onboarding",
+            json={
+                "clinic_name": "Fortis Guard",
+                "location": "Mumbai",
+                "clinic_phone": "+91 98765 33333",
+                "slug": "fortis",
+            },
+            headers={"Authorization": f"Bearer {portal_b_tok}", **apex_hdr},
+        )
+        assert onb_b.status_code == 200
+
+        sub_hdr = {
+            "Host": "api.gosmartclinic.com",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "apollo.gosmartclinic.com",
+        }
+        fortis_hdr = {
+            "Host": "api.gosmartclinic.com",
+            "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+            "X-GSC-Tenant-Host": "fortis.gosmartclinic.com",
+        }
+        client.cookies.clear()
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "failclosed@clinic.com", "password": "StrongPassword123!", "login_tab": "owner"},
+            headers=sub_hdr,
+        )
+        assert login.status_code == 200
+        tenant_tok = login.json()["access_token"]
+        cookies = _extract_cookies(login)
+
+        # (a) Missing or wrong X-GSC-Proxy-Secret -> 403 Forbidden
+        for bad_secret_hdr in (
+            {"Host": "api.gosmartclinic.com", "X-GSC-Tenant-Host": "apollo.gosmartclinic.com"},
+            {
+                "Host": "api.gosmartclinic.com",
+                "X-GSC-Tenant-Host": "apollo.gosmartclinic.com",
+                "X-GSC-Proxy-Secret": "wrong-proxy-secret",
+            },
+        ):
+            assert client.get("/api/v1/public/tenant-branding", headers=bad_secret_hdr).status_code == 403
+            assert (
+                client.post(
+                    "/api/v1/auth/login",
+                    json={"email": "failclosed@clinic.com", "password": "StrongPassword123!", "login_tab": "owner"},
+                    headers=bad_secret_hdr,
+                ).status_code
+                == 403
+            )
+            assert (
+                client.get(
+                    "/api/v1/owner/portal",
+                    headers={"Authorization": f"Bearer {portal_tok}", **bad_secret_hdr},
+                ).status_code
+                == 403
+            )
+
+        # Wrong X-GSC-Proxy-Secret on tenant operational route also fails closed with 403
+        assert (
+            client.get(
+                "/api/v1/staff",
+                headers={
+                    "Authorization": f"Bearer {tenant_tok}",
+                    "Host": "api.gosmartclinic.com",
+                    "X-GSC-Tenant-Host": "apollo.gosmartclinic.com",
+                    "X-GSC-Proxy-Secret": "wrong-proxy-secret",
+                },
+            ).status_code
+            == 403
+        )
+
+        # Cookie-auth mutation without X-GSC-Proxy-Secret must also fail closed (403 CSRF)
+        client.cookies.clear()
+        client.cookies.set("__Host-access_token", cookies["__Host-access_token"]["value"], path="/")
+        client.cookies.set("__Host-refresh_token", cookies["__Host-refresh_token"]["value"], path="/")
+        assert (
+            client.put(
+                "/api/v1/doctor/profile",
+                json={"bio": "No secret"},
+                headers={
+                    "Host": "api.gosmartclinic.com",
+                    "X-GSC-Tenant-Host": "apollo.gosmartclinic.com",
+                    "Origin": "https://apollo.gosmartclinic.com",
+                },
+            ).status_code
+            == 403
+        )
+
+        # (b) Valid X-GSC-Proxy-Secret + missing/empty X-GSC-Tenant-Host -> ALWAYS classified unknown
+        #     even if incoming Host is api.gosmartclinic.com, gosmartclinic.com, backend.*, or testserver.
+        for fallback_host in (
+            "api.gosmartclinic.com",
+            "backend-production.up.railway.app",
+            "gosmartclinic.com",
+            "backend.gosmartclinic.com",
+            "testserver",
+        ):
+            scope = {
+                "type": "http",
+                "headers": [
+                    (b"host", fallback_host.encode("utf-8")),
+                    (b"x-gsc-proxy-secret", _TEST_PROXY_SECRET.encode("utf-8")),
+                ],
+            }
+            ctx = build_host_context(Request(scope), db_session, settings_obj=cfg, require_proxy_when_configured=True)
+            assert ctx.is_proxied is True
+            assert ctx.kind == "unknown"
+            assert ctx.hostname == ""
+            assert ctx.tenant is None
+
+        for missing_tenant_hdr in (
+            {"Host": "api.gosmartclinic.com", "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET},
+            {
+                "Host": "api.gosmartclinic.com",
+                "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET,
+                "X-GSC-Tenant-Host": "",
+            },
+            {"Host": "backend-production.up.railway.app", "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET},
+            {"Host": "gosmartclinic.com", "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET},
+            {"Host": "backend.gosmartclinic.com", "X-GSC-Proxy-Secret": _TEST_PROXY_SECRET},
+        ):
+            limiter.reset()
+            assert client.get("/api/v1/public/tenant-branding", headers=missing_tenant_hdr).status_code == 404
+            assert client.get("/api/v1/public/tenants/apollo", headers=missing_tenant_hdr).status_code == 400
+            assert (
+                client.post(
+                    "/api/v1/auth/login",
+                    json={"email": "failclosed@clinic.com", "password": "StrongPassword123!", "login_tab": "owner"},
+                    headers=missing_tenant_hdr,
+                ).status_code
+                == 404
+            )
+            assert (
+                client.get(
+                    "/api/v1/staff",
+                    headers={"Authorization": f"Bearer {tenant_tok}", **missing_tenant_hdr},
+                ).status_code
+                == 401
+            )
+            assert (
+                client.get(
+                    "/api/v1/owner/portal",
+                    headers={"Authorization": f"Bearer {portal_tok}", **missing_tenant_hdr},
+                ).status_code
+                in (401, 403)
+            )
+
+        # (c) Cross-tenant Bearer + Cookie replay with Host: api.gosmartclinic.com -> 401
+        assert (
+            client.get(
+                "/api/v1/staff",
+                headers={"Authorization": f"Bearer {tenant_tok}", **fortis_hdr},
+            ).status_code
+            == 401
+        )
+        assert client.get("/api/v1/auth/me", headers=fortis_hdr).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/auth/refresh",
+                headers={**fortis_hdr, "Origin": "https://fortis.gosmartclinic.com"},
+            ).status_code
+            == 401
+        )
+
+        # (d) Untrusted Origin, Sec-Fetch-Site: cross-site, and malicious Referer on cookie mutations -> 403
+        # Re-set cookies since bad refresh above cleared cookies on the 401 response
+        client.cookies.clear()
+        client.cookies.set("__Host-access_token", cookies["__Host-access_token"]["value"], path="/")
+        client.cookies.set("__Host-refresh_token", cookies["__Host-refresh_token"]["value"], path="/")
+
+        for bad_origin in ("https://evil.com", "https://fortis.gosmartclinic.com"):
+            assert (
+                client.put(
+                    "/api/v1/doctor/profile",
+                    json={"bio": "Evil origin"},
+                    headers={**sub_hdr, "Origin": bad_origin},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/auth/refresh",
+                    headers={**sub_hdr, "Origin": bad_origin},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/auth/logout",
+                    headers={**sub_hdr, "Origin": bad_origin},
+                ).status_code
+                == 403
+            )
+
+        for bad_csrf_hdr in (
+            {**sub_hdr, "Sec-Fetch-Site": "cross-site"},
+            {**sub_hdr, "Sec-Fetch-Site": "cross-site", "Origin": "https://apollo.gosmartclinic.com"},
+            {**sub_hdr, "Referer": "https://evil.com/phish"},
+            {**sub_hdr, "Referer": "https://fortis.gosmartclinic.com/dashboard"},
+        ):
+            assert (
+                client.put(
+                    "/api/v1/doctor/profile",
+                    json={"bio": "Cross-site blocked"},
+                    headers=bad_csrf_hdr,
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/auth/logout",
+                    headers=bad_csrf_hdr,
+                ).status_code
+                == 403
+            )

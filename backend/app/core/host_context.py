@@ -88,7 +88,7 @@ def classify_hostname(
     suffix = f".{base}"
     if norm.endswith(suffix):
         sub = norm[: -len(suffix)]
-        if sub and "." not in sub and sub != "www":
+        if sub and "." not in sub and sub not in {"www", "api", "admin"}:
             return "subdomain", norm, sub
 
     return "unknown", norm, None
@@ -207,8 +207,11 @@ def extract_verified_proxy_host(
     Validate `X-GSC-Proxy-Secret` and extract the effective tenant hostname.
     - Whenever `X-GSC-Proxy-Secret` is supplied and `PROXY_SHARED_SECRET` is configured,
       a mismatch raises 403 immediately.
-    - When `require_proxy_when_configured=True` (used on `/api/v1/auth/*` and `/api/v1/public/tenant-branding`),
-      missing `X-GSC-Proxy-Secret` while `PROXY_SHARED_SECRET` is configured raises 403.
+    - When `require_proxy_when_configured=True` (used on `/api/v1/auth/*`, `/api/v1/owner/*`,
+      and `/api/v1/public/tenant-branding`), missing `X-GSC-Proxy-Secret` while
+      `PROXY_SHARED_SECRET` is configured raises 403.
+    - When `PROXY_SHARED_SECRET` is configured and verified, tenant identity comes strictly
+      from `X-GSC-Tenant-Host` (never falling back to the incoming `Host` header).
     """
     cfg = settings_obj or get_settings()
     expected = (cfg.PROXY_SHARED_SECRET or "").strip()
@@ -229,8 +232,7 @@ def extract_verified_proxy_host(
                     detail="Direct unproxied requests are not permitted.",
                 )
             return "", False
-        effective = tenant_host_hdr or (request.headers.get("host") or "").strip()
-        return effective, True
+        return tenant_host_hdr, True
 
     # Local development / unit test mode without PROXY_SHARED_SECRET configured
     if tenant_host_hdr:
@@ -257,7 +259,10 @@ def build_host_context(
         settings_obj=cfg,
         require_proxy_when_configured=require_proxy_when_configured,
     )
-    kind, norm_host, slug = classify_hostname(raw_host, cfg)
+    if is_proxied and not raw_host:
+        kind, norm_host, slug = "unknown", "", None
+    else:
+        kind, norm_host, slug = classify_hostname(raw_host, cfg)
     resolved: Optional[ResolvedTenantHost] = None
     if kind == "subdomain" and norm_host:
         resolved = resolve_tenant_for_hostname(db, norm_host, settings_obj=cfg)

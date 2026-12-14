@@ -34,14 +34,23 @@ jobs:
       - name: Validate Required DR Secrets
         id: check-secrets
         env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
           R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
+          MIGRATION_DATABASE_URL_TRIMMED="${MIGRATION_DATABASE_URL:-}"
+          if [ -z "${MIGRATION_DATABASE_URL_TRIMMED//[[:space:]]/}" ]; then
+            MIGRATION_DATABASE_URL=""
+          fi
+          BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
           missing=()
-          for var in DATABASE_URL R2_BUCKET_NAME R2_ENDPOINT_URL R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+          if [ -z "${BACKUP_DATABASE_URL//[[:space:]]/}" ]; then
+            missing+=("MIGRATION_DATABASE_URL_OR_DATABASE_URL")
+          fi
+          for var in R2_BUCKET_NAME R2_ENDPOINT_URL R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
             if [ -z "${!var:-}" ]; then
               missing+=("${var}")
             fi
@@ -84,11 +93,17 @@ jobs:
         if: steps.check-secrets.outputs.configured == 'true'
         id: dump-db
         env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DR_BACKUP_ENCRYPTION_KEY: ${{ secrets.DR_BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
-          LIBPQ_URL="${DATABASE_URL}"
+          MIGRATION_DATABASE_URL_TRIMMED="${MIGRATION_DATABASE_URL:-}"
+          if [ -z "${MIGRATION_DATABASE_URL_TRIMMED//[[:space:]]/}" ]; then
+            MIGRATION_DATABASE_URL=""
+          fi
+          BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"
+          LIBPQ_URL="${BACKUP_DATABASE_URL}"
           case "${LIBPQ_URL}" in
             postgresql+psycopg://*) LIBPQ_URL="postgresql://${LIBPQ_URL#postgresql+psycopg://}" ;;
             postgresql+asyncpg://*) LIBPQ_URL="postgresql://${LIBPQ_URL#postgresql+asyncpg://}" ;;

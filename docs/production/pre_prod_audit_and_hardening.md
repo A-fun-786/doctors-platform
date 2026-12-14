@@ -22,7 +22,7 @@
 ## 2. Detailed Changes
 
 ### 2.1 Database & Container Migrations (`fad8f91`)
-- **[`backend/Dockerfile`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/Dockerfile):** Updated `CMD` to run `alembic upgrade head` before launching `uvicorn` whenever `RUN_MIGRATIONS_ON_STARTUP` is `"true"` (default). Set `RUN_MIGRATIONS_ON_STARTUP=false` if running migrations in a separate release step.
+- **[`backend/Dockerfile`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/Dockerfile):** Originally updated `CMD` to run `alembic upgrade head` whenever `RUN_MIGRATIONS_ON_STARTUP` was `"true"`. *(Superseded by P0-3 — see [Section 2.7](#27-p0-3-update-startup-migration-vs-neon-rls-role-separation) below: `backend/Dockerfile` via `backend/entrypoint.sh` now defaults `RUN_MIGRATIONS_ON_STARTUP=false`.)*
 - **[`backend/app/core/config.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/config.py) & [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py):** Added `DB_POOL_SIZE` (default `3`) and `DB_MAX_OVERFLOW` (default `5`) so SQLAlchemy connection pooling can be tuned via environment variables without code edits.
 - **Alembic State:** Verified single migration head at `025_staff_phone_optional`.
 
@@ -56,6 +56,11 @@
 - **[`lib/logger.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/logger.ts) & [`.env.example`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/.env.example):** Expanded `SENSITIVE_KEYS` to redact PHI/OTP fields before logging or forwarding breadcrumbs/errors to Sentry, and documented `NEXT_PUBLIC_SENTRY_DSN`.
 - **Tests:** Added `test_sentry_scrubs_phi_and_credentials_and_validates_sample_rates` in [`backend/tests/core/test_rate_limit_and_logging.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/tests/core/test_rate_limit_and_logging.py).
 
+### 2.7 P0-3 Update: Startup Migration vs. Neon RLS Role Separation
+- **[`backend/Dockerfile`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/Dockerfile) & [`backend/entrypoint.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/entrypoint.sh):** `backend/Dockerfile` now invokes `/app/entrypoint.sh` and defaults `RUN_MIGRATIONS_ON_STARTUP=false` (while `docker-compose.yml` preserves `RUN_MIGRATIONS_ON_STARTUP=${RUN_MIGRATIONS_ON_STARTUP:-true}` for local dev). Setting `RUN_MIGRATIONS_ON_STARTUP=true` in `production`/`staging` requires a distinct `MIGRATION_DATABASE_URL` and fails fast if omitted.
+- **[`backend/app/core/db_roles.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/db_roles.py), [`backend/alembic/env.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/env.py) & [`backend/app/main.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/main.py):** Alembic now prioritizes `MIGRATION_DATABASE_URL` (direct `neondb_owner` role for out-of-band DDL and `dr-backup.yml`), while `lifespan` enforces `verify_runtime_rls_role()` in `production`/`staging` to fail closed if runtime `DATABASE_URL` uses a `SUPERUSER`/`BYPASSRLS` role instead of `app_user` (`NOBYPASSRLS`), unless `ALLOW_BYPASSRLS_RUNTIME_ROLE=true` is temporarily set for staged rollout.
+- **[`scripts/provision_rls_app_user.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/provision_rls_app_user.py):** Added idempotent least-privilege provisioning and `--verify-only` RLS checks for `app_user`.
+
 ---
 
 ## 3. Verification Results (Post-Final Commit)
@@ -75,5 +80,5 @@
 ## 4. Production Deployment Checklist (Environment Variables)
 
 Ensure these variables are set in your production environment (Railway / Vercel):
-- **Backend:** `ENVIRONMENT=production`, `ALLOW_MOCK_AUTH=false`, strong `JWT_SECRET_KEY` (>= 32 chars), `GOOGLE_CLIENT_ID`, PostgreSQL `DATABASE_URL`, `CORS_ORIGINS`, `FRONTEND_URL`, live `EMAIL_BACKEND` (`resend`/`smtp`/`ses`) + credentials, `STORAGE_BACKEND=s3` (+ R2/S3 credentials & `S3_PUBLIC_CUSTOM_DOMAIN`), `SENTRY_DSN`, and `REDIS_URL` (required when scaling past 1 worker/replica).
+- **Backend:** `ENVIRONMENT=production`, `ALLOW_MOCK_AUTH=false`, strong `JWT_SECRET_KEY` (>= 32 chars), `GOOGLE_CLIENT_ID`, PostgreSQL `DATABASE_URL` (`app_user` `NOBYPASSRLS` via `-pooler`), `RUN_MIGRATIONS_ON_STARTUP=false`, `ALLOW_BYPASSRLS_RUNTIME_ROLE=false`, `CORS_ORIGINS`, `FRONTEND_URL`, live `EMAIL_BACKEND` (`resend`/`smtp`/`ses`) + credentials, `STORAGE_BACKEND=s3` (+ R2/S3 credentials & `S3_PUBLIC_CUSTOM_DOMAIN`), `SENTRY_DSN`, and `REDIS_URL` (required when scaling past 1 worker/replica). *(Keep direct `neondb_owner` `MIGRATION_DATABASE_URL` exclusively in CI/CD, operator release shells, and GitHub Actions DR secrets—never on runtime backend containers.)*
 - **Frontend:** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_SENTRY_DSN`, plus `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_AUTH_TOKEN` if uploading source maps during build.
