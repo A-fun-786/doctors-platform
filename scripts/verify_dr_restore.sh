@@ -262,7 +262,7 @@ pg_restore \
 echo "4/5 Checking Alembic revision in restored database..."
 ALEMBIC_REV="$(
   cd "${BACKEND_DIR}" && \
-  DATABASE_URL="${EPHEMERAL_SA_URL}" "${ALEMBIC_BIN}" current
+  MIGRATION_DATABASE_URL="${EPHEMERAL_SA_URL}" DATABASE_URL="${EPHEMERAL_SA_URL}" "${ALEMBIC_BIN}" current
 )"
 if [[ -z "${ALEMBIC_REV}" ]]; then
   echo "ERROR: 'alembic current' returned empty output on restored database." >&2

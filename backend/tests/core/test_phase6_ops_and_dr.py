@@ -64,6 +64,58 @@ def test_ci_and_dr_workflow_yaml_validation():
     assert '$(basename "${UPLOAD_PATH}")' in dr_text
 
 
+def test_ci_and_dr_workflows_support_role_separation():
+    """Verify CI provisions app_user via script & checks MIGRATION_DATABASE_URL, and DR backup prefers MIGRATION_DATABASE_URL."""
+    ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+    dr_data = yaml.safe_load(DR_BACKUP_YML.read_text(encoding="utf-8"))
+
+    backend_steps = ci_data["jobs"]["backend-checks"]["steps"]
+    provision_steps = [
+        step
+        for step in backend_steps
+        if step.get("name") == "Provision Non-Owner PostgreSQL Role for RLS Verification"
+    ]
+    assert len(provision_steps) == 1
+    prov_step = provision_steps[0]
+    prov_run = prov_step["run"]
+    assert "scripts/provision_rls_app_user.py" in prov_run
+    assert "--role app_user --allow-weak-password" in prov_run
+    assert "--verify-only --app-url" in prov_run
+    assert 'DATABASE_URL="$RLS_APP_DATABASE_URL" MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check' in prov_run
+    assert "CREATE ROLE app_user" not in prov_run, "Inline SQL heredoc should be replaced by provisioning script"
+
+    backup_steps = dr_data["jobs"]["backup-to-r2"]["steps"]
+    step_by_id = {step.get("id"): step for step in backup_steps if step.get("id")}
+    for step_id in ("check-secrets", "dump-db"):
+        step = step_by_id[step_id]
+        step_env = step.get("env", {})
+        assert step_env.get("MIGRATION_DATABASE_URL") == "${{ secrets.MIGRATION_DATABASE_URL }}"
+        assert step_env.get("DATABASE_URL") == "${{ secrets.DATABASE_URL }}"
+        assert 'BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"' in step["run"]
+
+    # Verify bash fallback resolution across both secrets set, only DATABASE_URL set, and blank MIGRATION_DATABASE_URL
+    for mig_val, db_val, expected in (
+        ("postgresql://neondb_owner:pw@direct/neondb", "postgresql://app_user:pw@pooler/neondb", "postgresql://neondb_owner:pw@direct/neondb"),
+        ("", "postgresql://app_user:pw@pooler/neondb", "postgresql://app_user:pw@pooler/neondb"),
+        ("   ", "postgresql://app_user:pw@pooler/neondb", "postgresql://app_user:pw@pooler/neondb"),
+    ):
+        res = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'MIGRATION_DATABASE_URL_TRIMMED="${MIGRATION_DATABASE_URL:-}"; '
+                'if [ -z "${MIGRATION_DATABASE_URL_TRIMMED//[[:space:]]/}" ]; then MIGRATION_DATABASE_URL=""; fi; '
+                'BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"; '
+                'printf "%s" "${BACKUP_DATABASE_URL}"',
+            ],
+            env={"MIGRATION_DATABASE_URL": mig_val, "DATABASE_URL": db_val},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert res.stdout == expected
+
+
 def test_dr_and_cutover_runbook_completeness():
     """Verify the production cutover & DR runbook covers all required infrastructure milestones."""
     assert RUNBOOK_MD.exists(), f"Missing {RUNBOOK_MD}"
@@ -310,6 +362,70 @@ echo "028_add_refresh_tokens (head)"
         no_db_invocations = log_file.read_text(encoding="utf-8")
         assert expected_ephemeral_prefix in no_db_invocations
         assert f"psql {admin_url}" in no_db_invocations
+
+
+def test_verify_dr_restore_isolates_ambient_migration_database_url(tmp_path):
+    """Ensure verify_dr_restore.sh overrides ambient MIGRATION_DATABASE_URL when running alembic current."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log_file = tmp_path / "alembic_env.log"
+    dump_file = tmp_path / "existing.dump"
+    dump_file.write_text("PGDMP_EXISTING\n", encoding="utf-8")
+
+    def _write_exec(name: str, body: str) -> None:
+        p = bin_dir / name
+        p.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8")
+        p.chmod(0o755)
+
+    _write_exec("pg_restore", "exit 0\n")
+    _write_exec(
+        "psql",
+        """
+query=""
+for ((i=1; i<=$#; i++)); do
+  arg="${@:i:1}"
+  if [[ "$arg" == "-c" ]]; then
+    next_i=$((i+1))
+    query="${@:next_i:1}"
+  fi
+done
+if [[ "$query" == *"SELECT COUNT(*)"* ]]; then
+  echo "1"
+fi
+""",
+    )
+    _write_exec(
+        "alembic",
+        f"""
+echo "MIG_DB=${{MIGRATION_DATABASE_URL:-}}" >> "{log_file}"
+echo "DB=${{DATABASE_URL:-}}" >> "{log_file}"
+echo "031_rls_cross_tenant_helpers (head)"
+""",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["MIGRATION_DATABASE_URL"] = "postgresql://wrong-prod-host/prod"
+
+    res = subprocess.run(
+        [
+            str(VERIFY_DR_SH),
+            "--dump-file",
+            str(dump_file),
+            "--target-admin-url",
+            "postgresql://postgres:secret@localhost:5432/postgres",
+            "--backend-dir",
+            str(BACKEND_DIR),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, f"STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    logged = log_file.read_text(encoding="utf-8")
+    assert "wrong-prod-host" not in logged
+    assert "MIG_DB=postgresql+psycopg://postgres:secret@localhost:5432/dr_verify_" in logged
+    assert "DB=postgresql+psycopg://postgres:secret@localhost:5432/dr_verify_" in logged
 
 
 def test_k6_multi_scenario_smoke_run(tmp_path):

@@ -1,6 +1,9 @@
 """PostgreSQL 16 Row-Level Security (RLS) isolation verification suite (Phase 4 / AC #9)."""
 from datetime import date, datetime, time, timedelta, timezone
 import os
+from pathlib import Path
+import subprocess
+import sys
 import time as py_time
 import uuid
 
@@ -17,6 +20,7 @@ from app.core.database import (
     set_db_tenant_context,
     staff_login_email_exists,
 )
+from app.core.db_roles import verify_runtime_rls_role
 from app.core.security import create_access_token, hash_refresh_token
 from app.services.auth_service import AuthService
 from app.models.appointment import Appointment
@@ -268,5 +272,70 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
             cleanup_db.commit()
         finally:
             cleanup_db.close()
+        admin_engine.dispose()
+        app_engine.dispose()
+
+
+def test_postgres_rls_role_separation_e2e():
+    """Verify role separation end-to-end on PostgreSQL 16 (runtime guard, alembic_version, alembic check, verify-only)."""
+    admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
+    app_engine = create_engine(RLS_APP_DATABASE_URL, pool_pre_ping=True)
+    try:
+        app_role_info = verify_runtime_rls_role(app_engine, allow_bypass=False)
+        assert app_role_info is not None
+        assert app_role_info["role"] == "app_user"
+        assert app_role_info["rolsuper"] is False
+        assert app_role_info["rolbypassrls"] is False
+
+        with pytest.raises(RuntimeError, match="bypasses PostgreSQL Row-Level Security"):
+            verify_runtime_rls_role(admin_engine, allow_bypass=False)
+
+        admin_override_info = verify_runtime_rls_role(admin_engine, allow_bypass=True)
+        assert admin_override_info is not None
+        assert admin_override_info["bypasses_rls"] is True
+
+        with app_engine.connect() as app_conn:
+            with pytest.raises(DBAPIError):
+                app_conn.execute(text("INSERT INTO public.alembic_version (version_num) VALUES ('probe_rls')"))
+            app_conn.rollback()
+            with pytest.raises(DBAPIError):
+                app_conn.execute(text("DELETE FROM public.alembic_version"))
+            app_conn.rollback()
+
+        backend_dir = Path(__file__).resolve().parents[2]
+        repo_root = backend_dir.parent
+
+        alembic_env = os.environ.copy()
+        alembic_env["DATABASE_URL"] = RLS_APP_DATABASE_URL
+        alembic_env["MIGRATION_DATABASE_URL"] = ADMIN_DATABASE_URL
+        alembic_res = subprocess.run(
+            [sys.executable, "-m", "alembic", "check"],
+            cwd=str(backend_dir),
+            env=alembic_env,
+            capture_output=True,
+            text=True,
+        )
+        assert alembic_res.returncode == 0, f"STDOUT:\n{alembic_res.stdout}\nSTDERR:\n{alembic_res.stderr}"
+
+        provision_script = repo_root / "scripts" / "provision_rls_app_user.py"
+        verify_res = subprocess.run(
+            [
+                sys.executable,
+                str(provision_script),
+                "--role",
+                "app_user",
+                "--verify-only",
+                "--migration-url",
+                ADMIN_DATABASE_URL,
+                "--app-url",
+                RLS_APP_DATABASE_URL,
+            ],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+        )
+        assert verify_res.returncode == 0, f"STDOUT:\n{verify_res.stdout}\nSTDERR:\n{verify_res.stderr}"
+        assert "PASS:" in verify_res.stdout
+    finally:
         admin_engine.dispose()
         app_engine.dispose()

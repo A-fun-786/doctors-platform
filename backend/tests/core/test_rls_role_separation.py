@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import os
 from pathlib import Path
 import shlex
@@ -15,6 +16,8 @@ from unittest.mock import MagicMock
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+import psycopg
+from psycopg import sql as psycopg_sql
 from pydantic import ValidationError
 import pytest
 from sqlalchemy import create_engine
@@ -872,3 +875,486 @@ def test_dockerfile_compose_and_env_example_alignment():
         "neondb_owner",
     ):
         assert required_token in env_example, f"backend/.env.example missing {required_token!r}"
+
+
+def _load_provision_module():
+    script_path = REPO_ROOT / "scripts" / "provision_rls_app_user.py"
+    spec = importlib.util.spec_from_file_location("provision_rls_app_user", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _FakeResult:
+    def __init__(self, rows: list[tuple] | None = None):
+        self._rows = rows or []
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class _FakePsycopgConnection:
+    """Minimal psycopg-compatible fake connection recording SQL strings and returning canned rows."""
+
+    def __init__(self, handler):
+        self._handler = handler
+        self.executed: list[tuple[str, tuple | None]] = []
+
+    def execute(self, query, params=None):
+        if isinstance(query, psycopg_sql.Composable):
+            sql_text = query.as_string(None)
+        else:
+            sql_text = str(query)
+        self.executed.append((sql_text, params))
+        rows = self._handler(sql_text, params)
+        return _FakeResult(rows)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def test_provision_script_role_validation_and_reserved_names():
+    """Validate safe PostgreSQL role identifier rules and rejection of reserved admin/injection names."""
+    mod = _load_provision_module()
+
+    for valid in ("app_user", "rls_runtime_1", "_app_reader"):
+        assert mod.validate_role_name(valid) == valid
+
+    for invalid in (
+        "",
+        "AppUser",
+        "1app",
+        "app-user",
+        "app_user; DROP TABLE doctors;--",
+        "app_user' OR '1'='1",
+        "app user",
+        "a" * 64,
+        "pg_read_all_data",
+    ):
+        with pytest.raises(ValueError):
+            mod.validate_role_name(invalid)
+
+    for reserved in ("postgres", "neondb_owner", "neon_superuser", "rdsadmin", "cloudsqlsuperuser"):
+        with pytest.raises(ValueError, match="reserved"):
+            mod.validate_role_name(reserved)
+
+
+def test_provision_script_password_policy_and_url_normalization():
+    """Validate password length policy, --allow-weak-password, and libpq URL normalization."""
+    mod = _load_provision_module()
+
+    for bad_pw in (None, "", "   ", "short15chars123"):
+        with pytest.raises(ValueError) as exc_info:
+            mod.validate_password(bad_pw, allow_weak_password=False)
+        if bad_pw and bad_pw.strip():
+            assert bad_pw not in str(exc_info.value)
+
+    strong_special = "p'a\\s%$s@w0rd!_min16"
+    assert mod.validate_password(strong_special, allow_weak_password=False) == strong_special
+    assert mod.validate_password("app_user_ci", allow_weak_password=True) == "app_user_ci"
+    with pytest.raises(ValueError):
+        mod.validate_password("   ", allow_weak_password=True)
+
+    assert (
+        mod.normalize_libpq_url(
+            "  postgresql+psycopg://neondb_owner:p%40ss%25w@ep-direct.neon.tech:5432/neondb?sslmode=require  "
+        )
+        == "postgresql://neondb_owner:p%40ss%25w@ep-direct.neon.tech:5432/neondb?sslmode=require"
+    )
+    assert (
+        mod.normalize_libpq_url("postgres://postgres:pw@localhost:5432/app")
+        == "postgresql://postgres:pw@localhost:5432/app"
+    )
+    assert mod.is_pooler_url("postgresql://u:p@ep-demo-pooler.us-east-2.aws.neon.tech/neondb") is True
+    assert mod.is_pooler_url("postgresql://u:p@ep-demo.us-east-2.aws.neon.tech/neondb") is False
+
+    for bad_url in ("", "   ", "sqlite:///local.db", "mysql://root:pw@localhost/db", "not-a-url"):
+        with pytest.raises(ValueError):
+            mod.normalize_libpq_url(bad_url)
+
+
+def test_provision_script_generates_idempotent_least_privilege_sql(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """Verify provisioning emits idempotent least-privilege SQL and never leaks passwords."""
+    mod = _load_provision_module()
+    secret_pw = "Qu0t'e\\Back%$At@16+Chars!"
+    executed_all: list[str] = []
+
+    for role_exists in (False, True):
+        def _handler(sql_text: str, params, _exists=role_exists):
+            if "FROM pg_roles AS r WHERE r.rolname = current_user" in sql_text:
+                return [("neondb_owner", "neondb", False, True, True)]
+            if "SELECT 1 FROM pg_roles WHERE rolname" in sql_text:
+                return [(1,)] if _exists else []
+            if "to_regclass('public.alembic_version')" in sql_text and "has_table_privilege" not in sql_text:
+                return [(True,)]
+            if "to_regprocedure" in sql_text:
+                return [(True,)]
+            if "SELECT rolcanlogin, rolsuper" in sql_text:
+                return [(True, False, False, False, False)]
+            if "FROM pg_class AS c" in sql_text:
+                return [(tbl, True, True) for tbl in mod.RLS_TENANT_TABLES]
+            if "FROM pg_proc AS p" in sql_text:
+                return [(fn, True, True, False, True) for fn in mod.RLS_HELPER_FUNCTIONS]
+            if "has_table_privilege" in sql_text:
+                return [(True, False, False, False, False)]
+            return []
+
+        fake_conn = _FakePsycopgConnection(_handler)
+        monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: fake_conn)
+        monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+        monkeypatch.delenv("APP_USER_PASSWORD", raising=False)
+
+        rc = mod.main(
+            [
+                "--migration-url",
+                "postgresql+psycopg://neondb_owner:ownerpw@ep-demo-pooler.neon.tech/neondb?sslmode=require",
+                "--role",
+                "app_user",
+                "--password",
+                secret_pw,
+            ]
+        )
+        assert rc == 0
+        captured = capsys.readouterr()
+        assert secret_pw not in captured.out
+        assert secret_pw not in captured.err
+        assert "ownerpw" not in captured.out
+        assert "ownerpw" not in captured.err
+        assert "-pooler." in captured.err
+
+        sql_batch = "\n".join(stmt for stmt, _ in fake_conn.executed)
+        executed_all.append(sql_batch)
+        expected_verb = 'ALTER ROLE "app_user"' if role_exists else 'CREATE ROLE "app_user"'
+        assert expected_verb in sql_batch
+        assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS" in sql_batch
+        assert 'GRANT CONNECT ON DATABASE "neondb" TO "app_user"' in sql_batch
+        assert 'REVOKE CREATE ON SCHEMA public FROM "app_user"' in sql_batch
+        assert 'GRANT USAGE ON SCHEMA public TO "app_user"' in sql_batch
+        assert 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "app_user"' in sql_batch
+        assert 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "app_user"' in sql_batch
+        assert 'REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.alembic_version FROM "app_user"' in sql_batch
+        assert 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO "app_user"' in sql_batch
+        assert "REVOKE ALL ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) FROM PUBLIC" in sql_batch
+        assert 'GRANT EXECUTE ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) TO "app_user"' in sql_batch
+        assert "REVOKE ALL ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) FROM PUBLIC" in sql_batch
+        assert 'GRANT EXECUTE ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) TO "app_user"' in sql_batch
+        assert (
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "app_user"'
+            in sql_batch
+        )
+        assert (
+            'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "app_user"'
+            in sql_batch
+        )
+
+    # Attempting to provision as non-owner app_user fails closed at preflight
+    def _unpriv_handler(sql_text: str, params):
+        if "FROM pg_roles AS r WHERE r.rolname = current_user" in sql_text:
+            return [("app_user", "neondb", False, False, False)]
+        return []
+
+    unpriv_conn = _FakePsycopgConnection(_unpriv_handler)
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: unpriv_conn)
+    rc_unpriv = mod.main(
+        [
+            "--migration-url",
+            "postgresql://app_user:pw@localhost/neondb",
+            "--role",
+            "app_user",
+            "--password",
+            secret_pw,
+        ]
+    )
+    assert rc_unpriv == 1
+    assert "lacks required privileges" in capsys.readouterr().err
+
+    # Self-provisioning refusal: even a privileged role cannot provision itself (current_user == role)
+    def _self_prov_handler(sql_text: str, params):
+        if "FROM pg_roles AS r WHERE r.rolname = current_user" in sql_text:
+            return [("custom_runtime", "neondb", False, True, True)]
+        return []
+
+    self_conn = _FakePsycopgConnection(_self_prov_handler)
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: self_conn)
+    rc_self = mod.main(
+        [
+            "--migration-url",
+            "postgresql://custom_runtime:pw@localhost/neondb",
+            "--role",
+            "custom_runtime",
+            "--password",
+            secret_pw,
+        ]
+    )
+    assert rc_self == 1
+    assert "Refusing to provision target role 'custom_runtime'" in capsys.readouterr().err
+
+
+def test_provision_script_verify_only_detects_misconfigurations(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """Verify --verify-only catches BYPASSRLS, missing FORCE RLS, PUBLIC EXECUTE, and alembic_version write grants."""
+    mod = _load_provision_module()
+
+    scenarios = [
+        (
+            "rolbypassrls=True",
+            (True, False, True, False, False),
+            [(tbl, True, True) for tbl in mod.RLS_TENANT_TABLES],
+            [(fn, True, True, False, True) for fn in mod.RLS_HELPER_FUNCTIONS],
+            (True, False, False, False, False),
+            "rolbypassrls=True",
+        ),
+        (
+            "missing FORCE RLS",
+            (True, False, False, False, False),
+            [
+                ("staff_members", True, False),
+                ("appointments", True, True),
+                ("schedules", True, True),
+                ("idempotency_records", True, True),
+                ("audit_events", True, True),
+            ],
+            [(fn, True, True, False, True) for fn in mod.RLS_HELPER_FUNCTIONS],
+            (True, False, False, False, False),
+            "FORCE ROW LEVEL SECURITY",
+        ),
+        (
+            "PUBLIC EXECUTE on helper",
+            (True, False, False, False, False),
+            [(tbl, True, True) for tbl in mod.RLS_TENANT_TABLES],
+            [
+                ("rls_staff_login_email_exists", True, True, True, True),
+                ("rls_conflicting_staff_usernames", True, True, False, True),
+            ],
+            (True, False, False, False, False),
+            "PUBLIC must NOT have EXECUTE",
+        ),
+        (
+            "DELETE on alembic_version",
+            (True, False, False, False, False),
+            [(tbl, True, True) for tbl in mod.RLS_TENANT_TABLES],
+            [(fn, True, True, False, True) for fn in mod.RLS_HELPER_FUNCTIONS],
+            (True, False, False, True, False),
+            "DELETE",
+        ),
+    ]
+
+    for label, role_row, table_rows, fn_rows, alembic_row, expected_err in scenarios:
+        def _handler(
+            sql_text: str,
+            params,
+            _r=role_row,
+            _t=table_rows,
+            _f=fn_rows,
+            _a=alembic_row,
+        ):
+            if "SELECT rolcanlogin, rolsuper" in sql_text:
+                return [_r]
+            if "FROM pg_class AS c" in sql_text:
+                return _t
+            if "FROM pg_proc AS p" in sql_text:
+                return _f
+            if "has_table_privilege" in sql_text:
+                return [_a]
+            return []
+
+        fake_conn = _FakePsycopgConnection(_handler)
+        monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: fake_conn)
+        rc = mod.main(
+            [
+                "--migration-url",
+                "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+                "--role",
+                "app_user",
+                "--verify-only",
+            ]
+        )
+        assert rc == 1, f"Scenario '{label}' should have failed verification"
+        stderr = capsys.readouterr().err
+        assert expected_err in stderr, f"Scenario '{label}' stderr missing '{expected_err}': {stderr}"
+
+    # Verify --app-url check catches non-zero appointments count (RLS not enforced)
+    def _ok_migration_handler(sql_text: str, params):
+        if "SELECT rolcanlogin, rolsuper" in sql_text:
+            return [(True, False, False, False, False)]
+        if "FROM pg_class AS c" in sql_text:
+            return [(tbl, True, True) for tbl in mod.RLS_TENANT_TABLES]
+        if "FROM pg_proc AS p" in sql_text:
+            return [(fn, True, True, False, True) for fn in mod.RLS_HELPER_FUNCTIONS]
+        if "has_table_privilege" in sql_text:
+            return [(True, False, False, False, False)]
+        return []
+
+    def _bad_app_handler(sql_text: str, params):
+        if "SELECT current_user" in sql_text:
+            return [("app_user",)]
+        if "to_regclass('public.appointments')" in sql_text:
+            return [(True,)]
+        if "SELECT COUNT(*) FROM public.appointments" in sql_text:
+            return [(3,)]
+        return []
+
+    conns = iter(
+        [
+            _FakePsycopgConnection(_ok_migration_handler),
+            _FakePsycopgConnection(_bad_app_handler),
+        ]
+    )
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: next(conns))
+    rc_app_fail = mod.main(
+        [
+            "--migration-url",
+            "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+            "--role",
+            "app_user",
+            "--verify-only",
+            "--app-url",
+            "postgresql://app_user:pw@ep-pooler.neon.tech/neondb",
+        ]
+    )
+    assert rc_app_fail == 1
+    assert "Fail-closed RLS check failed" in capsys.readouterr().err
+
+    # Verify missing role in verify_rls_setup reports missing role and skips privilege queries
+    def _missing_role_handler(sql_text: str, params):
+        if "SELECT rolcanlogin, rolsuper" in sql_text:
+            return []
+        if "FROM pg_class AS c" in sql_text:
+            return []
+        return []
+
+    missing_role_conn = _FakePsycopgConnection(_missing_role_handler)
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: missing_role_conn)
+    rc_missing_role = mod.main(
+        [
+            "--migration-url",
+            "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+            "--role",
+            "app_user",
+            "--verify-only",
+        ]
+    )
+    assert rc_missing_role == 1
+    missing_stderr = capsys.readouterr().err
+    assert "Role 'app_user' does not exist." in missing_stderr
+    assert not any(
+        "has_function_privilege" in sql_text or "has_table_privilege" in sql_text
+        for sql_text, _ in missing_role_conn.executed
+    )
+
+    # Verify --app-url wrong-user mismatch reports expected vs actual role
+    def _wrong_user_app_handler(sql_text: str, params):
+        if "SELECT current_user" in sql_text:
+            return [("postgres",)]
+        if "to_regclass('public.appointments')" in sql_text:
+            return [(True,)]
+        if "SELECT COUNT(*) FROM public.appointments" in sql_text:
+            return [(0,)]
+        return []
+
+    wrong_user_conns = iter(
+        [
+            _FakePsycopgConnection(_ok_migration_handler),
+            _FakePsycopgConnection(_wrong_user_app_handler),
+        ]
+    )
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: next(wrong_user_conns))
+    rc_wrong_user = mod.main(
+        [
+            "--migration-url",
+            "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+            "--role",
+            "app_user",
+            "--verify-only",
+            "--app-url",
+            "postgresql://postgres:pw@localhost/neondb",
+        ]
+    )
+    assert rc_wrong_user == 1
+    assert "--app-url connected as 'postgres' instead of expected role 'app_user'." in capsys.readouterr().err
+
+    # P3-QA-001: Pre-migration --verify-only --app-url preserves all verify_rls_setup diagnostics
+    def _pre_migration_handler(sql_text: str, params):
+        if "SELECT rolcanlogin, rolsuper" in sql_text:
+            return [(True, False, False, False, False)]
+        if "FROM pg_class AS c" in sql_text:
+            return []
+        if "FROM pg_proc AS p" in sql_text:
+            return []
+        if "has_table_privilege" in sql_text:
+            return [(False, False, False, False, False)]
+        return []
+
+    def _pre_migration_app_handler(sql_text: str, params):
+        if "SELECT current_user" in sql_text:
+            return [("app_user",)]
+        if "to_regclass('public.appointments')" in sql_text:
+            return [(False,)]
+        raise psycopg.errors.UndefinedTable("relation \"public.appointments\" does not exist")
+
+    pre_mig_conns = iter(
+        [
+            _FakePsycopgConnection(_pre_migration_handler),
+            _FakePsycopgConnection(_pre_migration_app_handler),
+        ]
+    )
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: next(pre_mig_conns))
+    rc_pre_mig = mod.main(
+        [
+            "--migration-url",
+            "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+            "--role",
+            "app_user",
+            "--verify-only",
+            "--app-url",
+            "postgresql://app_user:pw@ep-pooler.neon.tech/neondb",
+        ]
+    )
+    assert rc_pre_mig == 1
+    pre_mig_stderr = capsys.readouterr().err
+    assert "RLS role separation verification failed:" in pre_mig_stderr
+    assert "Missing RLS tenant table 'public.appointments'" in pre_mig_stderr
+    assert "Missing RLS helper function 'public.rls_staff_login_email_exists'" in pre_mig_stderr
+    assert "Table 'public.alembic_version' does not exist" in pre_mig_stderr
+    assert "Live --app-url RLS probe failed: table 'public.appointments' does not exist" in pre_mig_stderr
+
+    # Also verify InsufficientPrivilege inside verify_app_connection is captured as diagnostic
+    def _insuff_priv_app_handler(sql_text: str, params):
+        if "SELECT current_user" in sql_text:
+            return [("app_user",)]
+        if "to_regclass('public.appointments')" in sql_text:
+            return [(True,)]
+        raise psycopg.errors.InsufficientPrivilege("permission denied for table appointments")
+
+    insuff_conns = iter(
+        [
+            _FakePsycopgConnection(_ok_migration_handler),
+            _FakePsycopgConnection(_insuff_priv_app_handler),
+        ]
+    )
+    monkeypatch.setattr(mod.psycopg, "connect", lambda *a, **kw: next(insuff_conns))
+    rc_insuff = mod.main(
+        [
+            "--migration-url",
+            "postgresql://neondb_owner:pw@ep-direct.neon.tech/neondb",
+            "--role",
+            "app_user",
+            "--verify-only",
+            "--app-url",
+            "postgresql://app_user:pw@ep-pooler.neon.tech/neondb",
+        ]
+    )
+    assert rc_insuff == 1
+    assert "Live --app-url RLS probe failed on public.appointments" in capsys.readouterr().err

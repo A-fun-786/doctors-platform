@@ -33,3 +33,16 @@ Approved plan: `docs/features/p0-3-startup-migration-vs-neon-rls-r/00_execution_
   - `docker-compose.yml` (`services.backend.environment`) explicitly sets `RUN_MIGRATIONS_ON_STARTUP: "${RUN_MIGRATIONS_ON_STARTUP:-true}"` for local development parity.
   - `backend/.env.example` documents `MIGRATION_DATABASE_URL` (direct `neondb_owner`), `DATABASE_URL` (`app_user` via `-pooler`), `RUN_MIGRATIONS_ON_STARTUP=false`, and `ALLOW_BYPASSRLS_RUNTIME_ROLE=false`.
 - **Tests (`backend/tests/core/test_rls_role_separation.py`)**: Added 8 Phase 2 test functions (36 parametrized cases; 51 total in file) — Phase 3 should append its provisioning/CI/DR tests as specified in the plan.
+
+## Phase 3: Idempotent Neon `app_user` Provisioning Script, CI & DR Workflow Hardening
+
+- **`scripts/provision_rls_app_user.py`** (`0755`, standalone stdlib + `psycopg.sql`):
+  - CLI flags: `--migration-url` (default env `MIGRATION_DATABASE_URL`), `--role` (default `app_user`), `--password` (or env `APP_USER_PASSWORD`, never echoed), `--verify-only`, `--app-url` (optional live fail-closed RLS probe), `--allow-weak-password` (for local/CI `< 16` char passwords).
+  - Enforces role identifier regex `^[a-z_][a-z0-9_]{0,62}$`, blocks reserved admin/system roles (`postgres`, `neondb_owner`, `neon_superuser`, `rdsadmin`, `cloudsqlsuperuser`, `pg_*`), normalizes `postgresql+<driver>://` / `postgres://` to `postgresql://`, and warns on `-pooler.` `--migration-url`.
+  - Executes preflight (`rolsuper OR rolbypassrls` and `rolsuper OR rolcreaterole`), idempotent `CREATE ROLE`/`ALTER ROLE` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`), `CONNECT`/`USAGE`/DML/sequence/default-privilege grants, `alembic_version` write-revoke (`INSERT, UPDATE, DELETE, TRUNCATE`), and `SECURITY DEFINER` helper `EXECUTE` lockdown (`REVOKE ALL ... FROM PUBLIC`, `GRANT EXECUTE ... TO <role>`), followed by full attribute, `FORCE RLS`, helper, and `--app-url` verification (capturing pre-migration / `psycopg.Error` `--app-url` probe failures without suppressing `verify_rls_setup` diagnostics).
+- **`scripts/verify_dr_restore.sh`**:
+  - Explicitly sets `MIGRATION_DATABASE_URL="${EPHEMERAL_SA_URL}" DATABASE_URL="${EPHEMERAL_SA_URL}"` when invoking `alembic current` against the restored ephemeral DB.
+- **`.github/workflows/ci.yml` & `.github/workflows/dr-backup.yml`**:
+  - `ci.yml` provisions and verifies `app_user` using `scripts/provision_rls_app_user.py` and runs `DATABASE_URL="$RLS_APP_DATABASE_URL" MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check` on PostgreSQL 16.
+  - `dr-backup.yml` (`check-secrets` and `dump-db`) accepts `secrets.MIGRATION_DATABASE_URL` alongside `secrets.DATABASE_URL` and resolves `BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"` (treating whitespace-only `MIGRATION_DATABASE_URL` as unset).
+- **Tests**: Added 4 tests in `backend/tests/core/test_rls_role_separation.py`, 2 tests in `backend/tests/core/test_phase6_ops_and_dr.py`, and `test_postgres_rls_role_separation_e2e` in `backend/tests/test_rls_postgres.py` (Phase 4 docs/runbooks can reference `scripts/provision_rls_app_user.py` CLI flags and `dr-backup.yml` `MIGRATION_DATABASE_URL` secret contract directly).

@@ -177,3 +177,49 @@ PY
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_02_qa_r1.md`
+- Summary: Phase 3 QA review passed. Inspected git diff from 52c5cc66e4d1ef283daf378e1ad3b74e6d755382 and scripts/provision_rls_app_user.py, verified SQL identifier/literal safety, secret non-leakage, .env* and ambient MIGRATION_DATABASE_URL isolation, CI/DR workflow role separation, and wrote docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_02_qa_r1.md. Targeted Phase 1-3 suites passed 61/63 (2 PostgreSQL-only skips locally), full backend suite passed 540/543 (3 PostgreSQL-only skips locally), ruff lint passed, and CLI boundary checks passed.
+- Tests executed:
+  - [PASS] `ruff_check_backend_and_provision_script` (static)
+  - [PASS] `provision_rls_app_user_cli_help` (cli)
+  - [PASS] `provision_rls_app_user_cli_boundaries` (cli)
+  - [PASS (61 passed, 2 skipped)] `backend/tests/core/test_rls_role_separation.py backend/tests/core/test_phase6_ops_and_dr.py backend/tests/test_rls_postgres.py` (unit/mock/integration)
+  - [PASS (540 passed, 3 skipped)] `backend/tests` (unit/mock/integration)
+- Findings:
+  - [LOW] When --verify-only --app-url is run before migrations exist, verify_app_connection raises psycopg.Error on SELECT COUNT(*) FROM public.appointments and aborts before printing accumulated verify_rls_setup diagnostics (still fails closed with exit code 1).
+  - [LOW] Unit/mock tests do not explicitly exercise self-provisioning refusal (current_user == role), missing role in verify_rls_setup, or --app-url wrong-user mismatch (verified via code inspection).
+  - [LOW] test_postgres_rls_role_separation_e2e was skipped on local macOS host because RLS_APP_DATABASE_URL is not configured locally; live PostgreSQL 16 verification is deferred to CI.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_04_qa_r2.md`
+- Summary: Phase 3 Round-2 QA re-verification passed. Confirmed P3-QA-001 and P3-QA-002 are resolved by Fixer edits in scripts/provision_rls_app_user.py and backend/tests/core/test_rls_role_separation.py, with no new issues introduced. Re-ran ruff check, CLI checks, targeted Phase 1-3 suites (61 passed, 2 PG-only skipped), and full backend pytest suite (540 passed, 3 PG-only skipped). Wrote docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_04_qa_r2.md.
+- Tests executed:
+  - [PASS] `ruff_check_backend_and_provision_script` (static)
+  - [PASS] `provision_rls_app_user_cli_reverify` (cli)
+  - [PASS (61 passed, 2 skipped)] `backend/tests/core/test_rls_role_separation.py backend/tests/core/test_phase6_ops_and_dr.py backend/tests/test_rls_postgres.py` (unit/mock/integration)
+  - [PASS (540 passed, 3 skipped)] `backend/tests` (unit/mock/integration)
+- Findings:
+  - [LOW] test_postgres_rls_role_separation_e2e remains skipped on local macOS host because RLS_APP_DATABASE_URL is not configured locally; live PostgreSQL 16 verification is deferred to CI.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 3 Re-Verify (Round 3: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_06_qa_r3.md`
+- Summary: Phase 3 Round-3 QA re-verification passed. Confirmed the local macOS host lacks PostgreSQL/Docker/port 5432, verifying that test_postgres_rls_role_separation_e2e's RLS_APP_DATABASE_URL skip gate is a valid environment deferral wired to postgres:16-alpine in .github/workflows/ci.yml. Re-ran ruff check (passed) and targeted Phase 1-3 pytest suites (61 passed, 2 PostgreSQL-only tests skipped locally). Wrote docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_03_06_qa_r3.md.
+- Tests executed:
+  - [PASS] `host_postgres_docker_availability_check` (cli)
+  - [PASS] `ruff_check_backend_and_provision_script` (static)
+  - [PASS (61 passed, 2 skipped)] `backend/tests/core/test_rls_role_separation.py backend/tests/core/test_phase6_ops_and_dr.py backend/tests/test_rls_postgres.py` (unit/mock/integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
