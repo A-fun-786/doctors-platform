@@ -94,3 +94,46 @@ Approved plan: `docs/features/p1-high-priority-launch-risks/00_execution_plan.md
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_maintenance_cleanup_under_postgres_app_user_rls`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p1-high-priority-launch-risks/phase_04_02_qa_r1.md`
+- Summary: Phase 4 QA PASS: .github/workflows/ci.yml pushes GHCR tags on main and production, scripts/check_release_branches.sh handles disjoint/drifted/reconciled histories and space-containing paths, deployment.md and dr_and_cutover_runbook.md align with the subdomain/RLS/KV/cron/Edge architecture without non-empty NEXT_PUBLIC_API_URL instructions, and cross-phase verification passes across backend (493 passed, 3 skipped Postgres-only tests), frontend (npm test, tsc, lint, build), ruff, and polluted-env backend runs. Two low-severity findings recorded in phase_04_02_qa_r1.md.
+- Tests executed:
+  - [passed (10 passed)] `backend/tests/core/test_phase6_ops_and_dr.py` (unit)
+  - [passed] `ruff check backend/` (unit)
+  - [passed (493 passed, 3 skipped)] `backend/tests` (integration)
+  - [passed (35 passed)] `backend/tests/core/{test_phase6_ops_and_dr,test_proxy_and_security_headers,test_health_and_models,test_rate_limit_and_logging}.py (polluted env)` (mock)
+  - [passed (6 passed)] `scripts/ai_review/test_run_review.py` (unit)
+  - [passed] `npm test` (unit)
+  - [passed] `npx tsc --noEmit && npm run lint` (unit)
+  - [passed] `npm run build` (e2e)
+  - [passed] `scripts/check_release_branches.sh` (cli)
+  - [failed (1/13 in test_subdomain_middleware.mjs; 9/9 in test_subdomain_config_ssot.mjs)] `npm run test:subdomains (partial KV env)` (mock)
+- Findings:
+  - [LOW] Section 7 Step 4 omits the explicit command to re-anchor main onto origin/develop and specifies git merge --ff-only origin/main on production, which will fail on the live repo because origin/production (a090a3d) is 103 commits diverged ahead of origin/develop (5133b2b).
+  - [LOW] Cross-phase test-isolation edge case: when a shell exports only KV_REST_API_URL without KV_REST_API_TOKEN, earlier tests in test_subdomain_middleware.mjs trigger lib/tenant-edge.ts's module-level warnedPartialKvConfig latch, causing test_kv_rest_edge_cache_read_write_purge_and_timeout_fail_open to fail (0 !== 1). Clean env, hydrated .env* files, and full KV env pass 13/13.
+  - [HIGH] Observed failing test not reported by QA: npm run test:subdomains
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_maintenance_cleanup_under_postgres_app_user_rls`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p1-high-priority-launch-risks/phase_04_04_qa_r2.md`
+- Summary: Phase 4 QA Round 2 PASS: Both prior Round-1 issues (P4-QA-001 explicit branch re-anchoring commands in docs/production/dr_and_cutover_runbook.md and P4-QA-002 / p4-r1-failed-test-b20dbbbe suite-level env isolation and fresh isolate loading in scripts/test_subdomain_middleware.mjs) are resolved and verified. All backend tests (493 passed, 3 PostgreSQL-only tests skipped), polluted-env backend tests (35 passed), ruff, AI review runner tests (6 passed), check_release_branches.sh, polluted partial-KV subdomain tests (9/9, 14/14, 8/8), npm test, tsc, eslint, and npm run build passed with zero regressions or open findings.
+- Tests executed:
+  - [passed (10 passed)] `backend/tests/core/test_phase6_ops_and_dr.py` (unit)
+  - [passed] `ruff check backend/` (unit)
+  - [passed (493 passed, 3 skipped)] `backend/tests` (integration)
+  - [passed (35 passed)] `backend/tests/core/{test_phase6_ops_and_dr,test_proxy_and_security_headers,test_health_and_models,test_rate_limit_and_logging}.py (polluted env)` (mock)
+  - [passed (6 passed)] `scripts/ai_review/test_run_review.py` (unit)
+  - [passed] `scripts/check_release_branches.sh` (cli)
+  - [passed (9/9, 14/14, 8/8)] `npm run test:subdomains (polluted partial-KV envs)` (mock)
+  - [passed] `npm test` (unit)
+  - [passed] `npx tsc --noEmit && npm run lint` (unit)
+  - [passed] `npm run build` (e2e)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_maintenance_cleanup_under_postgres_app_user_rls`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

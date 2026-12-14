@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { spawnSync } from "node:child_process";
 import ts from "typescript";
 
 const root = process.cwd();
@@ -210,6 +211,28 @@ async function withKvEnv(overrides, fn) {
     }
   }
 }
+
+const SUITE_ISOLATED_ENV_KEYS = [
+  "KV_REST_API_URL",
+  "KV_REST_API_TOKEN",
+  "UPSTASH_REDIS_REST_URL",
+  "UPSTASH_REDIS_REST_TOKEN",
+  "TENANT_BASE_DOMAIN",
+  "NEXT_PUBLIC_TENANT_BASE_DOMAIN",
+  "BACKEND_INTERNAL_URL",
+  "API_URL",
+  "NEXT_PUBLIC_API_URL",
+  "PROXY_SHARED_SECRET",
+  "NEXT_PUBLIC_BRAND_NAME",
+  "NODE_ENV",
+  "VERCEL_ENV",
+];
+
+const suiteEnvSnapshot = Object.fromEntries(SUITE_ISOLATED_ENV_KEYS.map((k) => [k, process.env[k]]));
+for (const k of SUITE_ISOLATED_ENV_KEYS) {
+  delete process.env[k];
+}
+process.env.NODE_ENV = "test";
 
 try {
   await testCase("getBackendInternalUrl falls back safely when NEXT_PUBLIC_API_URL is empty", () => {
@@ -577,9 +600,10 @@ try {
     console.warn = (...args) => warnings.push(args.join(" "));
     try {
       await withKvEnv({ KV_REST_API_URL: "http://127.0.0.1:9999" }, async () => {
-        edgeMod.clearLocalTenantEdgeCache();
-        const r1 = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
-        const r2 = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+        const freshEdgeMod = loadTsModule("lib/tenant-edge.ts");
+        freshEdgeMod.clearLocalTenantEdgeCache();
+        const r1 = await freshEdgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
+        const r2 = await freshEdgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
         assert.equal(r1.found, true);
         assert.equal(r2.found, true);
         assert.equal(warnings.length, 1, "Expected partial KV config warning once per isolate");
@@ -789,7 +813,37 @@ try {
       else process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = origPubBase;
     }
   });
+
+  if (!process.env.SUBDOMAIN_MW_POLLUTED_CHILD) {
+    await testCase("test_suite_env_isolation_against_partial_kv_and_vercel_preview_env", () => {
+      const childEnv = {
+        ...process.env,
+        SUBDOMAIN_MW_POLLUTED_CHILD: "1",
+        KV_REST_API_URL: "http://127.0.0.1:9999",
+        UPSTASH_REDIS_REST_URL: "http://127.0.0.1:9998",
+        VERCEL_ENV: "preview",
+        NODE_ENV: "production",
+        TENANT_BASE_DOMAIN: "evil.example.com",
+      };
+      delete childEnv.KV_REST_API_TOKEN;
+      delete childEnv.UPSTASH_REDIS_REST_TOKEN;
+      const res = spawnSync(process.execPath, ["scripts/test_subdomain_middleware.mjs"], {
+        cwd: root,
+        env: childEnv,
+        encoding: "utf8",
+      });
+      assert.equal(
+        res.status,
+        0,
+        `Polluted env child run failed (status=${res.status}):\n${res.stdout}\n${res.stderr}`
+      );
+    });
+  }
 } finally {
+  for (const [k, v] of Object.entries(suiteEnvSnapshot)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
   await new Promise((resolve) => mockServer.close(resolve));
   await new Promise((resolve) => flakyMockServer.close(resolve));
 }

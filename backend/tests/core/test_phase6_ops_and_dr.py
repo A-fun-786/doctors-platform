@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -22,6 +23,8 @@ CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 DR_BACKUP_YML = REPO_ROOT / ".github" / "workflows" / "dr-backup.yml"
 MAINTENANCE_CLEANUP_YML = REPO_ROOT / ".github" / "workflows" / "maintenance-cleanup.yml"
 RUNBOOK_MD = REPO_ROOT / "docs" / "production" / "dr_and_cutover_runbook.md"
+DEPLOYMENT_MD = REPO_ROOT / "docs" / "production" / "deployment.md"
+CHECK_BRANCHES_SH = REPO_ROOT / "scripts" / "check_release_branches.sh"
 
 
 def _free_port() -> int:
@@ -1166,3 +1169,215 @@ def test_maintenance_cleanup_postgres_rls_context_sequence(client, db_session, m
         assert ev_query == ("query", ("AuditEvent",))
         assert ev_commit == ("commit", None)
     assert seen_tids == {ten_a_id, ten_b_id}
+
+
+def test_ci_workflow_pushes_docker_on_main_and_production():
+    """Verify ci.yml pushes GHCR images on both main and production with expected tags."""
+    ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+    ci_on = ci_data.get("on", ci_data.get(True))
+    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+
+    ci_text = CI_YML.read_text(encoding="utf-8")
+    assert "alembic upgrade head" in ci_text
+    assert "alembic check" in ci_text
+
+    docker_job = ci_data["jobs"]["docker-build-push"]
+    steps_by_name = {step.get("name"): step for step in docker_job["steps"]}
+
+    login_step = steps_by_name["Log in to GitHub Container Registry (GHCR)"]
+    login_if = login_step["if"]
+    assert "github.event_name == 'push'" in login_if
+    assert "refs/heads/main" in login_if
+    assert "refs/heads/production" in login_if
+    assert "refs/heads/develop" not in login_if
+
+    meta_step = steps_by_name["Docker Metadata & Tagging"]
+    tags_cfg = meta_step["with"]["tags"]
+    assert "type=raw,value=latest" in tags_cfg
+    assert "refs/heads/main" in tags_cfg
+    assert "refs/heads/production" in tags_cfg
+    assert "type=raw,value=production" in tags_cfg
+    assert "type=sha,prefix=sha-,format=short" in tags_cfg
+
+    push_step = steps_by_name["Build and Push Docker Image"]
+    push_expr = str(push_step["with"]["push"])
+    assert "github.event_name == 'push'" in push_expr
+    assert "refs/heads/main" in push_expr
+    assert "refs/heads/production" in push_expr
+    assert "refs/heads/develop" not in push_expr
+
+
+def test_deployment_and_cutover_runbooks_post_subdomain_completeness():
+    """Verify deployment.md and dr_and_cutover_runbook.md cover subdomain/RLS/KV/cron/proxy architecture without stale NEXT_PUBLIC_API_URL instructions."""
+    assert DEPLOYMENT_MD.exists(), f"Missing {DEPLOYMENT_MD}"
+    assert RUNBOOK_MD.exists(), f"Missing {RUNBOOK_MD}"
+
+    deploy_text = DEPLOYMENT_MD.read_text(encoding="utf-8")
+    runbook_text = RUNBOOK_MD.read_text(encoding="utf-8")
+
+    shared_markers = [
+        "TRUSTED_PROXY_COUNT",
+        "*.gosmartclinic.com",
+        "PROXY_SHARED_SECRET",
+        "TENANT_BASE_DOMAIN",
+        "BACKEND_INTERNAL_URL",
+        "KV_REST_API_URL",
+        "KV_REST_API_TOKEN",
+        "app_user",
+        "NOBYPASSRLS",
+        "rls_staff_login_email_exists",
+        "rls_conflicting_staff_usernames",
+        "INTERNAL_MAINTENANCE_SECRET",
+        "maintenance/cleanup",
+        "308",
+        "COOKIE_DOMAIN",
+        "check_release_branches.sh",
+        "xff_hop_count",
+        'NEXT_PUBLIC_API_URL=""',
+    ]
+    for marker in shared_markers:
+        assert marker in deploy_text, f"deployment.md missing required marker: {marker}"
+        assert marker in runbook_text, f"dr_and_cutover_runbook.md missing required marker: {marker}"
+
+    # Verify TRUSTED_PROXY_COUNT is updated to 2 (not stale 1)
+    assert re.search(r'TRUSTED_PROXY_COUNT["`\s=|]+2\b', deploy_text)
+    assert re.search(r'TRUSTED_PROXY_COUNT["`\s=|]+2\b', runbook_text)
+    assert not re.search(r'TRUSTED_PROXY_COUNT\s*=\s*["\']?1\b', runbook_text)
+    assert not re.search(r'\|\s*`TRUSTED_PROXY_COUNT`\s*\|\s*`1`\s*\|', deploy_text)
+
+    # Negative assertion: neither doc may instruct setting NEXT_PUBLIC_API_URL to a non-empty URL
+    non_empty_public_api_re = re.compile(
+        r'NEXT_PUBLIC_API_URL\s*=\s*["\']?https?://|vercel\s+env\s+add\s+NEXT_PUBLIC_API_URL\b[^\n]*--value\s+["\']https?://'
+    )
+    assert not non_empty_public_api_re.search(deploy_text), (
+        "deployment.md must not instruct setting non-empty NEXT_PUBLIC_API_URL"
+    )
+    assert not non_empty_public_api_re.search(runbook_text), (
+        "dr_and_cutover_runbook.md must not instruct setting non-empty NEXT_PUBLIC_API_URL"
+    )
+
+    # P4-QA-001: Verify explicit non-destructive re-anchor commands for divergent/disjoint release branches
+    for branch_marker in [
+        "archive/main-pre-reconcile",
+        "archive/production-pre-reconcile",
+        "git checkout -B main origin/develop",
+        "git checkout -B production origin/main",
+        "--force-with-lease",
+    ]:
+        assert branch_marker in runbook_text, f"dr_and_cutover_runbook.md missing branch reconciliation marker: {branch_marker}"
+
+
+def test_check_release_branches_script_detects_drift_and_reconciled_state(tmp_path):
+    """Integration test for scripts/check_release_branches.sh across disjoint, drifted, and reconciled repos."""
+    assert CHECK_BRANCHES_SH.exists(), f"Missing {CHECK_BRANCHES_SH}"
+    assert os.access(CHECK_BRANCHES_SH, os.X_OK), "check_release_branches.sh must be executable"
+
+    syntax_res = subprocess.run(["bash", "-n", str(CHECK_BRANCHES_SH)], capture_output=True, text=True)
+    assert syntax_res.returncode == 0, syntax_res.stderr
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test Bot",
+        "GIT_AUTHOR_EMAIL": "test@gosmartclinic.com",
+        "GIT_COMMITTER_NAME": "Test Bot",
+        "GIT_COMMITTER_EMAIL": "test@gosmartclinic.com",
+    }
+
+    def git(repo: Path, *args: str) -> str:
+        res = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            env=git_env,
+            check=True,
+        )
+        return res.stdout.strip()
+
+    def run_check(repo: Path, *extra_args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                str(CHECK_BRANCHES_SH),
+                "--repo",
+                str(repo),
+                "--develop",
+                "develop",
+                "--main",
+                "main",
+                "--production",
+                "production",
+                *extra_args,
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    # (a) Disjoint histories: develop vs main have separate orphan roots
+    disjoint_repo = tmp_path / "disjoint"
+    disjoint_repo.mkdir()
+    git(disjoint_repo, "init", "-b", "develop")
+    (disjoint_repo / "dev.txt").write_text("dev1\n", encoding="utf-8")
+    git(disjoint_repo, "add", "dev.txt")
+    git(disjoint_repo, "commit", "-m", "dev root")
+
+    git(disjoint_repo, "checkout", "--orphan", "main")
+    git(disjoint_repo, "rm", "-rf", ".")
+    (disjoint_repo / "main.txt").write_text("main1\n", encoding="utf-8")
+    git(disjoint_repo, "add", "main.txt")
+    git(disjoint_repo, "commit", "-m", "main orphan root")
+    git(disjoint_repo, "branch", "production", "main")
+
+    diag_disjoint = run_check(disjoint_repo)
+    assert diag_disjoint.returncode == 0, diag_disjoint.stderr
+    assert "DISJOINT HISTORIES" in diag_disjoint.stdout
+
+    verify_disjoint = run_check(disjoint_repo, "--verify-reconciled")
+    assert verify_disjoint.returncode != 0
+    assert "NOT an ancestor" in verify_disjoint.stderr
+
+    # (b) Drifted branches: shared root, but develop is ahead of main & production
+    drifted_repo = tmp_path / "drifted"
+    drifted_repo.mkdir()
+    git(drifted_repo, "init", "-b", "develop")
+    (drifted_repo / "app.txt").write_text("v1\n", encoding="utf-8")
+    git(drifted_repo, "add", "app.txt")
+    git(drifted_repo, "commit", "-m", "base")
+    git(drifted_repo, "branch", "main", "develop")
+    git(drifted_repo, "branch", "production", "develop")
+
+    (drifted_repo / "app.txt").write_text("v2\n", encoding="utf-8")
+    git(drifted_repo, "add", "app.txt")
+    git(drifted_repo, "commit", "-m", "develop ahead")
+
+    diag_drifted = run_check(drifted_repo)
+    assert diag_drifted.returncode == 0, diag_drifted.stderr
+    assert "develop ahead=1" in diag_drifted.stdout
+    verify_drifted = run_check(drifted_repo, "--verify-reconciled")
+    assert verify_drifted.returncode != 0
+
+    # Also fail when develop == main, but production is behind main
+    git(drifted_repo, "branch", "-f", "main", "develop")
+    verify_prod_behind = run_check(drifted_repo, "--verify-reconciled")
+    assert verify_prod_behind.returncode != 0
+    assert "production" in verify_prod_behind.stderr
+
+    # (c) Linear reconciled: develop -> main -> production (and equal tip)
+    git(drifted_repo, "branch", "-f", "production", "main")
+    verify_equal = run_check(drifted_repo, "--verify-reconciled")
+    assert verify_equal.returncode == 0, verify_equal.stderr
+    assert "[OK]" in verify_equal.stdout
+
+    # Advance main & production linearly past develop: develop -> main -> production
+    git(drifted_repo, "checkout", "main")
+    (drifted_repo / "release.txt").write_text("rel1\n", encoding="utf-8")
+    git(drifted_repo, "add", "release.txt")
+    git(drifted_repo, "commit", "-m", "main release prep")
+    git(drifted_repo, "checkout", "production")
+    git(drifted_repo, "merge", "--ff-only", "main")
+    (drifted_repo / "prod.txt").write_text("prod1\n", encoding="utf-8")
+    git(drifted_repo, "add", "prod.txt")
+    git(drifted_repo, "commit", "-m", "production tag commit")
+
+    verify_linear = run_check(drifted_repo, "--verify-reconciled")
+    assert verify_linear.returncode == 0, verify_linear.stderr
+    assert "[OK]" in verify_linear.stdout

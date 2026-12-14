@@ -16,7 +16,7 @@ Before modifying production services, confirm all code and CI gates are green:
    ```bash
    ./scripts/verify_dr_restore.sh --source-url "$PROD_DIRECT_DATABASE_URL" --keep-dump
    ```
-3. **Production Env Guardrails (`app/core/config.py`)**: Confirm `ENVIRONMENT=production`, `ALLOW_MOCK_AUTH=false`, `JWT_SECRET_KEY` (>= 32 random chars), `REQUIRE_EMAIL_VERIFICATION=true`, `TRUSTED_PROXY_COUNT=1`, and `ENABLE_ANDROID_APK_BUILDS=false` (or `APK_BUILD_MODE=webhook` with `APK_BUILD_WEBHOOK_URL` and `APK_BUILD_WEBHOOK_SECRET`).
+3. **Production Env Guardrails (`app/core/config.py`)**: Confirm `ENVIRONMENT=production`, `ALLOW_MOCK_AUTH=false`, `JWT_SECRET_KEY` (>= 32 random chars), `REQUIRE_EMAIL_VERIFICATION=true`, `TRUSTED_PROXY_COUNT=2` (`Browser → Vercel Edge → Railway → FastAPI`), `COOKIE_DOMAIN=""` (host-only `__Host-` cookies), `PROXY_SHARED_SECRET`, `TENANT_BASE_DOMAIN=gosmartclinic.com`, and `ENABLE_ANDROID_APK_BUILDS=false` (or `APK_BUILD_MODE=webhook` with `APK_BUILD_WEBHOOK_URL` and `APK_BUILD_WEBHOOK_SECRET`).
 
 ---
 
@@ -54,6 +54,27 @@ Before modifying production services, confirm all code and CI gates are green:
      --parent main
    ```
 3. Verify schema revision against the branched DB (`DATABASE_URL=... alembic current`), then delete the temporary branch (`neonctl branches delete ...`).
+
+### 2.3 Non-Owner `app_user` PostgreSQL RLS Role Provisioning (`030` / `031`)
+
+Migrations `030_enable_postgres_rls` and `031_rls_cross_tenant_helpers` enable `FORCE ROW LEVEL SECURITY` on `staff_members`, `appointments`, `schedules`, `idempotency_records`, and `audit_events` and install `SECURITY DEFINER` cross-tenant helpers. Runtime traffic must connect via `-pooler` as a **non-owner** role (`app_user`) with `NOBYPASSRLS`, while `DIRECT_DATABASE_URL` retains the owner role (`neondb_owner`) strictly for `alembic upgrade head`:
+
+```sql
+-- Run as superuser / neondb_owner on DIRECT_DATABASE_URL after `alembic upgrade head`:
+CREATE ROLE app_user LOGIN PASSWORD '<strong-random-password>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+
+GRANT USAGE ON SCHEMA public TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO app_user;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+
+GRANT EXECUTE ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) TO app_user;
+GRANT EXECUTE ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) TO app_user;
+```
+
+Verify `rolsuper = false` and `rolbypassrls = false` for `app_user` in `pg_roles` before switching Railway `DATABASE_URL` to `postgresql+psycopg://app_user:...@<endpoint>-pooler...`.
 
 ---
 
@@ -122,37 +143,42 @@ Local `/app/uploads` storage on Railway containers is ephemeral across redeploys
    railway variable set \
      RUN_MIGRATIONS_ON_STARTUP="false" \
      UVICORN_WORKERS="2" \
-     TRUSTED_PROXY_COUNT="1" \
+     TRUSTED_PROXY_COUNT="2" \
      --service backend
    ```
    Run `alembic upgrade head` explicitly against `DIRECT_DATABASE_URL` during CD/deploy before rolling out new replicas.
-2. **Scale Railway Replicas (`>= 2`):** In Railway Dashboard -> **backend -> Settings -> Deploy -> Replicas**, set replicas to `2` (or `railway up` with replica count `2` in `railway.toml` / service settings).
-3. **Verify Docker Healthcheck (`backend/Dockerfile`):** Railway probes `/api/v1/health/database` (`timeout=4`, interval `30s`). Verify all replicas report **Healthy** before draining old containers.
+2. **Verify Edge Proxy Hop Count (`xff_hop_count`) on Staging:**
+   - Send a request through Vercel Edge (`curl -i https://staging.gosmartclinic.com/api/v1/health`) and inspect `railway logs --service backend` for `xff_hop_count` (integer hop count) and accurate `client_ip` isolation under `TRUSTED_PROXY_COUNT=2`.
+   - Confirm two separate users behind the same Vercel Edge egress IP receive independent `5/minute` auth rate-limit buckets.
+3. **Scale Railway Replicas (`>= 2`):** In Railway Dashboard -> **backend -> Settings -> Deploy -> Replicas**, set replicas to `2` (or `railway up` with replica count `2` in `railway.toml` / service settings).
+4. **Verify Docker Healthcheck (`backend/Dockerfile`):** Railway probes `/api/v1/health/database` (`timeout=4`, interval `30s`). Verify all replicas report **Healthy** before draining old containers.
 
 ---
 
-## 6. Vercel ISR On-Demand Revalidation & Cookie Auth Wiring (`#89`, `#95`)
+## 6. Vercel Edge Proxy, KV Tenant Cache, ISR Revalidation & Host-Only Cookies
 
-### 6.1 Wire `REVALIDATE_SECRET` & `FRONTEND_REVALIDATE_URL`
+### 6.1 Wire `REVALIDATE_SECRET`, `FRONTEND_REVALIDATE_URL`, and KV REST (`KV_REST_API_URL` / `KV_REST_API_TOKEN`)
 
 1. Generate a shared 256-bit secret:
    ```bash
    openssl rand -hex 32
    ```
-2. Set the secret on **Vercel** (Next.js `/api/revalidate` route handler):
+2. Provision Upstash / Vercel KV REST and set Edge variables on **Vercel**:
    ```bash
    vercel env add REVALIDATE_SECRET production --value "<generated-secret>" --force --yes
+   vercel env add KV_REST_API_URL production --value "https://<upstash-endpoint>.upstash.io" --force --yes
+   vercel env add KV_REST_API_TOKEN production --value "<upstash-rest-token>" --force --yes
    ```
-3. Set both `REVALIDATE_SECRET` and `FRONTEND_REVALIDATE_URL` on **Railway** (`backend`):
+   `lib/tenant-edge.ts` uses `KV_REST_API_URL` + `KV_REST_API_TOKEN` with a bounded `1000ms` timeout (failing open to backend resolution on KV outage) so tenant renames/suspensions purge globally across all Edge PoPs.
+3. Set both `REVALIDATE_SECRET` and `FRONTEND_REVALIDATE_URL` (or `REVALIDATE_URL`) on **Railway** (`backend`):
    ```bash
    railway variable set \
      REVALIDATE_SECRET="<generated-secret>" \
      FRONTEND_REVALIDATE_URL="https://gosmartclinic.com/api/revalidate" \
      --service backend
    ```
-   *(Replace `https://gosmartclinic.com` with `https://doctors-platform-eight.vercel.app` if custom domain DNS is not yet switched.)*
-4. Redeploy Vercel (`vercel --prod --archive=tgz --yes`) so `REVALIDATE_SECRET` and `NEXT_PUBLIC_STORAGE_DOMAIN` are active in production builds.
-5. Verify on-demand revalidation returns `200 OK` (and rejects missing/invalid secrets with `401`):
+4. Redeploy Vercel (`vercel --prod --archive=tgz --yes`) so `REVALIDATE_SECRET`, `KV_REST_API_*`, and `NEXT_PUBLIC_STORAGE_DOMAIN` are active in production builds.
+5. Verify on-demand revalidation returns `200 OK` with `"edge_cache_backend": "kv"` (and rejects missing/invalid secrets with `401`):
    ```bash
    curl -i -X POST "https://gosmartclinic.com/api/revalidate" \
      -H "Content-Type: application/json" \
@@ -160,39 +186,76 @@ Local `/app/uploads` storage on Railway containers is ephemeral across redeploys
      -d '{"slug":"dr-smith"}'
    ```
 
-### 6.2 HttpOnly Cookie Auth & Proxy Rewrite Verification (`#95`)
+### 6.2 Edge Proxy (`BACKEND_INTERNAL_URL`, `PROXY_SHARED_SECRET`), Host-Only `__Host-` Cookies & Wildcard Domains
 
-1. Next.js (`next.config.mjs`) proxies `/api/:path*` to `${API_URL}/api/:path*` (while Next.js App Router handles `/api/revalidate` directly). Keeping client API requests on the same origin via `/api/...` (or using `COOKIE_DOMAIN` across `gosmartclinic.com` / `api.gosmartclinic.com`) ensures `HttpOnly; Secure; SameSite=Lax` cookies (`access_token` at `path=/`, `refresh_token` at `path=/api/v1/auth`) are sent automatically.
-2. If the browser calls a separate cross-site origin directly (e.g., `doctors-platform-eight.vercel.app` calling `backend-production-b26c.up.railway.app` without same-site rewrite), set `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true` (enforced by `Settings.validate_production_settings()`).
-3. Verify login sets `HttpOnly`, `Secure`, and `SameSite` flags on `Set-Cookie`, and `POST /api/v1/auth/refresh` requires `X-Requested-With: XMLHttpRequest` (or valid `Origin`/`Referer`).
+1. **Enforce Same-Origin Edge Proxy (`NEXT_PUBLIC_API_URL=""`):**
+   - `NEXT_PUBLIC_API_URL` **must** remain empty/unset in staging and production (`next.config.mjs` throws on production build if non-empty).
+   - Configure Vercel Edge env vars:
+     ```bash
+     vercel env rm NEXT_PUBLIC_API_URL production --yes || true
+     vercel env add BACKEND_INTERNAL_URL production --value "https://backend-production-b26c.up.railway.app" --force --yes
+     vercel env add PROXY_SHARED_SECRET production --value "<shared-256-bit-proxy-secret>" --force --yes
+     vercel env add TENANT_BASE_DOMAIN production --value "gosmartclinic.com" --force --yes
+     vercel env add NEXT_PUBLIC_TENANT_BASE_DOMAIN production --value "gosmartclinic.com" --force --yes
+     ```
+   - Configure matching `PROXY_SHARED_SECRET`, `TENANT_BASE_DOMAIN="gosmartclinic.com"`, and empty `COOKIE_DOMAIN=""` on Railway (`backend`).
+2. **Host-Only `__Host-` Cookie Isolation:**
+   - Leaving `COOKIE_DOMAIN` empty in `production`/`staging` ensures `app/core/config.py` sets host-only `__Host-access_token` (`Path=/; HttpOnly; Secure; SameSite=Lax`) and `__Host-refresh_token` (`Path=/api/v1/auth; HttpOnly; Secure; SameSite=Lax`) per subdomain/apex host, preventing cross-subdomain session leakage.
+   - `POST /api/v1/auth/refresh` still requires `X-Requested-With: XMLHttpRequest` (or valid `Origin`/`Referer`).
+3. **Wildcard DNS, `www` → Apex `308` Canonical Redirect & `503` Blip Resilience:**
+   - Register `gosmartclinic.com`, `www.gosmartclinic.com`, and wildcard `*.gosmartclinic.com` in Vercel Domains (`CNAME * -> cname.vercel-dns.com`, `CNAME www -> cname.vercel-dns.com`).
+   - Verify `https://www.gosmartclinic.com/login` returns HTTP `308` to `https://gosmartclinic.com/login` (preventing split `__Host-` cookies).
+   - Verify external requests to `/api/v1/internal/*` and `/service-unavailable` return `404` at Edge, and transient non-404 backend errors/timeouts render HTTP `503` (`/service-unavailable`, `Retry-After: 15`, `Cache-Control: no-store`) without poisoning KV cache.
 
 ---
 
 ## 7. Branch Governance & Reconciliation (`main` / `develop` / `production`) (`#93`)
 
-CI (`.github/workflows/ci.yml`) runs on `push` and `pull_request` targeting `[main, develop, production]`. Maintain strict linear promotion:
+CI (`.github/workflows/ci.yml`) runs on `push` and `pull_request` targeting `[main, develop, production]` and pushes backend GHCR images (`ghcr.io/<org>/doctors-platform/backend`) on both `refs/heads/main` (`latest`, `sha-<short>`) and `refs/heads/production` (`latest`, `production`, `sha-<short>`). Maintain strict linear promotion:
 
 ```text
 feature/*  --PR-->  develop  --PR-->  main  --PR/FF-->  production
 ```
 
-### Reconciling Divergent Branches (`main` / `develop` / `production`)
+### Reconciling Divergent / Disjoint Branches (`main` / `develop` / `production`)
 
-1. Fetch latest refs and inspect divergence:
+When `origin/main` (`9295f0c`, root `6289be4`), local `main` (`fix/ai-reviewer-hardening` `973b84a`), `origin/develop` (`5133b2b`, root `9ee4bb2`), and `origin/production` (`a090a3d`) diverge or have disjoint root histories:
+
+1. Fetch latest refs and run the branch drift diagnostic script:
    ```bash
    git fetch origin --prune
-   git log --oneline --left-right origin/main...origin/production
-   git log --oneline --left-right origin/develop...origin/main
+   ./scripts/check_release_branches.sh
    ```
-2. Merge `main` into `develop` via PR if `main` has hotfixes not yet in `develop`.
-3. Once `main` passes all CI checks and staging soak tests, promote `main` to `production` via fast-forward or protected release PR:
+2. **Create immutable archive tags** before moving any branch pointer (never rewrite release history without an archive backup):
+   ```bash
+   git tag archive/main-pre-reconcile origin/main
+   git tag archive/production-pre-reconcile origin/production
+   git push origin archive/main-pre-reconcile archive/production-pre-reconcile
+   ```
+3. **Port any missing commits into `develop`:** Inspect `git log --oneline origin/develop..main` (e.g., `fix/ai-reviewer-hardening` `973b84a`) and `git log --oneline origin/develop..origin/production` (`a090a3d`), cherry-pick any desired fixes onto a feature branch targeting `develop`, and merge via PR once CI passes.
+4. **Re-anchor `main` onto reconciled `develop` and re-align `production`:**
+   - Because `origin/main` (`9295f0c`, root `6289be4`) has a disjoint history from `origin/develop` (`5133b2b`, root `9ee4bb2`) and `origin/production` (`a090a3d`) is diverged ahead of `origin/develop`, a fast-forward merge (`git merge --ff-only origin/main`) on `production` will fail until both pointers are re-anchored onto reconciled `origin/develop` (with `archive/*` tags preserving prior tips):
+   ```bash
+   # Re-anchor main onto reconciled origin/develop (requires archive/main-pre-reconcile pushed)
+   git checkout -B main origin/develop
+   git push --force-with-lease origin main
+
+   # Re-anchor production onto reconciled origin/main (requires archive/production-pre-reconcile pushed)
+   git checkout -B production origin/main
+   git push --force-with-lease origin production
+   ```
+   - For all **subsequent normal releases** once linear history is established, promote `main` → `production` via fast-forward or protected release PR:
    ```bash
    git checkout production
    git pull --ff-only origin production
    git merge --ff-only origin/main
    git push origin production
    ```
-4. Protect `main` and `production` in GitHub Repository Settings -> **Branches**: require PRs, require `Backend Lint & Tests` + `Frontend Lint & Build` status checks, and disallow force-pushes.
+5. **Verify linear reconciliation gate** (must exit `0` before release):
+   ```bash
+   ./scripts/check_release_branches.sh --verify-reconciled
+   ```
+6. Protect `main` and `production` in GitHub Repository Settings -> **Branches**: require PRs, require `Backend Lint & Tests` + `Frontend Lint & Build` status checks, and disallow force-pushes.
 
 ---
 
@@ -234,11 +297,22 @@ Schedule & Behavior:
      --target-admin-url "$RECOVERY_ADMIN_URL" \
      --rto-threshold-seconds 900
    ```
-3. Restore into a fresh target Neon branch/database (`pg_restore --no-owner --no-privileges --exit-on-error --dbname="$NEW_DIRECT_DB_URL" /tmp/restore.dump`), run `alembic current`, update Railway `DATABASE_URL` to the recovered `-pooler` endpoint, and re-run `./scripts/smoke-test.sh`.
+3. Restore into a fresh target Neon branch/database (`pg_restore --no-owner --no-privileges --exit-on-error --dbname="$NEW_DIRECT_DB_URL" /tmp/restore.dump`), run `alembic current`, re-apply/verify the `app_user` (`NOBYPASSRLS`) role, `FORCE ROW LEVEL SECURITY` policies, and `EXECUTE` grants on `public.rls_staff_login_email_exists` and `public.rls_conflicting_staff_usernames` (Section 2.3), update Railway `DATABASE_URL` to the recovered `app_user` `-pooler` endpoint, and re-run `./scripts/smoke-test.sh`.
 
 ---
 
-## 9. Post-Cutover Verification & Load Testing (`#87` S5)
+## 9. Daily Scheduled Maintenance Cleanup Cron (`.github/workflows/maintenance-cleanup.yml`)
+
+- Runs daily at `03:00 UTC` (`cron: "0 3 * * *"`, staggered 1 hour after `02:00 UTC` `dr-backup.yml`) and manually via `workflow_dispatch`.
+- Configure GitHub Repository / Environment Secrets:
+  - `MAINTENANCE_BACKEND_URL`: Direct Railway backend origin (e.g. `https://backend-production-b26c.up.railway.app`) — required because Vercel Edge intentionally blocks `/api/v1/internal/*` with `404`.
+  - `INTERNAL_MAINTENANCE_SECRET`: Shared secret matching Railway `INTERNAL_MAINTENANCE_SECRET` (`X-GSC-Internal-Secret` header).
+- Invokes `POST ${MAINTENANCE_BACKEND_URL}/api/v1/internal/maintenance/cleanup`, which deletes expired `tenant_domains` (`redirect`/`hold`) rows and iterates tenants under PostgreSQL `FORCE RLS` (`set_db_tenant_context(db, tid)`) to prune `>365`-day `audit_events`.
+- Fails non-zero (`exit 1`) on missing secrets on `refs/heads/production`, HTTP status `!= 200`, or `failed_tenants > 0`.
+
+---
+
+## 10. Post-Cutover Verification & Load Testing (`#87` S5)
 
 1. **Smoke Suite:**
    ```bash
