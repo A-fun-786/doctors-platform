@@ -90,3 +90,59 @@ Approved plan: `docs/features/p0-1-postgresql-force-row-level-secu/00_execution_
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_03_02_qa_r1.md`
+- Summary: Phase 3 QA PASS: test_rls_postgres.py and .github/workflows/ci.yml implement full FastAPI TestClient lifecycle tests under PostgreSQL app_user (NOBYPASSRLS) and a fail-closed CI gate (REQUIRE_POSTGRES_RLS_TESTS=true with --noconftest). Local execution passed 2/2 non-Postgres tests in test_rls_postgres.py (normal and --noconftest), 23/23 Phase 1/2 simulated-RLS and cross-tenant helper tests, 504/504 non-Postgres tests across backend/tests (5 expected PostgreSQL-gated skips), ruff check backend/, and verified REQUIRE_POSTGRES_RLS_TESTS=true fails closed (exit code 1). QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_03_02_qa_r1.md.
+- Tests executed:
+  - [passed] `backend/tests/test_rls_postgres.py` (pytest)
+  - [passed] `backend/tests/test_rls_postgres.py --noconftest` (pytest)
+  - [passed] `REQUIRE_POSTGRES_RLS_TESTS=true pytest tests/test_rls_postgres.py` (cli)
+  - [passed] `backend/tests/test_rls_post_transaction_rebind.py backend/tests/test_rls_cross_tenant_helpers.py` (pytest)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/` (cli)
+- Findings:
+  - [LOW] _rls_app_testclient sets PROXY_SHARED_SECRET="" and REDIS_URL="" without setting ENVIRONMENT="test", which would trigger Settings.validate_production_settings ValueError if a local .env sets ENVIRONMENT=production.
+  - [LOW] PostgreSQL/Docker is not installed locally (psql, pg_isready, docker unavailable), so the 4 live PostgreSQL app_user tests in test_rls_postgres.py and 1 in test_migrations_populated.py skipped locally and rely on the fail-closed CI gate.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+
+## Phase 3 — Phase 3: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_03_04_qa_r2.md`
+- Summary: Phase 3 Round-2 QA PASS: LOW-P3-01 is resolved via _isolate_rls_test_settings(monkeypatch) in backend/tests/test_rls_postgres.py (forcing ENVIRONMENT='test', COOKIE_SECURE='false', COOKIE_SAMESITE='lax', EMAIL_BACKEND='console', STORAGE_BACKEND='local' alongside PROXY_SHARED_SECRET='', REDIS_URL='', and REQUIRE_EMAIL_VERIFICATION='false') and verified by test_rls_test_settings_isolation_overrides_production_env for both production and staging overrides. Re-ran test_rls_postgres.py (3 passed, 4 Postgres-gated skipped in both conftest and --noconftest modes), verified REQUIRE_POSTGRES_RLS_TESTS=true fails closed (exit code 1), ran full backend/tests (505 passed, 5 skipped), and confirmed ruff check backend/ passes cleanly. QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_03_04_qa_r2.md.
+- Tests executed:
+  - [passed] `backend/tests/test_rls_postgres.py` (pytest)
+  - [passed] `backend/tests/test_rls_postgres.py --noconftest` (pytest)
+  - [passed] `REQUIRE_POSTGRES_RLS_TESTS=true pytest tests/test_rls_postgres.py` (cli)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/` (cli)
+- Findings:
+  - [LOW] PostgreSQL/Docker is not installed locally (psql, pg_isready, docker unavailable), so the 4 live PostgreSQL app_user tests in test_rls_postgres.py and 1 in test_migrations_populated.py skipped locally and rely on the fail-closed CI gate.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+
+## Phase 3 — Phase 3: QA Round 3 Re-Verify (Round 3: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_03_06_qa_r3.md`
+- Summary: Phase 3 Round-3 QA PASS: _sqlite_rls_parity_testclient and test_rls_api_lifecycle_local_simulated_rls_parity now execute all 3 shared FastAPI TestClient lifecycle runners locally under per-session simulated FORCE ROW LEVEL SECURITY (catching and fixing TenantDomain verified_at seeding in _seed_clinic), with clean session/listener/dependency_overrides teardown. Re-ran test_rls_postgres.py (4 passed, 4 Postgres-gated skipped in both conftest and --noconftest modes), verified REQUIRE_POSTGRES_RLS_TESTS=true fails closed (exit code 1), ran full backend/tests (506 passed, 5 skipped), and confirmed ruff check backend/ passes cleanly. QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_03_06_qa_r3.md.
+- Tests executed:
+  - [passed] `backend/tests/test_rls_postgres.py` (pytest)
+  - [passed] `backend/tests/test_rls_postgres.py --noconftest` (pytest)
+  - [passed] `REQUIRE_POSTGRES_RLS_TESTS=true pytest tests/test_rls_postgres.py` (cli)
+  - [passed] `backend/tests` (pytest)
+  - [passed] `ruff check backend/` (cli)
+- Findings:
+  - [LOW] Live PostgreSQL 16 app_user (NOBYPASSRLS) execution of the 4 PostgreSQL-gated tests in test_rls_postgres.py (and 1 in test_migrations_populated.py) skipped locally due to missing PostgreSQL/Docker on the macOS host; all 3 HTTP lifecycle runners now pass locally under SQLite simulated RLS (test_rls_api_lifecycle_local_simulated_rls_parity), and live Postgres execution relies on the fail-closed CI gate.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.

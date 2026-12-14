@@ -1,3 +1,4 @@
 # Feature Issues: P0-1. PostgreSQL FORCE ROW LEVEL SECURITY Cra...
 
 - [DEFERRED] [LOW] `[feat:p0-1-postgresql-force-row-level-secu:eaf42c49]` (Phase 2): Live PostgreSQL app_user (NOBYPASSRLS) execution was skipped in local SQLite run (2 PostgreSQL-only tests skipped across full suite); Phase 3 covers live PostgreSQL lifecycle verification.
+- [DEFERRED] [LOW] `[feat:p0-1-postgresql-force-row-level-secu:ba187ebc]` (Phase 3): Live PostgreSQL 16 app_user (NOBYPASSRLS) execution of the 4 PostgreSQL-gated tests in test_rls_postgres.py (and 1 in test_migrations_populated.py) skipped locally due to missing PostgreSQL/Docker on the macOS host; all 3 HTTP lifecycle runners now pass locally under SQLite simulated RLS (test_rls_api_lifecycle_local_simulated_rls_parity), and live Postgres execution relies on the fail-closed CI gate.
