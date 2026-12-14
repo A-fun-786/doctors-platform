@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform"
     )
+    MIGRATION_DATABASE_URL: Optional[str] = None
+    RUN_MIGRATIONS_ON_STARTUP: bool = False
+    ALLOW_BYPASSRLS_RUNTIME_ROLE: bool = False
     DB_POOL_SIZE: int = 3
     DB_MAX_OVERFLOW: int = 5
     DB_POOL_TIMEOUT: int = 10
@@ -130,7 +133,7 @@ class Settings(BaseSettings):
     def is_cookie_secure(self) -> bool:
         if self.COOKIE_SECURE is not None:
             return bool(self.COOKIE_SECURE)
-        return self.ENVIRONMENT.lower() in {"production", "staging"}
+        return (self.ENVIRONMENT or "").strip().lower() in {"production", "staging"}
 
     @property
     def access_cookie_name(self) -> str:
@@ -216,6 +219,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
+        env_lower = (self.ENVIRONMENT or "").strip().lower()
         email_backend = self.EMAIL_BACKEND.lower().strip()
         all_backends = {"console", "memory", "smtp", "resend", "ses"}
         if email_backend not in all_backends:
@@ -226,7 +230,7 @@ class Settings(BaseSettings):
         if email_backend == "resend" and (not self.RESEND_API_KEY or not self.RESEND_API_KEY.strip()):
             raise ValueError("RESEND_API_KEY must be set when EMAIL_BACKEND is 'resend'.")
 
-        if self.ENVIRONMENT.lower() == "production":
+        if env_lower == "production":
             if self.ALLOW_MOCK_AUTH:
                 raise ValueError("ALLOW_MOCK_AUTH must be False in production.")
             insecure_keys = {
@@ -239,8 +243,40 @@ class Settings(BaseSettings):
                 raise ValueError("A secure JWT_SECRET_KEY (>= 32 chars) must be set in production.")
             if not self.GOOGLE_CLIENT_ID or not self.GOOGLE_CLIENT_ID.strip():
                 raise ValueError("GOOGLE_CLIENT_ID must be set in production.")
-            if self.DATABASE_URL.startswith("sqlite"):
-                raise ValueError("SQLite is not supported in production. Use PostgreSQL DATABASE_URL.")
+
+        migration_db_url = (self.MIGRATION_DATABASE_URL or "").strip()
+        self.MIGRATION_DATABASE_URL = migration_db_url or None
+
+        if env_lower in {"production", "staging"}:
+            from app.core.db_roles import extract_db_username, validate_postgres_url
+
+            self.DATABASE_URL = validate_postgres_url(
+                self.DATABASE_URL, field_name="DATABASE_URL"
+            )
+            if migration_db_url:
+                migration_db_url = validate_postgres_url(
+                    migration_db_url, field_name="MIGRATION_DATABASE_URL"
+                )
+                self.MIGRATION_DATABASE_URL = migration_db_url
+            if self.RUN_MIGRATIONS_ON_STARTUP:
+                if not migration_db_url:
+                    raise ValueError(
+                        "MIGRATION_DATABASE_URL must be set when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+                runtime_user = extract_db_username(self.DATABASE_URL)
+                migration_user = extract_db_username(migration_db_url)
+                if not runtime_user or not migration_user:
+                    raise ValueError(
+                        "DATABASE_URL and MIGRATION_DATABASE_URL must include explicit database usernames "
+                        "when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+                if runtime_user == migration_user:
+                    raise ValueError(
+                        "MIGRATION_DATABASE_URL must use a distinct migration/owner database role from "
+                        "runtime DATABASE_URL when RUN_MIGRATIONS_ON_STARTUP is True in production or staging."
+                    )
+
+        if env_lower == "production":
             if not self.CORS_ORIGINS:
                 raise ValueError("CORS_ORIGINS must not be empty in production.")
             if "*" in self.CORS_ORIGINS:
@@ -308,7 +344,7 @@ class Settings(BaseSettings):
         if self.APK_BUILD_WEBHOOK_URL and not self.APK_BUILD_WEBHOOK_URL.strip().startswith(("http://", "https://")):
             raise ValueError("APK_BUILD_WEBHOOK_URL must start with http:// or https://.")
 
-        if self.ENVIRONMENT.lower() == "production" and self.ENABLE_ANDROID_APK_BUILDS:
+        if env_lower == "production" and self.ENABLE_ANDROID_APK_BUILDS:
             if self.APK_BUILD_MODE != "webhook":
                 raise ValueError(
                     "When ENABLE_ANDROID_APK_BUILDS is True in production, APK_BUILD_MODE must be 'webhook' "
@@ -325,7 +361,6 @@ class Settings(BaseSettings):
                     "and APK_BUILD_MODE is 'webhook' in production."
                 )
 
-        env_lower = self.ENVIRONMENT.lower().strip()
         if not (self.TENANT_BASE_DOMAIN or "").strip():
             if env_lower == "production":
                 self.TENANT_BASE_DOMAIN = "gosmartclinic.com"

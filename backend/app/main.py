@@ -30,13 +30,23 @@ init_sentry()
 logger = get_logger("http")
 settings = get_settings()
 
-is_production = settings.ENVIRONMENT.lower() == "production"
+is_production = (settings.ENVIRONMENT or "").strip().lower() == "production"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and graceful shutdown."""
-    if is_production:
+    env_lower = (settings.ENVIRONMENT or "").lower().strip()
+    if env_lower in {"production", "staging"}:
+        from app.core.database import engine
+        from app.core.db_roles import verify_runtime_rls_role
+
+        verify_runtime_rls_role(
+            engine,
+            allow_bypass=bool(getattr(settings, "ALLOW_BYPASSRLS_RUNTIME_ROLE", False)),
+        )
+
+    if env_lower == "production":
         if settings.STORAGE_BACKEND.lower() == "local":
             logger.warning(
                 "production_local_storage_active",

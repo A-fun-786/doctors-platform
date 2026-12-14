@@ -1,0 +1,554 @@
+"""Tests for Phase 1: Alembic MIGRATION_DATABASE_URL support and runtime RLS role validation."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError, ProgrammingError
+
+from app.core.config import Settings
+import app.core.db_roles as db_roles_mod
+from app.core.db_roles import (
+    escape_alembic_config_url,
+    extract_db_username,
+    is_neon_pooler_url,
+    resolve_migration_database_url,
+    verify_runtime_rls_role,
+)
+import app.main as main_mod
+from app.main import app
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _clear_migration_and_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "ENVIRONMENT",
+        "DATABASE_URL",
+        "MIGRATION_DATABASE_URL",
+        "RUN_MIGRATIONS_ON_STARTUP",
+        "ALLOW_BYPASSRLS_RUNTIME_ROLE",
+        "ALLOW_MOCK_AUTH",
+        "JWT_SECRET_KEY",
+        "GOOGLE_CLIENT_ID",
+        "CORS_ORIGINS",
+        "EMAIL_BACKEND",
+        "RESEND_API_KEY",
+        "EMAIL_FROM",
+        "REDIS_URL",
+        "PROXY_SHARED_SECRET",
+        "COOKIE_DOMAIN",
+        "FRONTEND_URL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _base_prod_kwargs(env_name: str = "production") -> dict:
+    return {
+        "_env_file": None,
+        "ENVIRONMENT": env_name,
+        "ALLOW_MOCK_AUTH": False,
+        "JWT_SECRET_KEY": "a" * 32,
+        "GOOGLE_CLIENT_ID": "valid-google-client-id",
+        "DATABASE_URL": "postgresql+psycopg://app_user:app_pw@ep-demo-pooler.us-east-2.aws.neon.tech:5432/neondb",
+        "CORS_ORIGINS": "https://clinic.gosmartclinic.com",
+        "EMAIL_BACKEND": "resend",
+        "RESEND_API_KEY": "re_test_valid_key",
+        "EMAIL_FROM": "noreply@gosmartclinic.com",
+        "REDIS_URL": "redis://localhost:6379/0",
+        "PROXY_SHARED_SECRET": "proxy-secret-min-32-chars-prod-ok",
+    }
+
+
+def test_resolve_migration_url_precedence_all_tiers():
+    """Verify 5-tier precedence and whitespace trimming/fallthrough."""
+    fake_settings = SimpleNamespace(
+        MIGRATION_DATABASE_URL="  postgresql+psycopg://settings_mig:pw@direct/db  ",
+        DATABASE_URL="postgresql+psycopg://settings_db:pw@pooler/db",
+    )
+
+    # Tier 1: Explicit programmatic configured_url wins over everything
+    assert (
+        resolve_migration_database_url(
+            configured_url="  postgresql+psycopg://configured:pw@host/db  ",
+            env={
+                "MIGRATION_DATABASE_URL": "postgresql+psycopg://env_mig:pw@host/db",
+                "DATABASE_URL": "postgresql+psycopg://env_db:pw@host/db",
+            },
+            settings_obj=fake_settings,
+        )
+        == "postgresql+psycopg://configured:pw@host/db"
+    )
+
+    # Tier 2: env MIGRATION_DATABASE_URL wins when configured_url is None/whitespace
+    assert (
+        resolve_migration_database_url(
+            configured_url="   ",
+            env={
+                "MIGRATION_DATABASE_URL": "  postgresql+psycopg://env_mig:pw@host/db  ",
+                "DATABASE_URL": "postgresql+psycopg://env_db:pw@host/db",
+            },
+            settings_obj=fake_settings,
+        )
+        == "postgresql+psycopg://env_mig:pw@host/db"
+    )
+
+    # Tier 3: env DATABASE_URL beats settings.MIGRATION_DATABASE_URL (preserves CLI overrides)
+    assert (
+        resolve_migration_database_url(
+            configured_url=None,
+            env={
+                "MIGRATION_DATABASE_URL": "   ",
+                "DATABASE_URL": "  postgresql+psycopg://cli_branch:pw@host/db  ",
+            },
+            settings_obj=fake_settings,
+        )
+        == "postgresql+psycopg://cli_branch:pw@host/db"
+    )
+
+    # Tier 4: settings.MIGRATION_DATABASE_URL wins when env vars are unset/whitespace
+    assert (
+        resolve_migration_database_url(
+            configured_url=None,
+            env={"MIGRATION_DATABASE_URL": "", "DATABASE_URL": "   "},
+            settings_obj=fake_settings,
+        )
+        == "postgresql+psycopg://settings_mig:pw@direct/db"
+    )
+
+    # Tier 5: settings.DATABASE_URL fallback
+    fallback_settings = SimpleNamespace(
+        MIGRATION_DATABASE_URL="   ",
+        DATABASE_URL="  postgresql+psycopg://settings_db:pw@pooler/db  ",
+    )
+    assert (
+        resolve_migration_database_url(
+            configured_url=None,
+            env={},
+            settings_obj=fallback_settings,
+        )
+        == "postgresql+psycopg://settings_db:pw@pooler/db"
+    )
+
+    # All tiers empty raises ValueError
+    with pytest.raises(ValueError, match="No migration or runtime database URL"):
+        resolve_migration_database_url(
+            configured_url=None,
+            env={},
+            settings_obj=SimpleNamespace(MIGRATION_DATABASE_URL=None, DATABASE_URL=""),
+        )
+
+
+def test_escape_alembic_config_url_percent_encoding():
+    """Verify '%' escaping preserves percent-encoded passwords in Alembic Config."""
+    assert escape_alembic_config_url("") == ""
+
+    raw_url = "postgresql+psycopg://neondb_owner:p%40ss%25word%2F1%2B2@ep-direct.neon.tech:5432/neondb"
+    cfg = Config()
+    cfg.set_main_option("sqlalchemy.url", escape_alembic_config_url(raw_url))
+    assert cfg.get_main_option("sqlalchemy.url") == raw_url
+
+
+def test_is_neon_pooler_url_and_extract_db_username():
+    """Verify Neon -pooler. host detection and safe username extraction."""
+    assert is_neon_pooler_url(
+        "postgresql+psycopg://app_user:pw@ep-cool-leaf-123-pooler.us-east-2.aws.neon.tech:5432/neondb?sslmode=require"
+    )
+    assert is_neon_pooler_url(
+        "postgresql+psycopg://app_user:pw@EP-COOL-LEAF-POOLER.us-east-2.aws.neon.tech/neondb"
+    )
+    assert not is_neon_pooler_url(
+        "postgresql+psycopg://neondb_owner:pw@ep-cool-leaf-123.us-east-2.aws.neon.tech:5432/neondb"
+    )
+    assert not is_neon_pooler_url("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+    # Must inspect host only, not username or database name
+    assert not is_neon_pooler_url("postgresql+psycopg://my-pooler.user:pw@localhost:5432/db-pooler.local")
+    assert not is_neon_pooler_url("sqlite:///./test.db")
+    assert not is_neon_pooler_url("sqlite:///:memory:")
+    assert not is_neon_pooler_url("")
+    assert not is_neon_pooler_url("not-a-valid-url")
+
+    assert (
+        extract_db_username("postgresql+psycopg://app_user:p%40ss@ep-pooler.neon.tech/db")
+        == "app_user"
+    )
+    assert (
+        extract_db_username("postgres://user%2B1%40clinic:pw@localhost:5432/db")
+        == "user+1@clinic"
+    )
+    assert extract_db_username("sqlite:///./test.db") is None
+    assert extract_db_username("sqlite:///:memory:") is None
+    assert extract_db_username("") is None
+    assert extract_db_username("not-a-valid-url") is None
+
+
+@pytest.mark.parametrize("env_name", ["staging", "production"])
+def test_settings_production_migration_validation(monkeypatch: pytest.MonkeyPatch, env_name: str):
+    """Validate MIGRATION_DATABASE_URL and RUN_MIGRATIONS_ON_STARTUP rules across environments."""
+    _clear_migration_and_prod_env(monkeypatch)
+
+    # Defaults in development are safe and allow RUN_MIGRATIONS_ON_STARTUP=True for local compose
+    dev = Settings(_env_file=None, ENVIRONMENT="development")
+    assert dev.MIGRATION_DATABASE_URL is None
+    assert dev.RUN_MIGRATIONS_ON_STARTUP is False
+    assert dev.ALLOW_BYPASSRLS_RUNTIME_ROLE is False
+
+    dev_auto = Settings(_env_file=None, ENVIRONMENT="development", RUN_MIGRATIONS_ON_STARTUP=True)
+    assert dev_auto.RUN_MIGRATIONS_ON_STARTUP is True
+
+    # Production/staging without RUN_MIGRATIONS_ON_STARTUP passes without MIGRATION_DATABASE_URL
+    base_ok = Settings(**_base_prod_kwargs(env_name))
+    assert base_ok.RUN_MIGRATIONS_ON_STARTUP is False
+    assert base_ok.MIGRATION_DATABASE_URL is None
+
+    # SQLite MIGRATION_DATABASE_URL is rejected in production/staging
+    with pytest.raises(ValidationError, match="SQLite is not supported for MIGRATION_DATABASE_URL"):
+        Settings(
+            **_base_prod_kwargs(env_name),
+            MIGRATION_DATABASE_URL="sqlite:///./mig.db",
+        )
+
+    # Non-PostgreSQL MIGRATION_DATABASE_URL is rejected in production/staging
+    with pytest.raises(ValidationError, match="valid PostgreSQL URL"):
+        Settings(
+            **_base_prod_kwargs(env_name),
+            MIGRATION_DATABASE_URL="mysql://root:pw@localhost/db",
+        )
+
+    # RUN_MIGRATIONS_ON_STARTUP=True requires non-empty MIGRATION_DATABASE_URL
+    with pytest.raises(ValidationError, match="MIGRATION_DATABASE_URL must be set"):
+        Settings(
+            **_base_prod_kwargs(env_name),
+            RUN_MIGRATIONS_ON_STARTUP=True,
+            MIGRATION_DATABASE_URL="   ",
+        )
+
+    # RUN_MIGRATIONS_ON_STARTUP=True rejects identical DB username on runtime & migration URLs
+    kwargs_same_user = _base_prod_kwargs(env_name)
+    kwargs_same_user["DATABASE_URL"] = (
+        "postgresql+psycopg://neondb_owner:pw@ep-demo-pooler.us-east-2.aws.neon.tech:5432/neondb"
+    )
+    with pytest.raises(ValidationError, match="distinct migration/owner database role"):
+        Settings(
+            **kwargs_same_user,
+            RUN_MIGRATIONS_ON_STARTUP=True,
+            MIGRATION_DATABASE_URL="postgresql+psycopg://neondb_owner:pw@ep-demo.us-east-2.aws.neon.tech:5432/neondb",
+        )
+
+    # Distinct runtime app_user and migration neondb_owner succeeds
+    distinct_ok = Settings(
+        **_base_prod_kwargs(env_name),
+        RUN_MIGRATIONS_ON_STARTUP=True,
+        MIGRATION_DATABASE_URL="  postgresql+psycopg://neondb_owner:pw@ep-demo.us-east-2.aws.neon.tech:5432/neondb  ",
+    )
+    assert (
+        distinct_ok.MIGRATION_DATABASE_URL
+        == "postgresql+psycopg://neondb_owner:pw@ep-demo.us-east-2.aws.neon.tech:5432/neondb"
+    )
+
+
+@pytest.mark.parametrize("env_name", ["staging", "production", " staging ", " production "])
+def test_settings_symmetric_postgres_url_and_environment_whitespace_validation(
+    monkeypatch: pytest.MonkeyPatch,
+    env_name: str,
+):
+    """
+    Regression test for P1-QA-001 & P1-QA-002:
+    - Both DATABASE_URL and MIGRATION_DATABASE_URL reject SQLite (case-insensitive),
+      non-PostgreSQL schemes, and malformed 'postgresql_invalid://' prefixes in
+      production and staging (even when ENVIRONMENT has leading/trailing whitespace).
+    - Whitespace-padded ENVIRONMENT=' production ' still enforces production checks.
+    """
+    _clear_migration_and_prod_env(monkeypatch)
+
+    # Whitespace-padded ENVIRONMENT=' production ' must still enforce ALLOW_MOCK_AUTH=False
+    if env_name.strip() == "production":
+        bad_mock_kwargs = _base_prod_kwargs(env_name)
+        bad_mock_kwargs["ALLOW_MOCK_AUTH"] = True
+        with pytest.raises(ValidationError, match="ALLOW_MOCK_AUTH must be False"):
+            Settings(**bad_mock_kwargs)
+
+    # Symmetric rejection of SQLite (mixed case) on both DATABASE_URL and MIGRATION_DATABASE_URL
+    for bad_sqlite in ("sqlite:///./prod.db", "SQLITE:///./prod.db", "sqlite+pysqlite:///:memory:"):
+        kwargs_db = _base_prod_kwargs(env_name)
+        kwargs_db["DATABASE_URL"] = bad_sqlite
+        with pytest.raises(ValidationError, match="SQLite is not supported for DATABASE_URL"):
+            Settings(**kwargs_db)
+
+        with pytest.raises(ValidationError, match="SQLite is not supported for MIGRATION_DATABASE_URL"):
+            Settings(**_base_prod_kwargs(env_name), MIGRATION_DATABASE_URL=bad_sqlite)
+
+    # Symmetric rejection of non-PostgreSQL and malformed scheme prefixes (P1-QA-002)
+    for bad_scheme in (
+        "mysql://root:pw@localhost:3306/db",
+        "postgresql_invalid://user:pw@localhost:5432/db",
+        "postgres_invalid://user:pw@localhost:5432/db",
+        "postgresql://",
+        "   ",
+    ):
+        kwargs_db = _base_prod_kwargs(env_name)
+        kwargs_db["DATABASE_URL"] = bad_scheme
+        with pytest.raises(ValidationError, match="DATABASE_URL must be a valid PostgreSQL URL"):
+            Settings(**kwargs_db)
+
+        if bad_scheme.strip():
+            with pytest.raises(ValidationError, match="MIGRATION_DATABASE_URL must be a valid PostgreSQL URL"):
+                Settings(**_base_prod_kwargs(env_name), MIGRATION_DATABASE_URL=bad_scheme)
+
+    # Valid PostgreSQL schemes pass and normalize whitespace on both fields
+    for valid_scheme in (
+        "  postgresql://app_user:pw@localhost:5432/db  ",
+        "postgresql+psycopg://app_user:pw@localhost:5432/db",
+        "postgres://app_user:pw@localhost:5432/db",
+    ):
+        kwargs_ok = _base_prod_kwargs(env_name)
+        kwargs_ok["DATABASE_URL"] = valid_scheme
+        ok = Settings(**kwargs_ok, MIGRATION_DATABASE_URL=valid_scheme)
+        assert ok.DATABASE_URL == valid_scheme.strip()
+        assert ok.MIGRATION_DATABASE_URL == valid_scheme.strip()
+        assert ok.is_cookie_secure is True
+
+
+def test_verify_runtime_rls_role_sqlite_noop():
+    """Confirm SQLite engines return None without running PostgreSQL catalog queries."""
+    sqlite_engine = create_engine("sqlite:///:memory:")
+    try:
+        assert verify_runtime_rls_role(sqlite_engine, allow_bypass=False) is None
+        assert verify_runtime_rls_role(sqlite_engine, allow_bypass=True) is None
+    finally:
+        sqlite_engine.dispose()
+
+
+def _make_mock_pg_engine(row):
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = row
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = mock_conn
+    mock_ctx.__exit__.return_value = False
+
+    mock_engine = MagicMock()
+    mock_engine.dialect.name = "postgresql"
+    mock_engine.connect.return_value = mock_ctx
+    return mock_engine
+
+
+def test_verify_runtime_rls_role_blocks_bypassrls_and_superuser(monkeypatch: pytest.MonkeyPatch):
+    """Verify fail-closed blocking of BYPASSRLS/SUPERUSER roles and staged override logging."""
+    # rolbypassrls=True (e.g. Neon neondb_owner) blocks when allow_bypass=False
+    bypass_engine = _make_mock_pg_engine(("neondb_owner", False, True))
+    with pytest.raises(RuntimeError, match="neondb_owner.*NOBYPASSRLS"):
+        verify_runtime_rls_role(bypass_engine, allow_bypass=False)
+
+    # rolsuper=True (e.g. postgres) blocks when allow_bypass=False
+    super_engine = _make_mock_pg_engine(("postgres", True, False))
+    with pytest.raises(RuntimeError, match="postgres.*rolsuper=True"):
+        verify_runtime_rls_role(super_engine, allow_bypass=False)
+
+    # allow_bypass=True emits CRITICAL structured log and returns metadata
+    captured_critical = []
+    monkeypatch.setattr(
+        db_roles_mod.logger,
+        "critical",
+        lambda event, **kw: captured_critical.append((event, kw)),
+    )
+    override_info = verify_runtime_rls_role(bypass_engine, allow_bypass=True)
+    assert override_info == {
+        "role": "neondb_owner",
+        "rolsuper": False,
+        "rolbypassrls": True,
+        "bypasses_rls": True,
+        "allow_bypass": True,
+    }
+    assert len(captured_critical) == 1
+    assert captured_critical[0][0] == "runtime_db_role_bypasses_rls"
+    assert captured_critical[0][1]["role"] == "neondb_owner"
+
+    # app_user (rolsuper=False, rolbypassrls=False) passes cleanly
+    app_engine = _make_mock_pg_engine(("app_user", False, False))
+    app_info = verify_runtime_rls_role(app_engine, allow_bypass=False)
+    assert app_info == {
+        "role": "app_user",
+        "rolsuper": False,
+        "rolbypassrls": False,
+        "bypasses_rls": False,
+        "allow_bypass": False,
+    }
+
+    # Missing pg_roles row fails closed
+    empty_engine = _make_mock_pg_engine(None)
+    with pytest.raises(RuntimeError, match="Unable to verify PostgreSQL runtime role"):
+        verify_runtime_rls_role(empty_engine, allow_bypass=False)
+
+    # Unreachable DB propagates OperationalError (fail-closed)
+    broken_engine = MagicMock()
+    broken_engine.dialect.name = "postgresql"
+    broken_engine.connect.side_effect = OperationalError("SELECT 1", {}, Exception("connection refused"))
+    with pytest.raises(OperationalError, match="connection refused"):
+        verify_runtime_rls_role(broken_engine, allow_bypass=False)
+
+
+def test_lifespan_enforces_rls_role_check_in_production_and_staging(monkeypatch: pytest.MonkeyPatch):
+    """Verify FastAPI lifespan runs verify_runtime_rls_role in production/staging and skips in dev/test."""
+    calls: list[bool] = []
+
+    def fake_verify_ok(engine, *, allow_bypass=False):
+        calls.append(allow_bypass)
+        return {"role": "app_user", "bypasses_rls": False, "allow_bypass": allow_bypass}
+
+    monkeypatch.setattr(db_roles_mod, "verify_runtime_rls_role", fake_verify_ok)
+
+    # Skips in development and test
+    for non_prod_env in ("development", "test"):
+        calls.clear()
+        monkeypatch.setattr(
+            main_mod,
+            "settings",
+            SimpleNamespace(
+                ENVIRONMENT=non_prod_env,
+                ALLOW_BYPASSRLS_RUNTIME_ROLE=False,
+                STORAGE_BACKEND="local",
+                REDIS_URL="",
+                SENTRY_DSN="",
+            ),
+        )
+        with TestClient(app):
+            pass
+        assert calls == []
+
+    # Runs in staging and production, forwarding ALLOW_BYPASSRLS_RUNTIME_ROLE
+    for prod_env, allow_flag in (("staging", False), ("production", True)):
+        calls.clear()
+        monkeypatch.setattr(
+            main_mod,
+            "settings",
+            SimpleNamespace(
+                ENVIRONMENT=prod_env,
+                ALLOW_BYPASSRLS_RUNTIME_ROLE=allow_flag,
+                STORAGE_BACKEND="s3",
+                REDIS_URL="redis://localhost:6379/0",
+                SENTRY_DSN="https://example@sentry.io/1",
+            ),
+        )
+        with TestClient(app):
+            pass
+        assert calls == [allow_flag]
+
+    # Propagates RuntimeError when role check fails closed
+    def fake_verify_fail(engine, *, allow_bypass=False):
+        raise RuntimeError("BYPASSRLS role blocked")
+
+    monkeypatch.setattr(db_roles_mod, "verify_runtime_rls_role", fake_verify_fail)
+    monkeypatch.setattr(
+        main_mod,
+        "settings",
+        SimpleNamespace(
+            ENVIRONMENT="production",
+            ALLOW_BYPASSRLS_RUNTIME_ROLE=False,
+            STORAGE_BACKEND="s3",
+            REDIS_URL="redis://localhost:6379/0",
+            SENTRY_DSN="https://example@sentry.io/1",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="BYPASSRLS role blocked"):
+        with TestClient(app):
+            pass
+
+
+def test_alembic_env_uses_migration_database_url_over_database_url(tmp_path: Path):
+    """Run Alembic CLI subprocess proving MIGRATION_DATABASE_URL takes precedence over DATABASE_URL."""
+    mig_db = tmp_path / "migration_target.db"
+    broken_dir = tmp_path / "nonexistent_dir"
+    broken_db = broken_dir / "should_not_be_used.db"
+
+    env = os.environ.copy()
+    env["MIGRATION_DATABASE_URL"] = f"sqlite:///{mig_db}"
+    env["DATABASE_URL"] = f"sqlite:///{broken_db}"
+
+    res = subprocess.run(
+        [sys.executable, "-m", "alembic", "current"],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"alembic current failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert mig_db.exists()
+    assert not broken_dir.exists()
+
+    # Also verify explicit env DATABASE_URL works when MIGRATION_DATABASE_URL is blank/unset
+    cli_override_db = tmp_path / "cli_override.db"
+    env_cli = os.environ.copy()
+    env_cli["MIGRATION_DATABASE_URL"] = "   "
+    env_cli["DATABASE_URL"] = f"sqlite:///{cli_override_db}"
+
+    res_cli = subprocess.run(
+        [sys.executable, "-m", "alembic", "current"],
+        cwd=str(BACKEND_DIR),
+        env=env_cli,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_cli.returncode == 0, (
+        f"alembic current CLI override failed:\nSTDOUT: {res_cli.stdout}\nSTDERR: {res_cli.stderr}"
+    )
+    assert cli_override_db.exists()
+
+
+@pytest.mark.parametrize("err_attr", ["pgcode", "sqlstate"])
+def test_alembic_env_insufficient_privilege_actionable_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    err_attr: str,
+):
+    """Mock SQLSTATE 42501 during alembic_version DDL and assert actionable RuntimeError."""
+    orig_exc = SimpleNamespace(**{err_attr: "42501"})
+    prog_err = ProgrammingError(
+        "CREATE TABLE IF NOT EXISTS alembic_version (...)",
+        {},
+        orig_exc,
+    )
+
+    mock_conn = MagicMock()
+    mock_conn.dialect.name = "postgresql"
+    mock_conn.execute.side_effect = prog_err
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = mock_conn
+    mock_ctx.__exit__.return_value = False
+
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value = mock_ctx
+
+    monkeypatch.setattr("sqlalchemy.engine_from_config", lambda *args, **kwargs: mock_engine)
+
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.set_main_option(
+        "sqlalchemy.url",
+        escape_alembic_config_url(
+            "postgresql+psycopg://app_user:p%40ss@ep-demo-pooler.us-east-2.aws.neon.tech:5432/neondb"
+        ),
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        command.current(cfg)
+
+    msg = str(exc_info.value)
+    assert "MIGRATION_DATABASE_URL" in msg
+    assert "RUN_MIGRATIONS_ON_STARTUP=false" in msg
+    captured = capsys.readouterr()
+    assert "-pooler." in captured.err
