@@ -25,3 +25,14 @@ Approved plan: `docs/features/p0-4-missing-privacy-policy-terms-of/00_execution_
 - **`app/privacy/page.tsx` & `app/terms/page.tsx`**:
   - Static App Router Server Components exporting `metadata` (`title`, `description`, `alternates.canonical`, `openGraph`, `robots: { index: true, follow: true }`) and rendering `<LegalDocumentLayout />`.
   - Phase 3 note: All 5 legal files are registered in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in `scripts/test_subdomain_config_ssot.mjs`; `loadComponent` there passes `mocks.react || React` so `Footer.tsx` and App Router pages without `import React` can be SSR-tested directly in `scripts/test_legal_pages.mjs`.
+
+## Phase 3: Footer, Clinic Portal & Auth Screen Legal Links + Verification Suite
+- **`components/landing/Footer.tsx`**:
+  - Server Component footer rendered on `/` and legal pages; uses a `md:grid-cols-5` grid with a **Legal & Support** column (`<Link href="/privacy">`, `<Link href="/terms">`, `<a href="mailto:${supportEmail}">`) and compact bottom-bar `<nav aria-label="Footer legal links">`.
+  - Safely guards `BRAND_CONFIG.contact?.supportEmail` with `support@${domain}` fallback for partial test mocks; registered in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`.
+- **`components/public-booking/PublicClinicPortal.tsx`**:
+  - Patient portal footer links to canonical apex legal routes via `buildApexDomainUrl("/privacy")` and `buildApexDomainUrl("/terms")` alongside the emergency disclaimer.
+- **`components/auth/EmailAuthForm.tsx`**:
+  - Renders `By continuing, you agree to our Terms of Service and Privacy Policy` (`<Link href="/terms">` and `<Link href="/privacy">`) below the workspace assurance banner in both `login` and `register` modes.
+- **`scripts/test_legal_pages.mjs` & `package.json`**:
+  - Exposes `npm run test:legal` (appended to `npm test`) validating legal page SSR/metadata/TOC anchor parity, dynamic rebranding, `Footer`, `PublicClinicPortal`, `EmailAuthForm`, `app/sitemap.ts`, and SSOT brand/palette gates with full `process.env` isolation.

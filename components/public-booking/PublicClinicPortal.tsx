@@ -24,6 +24,7 @@ import {
   Stethoscope,
 } from "lucide-react";
 import {
+  buildApexDomainUrl,
   getPublicDoctorProfile,
   getPublicPractitioners,
   uploadPublicReport,
@@ -1090,6 +1091,26 @@ export default function PublicClinicPortal({
           <p className="text-slate-400">
             For medical emergencies, please dial your local emergency services (e.g. 911 / 112) immediately.
           </p>
+          <nav
+            aria-label="Legal links"
+            className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-slate-600"
+          >
+            <a
+              href={buildApexDomainUrl("/privacy")}
+              className="hover:text-brand-700 hover:underline transition-colors font-medium"
+            >
+              Privacy Policy
+            </a>
+            <span aria-hidden="true" className="text-slate-300">
+              •
+            </span>
+            <a
+              href={buildApexDomainUrl("/terms")}
+              className="hover:text-brand-700 hover:underline transition-colors font-medium"
+            >
+              Terms of Service
+            </a>
+          </nav>
         </div>
       </footer>
     </div>

@@ -168,3 +168,21 @@ EOF
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Phase 3: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-4-missing-privacy-policy-terms-of/phase_03_02_qa_r1.md`
+- Summary: Phase 3 ("Footer, Clinic Portal & Auth Screen Legal Links + Verification Suite") and the cross-phase holistic audit across Phases 1-3 passed QA with zero open issues. All planned unit, integration, mock, and live HTTP E2E checks passed: npm run test:legal (8/8), polluted-env isolation checks for test_legal_pages.mjs (8/8), test_subdomain_config_ssot.mjs (13/13), and test_subdomain_middleware.mjs (13/13), full backend pytest (484 passed, 2 PostgreSQL-gated skips), full npm test, npx tsc --noEmit, npm run lint, npm run build (with /privacy and /terms static routes), and live HTTP checks against next start -p 3109. QA report written to docs/features/p0-4-missing-privacy-policy-terms-of/phase_03_02_qa_r1.md.
+- Tests executed:
+  - [passed] `scripts/test_legal_pages.mjs` (unit)
+  - [passed] `scripts/test_legal_pages.mjs#isolated-env` (unit)
+  - [passed] `scripts/test_subdomain_config_ssot.mjs+test_subdomain_middleware.mjs` (unit)
+  - [passed] `backend/tests` (integration)
+  - [passed] `npm test` (integration)
+  - [passed] `npx tsc --noEmit` (unit)
+  - [passed] `npm run lint` (unit)
+  - [passed] `npm run build` (integration)
+  - [passed] `next-start-http-legal-routes-and-footer-p3` (e2e)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.

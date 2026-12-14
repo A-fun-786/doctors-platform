@@ -955,6 +955,25 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               </span>
             </div>
 
+            {/* Legal Consent Notice */}
+            <p className="text-center text-xs text-slate-600 leading-relaxed">
+              By continuing, you agree to our{" "}
+              <Link
+                href="/terms"
+                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
+              >
+                Terms of Service
+              </Link>{" "}
+              and{" "}
+              <Link
+                href="/privacy"
+                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
+              >
+                Privacy Policy
+              </Link>
+              .
+            </p>
+
             {/* Mode Switch & Back to Home */}
             <div className="space-y-3 pt-2 text-center text-sm">
               {mode === "register" ? (
