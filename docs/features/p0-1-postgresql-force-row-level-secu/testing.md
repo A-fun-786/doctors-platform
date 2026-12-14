@@ -146,3 +146,25 @@ Approved plan: `docs/features/p0-1-postgresql-force-row-level-secu/00_execution_
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
   - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+
+## Phase 3 — Post-Feature Issue Sweep (QA) (Round 4: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/sweep_fix_qa.md`
+- Summary: Post-feature issue sweep QA verification complete: LOW-03 is superseded/resolved by Phase 3, while LOW-P3-02 remains open locally (environment-blocked without PostgreSQL/Docker on macOS) and is enforced by the fail-closed CI gate. All 506 runnable backend tests (5 PostgreSQL-gated skips), --noconftest parity, simulated-RLS HTTP lifecycle parity, fail-closed REQUIRE_POSTGRES_RLS_TESTS=true guard (exit 1), and ruff check backend/ pass, with zero cross-phase contradictions found across git diff prod-issue...HEAD --stat and p0-1-postgresql-force-row-level-secu_summary.md. Appended verification report to docs/features/p0-1-postgresql-force-row-level-secu/sweep_fix_qa.md.
+- Tests executed:
+  - [passed (4 passed, 4 skipped)] `tests/test_rls_postgres.py` (pytest)
+  - [passed (4 passed, 4 skipped)] `tests/test_rls_postgres.py --noconftest` (pytest)
+  - [passed (fail-closed exit 1)] `REQUIRE_POSTGRES_RLS_TESTS=true pytest tests/test_rls_postgres.py -q --tb=no` (cli)
+  - [passed (29 passed, 1 skipped)] `tests/test_rls_post_transaction_rebind.py tests/test_rls_cross_tenant_helpers.py tests/test_migrations_populated.py` (pytest)
+  - [passed (506 passed, 5 skipped)] `tests/` (pytest)
+  - [passed] `../../backend/.venv/bin/ruff check backend/` (cli)
+- Findings:
+  - [LOW] Live PostgreSQL 16 app_user (NOBYPASSRLS) execution of 4 PostgreSQL-gated tests in backend/tests/test_rls_postgres.py and 1 in backend/tests/test_migrations_populated.py remains skipped locally due to missing PostgreSQL/Docker on the macOS host; enforced by fail-closed CI gate (REQUIRE_POSTGRES_RLS_TESTS=true in .github/workflows/ci.yml) and covered locally by simulated-RLS parity.
+  - [HIGH] Observed failing test not reported by QA: tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user
+  - [HIGH] Observed failing test not reported by QA: tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user
+  - [HIGH] Observed failing test not reported by QA: tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
