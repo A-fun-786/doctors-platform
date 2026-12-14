@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import sys
 import textwrap
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ LOAD_TEST_JS = REPO_ROOT / "scripts" / "load-test.js"
 VERIFY_DR_SH = REPO_ROOT / "scripts" / "verify_dr_restore.sh"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 DR_BACKUP_YML = REPO_ROOT / ".github" / "workflows" / "dr-backup.yml"
+MAINTENANCE_CLEANUP_YML = REPO_ROOT / ".github" / "workflows" / "maintenance-cleanup.yml"
 RUNBOOK_MD = REPO_ROOT / "docs" / "production" / "dr_and_cutover_runbook.md"
 
 
@@ -802,3 +805,364 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
         except subprocess.TimeoutExpired:
             server_proc.kill()
             server_proc.wait(timeout=5)
+
+
+def test_maintenance_cleanup_workflow_yaml_validation():
+    """Validate maintenance-cleanup.yml schedule, manual dispatch, secret guards, and failure checks."""
+    assert MAINTENANCE_CLEANUP_YML.exists(), f"Missing {MAINTENANCE_CLEANUP_YML}"
+    raw_text = MAINTENANCE_CLEANUP_YML.read_text(encoding="utf-8")
+    data = yaml.safe_load(raw_text)
+
+    on_cfg = data.get("on", data.get(True))
+    assert "schedule" in on_cfg
+    crons = [entry.get("cron") for entry in on_cfg["schedule"] if isinstance(entry, dict)]
+    assert "0 3 * * *" in crons
+    assert "workflow_dispatch" in on_cfg
+
+    jobs = data["jobs"]
+    assert "maintenance-cleanup" in jobs
+    steps = jobs["maintenance-cleanup"]["steps"]
+    assert len(steps) >= 2
+
+    # Required secrets, headers, endpoint, and production-vs-fork guard
+    assert "MAINTENANCE_BACKEND_URL" in raw_text
+    assert "INTERNAL_MAINTENANCE_SECRET" in raw_text
+    assert "X-GSC-Internal-Secret" in raw_text
+    assert "/api/v1/internal/maintenance/cleanup" in raw_text
+    assert "refs/heads/production" in raw_text
+    assert "Skipping maintenance cleanup" in raw_text
+
+    # Trailing slash normalization, bounded curl timeouts, HTTP 200 & failed_tenants > 0 fail-loudly checks
+    assert "--connect-timeout 10" in raw_text
+    assert "--max-time 120" in raw_text
+    assert 'HTTP_STATUS}" != "200"' in raw_text
+    assert "failed_tenants" in raw_text
+    assert "failed_tenants > 0" in raw_text
+
+
+def test_maintenance_cleanup_logs_summary_and_isolates_tenant_failure(client, db_session, monkeypatch):
+    """
+    Simulate a DB failure for one tenant during internal_maintenance_cleanup:
+    verify failed_tenants == 1, healthy tenant audit events still commit, expired domains
+    are deleted, empty INTERNAL_MAINTENANCE_SECRET fails closed (401), and structured
+    summary logs cleanly.
+    """
+    from app.api.routes import internal as internal_module
+    from app.core.config import get_settings
+    from app.models.audit_event import AuditEvent
+    from app.models.doctor import Doctor
+    from app.models.tenant import Tenant
+    from app.models.tenant_domain import TenantDomain
+
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    ten_a_id = uuid.uuid4()
+    ten_b_id = uuid.uuid4()
+    exp_redirect_id = uuid.uuid4()
+    active_hold_id = uuid.uuid4()
+    old_audit_a_id = uuid.uuid4()
+    recent_audit_a_id = uuid.uuid4()
+    old_audit_b_id = uuid.uuid4()
+    recent_audit_b_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    db_session.add_all([
+        Doctor(
+            id=doc_a_id,
+            email=f"maint-a-{doc_a_id.hex[:6]}@clinic.com",
+            full_name="Dr Maint A",
+            auth_provider="email",
+            is_active=True,
+        ),
+        Doctor(
+            id=doc_b_id,
+            email=f"maint-b-{doc_b_id.hex[:6]}@clinic.com",
+            full_name="Dr Maint B",
+            auth_provider="email",
+            is_active=True,
+        ),
+    ])
+    db_session.flush()
+    db_session.add_all([
+        Tenant(id=ten_a_id, doctor_id=doc_a_id, slug=f"maint-a-{ten_a_id.hex[:6]}", status="active"),
+        Tenant(id=ten_b_id, doctor_id=doc_b_id, slug=f"maint-b-{ten_b_id.hex[:6]}", status="active"),
+    ])
+    db_session.flush()
+    db_session.add_all([
+        TenantDomain(
+            id=exp_redirect_id,
+            tenant_id=ten_a_id,
+            hostname=f"exp-redir-{ten_a_id.hex[:6]}.gosmartclinic.com",
+            type="redirect",
+            expires_at=now - timedelta(days=2),
+        ),
+        TenantDomain(
+            id=active_hold_id,
+            tenant_id=ten_a_id,
+            hostname=f"act-hold-{ten_a_id.hex[:6]}.gosmartclinic.com",
+            type="hold",
+            expires_at=now + timedelta(days=30),
+        ),
+        AuditEvent(
+            id=old_audit_a_id,
+            tenant_id=ten_a_id,
+            actor_type="doctor",
+            actor_id=doc_a_id,
+            action="old_audit_a",
+            created_at=now - timedelta(days=400),
+        ),
+        AuditEvent(
+            id=recent_audit_a_id,
+            tenant_id=ten_a_id,
+            actor_type="doctor",
+            actor_id=doc_a_id,
+            action="recent_audit_a",
+            created_at=now - timedelta(days=30),
+        ),
+        AuditEvent(
+            id=old_audit_b_id,
+            tenant_id=ten_b_id,
+            actor_type="doctor",
+            actor_id=doc_b_id,
+            action="old_audit_b",
+            created_at=now - timedelta(days=400),
+        ),
+        AuditEvent(
+            id=recent_audit_b_id,
+            tenant_id=ten_b_id,
+            actor_type="doctor",
+            actor_id=doc_b_id,
+            action="recent_audit_b",
+            created_at=now - timedelta(days=30),
+        ),
+    ])
+    db_session.commit()
+
+    captured_info = []
+    captured_exceptions = []
+    orig_info = internal_module.logger.info
+    orig_exception = internal_module.logger.exception
+    orig_set_ctx = internal_module.set_db_tenant_context
+
+    def capture_info(event, **kwargs):
+        captured_info.append((event, kwargs))
+        return orig_info(event, **kwargs)
+
+    def capture_exception(event, **kwargs):
+        captured_exceptions.append((event, kwargs))
+        return orig_exception(event, **kwargs)
+
+    def flaky_set_db_tenant_context(db, tid):
+        if tid == ten_a_id:
+            raise RuntimeError("Simulated per-tenant cleanup DB error")
+        return orig_set_ctx(db, tid)
+
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(internal_module.logger, "info", capture_info)
+            mp.setattr(internal_module.logger, "exception", capture_exception)
+            mp.setattr(internal_module, "set_db_tenant_context", flaky_set_db_tenant_context)
+
+            # Empty secret must fail closed even when matching empty header is supplied
+            mp.setenv("INTERNAL_MAINTENANCE_SECRET", "")
+            get_settings.cache_clear()
+            assert client.post("/api/v1/internal/maintenance/cleanup").status_code == 401
+            assert (
+                client.post(
+                    "/api/v1/internal/maintenance/cleanup",
+                    headers={"X-GSC-Internal-Secret": ""},
+                ).status_code
+                == 401
+            )
+
+            secret = "phase3-maint-secret-isolated-test"
+            mp.setenv("INTERNAL_MAINTENANCE_SECRET", secret)
+            get_settings.cache_clear()
+
+            assert (
+                client.post(
+                    "/api/v1/internal/maintenance/cleanup",
+                    headers={"X-GSC-Internal-Secret": "wrong-secret"},
+                ).status_code
+                == 401
+            )
+
+            res = client.post(
+                "/api/v1/internal/maintenance/cleanup",
+                headers={"X-GSC-Internal-Secret": secret},
+            )
+            assert res.status_code == 200, res.text
+            assert res.json() == {
+                "deleted_expired_domains": 1,
+                "deleted_old_audit_events": 1,
+                "failed_tenants": 1,
+            }
+
+            # Expired domain deleted; active hold preserved
+            assert db_session.query(TenantDomain).filter(TenantDomain.id == exp_redirect_id).first() is None
+            assert db_session.query(TenantDomain).filter(TenantDomain.id == active_hold_id).first() is not None
+
+            # Failing tenant rolled back (both audit rows preserved); healthy tenant pruned >365d only
+            assert db_session.query(AuditEvent).filter(AuditEvent.id == old_audit_a_id).first() is not None
+            assert db_session.query(AuditEvent).filter(AuditEvent.id == recent_audit_a_id).first() is not None
+            assert db_session.query(AuditEvent).filter(AuditEvent.id == old_audit_b_id).first() is None
+            assert db_session.query(AuditEvent).filter(AuditEvent.id == recent_audit_b_id).first() is not None
+
+            # Structured summary and per-tenant failure logs verified
+            summary_events = [
+                kwargs for event, kwargs in captured_info if event == "maintenance_cleanup_completed"
+            ]
+            assert len(summary_events) == 1
+            assert summary_events[0] == {
+                "deleted_expired_domains": 1,
+                "deleted_old_audit_events": 1,
+                "failed_tenants": 1,
+            }
+            assert len(captured_exceptions) == 1
+            assert captured_exceptions[0][0] == "maintenance_cleanup_tenant_failed"
+            assert captured_exceptions[0][1]["tenant_id"] == str(ten_a_id)
+    finally:
+        # monkeypatch.context() has already restored os.environ & attributes before cache_clear()
+        get_settings.cache_clear()
+
+    # Verify cache_clear() after monkeypatch.context() exit does not leak the test secret
+    assert (get_settings().INTERNAL_MAINTENANCE_SECRET or "") != "phase3-maint-secret-isolated-test"
+
+
+def test_maintenance_cleanup_postgres_rls_context_sequence(client, db_session, monkeypatch):
+    """
+    Verify PostgreSQL RLS context binding (`set_config('app.tenant_id', :tid, true)`)
+    and per-tenant transaction ordering during internal_maintenance_cleanup without
+    requiring a live PostgreSQL binary locally.
+    """
+    from types import SimpleNamespace
+
+    from app.api.routes import internal as internal_module
+    from app.core.config import get_settings
+    from app.core.database import set_db_tenant_context
+    from app.models.audit_event import AuditEvent
+    from app.models.doctor import Doctor
+    from app.models.tenant import Tenant
+
+    # 1. Verify set_db_tenant_context PostgreSQL dialect dispatch emits transaction-local set_config
+    pg_calls = []
+
+    class FakePgSession:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, stmt, params=None):
+            pg_calls.append((str(stmt), params))
+
+    fake_pg = FakePgSession()
+    sample_tid = uuid.uuid4()
+    set_db_tenant_context(fake_pg, None)
+    assert pg_calls == []
+    set_db_tenant_context(fake_pg, sample_tid)
+    assert len(pg_calls) == 1
+    assert "set_config('app.tenant_id', :tid, true)" in pg_calls[0][0]
+    assert pg_calls[0][1] == {"tid": str(sample_tid)}
+
+    # 2. Verify internal_maintenance_cleanup binds set_db_tenant_context before each tenant AuditEvent delete
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    ten_a_id = uuid.uuid4()
+    ten_b_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    db_session.add_all([
+        Doctor(
+            id=doc_a_id,
+            email=f"rls-seq-a-{doc_a_id.hex[:6]}@clinic.com",
+            full_name="Dr Seq A",
+            auth_provider="email",
+            is_active=True,
+        ),
+        Doctor(
+            id=doc_b_id,
+            email=f"rls-seq-b-{doc_b_id.hex[:6]}@clinic.com",
+            full_name="Dr Seq B",
+            auth_provider="email",
+            is_active=True,
+        ),
+    ])
+    db_session.flush()
+    db_session.add_all([
+        Tenant(id=ten_a_id, doctor_id=doc_a_id, slug=f"rls-seq-a-{ten_a_id.hex[:6]}", status="active"),
+        Tenant(id=ten_b_id, doctor_id=doc_b_id, slug=f"rls-seq-b-{ten_b_id.hex[:6]}", status="active"),
+    ])
+    db_session.flush()
+    db_session.add_all([
+        AuditEvent(
+            tenant_id=ten_a_id,
+            actor_type="doctor",
+            actor_id=doc_a_id,
+            action="seq_old_a",
+            created_at=now - timedelta(days=400),
+        ),
+        AuditEvent(
+            tenant_id=ten_b_id,
+            actor_type="doctor",
+            actor_id=doc_b_id,
+            action="seq_old_b",
+            created_at=now - timedelta(days=400),
+        ),
+    ])
+    db_session.commit()
+
+    events = []
+    orig_set_ctx = internal_module.set_db_tenant_context
+    orig_query = db_session.query
+    orig_commit = db_session.commit
+
+    def tracked_set_ctx(db, tid):
+        events.append(("set_db_tenant_context", tid))
+        return orig_set_ctx(db, tid)
+
+    def tracked_query(*entities, **kwargs):
+        names = tuple(getattr(e, "__name__", str(e)) for e in entities)
+        events.append(("query", names))
+        return orig_query(*entities, **kwargs)
+
+    def tracked_commit():
+        events.append(("commit", None))
+        return orig_commit()
+
+    try:
+        with monkeypatch.context() as mp:
+            secret = "phase3-pg-seq-secret"
+            mp.setenv("INTERNAL_MAINTENANCE_SECRET", secret)
+            get_settings.cache_clear()
+            mp.setattr(internal_module, "set_db_tenant_context", tracked_set_ctx)
+            mp.setattr(db_session, "query", tracked_query)
+            mp.setattr(db_session, "commit", tracked_commit)
+
+            res = client.post(
+                "/api/v1/internal/maintenance/cleanup",
+                headers={"X-GSC-Internal-Secret": secret},
+            )
+            assert res.status_code == 200, res.text
+            assert res.json() == {
+                "deleted_expired_domains": 0,
+                "deleted_old_audit_events": 2,
+                "failed_tenants": 0,
+            }
+    finally:
+        get_settings.cache_clear()
+
+    # Verify strict operation ordering: TenantDomain delete -> commit -> Tenant.id query ->
+    # for each tenant: set_db_tenant_context(db, tid) -> AuditEvent query -> commit
+    assert events[0] == ("query", ("TenantDomain",))
+    assert events[1] == ("commit", None)
+    assert events[2][0] == "query"
+    tenant_loop_events = events[3:]
+    assert len(tenant_loop_events) == 6
+    seen_tids = set()
+    for idx in (0, 3):
+        ev_set, ev_query, ev_commit = tenant_loop_events[idx : idx + 3]
+        assert ev_set[0] == "set_db_tenant_context"
+        assert ev_set[1] in {ten_a_id, ten_b_id}
+        seen_tids.add(ev_set[1])
+        assert ev_query == ("query", ("AuditEvent",))
+        assert ev_commit == ("commit", None)
+    assert seen_tids == {ten_a_id, ten_b_id}

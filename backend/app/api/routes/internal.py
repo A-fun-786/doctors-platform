@@ -1,6 +1,5 @@
 """Internal Edge-resolver and scheduled maintenance endpoints (Phase 0.3)."""
 from datetime import datetime, timedelta, timezone
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
@@ -8,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db, set_db_tenant_context
 from app.core.host_context import resolve_tenant_for_hostname, secrets_match
+from app.core.logging import get_logger
 from app.core.storage import resolve_storage_url
 from app.models.audit_event import AuditEvent
 from app.models.tenant import Tenant
@@ -15,7 +15,7 @@ from app.models.tenant_domain import TenantDomain
 from app.schemas.tenant import InternalTenantResolveResponse, TenantBrandingInfo
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 @router.get("/tenant-resolve", response_model=InternalTenantResolveResponse)
@@ -125,10 +125,18 @@ def internal_maintenance_cleanup(
         except Exception:
             db.rollback()
             failed_tenants += 1
-            logger.exception("Maintenance audit cleanup failed for tenant_id=%s", tid)
+            logger.exception("maintenance_cleanup_tenant_failed", tenant_id=str(tid))
+
+    deleted_domains_count = int(expired_domains or 0)
+    logger.info(
+        "maintenance_cleanup_completed",
+        deleted_expired_domains=deleted_domains_count,
+        deleted_old_audit_events=pruned_audit_events,
+        failed_tenants=failed_tenants,
+    )
 
     return {
-        "deleted_expired_domains": int(expired_domains or 0),
+        "deleted_expired_domains": deleted_domains_count,
         "deleted_old_audit_events": pruned_audit_events,
         "failed_tenants": failed_tenants,
     }

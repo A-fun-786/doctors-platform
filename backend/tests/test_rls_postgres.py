@@ -5,6 +5,7 @@ import time as py_time
 import uuid
 
 from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
@@ -12,12 +13,15 @@ from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 from app.api.deps import get_current_doctor
+from app.core.config import get_settings
 from app.core.database import (
     get_conflicting_staff_usernames_for_host,
+    get_db,
     set_db_tenant_context,
     staff_login_email_exists,
 )
 from app.core.security import create_access_token, hash_refresh_token
+from app.main import app
 from app.services.auth_service import AuthService
 from app.models.appointment import Appointment
 from app.models.audit_event import AuditEvent
@@ -27,6 +31,7 @@ from app.models.refresh_token import RefreshToken
 from app.models.schedule import Schedule
 from app.models.staff import StaffMember
 from app.models.tenant import Tenant
+from app.models.tenant_domain import TenantDomain
 from app.models.verification_token import EmailVerificationToken
 
 RLS_APP_DATABASE_URL = os.environ.get("RLS_APP_DATABASE_URL", "")
@@ -261,6 +266,190 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
         assert refreshed.doctor.staff_id == staff_a_id
         app_db.rollback()
     finally:
+        app_db.close()
+        cleanup_db = AdminSession()
+        try:
+            cleanup_db.query(Doctor).filter(Doctor.id.in_([doc_a_id, doc_b_id])).delete(synchronize_session=False)
+            cleanup_db.commit()
+        finally:
+            cleanup_db.close()
+        admin_engine.dispose()
+        app_engine.dispose()
+
+
+def test_maintenance_cleanup_under_postgres_app_user_rls(monkeypatch):
+    """
+    Verify POST /api/v1/internal/maintenance/cleanup executes cleanly via app_user (NOBYPASSRLS)
+    under PostgreSQL FORCE RLS: prunes expired redirect/hold TenantDomain rows and >365d
+    AuditEvent rows across multiple tenants while preserving active holds/redirects and <365d audits.
+    """
+    admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
+    app_engine = create_engine(RLS_APP_DATABASE_URL, pool_pre_ping=True)
+    AdminSession = sessionmaker(bind=admin_engine, autocommit=False, autoflush=False)
+    AppSession = sessionmaker(bind=app_engine, autocommit=False, autoflush=False)
+
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    ten_a_id = uuid.uuid4()
+    ten_b_id = uuid.uuid4()
+
+    exp_redirect_id = uuid.uuid4()
+    active_hold_id = uuid.uuid4()
+    primary_a_id = uuid.uuid4()
+    exp_hold_id = uuid.uuid4()
+    active_redirect_id = uuid.uuid4()
+
+    old_audit_a_id = uuid.uuid4()
+    recent_audit_a_id = uuid.uuid4()
+    old_audit_b_id = uuid.uuid4()
+    recent_audit_b_id = uuid.uuid4()
+
+    now = datetime.now(timezone.utc)
+    maint_secret = f"rls-maint-secret-{uuid.uuid4().hex}"
+
+    admin_db = AdminSession()
+    try:
+        admin_db.add_all([
+            Doctor(id=doc_a_id, email=f"rls-maint-a-{doc_a_id.hex[:6]}@clinic.com", full_name="Dr Maint A", auth_provider="email", is_active=True),
+            Doctor(id=doc_b_id, email=f"rls-maint-b-{doc_b_id.hex[:6]}@clinic.com", full_name="Dr Maint B", auth_provider="email", is_active=True),
+        ])
+        admin_db.flush()
+        admin_db.add_all([
+            Tenant(id=ten_a_id, doctor_id=doc_a_id, slug=f"rls-ma-{ten_a_id.hex[:6]}", status="active"),
+            Tenant(id=ten_b_id, doctor_id=doc_b_id, slug=f"rls-mb-{ten_b_id.hex[:6]}", status="active"),
+        ])
+        admin_db.flush()
+        admin_db.add_all([
+            TenantDomain(
+                id=exp_redirect_id,
+                tenant_id=ten_a_id,
+                hostname=f"old-redir-{ten_a_id.hex[:6]}.gosmartclinic.com",
+                type="redirect",
+                expires_at=now - timedelta(days=2),
+            ),
+            TenantDomain(
+                id=active_hold_id,
+                tenant_id=ten_a_id,
+                hostname=f"active-hold-{ten_a_id.hex[:6]}.gosmartclinic.com",
+                type="hold",
+                expires_at=now + timedelta(days=30),
+            ),
+            TenantDomain(
+                id=primary_a_id,
+                tenant_id=ten_a_id,
+                hostname=f"rls-ma-{ten_a_id.hex[:6]}.gosmartclinic.com",
+                type="primary",
+                expires_at=None,
+            ),
+            TenantDomain(
+                id=exp_hold_id,
+                tenant_id=ten_b_id,
+                hostname=f"old-hold-{ten_b_id.hex[:6]}.gosmartclinic.com",
+                type="hold",
+                expires_at=now - timedelta(hours=1),
+            ),
+            TenantDomain(
+                id=active_redirect_id,
+                tenant_id=ten_b_id,
+                hostname=f"active-redir-{ten_b_id.hex[:6]}.gosmartclinic.com",
+                type="redirect",
+                expires_at=now + timedelta(days=10),
+            ),
+            AuditEvent(
+                id=old_audit_a_id,
+                tenant_id=ten_a_id,
+                actor_type="doctor",
+                actor_id=doc_a_id,
+                action="old_audit_a",
+                created_at=now - timedelta(days=400),
+            ),
+            AuditEvent(
+                id=recent_audit_a_id,
+                tenant_id=ten_a_id,
+                actor_type="doctor",
+                actor_id=doc_a_id,
+                action="recent_audit_a",
+                created_at=now - timedelta(days=30),
+            ),
+            AuditEvent(
+                id=old_audit_b_id,
+                tenant_id=ten_b_id,
+                actor_type="doctor",
+                actor_id=doc_b_id,
+                action="old_audit_b",
+                created_at=now - timedelta(days=400),
+            ),
+            AuditEvent(
+                id=recent_audit_b_id,
+                tenant_id=ten_b_id,
+                actor_type="doctor",
+                actor_id=doc_b_id,
+                action="recent_audit_b",
+                created_at=now - timedelta(days=30),
+            ),
+        ])
+        admin_db.commit()
+    finally:
+        admin_db.close()
+
+    app_db = AppSession()
+    prev_overrides = dict(app.dependency_overrides)
+    try:
+        with monkeypatch.context() as mp:
+            mp.setenv("INTERNAL_MAINTENANCE_SECRET", maint_secret)
+            get_settings.cache_clear()
+
+            def override_get_db():
+                yield app_db
+
+            app.dependency_overrides[get_db] = override_get_db
+
+            with TestClient(app) as tc:
+                assert tc.post("/api/v1/internal/maintenance/cleanup").status_code == 401
+                assert (
+                    tc.post(
+                        "/api/v1/internal/maintenance/cleanup",
+                        headers={"X-GSC-Internal-Secret": "wrong-secret"},
+                    ).status_code
+                    == 401
+                )
+
+                res = tc.post(
+                    "/api/v1/internal/maintenance/cleanup",
+                    headers={"X-GSC-Internal-Secret": maint_secret},
+                )
+                assert res.status_code == 200, res.text
+                payload = res.json()
+                assert payload["deleted_expired_domains"] >= 2
+                assert payload["deleted_old_audit_events"] >= 2
+                assert payload["failed_tenants"] == 0
+
+        # Transaction-local RLS context must not leak onto app_db after cleanup completes
+        assert app_db.execute(text("SELECT COUNT(*) FROM audit_events")).scalar() == 0
+        app_db.rollback()
+
+        # Verify TenantDomain rows (non-RLS) via app_user
+        assert app_db.query(TenantDomain).filter(TenantDomain.id == exp_redirect_id).first() is None
+        assert app_db.query(TenantDomain).filter(TenantDomain.id == exp_hold_id).first() is None
+        assert app_db.query(TenantDomain).filter(TenantDomain.id == active_hold_id).first() is not None
+        assert app_db.query(TenantDomain).filter(TenantDomain.id == active_redirect_id).first() is not None
+        assert app_db.query(TenantDomain).filter(TenantDomain.id == primary_a_id).first() is not None
+        app_db.rollback()
+
+        # Verify AuditEvent rows per tenant under app_user + FORCE RLS
+        set_db_tenant_context(app_db, ten_a_id)
+        assert app_db.query(AuditEvent).filter(AuditEvent.id == old_audit_a_id).first() is None
+        assert app_db.query(AuditEvent).filter(AuditEvent.id == recent_audit_a_id).first() is not None
+        app_db.rollback()
+
+        set_db_tenant_context(app_db, ten_b_id)
+        assert app_db.query(AuditEvent).filter(AuditEvent.id == old_audit_b_id).first() is None
+        assert app_db.query(AuditEvent).filter(AuditEvent.id == recent_audit_b_id).first() is not None
+        app_db.rollback()
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(prev_overrides)
+        get_settings.cache_clear()
         app_db.close()
         cleanup_db = AdminSession()
         try:
