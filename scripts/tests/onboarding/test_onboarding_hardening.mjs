@@ -91,17 +91,22 @@ const apiTs = fs.readFileSync(
   "utf-8"
 );
 
-const insightsPortal = fs.readFileSync(
-  path.join(projectRoot, "components", "insights", "OwnerInsightsPortal.tsx"),
+const ownerPortal = fs.readFileSync(
+  path.join(projectRoot, "components", "portal", "OwnerPortal.tsx"),
+  "utf-8"
+);
+
+const portalSetupTab = fs.readFileSync(
+  path.join(projectRoot, "components", "portal", "PortalSetupTab.tsx"),
   "utf-8"
 );
 
 // ============================================================================
-// SUITE 1: Consolidation & Navigation Flow (/onboarding -> /insights)
+// SUITE 1: Consolidation & Navigation Flow (/onboarding -> /portal)
 // ============================================================================
 describe("Onboarding Consolidation & Navigation Flow", () => {
-  test("Legacy /onboarding redirects cleanly to /insights", () => {
-    assert.ok(onboardingPage.includes('router.replace("/insights")'));
+  test("Legacy /onboarding redirects cleanly to /portal", () => {
+    assert.ok(onboardingPage.includes('router.replace("/portal")'));
   });
 
   test("Dead completion screen UI is completely removed from onboarding redirect", () => {
@@ -110,10 +115,10 @@ describe("Onboarding Consolidation & Navigation Flow", () => {
     assert.strictEqual(onboardingPage.includes("Share WhatsApp"), false);
   });
 
-  test("OwnerInsightsPortal consolidates Clinic Setup and handoff to dashboard", () => {
-    assert.ok(insightsPortal.includes("submitOwnerOnboarding"));
-    assert.ok(insightsPortal.includes("createAuthHandoff"));
-    assert.ok(insightsPortal.includes("checkTenantSlugAvailability"));
+  test("OwnerPortal consolidates Clinic Setup and handoff to dashboard", () => {
+    assert.ok(portalSetupTab.includes("submitOwnerOnboarding"));
+    assert.ok(ownerPortal.includes("createAuthHandoff"));
+    assert.ok(portalSetupTab.includes("checkTenantSlugAvailability"));
   });
 });
 

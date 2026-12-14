@@ -54,7 +54,7 @@ def test_slug_validation_rules():
         "café-clinic",
         "www",
         "api",
-        "insights",
+        "portal",
         "dashboard",
         "gosmartclinic",
         "apollo-gosmartclinic",
@@ -253,9 +253,9 @@ def test_deleted_tenant_90_day_hold_and_maintenance_cleanup(client, db_session, 
         db_session.commit()
 
         reval_calls = []
-        import app.services.owner_insights_service as ois
+        import app.services.owner_portal_service as ops
         monkeypatch.setattr(
-            ois,
+            ops,
             "trigger_public_clinic_revalidation",
             lambda slug, old_slug=None, hosts=None: reval_calls.append((slug, list(hosts or []))),
         )

@@ -33,10 +33,10 @@ export default function HandoffRedeemView({
   const [status, setStatus] = useState<"loading" | "error">("loading");
   const startedRef = useRef(false);
 
-  const destinationPath = mode === "tenant" ? "/dashboard" : "/insights";
+  const destinationPath = mode === "tenant" ? "/dashboard" : "/portal";
   const displayName =
     mode === "tenant" ? clinicName?.trim() || "your clinic" : BRAND_CONFIG.name;
-  const insightsHref = buildApexDomainUrl("/insights");
+  const portalHref = buildApexDomainUrl("/portal");
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -132,11 +132,11 @@ export default function HandoffRedeemView({
           {mode === "tenant" ? (
             <>
               <a
-                href={insightsHref}
+                href={portalHref}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Return to Insights</span>
+                <span>Return to Portal</span>
               </a>
               <Link
                 href="/login?tab=owner"

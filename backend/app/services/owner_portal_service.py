@@ -1,4 +1,4 @@
-"""Main-domain Owner Insights Portal, Clinic Setup onboarding, services, and lifecycle management (Phase 2.1)."""
+"""Main-domain Owner Portal, Clinic Setup onboarding, services, and lifecycle management (Phase 2.1)."""
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -25,8 +25,8 @@ from app.models.tenant_domain import TenantDomain
 from app.schemas.staff import validate_staff_phone
 from app.schemas.tenant import (
     OwnerClinicProfileSummary,
-    OwnerInsightsKpis,
-    OwnerInsightsResponse,
+    OwnerPortalKpis,
+    OwnerPortalResponse,
     OwnerOnboardingRequest,
     OwnerOnboardingResponse,
     OwnerServicesFlags,
@@ -52,7 +52,7 @@ def _require_owner_tenant(db: Session, doctor: Doctor) -> Tenant:
     return tenant
 
 
-def get_owner_insights(db: Session, doctor: Doctor) -> OwnerInsightsResponse:
+def get_owner_portal(db: Session, doctor: Doctor) -> OwnerPortalResponse:
     """
     Compute real-time owner KPIs using single-pass SQL aggregates over
     `ix_appointments_tenant_date_status(tenant_id, date, status)` (FR-12).
@@ -202,7 +202,7 @@ def get_owner_insights(db: Session, doctor: Doctor) -> OwnerInsightsResponse:
     )
     logo_url = resolve_storage_url(tenant.clinic_logo_url) if tenant.clinic_logo_url else None
 
-    return OwnerInsightsResponse(
+    return OwnerPortalResponse(
         status=tenant.status,  # type: ignore[arg-type]
         onboarding_completed=bool(doctor.onboarding_completed and tenant.status != "pending"),
         suggested_slugs=suggested_slugs,
@@ -221,7 +221,7 @@ def get_owner_insights(db: Session, doctor: Doctor) -> OwnerInsightsResponse:
             service_medicine_inventory=bool(tenant.service_medicine_inventory),
             service_lab_reports=bool(tenant.service_lab_reports),
         ),
-        kpis=OwnerInsightsKpis(
+        kpis=OwnerPortalKpis(
             appointments_today=appts_today,
             appointments_7d=appts_7d,
             appointments_30d=appts_30d,
@@ -244,7 +244,7 @@ def complete_owner_onboarding(
 ) -> OwnerOnboardingResponse:
     """
     Validate Clinic Name, Location, Official Contact Number, and Subdomain Slug,
-    and atomically activate the clinic workspace in `/insights` (FR-1).
+    and atomically activate the clinic workspace in `/portal` (FR-1).
     """
     cfg = get_settings()
     lock_doctor_for_scheduling(db, doctor.id)
@@ -370,7 +370,7 @@ def update_owner_services(
     payload: OwnerServicesUpdateRequest,
     request: Optional[Request] = None,
 ) -> OwnerServicesFlags:
-    """Toggle enabled clinic services on `/insights` and revalidate public clinic page (FR-12)."""
+    """Toggle enabled clinic services on `/portal` and revalidate public clinic page (FR-12)."""
     cfg = get_settings()
     tenant = _require_owner_tenant(db, doctor)
 
@@ -414,8 +414,8 @@ def update_owner_clinic_status(
     now: Optional[datetime] = None,
 ) -> OwnerStatusUpdateResponse:
     """
-    Manage clinic workspace suspension, reactivation, or soft-deletion from `/insights` (FR-13):
-    - `suspended`: blocks operational dashboard & staff login while preserving branding + owner `/insights`.
+    Manage clinic workspace suspension, reactivation, or soft-deletion from `/portal` (FR-13):
+    - `suspended`: blocks operational dashboard & staff login while preserving branding + owner `/portal`.
     - `active`: reactivates a suspended clinic immediately.
     - `deleted`: archives `tenants.slug`, revokes tenant sessions, and replaces the primary
       `tenant_domains` row with a 90-day `hold` reservation (`expires_at = now() + 90d`).

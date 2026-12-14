@@ -55,8 +55,8 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
         userAgent: "*",
         allow: "/",
         disallow: [
-          "/insights",
-          "/insights/",
+          "/portal",
+          "/portal/",
           "/dashboard",
           "/dashboard/",
           "/onboarding",

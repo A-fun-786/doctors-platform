@@ -427,7 +427,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <a
-              href={buildApexDomainUrl("/insights")}
+              href={buildApexDomainUrl("/portal")}
               onClick={() =>
                 logger.action("Dashboard", "Doctor clicked 'Complete Setup' banner button")
               }

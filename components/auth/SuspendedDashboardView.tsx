@@ -13,7 +13,7 @@ export default function SuspendedDashboardView({
   clinicName,
 }: SuspendedDashboardViewProps) {
   const [checking, setChecking] = useState(true);
-  const insightsHref = buildApexDomainUrl("/insights");
+  const portalHref = buildApexDomainUrl("/portal");
 
   useEffect(() => {
     let cancelled = false;
@@ -21,7 +21,7 @@ export default function SuspendedDashboardView({
       const me = await getOptionalCurrentDoctor();
       if (cancelled) return;
       if (me && me.user_type !== "staff") {
-        window.location.assign(insightsHref);
+        window.location.assign(portalHref);
         return;
       }
       setChecking(false);
@@ -30,7 +30,7 @@ export default function SuspendedDashboardView({
     return () => {
       cancelled = true;
     };
-  }, [insightsHref]);
+  }, [portalHref]);
 
   if (checking) {
     return (
@@ -62,7 +62,7 @@ export default function SuspendedDashboardView({
         </div>
         <div className="pt-2 border-t border-slate-100">
           <a
-            href={insightsHref}
+            href={portalHref}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800"
           >
             <span>Clinic Owner? Manage account on {BRAND_CONFIG.name}</span>

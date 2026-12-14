@@ -2014,7 +2014,7 @@ export async function deleteStaffMember(staffId: string): Promise<void> {
 }
 
 // ==========================================
-// Subdomain Branding, Handoff, Owner Insights & Slug Lifecycle
+// Subdomain Branding, Handoff, Owner Portal & Slug Lifecycle
 // ==========================================
 
 export interface PublicTenantBrandingResponse {
@@ -2060,7 +2060,7 @@ export async function redeemAuthHandoff(code: string): Promise<AuthResponse> {
   return data;
 }
 
-export interface OwnerInsightsKpis {
+export interface OwnerPortalKpis {
   appointments_today: number;
   appointments_7d: number;
   appointments_30d: number;
@@ -2083,13 +2083,13 @@ export interface OwnerClinicProfileSummary {
   clinic_url?: string | null;
 }
 
-export interface OwnerInsightsResponse {
+export interface OwnerPortalResponse {
   status: "pending" | "active" | "suspended" | "deleted";
   onboarding_completed: boolean;
   suggested_slugs: string[];
   clinic: OwnerClinicProfileSummary;
   services: OwnerServicesFlags;
-  kpis: OwnerInsightsKpis;
+  kpis: OwnerPortalKpis;
 }
 
 export interface OwnerOnboardingPayload {
@@ -2135,8 +2135,8 @@ export interface OwnerStatusUpdateResponse {
   hold_expires_at?: string | null;
 }
 
-export async function getOwnerInsights(): Promise<OwnerInsightsResponse> {
-  return apiFetch<OwnerInsightsResponse>("/api/v1/owner/insights", {
+export async function getOwnerPortal(): Promise<OwnerPortalResponse> {
+  return apiFetch<OwnerPortalResponse>("/api/v1/owner/portal", {
     method: "GET",
     requireAuth: true,
   });

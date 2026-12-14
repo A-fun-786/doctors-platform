@@ -19,7 +19,7 @@ export default async function SuspendedStaffPage({
   const { slug } = await params;
   const branding = await fetchServerTenantBranding(slug);
   const clinicName = branding?.clinicName || slug;
-  const insightsUrl = `${getSiteUrl()}/insights`;
+  const portalUrl = `${getSiteUrl()}/portal`;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-hospital-surface px-4">
@@ -41,7 +41,7 @@ export default async function SuspendedStaffPage({
 
         <div className="pt-2 border-t border-slate-100">
           <a
-            href={insightsUrl}
+            href={portalUrl}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:text-brand-800"
           >
             <span>Clinic Owner? Manage account on {BRAND_CONFIG.name}</span>

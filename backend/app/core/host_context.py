@@ -64,7 +64,7 @@ def classify_hostname(
     """
     Classify a raw hostname relative to `TENANT_BASE_DOMAIN`.
     Returns `(kind, normalized_host, slug)` where `kind` is:
-      - `"apex"`: main marketing / owner insights domain (`gosmartclinic.com` or `www.gosmartclinic.com`)
+      - `"apex"`: main marketing / owner portal domain (`gosmartclinic.com` or `www.gosmartclinic.com`)
       - `"subdomain"`: single-level clinic workspace (`{slug}.{TENANT_BASE_DOMAIN}`)
       - `"unknown"`: unrecognized, multi-level, or foreign hostname
     """

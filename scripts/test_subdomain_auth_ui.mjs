@@ -168,7 +168,7 @@ check("HandoffRedeemView scrubs #code immediately, uses dynamic BRAND_CONFIG in 
   const htmlTenantError = renderToStaticMarkup(
     React.createElement(errorMod.default, { mode: "tenant", clinicName: "Apollo Care", clinicLogoUrl: null })
   );
-  assert.ok(htmlTenantError.includes("Return to Insights"), "Tenant error card must link back to Insights");
+  assert.ok(htmlTenantError.includes("Return to Portal"), "Tenant error card must link back to Portal");
   assert.ok(htmlTenantError.includes("Log in here"), "Tenant error card must link to clinic login");
   assert.ok(htmlTenantError.includes("Powered by TestMed Clinic"), "Tenant error card must render dynamic BRAND_CONFIG.poweredBy");
   assert.ok(htmlTenantError.includes("bg-brand-600") && htmlTenantError.includes("bg-hospital-surface"));
@@ -187,7 +187,7 @@ check("HandoffRedeemView scrubs #code immediately, uses dynamic BRAND_CONFIG in 
   assert.ok(replaceIdx !== -1 && redeemIdx !== -1 && replaceIdx < redeemIdx, "Must strip #code before redeem request");
   assert.ok(handoffSrc.includes("getOptionalCurrentDoctor()"), "Must probe /auth/me once on 401/missing code");
   assert.ok(handoffSrc.includes("Your sign-in link expired or is no longer valid."));
-  assert.ok(handoffSrc.includes("Return to Insights"));
+  assert.ok(handoffSrc.includes("Return to Portal"));
   assert.ok(handoffSrc.includes("Log in here"));
   assert.ok(handoffSrc.includes("Log in to {BRAND_CONFIG.name}"));
   assert.ok(handoffSrc.includes("{BRAND_CONFIG.poweredBy}"));
@@ -288,16 +288,26 @@ check("SettingsTab ClinicSubdomainSection includes rename modal and omits Securi
   assert.ok(!fs.existsSync(path.join(root, "components/dashboard/settings/SecurityAuditLogSection.tsx")), "SecurityAuditLogSection.tsx must be removed");
 });
 
-check("OwnerInsightsPortal, handoff callers & STAFF_USERNAME_REGEX align with backend contracts", () => {
-  const insightsSrc = fs.readFileSync(path.join(root, "components/insights/OwnerInsightsPortal.tsx"), "utf8");
+check("OwnerPortal, handoff callers & STAFF_USERNAME_REGEX align with backend contracts", () => {
+  const portalSrc = fs.readFileSync(path.join(root, "components/portal/OwnerPortal.tsx"), "utf8");
+  const portalModuleSrc = [
+    "components/portal/OwnerPortal.tsx",
+    "components/portal/PortalHeader.tsx",
+    "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalOverviewTab.tsx",
+    "components/portal/PortalAccountTab.tsx",
+    "components/portal/portalConfig.ts",
+  ]
+    .map((rel) => fs.readFileSync(path.join(root, rel), "utf8"))
+    .join("\n");
   const shellSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
   const emailAuthSrc = fs.readFileSync(path.join(root, "components/auth/EmailAuthForm.tsx"), "utf8");
   const redirectHookSrc = fs.readFileSync(path.join(root, "hooks/useRedirectIfAuthenticated.ts"), "utf8");
 
-  assert.ok(insightsSrc.includes("insights.clinic.slug"));
-  assert.ok(insightsSrc.includes("insights.kpis.appointments_today"));
-  assert.ok(insightsSrc.includes("insights.services[item.key]"));
-  assert.ok(insightsSrc.includes('includes("#code=")'), "OwnerInsightsPortal must not double-append #code=");
+  assert.ok(portalModuleSrc.includes("portal.clinic.slug"));
+  assert.ok(portalModuleSrc.includes("portal.kpis.appointments_today"));
+  assert.ok(portalModuleSrc.includes("portal.services[item.key]"));
+  assert.ok(portalSrc.includes('includes("#code=")'), "OwnerPortal must not double-append #code=");
   assert.ok(shellSrc.includes('includes("#code=")'), "DashboardShell must not double-append #code=");
   assert.ok(emailAuthSrc.includes('includes("#code=")'), "EmailAuthForm must not double-append #code=");
   assert.ok(
@@ -316,68 +326,121 @@ check("OwnerInsightsPortal, handoff callers & STAFF_USERNAME_REGEX align with ba
   assert.ok(!staffResetMod.STAFF_USERNAME_REGEX.test("@apollo.gosmartclinic.com"));
 });
 
-check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badge, StatusBanner, BrandLogo)", () => {
-  const insightsSrc = fs.readFileSync(path.join(root, "components/insights/OwnerInsightsPortal.tsx"), "utf8");
+check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card, StatusBanner, BrandLogo)", () => {
+  const portalFiles = [
+    "components/portal/OwnerPortal.tsx",
+    "components/portal/PortalHeader.tsx",
+    "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalOverviewTab.tsx",
+    "components/portal/PortalAccountTab.tsx",
+    "components/portal/portalConfig.ts",
+  ];
+  const portalSrc = fs.readFileSync(path.join(root, "components/portal/OwnerPortal.tsx"), "utf8");
+  const portalAllSrc = portalFiles
+    .map((rel) => fs.readFileSync(path.join(root, rel), "utf8"))
+    .join("\n");
 
-  // test_owner_insights_zero_hardcoded_palette_tokens
-  assert.ok(
-    !/(emerald-|teal-|cyan-|sky-|blue-|indigo-|GoSmartClinic|GoSmart Clinic)/.test(insightsSrc),
-    "OwnerInsightsPortal.tsx must contain zero emerald-/teal-/cyan-/sky-/blue-/indigo- or GoSmartClinic literals"
-  );
-  assert.ok(
-    !/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.test(insightsSrc),
-    "OwnerInsightsPortal.tsx must contain zero raw #hex color literals"
-  );
+  // test_owner_portal_zero_hardcoded_palette_tokens
+  for (const rel of portalFiles) {
+    const fileSrc = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(
+      !/(emerald-|teal-|cyan-|sky-|blue-|indigo-|GoSmartClinic|GoSmart Clinic)/.test(fileSrc),
+      `${rel} must contain zero emerald-/teal-/cyan-/sky-/blue-/indigo- or GoSmartClinic literals`
+    );
+    assert.ok(
+      !/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.test(fileSrc),
+      `${rel} must contain zero raw #hex color literals`
+    );
+  }
 
-  // test_owner_insights_reuses_shared_ui_primitives_and_brand_tokens
-  assert.ok(insightsSrc.includes('import BrandLogo from "@/components/brand/BrandLogo"'));
-  assert.ok(insightsSrc.includes('import Badge from "@/components/ui/Badge"'));
-  assert.ok(insightsSrc.includes('import StatusBanner from "@/components/ui/StatusBanner"'));
-  assert.ok(insightsSrc.includes("bg-hospital-surface"));
-  assert.ok(insightsSrc.includes("bg-brand-600"));
-  assert.ok(insightsSrc.includes("focus:border-brand-600"));
-  assert.ok(insightsSrc.includes("accent-brand-600"));
-  assert.ok(insightsSrc.includes("onDismiss={() => setError(null)}"));
-  assert.ok(insightsSrc.includes("onDismiss={() => setBannerSuccess(null)}"));
+  // test_owner_portal_reuses_shared_ui_primitives_and_brand_tokens
+  assert.ok(portalAllSrc.includes('import BrandLogo from "@/components/brand/BrandLogo"'));
+  assert.ok(portalAllSrc.includes('import Badge from "@/components/ui/Badge"'));
+  assert.ok(portalAllSrc.includes('from "@/components/ui/Card"'));
+  assert.ok(portalAllSrc.includes('import StatusBanner from "@/components/ui/StatusBanner"'));
+  assert.ok(portalAllSrc.includes("bg-hospital-surface"));
+  assert.ok(portalAllSrc.includes("bg-brand-600"));
+  assert.ok(portalAllSrc.includes("focus:border-brand-600"));
+  assert.ok(portalAllSrc.includes("accent-brand-600"));
+  assert.ok(portalSrc.includes("onDismiss={() => setError(null)}"));
+  assert.ok(portalSrc.includes("onDismiss={() => setBannerSuccess(null)}"));
 
-  // test_owner_insights_ssr_render_smoke (loading view + loaded active/pending/suspended/billing views)
+  // test_owner_portal_ssr_render_smoke (loading view + loaded active/pending/suspended/billing views)
+  const cnMock = { cn: (...parts) => parts.filter(Boolean).join(" ") };
   const badgeMod = loadComponent("components/ui/Badge.tsx", {
-    "@/lib/utils": { cn: (...parts) => parts.filter(Boolean).join(" ") },
+    "@/lib/utils": cnMock,
+  });
+  const cardMod = loadComponent("components/ui/Card.tsx", {
+    "@/lib/utils": cnMock,
   });
   const statusBannerMod = loadComponent("components/ui/StatusBanner.tsx", {});
+  const slugUtilsMod = loadComponent("lib/slugUtils.ts", {});
+  const apiMock = {
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.testmedclinic.com${p === "/" ? "" : p}`,
+    checkTenantSlugAvailability: async () => ({ available: true, normalized_slug: "apollo-care", suggestions: [] }),
+    createAuthHandoff: async () => ({ redirect_url: "https://apollo-care.testmedclinic.com/auth/handoff", code: "abc" }),
+    getClientTenantBaseDomain: () => "testmedclinic.com",
+    getCurrentDoctor: async () => null,
+    getOwnerPortal: async () => null,
+    logoutSession: async () => {},
+    submitOwnerOnboarding: async () => ({}),
+    updateOwnerClinicStatus: async () => ({}),
+    updateOwnerServices: async () => ({}),
+  };
+  const brandLogoMock = {
+    __esModule: true,
+    default: () => React.createElement("span", { "data-testid": "brand-logo" }, "TestMed Clinic"),
+  };
+  const portalConfigMod = loadComponent("components/portal/portalConfig.ts", {
+    "@/lib/api": apiMock,
+  });
+  const portalHeaderMod = loadComponent("components/portal/PortalHeader.tsx", {
+    "@/components/brand/BrandLogo": brandLogoMock,
+    "@/components/ui/Badge": badgeMod,
+  });
+  const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
+    "@/components/ui/Card": cardMod,
+    "@/lib/api": apiMock,
+    "@/lib/slugUtils": slugUtilsMod,
+  });
+  const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+    "./portalConfig": portalConfigMod,
+  });
+  const portalAccountMod = loadComponent("components/portal/PortalAccountTab.tsx", {
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+    "@/lib/api": apiMock,
+    "./portalConfig": portalConfigMod,
+  });
+
   const sharedMocks = {
     "next/navigation": { useRouter: () => ({ replace: () => {} }) },
-    "@/components/brand/BrandLogo": {
-      __esModule: true,
-      default: () => React.createElement("span", { "data-testid": "brand-logo" }, "TestMed Clinic"),
-    },
+    "@/components/brand/BrandLogo": brandLogoMock,
     "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
     "@/components/ui/StatusBanner": statusBannerMod,
     "@/lib/logger": { logger: { action: () => {}, warn: () => {}, error: () => {}, info: () => {} } },
-    "@/lib/api": {
-      buildClinicSubdomainUrl: (slug) => `https://${slug}.testmedclinic.com`,
-      checkTenantSlugAvailability: async () => ({ available: true, normalized_slug: "apollo-care", suggestions: [] }),
-      createAuthHandoff: async () => ({ redirect_url: "https://apollo-care.testmedclinic.com/auth/handoff", code: "abc" }),
-      getClientTenantBaseDomain: () => "testmedclinic.com",
-      getCurrentDoctor: async () => null,
-      getOwnerInsights: async () => null,
-      logoutSession: async () => {},
-      submitOwnerOnboarding: async () => ({}),
-      updateOwnerClinicStatus: async () => ({}),
-      updateOwnerServices: async () => ({}),
-    },
+    "@/lib/slugUtils": slugUtilsMod,
+    "@/lib/api": apiMock,
+    "./portalConfig": portalConfigMod,
+    "./PortalHeader": portalHeaderMod,
+    "./PortalSetupTab": portalSetupMod,
+    "./PortalOverviewTab": portalOverviewMod,
+    "./PortalAccountTab": portalAccountMod,
   };
 
   // 1. Initial loading state
-  const loadingMod = loadComponent("components/insights/OwnerInsightsPortal.tsx", sharedMocks);
+  const loadingMod = loadComponent("components/portal/OwnerPortal.tsx", sharedMocks);
   const loadingHtml = renderToStaticMarkup(React.createElement(loadingMod.default));
   assert.ok(loadingHtml.includes("bg-hospital-surface"), "Loading view must use bg-hospital-surface");
   assert.ok(loadingHtml.includes("text-brand-600"), "Loading spinner must use text-brand-600");
-  assert.ok(loadingHtml.includes("Loading Owner Insights"), "Loading view must render status copy");
+  assert.ok(loadingHtml.includes("Loading Owner Portal"), "Loading view must render status copy");
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(loadingHtml), "Loading HTML must have zero hardcoded palette tokens");
 
   // 2. Loaded active overview + Badge(default) + StatusBanner(error & success)
-  const sampleInsights = {
+  const samplePortal = {
     status: "active",
     clinic: {
       clinic_name: "Apollo Care",
@@ -407,10 +470,14 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
     },
   };
 
-  const stateNames = [...insightsSrc.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
-  assert.ok(stateNames.includes("loading") && stateNames.includes("slugCheck"), "Must extract useState variable names from OwnerInsightsPortal.tsx");
+  const stateNames = [...portalSrc.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
+  assert.ok(stateNames.includes("loading") && stateNames.includes("portal"), "Must extract useState variable names from OwnerPortal.tsx");
 
-  const createInsightsHarness = (initialOverrides = {}) => {
+  const setupSrc = fs.readFileSync(path.join(root, "components/portal/PortalSetupTab.tsx"), "utf8");
+  const setupStateNames = [...setupSrc.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
+  assert.ok(setupStateNames.includes("slug") && setupStateNames.includes("slugCheck"), "Must extract useState variable names from PortalSetupTab.tsx");
+
+  const createPortalHarness = (initialOverrides = {}) => {
     const slots = [];
     const capturedBanners = [];
     let cursor = 0;
@@ -420,7 +487,7 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
       return React.createElement(statusBannerMod.default, props);
     };
 
-    const mod = loadComponent("components/insights/OwnerInsightsPortal.tsx", {
+    const mod = loadComponent("components/portal/OwnerPortal.tsx", {
       ...sharedMocks,
       "@/components/ui/StatusBanner": {
         __esModule: true,
@@ -464,9 +531,9 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
     return { render, capturedBanners, getState };
   };
 
-  const activeHarness = createInsightsHarness({
+  const activeHarness = createPortalHarness({
     loading: false,
-    insights: sampleInsights,
+    portal: samplePortal,
     activeTab: "overview",
   });
   const activeHtml = activeHarness.render();
@@ -476,18 +543,18 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(activeHtml), "Active overview HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
   // Interactive StatusBanner onDismiss verification + sibling state preservation
-  const bannerHarness = createInsightsHarness({
+  const bannerHarness = createPortalHarness({
     loading: false,
-    insights: { ...sampleInsights, status: "pending" },
+    portal: { ...samplePortal, status: "pending" },
     activeTab: "setup",
     error: "Sample error",
     bannerSuccess: "Sample success",
-    slugCheck: { available: true, normalized_slug: "apollo-care", suggestions: [] },
   });
   const bannersHtml = bannerHarness.render();
   assert.ok(bannersHtml.includes('role="alert"') && bannersHtml.includes("Sample error"), "Error must render via StatusBanner");
   assert.ok(bannersHtml.includes('role="status"') && bannersHtml.includes("Sample success"), "Success must render via StatusBanner");
   assert.ok(bannersHtml.includes('aria-label="Dismiss notification"'), "StatusBanner dismiss controls must render");
+  assert.ok(bannersHtml.includes("Set Up Your Private Clinic Workspace"), "Pending setup tab must render via PortalSetupTab");
 
   const errorBanner = bannerHarness.capturedBanners.find((b) => b.variant === "error");
   const successBanner = bannerHarness.capturedBanners.find((b) => b.variant === "success");
@@ -499,44 +566,44 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
   const afterErrorDismissHtml = bannerHarness.render();
   assert.ok(!afterErrorDismissHtml.includes("Sample error"), "Dismissed error banner must disappear on re-render");
   assert.ok(afterErrorDismissHtml.includes("Sample success"), "Dismissing error must preserve bannerSuccess");
-  assert.ok(afterErrorDismissHtml.includes("apollo-care.testmedclinic.com is available"), "Dismissing error must preserve slugCheck");
+  assert.ok(afterErrorDismissHtml.includes("Set Up Your Private Clinic Workspace"), "Dismissing error must preserve setup view");
 
   bannerHarness.capturedBanners.find((b) => b.variant === "success").onDismiss();
   assert.equal(bannerHarness.getState("bannerSuccess"), null, "Success onDismiss must clear bannerSuccess state");
   const afterSuccessDismissHtml = bannerHarness.render();
   assert.ok(!afterSuccessDismissHtml.includes("Sample success"), "Dismissed success banner must disappear on re-render");
-  assert.ok(afterSuccessDismissHtml.includes("apollo-care.testmedclinic.com is available"), "Dismissing success must preserve slugCheck");
+  assert.ok(afterSuccessDismissHtml.includes("Set Up Your Private Clinic Workspace"), "Dismissing success must preserve setup view");
 
-  // !insights error-fallback SSR branch (explicit error + default message)
-  const fallbackWithErrorHtml = createInsightsHarness({
+  // !portal error-fallback SSR branch (explicit error + default message)
+  const fallbackWithErrorHtml = createPortalHarness({
     loading: false,
-    insights: null,
+    portal: null,
     error: "Backend unreachable",
   }).render();
-  assert.ok(fallbackWithErrorHtml.includes("bg-hospital-surface"), "!insights fallback must use bg-hospital-surface");
-  assert.ok(fallbackWithErrorHtml.includes("Backend unreachable"), "!insights fallback must render error message");
-  assert.ok(fallbackWithErrorHtml.includes("bg-brand-600 hover:bg-brand-700"), "!insights Retry CTA must use brand-600");
-  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(fallbackWithErrorHtml), "!insights fallback HTML must have zero hardcoded palette tokens");
+  assert.ok(fallbackWithErrorHtml.includes("bg-hospital-surface"), "!portal fallback must use bg-hospital-surface");
+  assert.ok(fallbackWithErrorHtml.includes("Backend unreachable"), "!portal fallback must render error message");
+  assert.ok(fallbackWithErrorHtml.includes("bg-brand-600 hover:bg-brand-700"), "!portal Retry CTA must use brand-600");
+  assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(fallbackWithErrorHtml), "!portal fallback HTML must have zero hardcoded palette tokens");
 
-  const fallbackDefaultHtml = createInsightsHarness({
+  const fallbackDefaultHtml = createPortalHarness({
     loading: false,
-    insights: null,
+    portal: null,
     error: null,
   }).render();
-  assert.ok(fallbackDefaultHtml.includes("Unable to load account insights."), "!insights default fallback copy must render");
+  assert.ok(fallbackDefaultHtml.includes("Unable to load owner portal."), "!portal default fallback copy must render");
 
-  const billingHtml = createInsightsHarness({
+  const billingHtml = createPortalHarness({
     loading: false,
-    insights: sampleInsights,
+    portal: samplePortal,
     activeTab: "billing",
   }).render();
   assert.ok(billingHtml.includes("Standard Clinic Plan") && billingHtml.includes("bg-brand-50 text-brand-700 border-brand-200"), "Plan pill must use Badge default variant");
   assert.ok(billingHtml.includes("accent-brand-600"), "Service checkboxes must use accent-brand-600");
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(billingHtml), "Billing tab HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
-  const suspendedHtml = createInsightsHarness({
+  const suspendedHtml = createPortalHarness({
     loading: false,
-    insights: { ...sampleInsights, status: "suspended" },
+    portal: { ...samplePortal, status: "suspended" },
     activeTab: "billing",
   }).render();
   assert.ok(suspendedHtml.includes("bg-amber-50 text-amber-700 border-amber-200"), "Suspended status Badge must use warning variant");
@@ -544,23 +611,68 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
   assert.ok(suspendedHtml.includes("bg-brand-600 hover:bg-brand-700"), "Reactivate Clinic button must use brand-600");
 
   // Setup tab + slugCheck available / checking / unavailable + suggestion chips SSR branches
-  const setupAvailableHtml = createInsightsHarness({
+  const renderSetupWithState = (initialOverrides = {}) => {
+    const slots = [];
+    let cursor = 0;
+    const mod = loadComponent("components/portal/PortalSetupTab.tsx", {
+      "@/components/ui/Card": cardMod,
+      "@/lib/api": apiMock,
+      "@/lib/slugUtils": slugUtilsMod,
+      react: {
+        ...React,
+        __esModule: true,
+        default: React,
+        useState: (init) => {
+          const slotIdx = cursor++;
+          const key = setupStateNames[slotIdx];
+          if (!key) {
+            throw new Error(`Unexpected setup useState hook at index ${slotIdx} (expected ${setupStateNames.length})`);
+          }
+          if (!(slotIdx in slots)) {
+            slots[slotIdx] = Object.prototype.hasOwnProperty.call(initialOverrides, key)
+              ? initialOverrides[key]
+              : init;
+          }
+          const setter = (next) => {
+            slots[slotIdx] = typeof next === "function" ? next(slots[slotIdx]) : next;
+          };
+          return [slots[slotIdx], setter];
+        },
+        useEffect: () => {},
+      },
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(mod.default, {
+        initialClinicName: "Apollo Care",
+        initialLocation: "Bengaluru",
+        initialClinicPhone: "+91 9876543210",
+        initialSlug: "apollo-care",
+        baseDomain: "testmedclinic.com",
+        onSetupComplete: () => {},
+        onError: () => {},
+      })
+    );
+    assert.equal(cursor, setupStateNames.length, "All declared setup useState hooks must execute on render");
+    return html;
+  };
+
+  const pendingPortalHtml = createPortalHarness({
     loading: false,
-    insights: { ...sampleInsights, status: "pending" },
+    portal: { ...samplePortal, status: "pending" },
     activeTab: "setup",
+  }).render();
+  assert.ok(pendingPortalHtml.includes("bg-slate-50 text-slate-600 border-slate-200"), "Pending status Badge must use outline variant");
+
+  const setupAvailableHtml = renderSetupWithState({
     slug: "apollo-care",
     slugCheck: { available: true, normalized_slug: "apollo-care", suggestions: [] },
-  }).render();
-  assert.ok(setupAvailableHtml.includes("bg-slate-50 text-slate-600 border-slate-200"), "Pending status Badge must use outline variant");
+  });
   assert.ok(setupAvailableHtml.includes("from-brand-600 to-brand-700"), "Setup submit CTA must use brand-* gradient");
   assert.ok(setupAvailableHtml.includes("text-brand-700 font-semibold"), "Available slug indicator must use text-brand-700");
   assert.ok(setupAvailableHtml.includes("apollo-care.testmedclinic.com is available"));
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(setupAvailableHtml), "Setup available HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
-  const setupUnavailableHtml = createInsightsHarness({
-    loading: false,
-    insights: { ...sampleInsights, status: "pending" },
-    activeTab: "setup",
+  const setupUnavailableHtml = renderSetupWithState({
     slug: "apollo-care",
     slugCheck: {
       available: false,
@@ -568,23 +680,20 @@ check("OwnerInsightsPortal uses theme SSOT tokens and shared UI primitives (Badg
       reason: "Already taken",
       suggestions: ["apollo-care-1", "apollo-care-bl"],
     },
-  }).render();
+  });
   assert.ok(setupUnavailableHtml.includes("Already taken") && setupUnavailableHtml.includes("text-rose-600"));
   assert.ok(setupUnavailableHtml.includes("bg-brand-50 hover:bg-brand-100 text-brand-800") && setupUnavailableHtml.includes("apollo-care-1"));
   assert.ok(setupUnavailableHtml.includes("disabled=\"\""), "Setup submit CTA must disable when slugCheck.available is false");
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(setupUnavailableHtml), "Setup unavailable HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
-  const setupCheckingHtml = createInsightsHarness({
-    loading: false,
-    insights: { ...sampleInsights, status: "pending" },
-    activeTab: "setup",
+  const setupCheckingHtml = renderSetupWithState({
     slug: "apollo-care",
     checkingSlug: true,
-  }).render();
+  });
   assert.ok(setupCheckingHtml.includes("Checking availability"), "Checking slug indicator must render");
 });
 
-check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes owner Insights link & Log out everywhere", () => {
+check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes Owner Portal link & Log out everywhere", () => {
   const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
   const staffTabSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffTab.tsx"), "utf8");
   const resetCardSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffResetCodeCard.tsx"), "utf8");

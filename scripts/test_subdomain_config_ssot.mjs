@@ -173,7 +173,7 @@ await testCase("test_api_client_domain_uses_brand_config_and_handles_partial_moc
       delete globalThis.window;
       assert.equal(apiCustom.getClientTenantBaseDomain(), "careflowhealth.com");
       assert.equal(apiCustom.buildClinicSubdomainUrl("apollo", "/login"), "https://apollo.careflowhealth.com/login");
-      assert.equal(apiCustom.buildApexDomainUrl("/insights"), "https://careflowhealth.com/insights");
+      assert.equal(apiCustom.buildApexDomainUrl("/portal"), "https://careflowhealth.com/portal");
 
       process.env.NODE_ENV = "development";
       assert.equal(apiCustom.getClientTenantBaseDomain(), "localhost:3000");
@@ -396,7 +396,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "app/apex-dashboard-not-found/page.tsx",
   "app/tenant-not-found/page.tsx",
   "app/onboarding/page.tsx",
-  "app/insights/page.tsx",
+  "app/portal/page.tsx",
   "app/auth/handoff/page.tsx",
   "app/tenant-site/[slug]/layout.tsx",
   "app/tenant-site/[slug]/page.tsx",
@@ -413,7 +413,12 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/auth/SuspendedDashboardView.tsx",
   "components/auth/EmailAuthForm.tsx",
   "components/auth/StaffResetPasswordForm.tsx",
-  "components/insights/OwnerInsightsPortal.tsx",
+  "components/portal/OwnerPortal.tsx",
+  "components/portal/PortalHeader.tsx",
+  "components/portal/PortalSetupTab.tsx",
+  "components/portal/PortalOverviewTab.tsx",
+  "components/portal/PortalAccountTab.tsx",
+  "components/portal/portalConfig.ts",
   "components/dashboard/DashboardShell.tsx",
   "components/dashboard/OverviewTab.tsx",
   "components/dashboard/PortalLoginAccessCard.tsx",
@@ -426,7 +431,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
 const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "app/apex-dashboard-not-found/page.tsx",
   "app/tenant-not-found/page.tsx",
-  "app/insights/page.tsx",
+  "app/portal/page.tsx",
   "app/auth/handoff/page.tsx",
   "app/tenant-site/[slug]/layout.tsx",
   "app/tenant-site/[slug]/page.tsx",
@@ -441,7 +446,12 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/auth/SubdomainLoginForm.tsx",
   "components/auth/HandoffRedeemView.tsx",
   "components/auth/SuspendedDashboardView.tsx",
-  "components/insights/OwnerInsightsPortal.tsx",
+  "components/portal/OwnerPortal.tsx",
+  "components/portal/PortalHeader.tsx",
+  "components/portal/PortalSetupTab.tsx",
+  "components/portal/PortalOverviewTab.tsx",
+  "components/portal/PortalAccountTab.tsx",
+  "components/portal/portalConfig.ts",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
 ];
@@ -476,18 +486,18 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
     assert.equal(hexMatch, null, `${rel} contains raw hex color: ${hexMatch?.[0]}`);
   }
 
-  // 2. Targeted blocks in DashboardShell.tsx (3 Owner Insights entry points)
+  // 2. Targeted blocks in DashboardShell.tsx (3 Owner Portal entry points)
   const shellSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
   const shellBlocks = [
-    extractBlock(shellSrc, "{!isStaff && onOpenInsights && (", "      )}", "DashboardShell dropdown Owner Insights"),
-    extractBlock(shellSrc, "{!isStaff && (", "                </button>\n              )}", "DashboardShell mobile drawer Insights Portal"),
-    extractBlock(shellSrc, "{!isStaff && (\n              <button", "              </button>\n            )}", "DashboardShell desktop sidebar Insights"),
+    extractBlock(shellSrc, "{!isStaff && onOpenPortal && (", "      )}", "DashboardShell dropdown Owner Portal"),
+    extractBlock(shellSrc, "{!isStaff && (", "                </button>\n              )}", "DashboardShell mobile drawer Owner Portal"),
+    extractBlock(shellSrc, "{!isStaff && (\n              <button", "              </button>\n            )}", "DashboardShell desktop sidebar Owner Portal"),
   ];
   for (const block of shellBlocks) {
-    assert.ok(!HARDCODED_PALETTE_RE.test(block), `DashboardShell Insights block has hardcoded palette class:\n${block}`);
-    assert.ok(!HARDCODED_HEX_RE.test(block), `DashboardShell Insights block has raw hex color:\n${block}`);
-    assert.ok(block.includes("brand-"), `DashboardShell Insights block must use brand-* tokens:\n${block}`);
-    assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Insights block must use focus-visible:ring-brand-500");
+    assert.ok(!HARDCODED_PALETTE_RE.test(block), `DashboardShell Portal block has hardcoded palette class:\n${block}`);
+    assert.ok(!HARDCODED_HEX_RE.test(block), `DashboardShell Portal block has raw hex color:\n${block}`);
+    assert.ok(block.includes("brand-"), `DashboardShell Portal block must use brand-* tokens:\n${block}`);
+    assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Portal block must use focus-visible:ring-brand-500");
   }
 
   // 3. Targeted booking URL block in OverviewTab.tsx
@@ -591,6 +601,8 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
     renameTenantSlug: async () => ({}),
   };
 
+  const slugUtilsMod = loadComponent("lib/slugUtils.ts", {});
+
   function createHookHarness(relPath, initialOverrides = {}) {
     const src = fs.readFileSync(path.join(root, relPath), "utf8");
     const stateNames = [...src.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
@@ -599,6 +611,7 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
 
     const mod = loadComponent(relPath, {
       "@/lib/api": apiMock,
+      "@/lib/slugUtils": slugUtilsMod,
       react: {
         ...React,
         __esModule: true,

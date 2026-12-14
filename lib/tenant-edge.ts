@@ -426,7 +426,7 @@ const APEX_KNOWN_PATHS = new Set([
   "/register",
   "/login",
   "/verify-email",
-  "/insights",
+  "/portal",
   "/auth/forgot-password",
   "/auth/reset-password",
   "/auth/handoff",
@@ -541,7 +541,7 @@ export async function evaluateEdgeRequest(
     if (pathname === "/onboarding") {
       return {
         action: "redirect",
-        target: `/insights${search}`,
+        target: `/portal${search}`,
         status: 307,
         stripRequestHeaders,
         responseHeaders,

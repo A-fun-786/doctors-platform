@@ -279,7 +279,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         window.location.assign(targetUrl);
         return;
       }
-      router.replace("/insights");
+      router.replace("/portal");
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -377,7 +377,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       });
 
       if (authData?.doctor) {
-        router.replace("/insights");
+        router.replace("/portal");
       }
     } catch (err: unknown) {
       isVerifyingRef.current = false;
@@ -528,7 +528,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
       }
 
       if (authData?.doctor) {
-        router.replace("/insights");
+        router.replace("/portal");
       }
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Authentication failed. Please try again.";
@@ -951,7 +951,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               <span>
                 {mode === "register"
                   ? "Each clinic owner automatically receives a dedicated clinic subdomain workspace."
-                  : `Clinic owners manage practice setup, insights, and billing securely on ${BRAND_CONFIG.name}.`}
+                  : `Clinic owners manage practice setup, analytics, and billing securely on ${BRAND_CONFIG.name}.`}
               </span>
             </div>
 

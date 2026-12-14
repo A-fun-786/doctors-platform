@@ -34,10 +34,10 @@ export function useRedirectIfAuthenticated(
 
       setRedirecting(true);
       if (me.scope === "owner_portal") {
-        router.replace("/insights");
+        router.replace("/portal");
         return;
       }
-      const target = me.scope === "tenant" || me.onboarding_completed ? "/dashboard" : "/insights";
+      const target = me.scope === "tenant" || me.onboarding_completed ? "/dashboard" : "/portal";
       router.replace(target);
     };
 

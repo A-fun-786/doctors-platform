@@ -67,7 +67,7 @@ interface ProfileDropdownMenuProps {
   initials: string;
   isStaff?: boolean;
   onNavigateProfile: () => void;
-  onOpenInsights?: () => void;
+  onOpenPortal?: () => void;
   onLogout: () => void;
   className?: string;
 }
@@ -82,7 +82,7 @@ function ProfileDropdownMenu({
   initials,
   isStaff = false,
   onNavigateProfile,
-  onOpenInsights,
+  onOpenPortal,
   onLogout,
   className = "w-[268px] mt-2.5",
 }: ProfileDropdownMenuProps) {
@@ -160,10 +160,10 @@ function ProfileDropdownMenu({
 
       <div className="border-t border-slate-100 my-1" />
 
-      {!isStaff && onOpenInsights && (
+      {!isStaff && onOpenPortal && (
         <button
           type="button"
-          onClick={onOpenInsights}
+          onClick={onOpenPortal}
           className="w-full flex items-center justify-between p-2 rounded-xl text-left transition-all duration-150 group cursor-pointer hover:bg-brand-50 border border-slate-100 hover:border-brand-200/80 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -171,7 +171,7 @@ function ProfileDropdownMenu({
               <BarChart3 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900">Owner Insights</div>
+              <div className="text-xs font-bold text-slate-900">Owner Portal</div>
               <div className="text-[10px] text-slate-500 truncate">
                 Plan, analytics &amp; billing
               </div>
@@ -220,11 +220,11 @@ export default function DashboardShell({
   useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [openingInsights, setOpeningInsights] = useState(false);
+  const [openingPortal, setOpeningPortal] = useState(false);
 
-  const handleOpenOwnerInsights = async () => {
-    if (isStaff || openingInsights) return;
-    setOpeningInsights(true);
+  const handleOpenOwnerPortal = async () => {
+    if (isStaff || openingPortal) return;
+    setOpeningPortal(true);
     try {
       const res = await createAuthHandoff("owner_portal");
       const targetUrl = res.redirect_url.includes("#code=")
@@ -232,9 +232,9 @@ export default function DashboardShell({
         : `${res.redirect_url}#code=${encodeURIComponent(res.code)}`;
       window.location.assign(targetUrl);
     } catch {
-      window.location.assign(buildApexDomainUrl("/insights"));
+      window.location.assign(buildApexDomainUrl("/portal"));
     } finally {
-      setOpeningInsights(false);
+      setOpeningPortal(false);
     }
   };
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -430,9 +430,9 @@ export default function DashboardShell({
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
                 }}
-                onOpenInsights={() => {
+                onOpenPortal={() => {
                   setIsProfileMenuOpen(false);
-                  void handleOpenOwnerInsights();
+                  void handleOpenOwnerPortal();
                 }}
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
@@ -521,9 +521,9 @@ export default function DashboardShell({
                   setIsProfileMenuOpen(false);
                   onTabChange("profile");
                 }}
-                onOpenInsights={() => {
+                onOpenPortal={() => {
                   setIsProfileMenuOpen(false);
-                  void handleOpenOwnerInsights();
+                  void handleOpenOwnerPortal();
                 }}
                 onLogout={() => {
                   setIsProfileMenuOpen(false);
@@ -650,12 +650,12 @@ export default function DashboardShell({
                   type="button"
                   onClick={() => {
                     setIsMobileMenuOpen(false);
-                    void handleOpenOwnerInsights();
+                    void handleOpenOwnerPortal();
                   }}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-brand-800 bg-brand-50 hover:bg-brand-100 rounded-xl border border-brand-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
                   <BarChart3 className="w-4 h-4 text-brand-700" aria-hidden="true" />
-                  <span>Insights Portal</span>
+                  <span>Owner Portal</span>
                 </button>
               )}
               <button
@@ -741,9 +741,9 @@ export default function DashboardShell({
             {!isStaff && (
               <button
                 type="button"
-                onClick={() => void handleOpenOwnerInsights()}
-                disabled={openingInsights}
-                title="Insights"
+                onClick={() => void handleOpenOwnerPortal()}
+                disabled={openingPortal}
+                title="Owner Portal"
                 className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-brand-700 hover:text-brand-800 hover:bg-brand-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer ${
                   isSidebarCollapsed
                     ? "justify-center p-3"
@@ -752,7 +752,7 @@ export default function DashboardShell({
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <BarChart3 className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
-                  {!isSidebarCollapsed && <span className="truncate">Insights</span>}
+                  {!isSidebarCollapsed && <span className="truncate">Owner Portal</span>}
                 </span>
                 {!isSidebarCollapsed && (
                   <ExternalLink className="w-3.5 h-3.5 shrink-0 text-brand-500" aria-hidden="true" />

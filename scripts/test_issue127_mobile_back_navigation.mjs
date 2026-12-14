@@ -269,10 +269,12 @@ function createFakeWindow() {
   assert.ok(dashboard.includes("useUrlTabState"));
 
   const onboarding = read("app/onboarding/page.tsx");
-  assert.ok(onboarding.includes('router.replace("/insights")'));
+  assert.ok(onboarding.includes('router.replace("/portal")'));
 
-  const insights = read("components/insights/OwnerInsightsPortal.tsx");
-  assert.ok(insights.includes("submitOwnerOnboarding"));
+  const ownerPortal = read("components/portal/OwnerPortal.tsx");
+  const portalSetupTab = read("components/portal/PortalSetupTab.tsx");
+  assert.ok(ownerPortal.includes("PortalSetupTab"));
+  assert.ok(portalSetupTab.includes("submitOwnerOnboarding"));
 
   const portal = read("components/public-booking/PublicClinicPortal.tsx");
   assert.ok(portal.includes("useUrlTabState"));

@@ -210,7 +210,7 @@ try {
     assert.equal(revalDecision.isBackendProxy, undefined);
   });
 
-  await testCase("apex /dashboard, /staff/reset-password -> 404, /onboarding -> /insights, legacy /{slug} & /dr/{slug} -> 301", async () => {
+  await testCase("apex /dashboard, /staff/reset-password -> 404, /onboarding -> /portal, legacy /{slug} & /dr/{slug} -> 301", async () => {
     edgeMod.clearLocalTenantEdgeCache();
     const dash = await edgeMod.evaluateEdgeRequest(
       { rawHost: "gosmartclinic.com", pathname: "/dashboard", protocol: "https" },
@@ -232,7 +232,7 @@ try {
       mockOpts
     );
     assert.equal(onboarding.action, "redirect");
-    assert.equal(onboarding.target, "/insights");
+    assert.equal(onboarding.target, "/portal");
 
     const legacySlug = await edgeMod.evaluateEdgeRequest(
       { rawHost: "gosmartclinic.com", pathname: "/apollo", protocol: "https" },
@@ -355,7 +355,7 @@ try {
       currentHost = "gosmartclinic.com";
       const apexRobots = await robotsMod.default();
       assert.equal(apexRobots.host, "https://gosmartclinic.com");
-      assert.ok(apexRobots.rules[0].disallow.includes("/insights"));
+      assert.ok(apexRobots.rules[0].disallow.includes("/portal"));
     } finally {
       if (origBase === undefined) delete process.env.TENANT_BASE_DOMAIN;
       else process.env.TENANT_BASE_DOMAIN = origBase;

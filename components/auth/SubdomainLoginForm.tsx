@@ -180,7 +180,7 @@ export default function SubdomainLoginForm({
         (err.detail as { code?: string }).code === "CLINIC_SUSPENDED_OWNER"
       ) {
         const redirectUrl = (err.detail as { redirect_url?: string }).redirect_url;
-        window.location.assign(redirectUrl || buildApexDomainUrl("/insights"));
+        window.location.assign(redirectUrl || buildApexDomainUrl("/portal"));
         return;
       }
       setError(

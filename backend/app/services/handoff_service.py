@@ -137,7 +137,7 @@ def issue_handoff_code(
         if tenant.status == "pending":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Complete clinic setup in Insights before opening the clinic dashboard.",
+                detail="Complete clinic setup in Owner Portal before opening the clinic dashboard.",
             )
         if tenant.status != "active":
             raise HTTPException(

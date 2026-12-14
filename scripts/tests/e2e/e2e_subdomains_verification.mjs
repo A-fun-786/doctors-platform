@@ -318,9 +318,9 @@ try {
     assert.equal(reg.status, 201, `apollo register failed (${reg.status}): ${reg.text}`);
     assert.equal(reg.json.tenant.status, "pending");
 
-    const insightsBefore = await proxyApi(ownerJar, apexHost, "GET", "/api/v1/owner/insights");
-    assert.equal(insightsBefore.status, 200);
-    assert.equal(insightsBefore.json.status, "pending");
+    const portalBefore = await proxyApi(ownerJar, apexHost, "GET", "/api/v1/owner/portal");
+    assert.equal(portalBefore.status, 200);
+    assert.equal(portalBefore.json.status, "pending");
 
     const onb = await proxyApi(ownerJar, apexHost, "POST", "/api/v1/owner/onboarding", {
       clinic_name: "Apollo Clinic",
@@ -332,8 +332,8 @@ try {
     assert.equal(onb.json.slug, "apollo");
     assert.equal(onb.json.status, "active");
 
-    const insightsPage = await httpReq({ port: frontendPort, hostHeader: apexHost, reqPath: "/insights" });
-    assert.equal(insightsPage.status, 200);
+    const portalPage = await httpReq({ port: frontendPort, hostHeader: apexHost, reqPath: "/portal" });
+    assert.equal(portalPage.status, 200);
 
     const apolloPublic = await httpReq({ port: frontendPort, hostHeader: apolloHost, reqPath: "/" });
     assert.equal(apolloPublic.status, 200);

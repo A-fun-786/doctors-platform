@@ -1,4 +1,4 @@
-"""Comprehensive tests for Owner Insights KPIs, Clinic Suspension, Android APK redirect grace, and Email URLs (Phase 2 & Phase 3)."""
+"""Comprehensive tests for Owner Portal KPIs, Clinic Suspension, Android APK redirect grace, and Email URLs (Phase 2 & Phase 3)."""
 from datetime import date, datetime, time
 import uuid
 
@@ -8,7 +8,7 @@ from app.models.staff import StaffMember
 from app.services.email_service import MemoryEmailBackend, email_service
 
 
-def test_owner_insights_kpis_and_services_and_suspension(client, db_session, monkeypatch):
+def test_owner_portal_kpis_and_services_and_suspension(client, db_session, monkeypatch):
     fixed_now = datetime(2026, 12, 10, 10, 0)
     monkeypatch.setattr(clinic_time, "get_clinic_now", lambda now=None: now or fixed_now)
 
@@ -112,8 +112,8 @@ def test_owner_insights_kpis_and_services_and_suspension(client, db_session, mon
     ])
     db_session.commit()
 
-    # Read /api/v1/owner/insights from apex
-    ins_res = client.get("/api/v1/owner/insights", headers={"Authorization": f"Bearer {portal_tok}"})
+    # Read /api/v1/owner/portal from apex
+    ins_res = client.get("/api/v1/owner/portal", headers={"Authorization": f"Bearer {portal_tok}"})
     assert ins_res.status_code == 200
     ins = ins_res.json()
     assert ins["status"] == "active"

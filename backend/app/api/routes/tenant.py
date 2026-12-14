@@ -38,7 +38,7 @@ def get_slug_availability(
     db: Session = Depends(get_db),
 ) -> SlugAvailabilityResponse:
     """
-    Owner-only slug availability check accessible from both `owner_portal` (`/insights` Clinic Setup)
+    Owner-only slug availability check accessible from both `owner_portal` (`/portal` Clinic Setup)
     and `tenant` (`SettingsTab` Clinic Address rename) scopes.
     """
     return check_slug_availability_for_owner(db=db, doctor=current_doctor, raw_slug=slug)

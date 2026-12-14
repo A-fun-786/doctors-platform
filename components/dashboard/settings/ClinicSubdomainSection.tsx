@@ -21,21 +21,13 @@ import {
   type SlugAvailabilityResponse,
   type SlugRenameResponse,
 } from "@/lib/api";
+import { normalizeSlugValue, sanitizeSlugInput } from "@/lib/slugUtils";
 
 export interface ClinicSubdomainSectionProps {
   currentSlug: string;
   isStaff: boolean;
   onSuccess?: (msg: string) => void;
   onError?: (msg: string) => void;
-}
-
-function sanitizeSlugInput(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, 64);
 }
 
 export default function ClinicSubdomainSection({
@@ -61,7 +53,7 @@ export default function ClinicSubdomainSection({
     }
   }, [currentSlug, activeSlug, renameResult]);
 
-  const trimmedCandidate = candidateSlug.trim().replace(/-+$/, "").toLowerCase();
+  const trimmedCandidate = normalizeSlugValue(candidateSlug);
   const isDifferent = Boolean(trimmedCandidate && trimmedCandidate !== activeSlug);
 
   useEffect(() => {

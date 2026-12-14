@@ -97,7 +97,7 @@ export default function ResetPasswordForm({
 
       setTimeout(() => {
         if (authData?.doctor) {
-          router.replace("/insights");
+          router.replace("/portal");
         }
       }, 1500);
     } catch (err: unknown) {

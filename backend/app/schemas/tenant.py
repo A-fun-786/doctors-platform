@@ -1,4 +1,4 @@
-"""Pydantic schemas for subdomain resolution, public branding, owner insights, slug lifecycle, and audit logs."""
+"""Pydantic schemas for subdomain resolution, public branding, owner portal, slug lifecycle, and audit logs."""
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
@@ -60,7 +60,7 @@ class SlugRenameResponse(BaseModel):
     staff_instructions: str
 
 
-class OwnerInsightsKpis(BaseModel):
+class OwnerPortalKpis(BaseModel):
     appointments_today: int
     appointments_7d: int
     appointments_30d: int
@@ -90,13 +90,13 @@ class OwnerServicesFlags(BaseModel):
     service_lab_reports: bool = False
 
 
-class OwnerInsightsResponse(BaseModel):
+class OwnerPortalResponse(BaseModel):
     status: Literal["pending", "active", "suspended", "deleted"]
     onboarding_completed: bool
     suggested_slugs: List[str] = Field(default_factory=list)
     clinic: OwnerClinicProfileSummary
     services: OwnerServicesFlags
-    kpis: OwnerInsightsKpis
+    kpis: OwnerPortalKpis
 
 
 class OwnerOnboardingRequest(BaseModel):

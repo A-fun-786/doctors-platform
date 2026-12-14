@@ -163,9 +163,9 @@ def test_proxy_secret_enforced_and_cross_tenant_replay_rejected(client, db_sessi
         )
         assert portal_on_sub.status_code in (401, 403)
 
-        # tenant token rejected on /api/v1/owner/insights -> 403
+        # tenant token rejected on /api/v1/owner/portal -> 403
         tenant_on_owner = client.get(
-            "/api/v1/owner/insights",
+            "/api/v1/owner/portal",
             headers={"Authorization": f"Bearer {tok_a_tenant}", **apex_hdr},
         )
         assert tenant_on_owner.status_code in (401, 403)
