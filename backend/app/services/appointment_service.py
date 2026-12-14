@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import time as clinic_time
+from app.core.database import set_db_tenant_context
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.staff import StaffMember, is_doctor_role
@@ -294,12 +295,15 @@ def create_appointment(
         db=db,
         now=now,
     )
+    tenant_id = appointment.tenant_id
     try:
         db.commit()
+        set_db_tenant_context(db, tenant_id)
         db.refresh(appointment)
         return appointment
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Slot already booked for this doctor",
@@ -359,6 +363,7 @@ def create_appointment_with_idempotency(
         db.flush()
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         existing_record = idempotency_service.lookup_idempotency_record(
             db=db,
             doctor_id=doctor_id,
@@ -387,11 +392,14 @@ def create_appointment_with_idempotency(
         record.appointment_id = appointment.id
         record.response_body = response_data.model_dump(mode="json")
         db.commit()
+        set_db_tenant_context(db, tenant_id)
     except HTTPException:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         existing_record = idempotency_service.lookup_idempotency_record(
             db=db,
             doctor_id=doctor_id,
@@ -410,8 +418,10 @@ def create_appointment_with_idempotency(
     try:
         if idempotency_service.maybe_purge_expired_idempotency_records(db=db, now=now) > 0:
             db.commit()
+            set_db_tenant_context(db, tenant_id)
     except Exception:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         logger.warning("Best-effort idempotency record purge failed", exc_info=True)
 
     return response_data, False
@@ -454,8 +464,10 @@ def cancel_appointment(
             detail="Only BOOKED appointments can be cancelled",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.status = "CANCELLED"
     db.commit()
+    set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
     return appointment
 
@@ -497,8 +509,10 @@ def complete_appointment(
             detail="Only BOOKED appointments can be completed",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.status = "COMPLETED"
     db.commit()
+    set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
     return appointment
 
@@ -587,6 +601,7 @@ def reschedule_appointment(
             detail="Target slot already occupied for this doctor",
         )
 
+    tenant_id = appointment.tenant_id
     appointment.date = payload.date
     appointment.start_time = payload.start_time
     appointment.end_time = payload.end_time
@@ -598,10 +613,12 @@ def reschedule_appointment(
         appointment.notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
     try:
         db.commit()
+        set_db_tenant_context(db, tenant_id)
         db.refresh(appointment)
         return appointment
     except IntegrityError:
         db.rollback()
+        set_db_tenant_context(db, tenant_id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Target slot already occupied for this doctor",

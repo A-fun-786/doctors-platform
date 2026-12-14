@@ -53,7 +53,7 @@
 | `test_idempotency_flush_integrity_error_rebinds_rls_before_lookup` | Simulate `IntegrityError` on `db.flush()` when claiming idempotency record; verify `db.rollback()` -> `set_db_tenant_context(db, tenant_id)` -> `lookup_idempotency_record()` replays winning response instead of false 409 | `mock` |
 | `test_idempotency_commit_integrity_error_rebinds_rls_before_lookup` | Simulate `IntegrityError` on `db.commit()` during appointment insert; verify `db.rollback()` -> `set_db_tenant_context(db, tenant_id)` -> `lookup_idempotency_record()` replays winning response instead of false 409 | `mock` |
 | `test_idempotency_post_commit_purge_rebinds_rls_before_deleting_expired` | Verify `create_appointment_with_idempotency` re-binds `set_db_tenant_context(db, tenant_id)` after `db.commit()` and before `maybe_purge_expired_idempotency_records()` executes | `unit` |
-| `test_existing_appointment_and_idempotency_suites_unbroken` | Run `backend/tests/test_appointments.py` and `backend/tests/test_idempotency.py` to confirm zero regressions | `integration` |
+| `test_existing_appointment_and_idempotency_suites_unbroken` | Run `backend/tests/appointments/`, `backend/tests/core/test_productionization.py`, and `backend/tests/profile/test_profile_and_public.py` to confirm zero regressions | `integration` |
 
 ---
 

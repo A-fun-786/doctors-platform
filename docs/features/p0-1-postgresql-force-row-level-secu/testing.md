@@ -1,3 +1,47 @@
 # Testing & QA Results: P0-1. PostgreSQL FORCE ROW LEVEL SECURITY Cra...
 
 Approved plan: `docs/features/p0-1-postgresql-force-row-level-secu/00_execution_plan.md`
+
+## Phase 1 — Phase 1: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_01_02_qa_r1.md`
+- Summary: Phase 1 PASS: backend/app/services/appointment_service.py correctly captures tenant_id pre-commit and re-binds transaction-local RLS context via set_db_tenant_context(db, tenant_id) after every db.commit() and db.rollback() across create_appointment, create_appointment_with_idempotency (flush/commit IntegrityError, HTTPException, and post-commit purge/rollback), cancel_appointment, complete_appointment, and reschedule_appointment. Simulated-RLS tests (11 passed), targeted appointment/idempotency/RLS suites (207 passed), and full backend suite (494 passed, 2 PostgreSQL-gated skipped) all pass with proper local .env isolation. QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_01_02_qa_r1.md.
+- Tests executed:
+  - [passed (11 passed)] `backend/tests/test_rls_post_transaction_rebind.py` (unit)
+  - [passed (207 passed)] `backend/tests/test_rls_post_transaction_rebind.py + backend/tests/appointments + backend/tests/test_appointment_overlap.py + backend/tests/test_multi_doctor_appointments.py + backend/tests/test_staff_doctor_appointment_restrictions.py + backend/tests/core/test_productionization.py + backend/tests/profile/test_profile_and_public.py + backend/tests/test_rls_cross_tenant_helpers.py` (integration)
+  - [passed (494 passed, 2 skipped)] `backend/tests` (integration)
+  - [skipped (1 skipped: RLS_APP_DATABASE_URL not configured)] `backend/tests/test_rls_postgres.py` (cli)
+- Findings:
+  - [LOW] Phase 1 test matrix references non-existent filenames backend/tests/test_appointments.py and backend/tests/test_idempotency.py; equivalent coverage resides in backend/tests/appointments/, backend/tests/core/test_productionization.py, and backend/tests/profile/test_profile_and_public.py.
+  - [LOW] SimulatedRLSHarness intercepts db.commit(), db.rollback(), db.refresh(), and db.query(), which covers all Phase 1 paths, but does not intercept SQLAlchemy 2.0 db.execute(select(...)) or lazy attribute reloads after db.expire().
+  - [LOW] Terminal IntegrityError rollback re-binds in create_appointment() (L306) and reschedule_appointment() (L621) are verified by inspection before HTTPException(409), but are not explicitly exercised by dedicated IntegrityError mock tests in test_rls_post_transaction_rebind.py.
+  - [LOW] test_create_appointment_handles_none_tenant_id_safely calls set_db_tenant_context(db_session, None) directly rather than running create_appointment with an appointment whose tenant_id is None.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 1 — Phase 1: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_01_04_qa_r2.md`
+- Summary: Phase 1 Round 2 PASS: All four Round-1 low findings (LOW-01 through LOW-04) are verified resolved. SimulatedRLSHarness now intercepts SQLAlchemy 2.0 `db.execute(select/update/delete/text)` and post-`expire()` lazy reloads with clean listener teardown; terminal IntegrityError rollback re-binds in `create_appointment` and `reschedule_appointment` are explicitly tested; and `test_create_appointment_handles_none_tenant_id_safely` exercises `create_appointment` with `tenant_id=None`. All 13 Phase 1 tests, 209 targeted regression tests, and 496 full backend tests (with 2 expected PostgreSQL-gated skips) pass cleanly. QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_01_04_qa_r2.md.
+- Tests executed:
+  - [passed (13 passed)] `backend/tests/test_rls_post_transaction_rebind.py` (unit)
+  - [passed (209 passed)] `backend/tests/test_rls_post_transaction_rebind.py + backend/tests/appointments + backend/tests/test_appointment_overlap.py + backend/tests/test_multi_doctor_appointments.py + backend/tests/test_staff_doctor_appointment_restrictions.py + backend/tests/core/test_productionization.py + backend/tests/profile/test_profile_and_public.py + backend/tests/test_rls_cross_tenant_helpers.py` (integration)
+  - [passed (496 passed, 2 skipped)] `backend/tests` (integration)
+  - [skipped (1 skipped: RLS_APP_DATABASE_URL not configured)] `backend/tests/test_rls_postgres.py` (cli)
+- Findings:
+  - [LOW] In _extract_rls_names_from_execute_state (L99-L100), `and not isinstance(stmt, Delete)` skips `stmt.table.name` for Core `delete(Model.__table__)` statements without an ORM mapper; ORM `delete(Model)` remains enforced via `all_mappers` (tested at L336) and no app code uses Core Table deletes.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 1 — Phase 1: QA Round 3 Re-Verify (Round 3: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/phase_01_06_qa_r3.md`
+- Summary: Phase 1 Round 3 PASS: Verified LOW-R2-01 is resolved—`_extract_rls_names_from_execute_state` now enforces RLS on Core `delete(Model.__table__)` and `Model.__table__.delete()` statements without exemption, `test_simulated_rls_harness_fails_closed_when_context_unset` verifies both fail-closed rejection and post-bind execution, and the local `db_session` fixture override safely removes the `do_orm_execute` listener before `conftest.py` teardown deletes tables. All 13 Phase 1 tests, 209 targeted regression tests, and 496 full backend tests (with 2 expected PostgreSQL-gated skips) pass with zero issues remaining. QA report written to docs/features/p0-1-postgresql-force-row-level-secu/phase_01_06_qa_r3.md.
+- Tests executed:
+  - [passed (13 passed)] `backend/tests/test_rls_post_transaction_rebind.py` (unit)
+  - [passed (209 passed)] `backend/tests/test_rls_post_transaction_rebind.py + backend/tests/appointments + backend/tests/test_appointment_overlap.py + backend/tests/test_multi_doctor_appointments.py + backend/tests/test_staff_doctor_appointment_restrictions.py + backend/tests/core/test_productionization.py + backend/tests/profile/test_profile_and_public.py + backend/tests/test_rls_cross_tenant_helpers.py` (integration)
+  - [passed (496 passed, 2 skipped)] `backend/tests` (integration)
+  - [skipped (1 skipped: RLS_APP_DATABASE_URL not configured)] `backend/tests/test_rls_postgres.py` (cli)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
