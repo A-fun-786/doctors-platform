@@ -1,9 +1,12 @@
-"""Tests for Phase 1: Alembic MIGRATION_DATABASE_URL support and runtime RLS role validation."""
+"""Tests for P0-3 RLS role separation: Phase 1 (Alembic & runtime role guard) and Phase 2 (container entrypoint & config alignment)."""
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from pathlib import Path
+import shlex
+import stat
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -16,6 +19,7 @@ from pydantic import ValidationError
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError, ProgrammingError
+import yaml
 
 from app.core.config import Settings
 import app.core.db_roles as db_roles_mod
@@ -31,6 +35,8 @@ from app.main import app
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+ENTRYPOINT_SH = BACKEND_DIR / "entrypoint.sh"
 
 
 def _clear_migration_and_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -552,3 +558,317 @@ def test_alembic_env_insufficient_privilege_actionable_error(
     assert "RUN_MIGRATIONS_ON_STARTUP=false" in msg
     captured = capsys.readouterr()
     assert "-pooler." in captured.err
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Fail-Safe Container Entrypoint, Dockerfile & Compose Alignment
+# ---------------------------------------------------------------------------
+
+
+def _run_entrypoint_with_stubs(
+    tmp_path: Path,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run backend/entrypoint.sh hermetically with stub alembic and uvicorn binaries."""
+    bin_dir = tmp_path / "stub_bin"
+    bin_dir.mkdir(exist_ok=True)
+    log_file = tmp_path / "invocations.log"
+    if log_file.exists():
+        log_file.unlink()
+
+    alembic_stub = bin_dir / "alembic"
+    alembic_stub.write_text(
+        "#!/usr/bin/env sh\n"
+        "{\n"
+        "  printf 'alembic'\n"
+        '  for arg in "$@"; do\n'
+        "    printf '|%s' \"$arg\"\n"
+        "  done\n"
+        "  printf '\\n'\n"
+        '} >> "${STUB_LOG_FILE}"\n'
+        'exit "${STUB_ALEMBIC_EXIT:-0}"\n',
+        encoding="utf-8",
+    )
+    alembic_stub.chmod(0o755)
+
+    uvicorn_stub = bin_dir / "uvicorn"
+    uvicorn_stub.write_text(
+        "#!/usr/bin/env sh\n"
+        "{\n"
+        "  printf 'uvicorn'\n"
+        '  for arg in "$@"; do\n'
+        "    printf '|%s' \"$arg\"\n"
+        "  done\n"
+        "  printf '\\n'\n"
+        '} >> "${STUB_LOG_FILE}"\n',
+        encoding="utf-8",
+    )
+    uvicorn_stub.chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "STUB_LOG_FILE": str(log_file),
+    }
+    if extra_env:
+        env.update(extra_env)
+
+    res = subprocess.run(
+        [str(ENTRYPOINT_SH)],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    invocations = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
+    return res, invocations
+
+
+def test_entrypoint_syntax_and_permissions():
+    """Verify backend/entrypoint.sh exists, is executable, uses LF endings, and passes sh -n."""
+    assert ENTRYPOINT_SH.exists(), f"Missing {ENTRYPOINT_SH}"
+    raw_bytes = ENTRYPOINT_SH.read_bytes()
+    assert b"\r\n" not in raw_bytes, "entrypoint.sh must use LF line endings, not CRLF"
+
+    mode = ENTRYPOINT_SH.stat().st_mode
+    assert mode & stat.S_IXUSR, "entrypoint.sh must have owner executable bit (0o100)"
+    assert os.access(ENTRYPOINT_SH, os.X_OK)
+
+    text = raw_bytes.decode("utf-8")
+    first_line = text.splitlines()[0]
+    assert first_line == "#!/usr/bin/env sh"
+    assert "set -eu" in text
+
+    syntax_res = subprocess.run(
+        ["sh", "-n", str(ENTRYPOINT_SH)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert syntax_res.returncode == 0, syntax_res.stderr
+
+
+@pytest.mark.parametrize(
+    "flag_override",
+    [
+        None,
+        "",
+        "   ",
+        "false",
+        "FALSE",
+        "  False  ",
+    ],
+)
+def test_entrypoint_defaults_to_no_migrations(tmp_path: Path, flag_override: str | None):
+    """When RUN_MIGRATIONS_ON_STARTUP is unset/blank/false, skip alembic and exec uvicorn."""
+    extra_env: dict[str, str] = {}
+    if flag_override is not None:
+        extra_env["RUN_MIGRATIONS_ON_STARTUP"] = flag_override
+
+    res, invocations = _run_entrypoint_with_stubs(tmp_path, extra_env)
+    assert res.returncode == 0, f"STDERR: {res.stderr}"
+    assert invocations == [
+        "uvicorn|app.main:app|--host|0.0.0.0|--port|8000|--workers|1|--proxy-headers|--forwarded-allow-ips=*"
+    ]
+
+    # Also verify custom PORT and UVICORN_WORKERS are propagated
+    custom_env = dict(extra_env, PORT="9090", UVICORN_WORKERS="4")
+    res_custom, inv_custom = _run_entrypoint_with_stubs(tmp_path, custom_env)
+    assert res_custom.returncode == 0, f"STDERR: {res_custom.stderr}"
+    assert inv_custom == [
+        "uvicorn|app.main:app|--host|0.0.0.0|--port|9090|--workers|4|--proxy-headers|--forwarded-allow-ips=*"
+    ]
+
+
+@pytest.mark.parametrize("flag_value", ["true", "TRUE", "  True  "])
+def test_entrypoint_dev_opt_in_runs_migrations_then_uvicorn(tmp_path: Path, flag_value: str):
+    """In development with RUN_MIGRATIONS_ON_STARTUP=true, alembic runs before uvicorn; alembic failure aborts."""
+    res, invocations = _run_entrypoint_with_stubs(
+        tmp_path,
+        {"ENVIRONMENT": "development", "RUN_MIGRATIONS_ON_STARTUP": flag_value},
+    )
+    assert res.returncode == 0, f"STDERR: {res.stderr}"
+    assert invocations == [
+        "alembic|upgrade|head",
+        "uvicorn|app.main:app|--host|0.0.0.0|--port|8000|--workers|1|--proxy-headers|--forwarded-allow-ips=*",
+    ]
+
+    # If alembic fails, uvicorn must never be started
+    res_fail, inv_fail = _run_entrypoint_with_stubs(
+        tmp_path,
+        {
+            "ENVIRONMENT": "development",
+            "RUN_MIGRATIONS_ON_STARTUP": "true",
+            "STUB_ALEMBIC_EXIT": "2",
+        },
+    )
+    assert res_fail.returncode == 2
+    assert inv_fail == ["alembic|upgrade|head"]
+
+
+@pytest.mark.parametrize("env_name", ["production", "staging", " Production ", "STAGING"])
+@pytest.mark.parametrize("migration_url", [None, "", "   \t  "])
+def test_entrypoint_production_blocks_startup_migrations_without_migration_url(
+    tmp_path: Path,
+    env_name: str,
+    migration_url: str | None,
+):
+    """Fail fast before alembic/uvicorn if RUN_MIGRATIONS_ON_STARTUP=true in prod/staging without MIGRATION_DATABASE_URL."""
+    extra_env = {
+        "ENVIRONMENT": env_name,
+        "RUN_MIGRATIONS_ON_STARTUP": "true",
+    }
+    if migration_url is not None:
+        extra_env["MIGRATION_DATABASE_URL"] = migration_url
+
+    res, invocations = _run_entrypoint_with_stubs(tmp_path, extra_env)
+    assert res.returncode == 1
+    assert invocations == []
+    assert "MIGRATION_DATABASE_URL" in res.stderr
+    assert "RUN_MIGRATIONS_ON_STARTUP=false" in res.stderr
+
+
+@pytest.mark.parametrize("env_name", ["production", "staging"])
+def test_entrypoint_production_allows_startup_migrations_with_migration_url(
+    tmp_path: Path,
+    env_name: str,
+):
+    """Allow startup migrations in prod/staging only when MIGRATION_DATABASE_URL is explicitly provided."""
+    res, invocations = _run_entrypoint_with_stubs(
+        tmp_path,
+        {
+            "ENVIRONMENT": env_name,
+            "RUN_MIGRATIONS_ON_STARTUP": "true",
+            "MIGRATION_DATABASE_URL": "postgresql+psycopg://neondb_owner:secret@ep-direct.neon.tech/neondb?sslmode=require",
+        },
+    )
+    assert res.returncode == 0, f"STDERR: {res.stderr}"
+    assert invocations == [
+        "alembic|upgrade|head",
+        "uvicorn|app.main:app|--host|0.0.0.0|--port|8000|--workers|1|--proxy-headers|--forwarded-allow-ips=*",
+    ]
+
+
+@pytest.mark.parametrize("bad_flag", ["maybe", "1", "0", "on", "off", "yes", "no", "enabled", "true\nfalse", "tru"])
+def test_entrypoint_rejects_invalid_boolean_flag(tmp_path: Path, bad_flag: str):
+    """Fail fast on invalid RUN_MIGRATIONS_ON_STARTUP values without touching alembic or uvicorn."""
+    res, invocations = _run_entrypoint_with_stubs(
+        tmp_path,
+        {"RUN_MIGRATIONS_ON_STARTUP": bad_flag},
+    )
+    assert res.returncode == 1
+    assert invocations == []
+    assert "ERROR: Invalid RUN_MIGRATIONS_ON_STARTUP=" in res.stderr
+
+
+def test_entrypoint_exec_replaces_pid_and_empty_port_workers_fallback(tmp_path: Path):
+    """Verify exec replaces wrapper shell PID with uvicorn PID and blank PORT/UVICORN_WORKERS fall back cleanly."""
+    bin_dir = tmp_path / "pid_bin"
+    bin_dir.mkdir(exist_ok=True)
+    pid_log = tmp_path / "pids.log"
+
+    uvicorn_stub = bin_dir / "uvicorn"
+    uvicorn_stub.write_text(
+        "#!/usr/bin/env sh\n"
+        'printf "uvicorn:%s:%s\\n" "$$" "$*" >> "${PID_LOG}"\n',
+        encoding="utf-8",
+    )
+    uvicorn_stub.chmod(0o755)
+
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "PID_LOG": str(pid_log)}
+    quoted_ep = shlex.quote(str(ENTRYPOINT_SH))
+    res = subprocess.run(
+        ["sh", "-c", f'printf "parent:%s\\n" "$$" >> "$PID_LOG"; exec {quoted_ep}'],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    lines = pid_log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    parent_pid = lines[0].split(":", 2)[1]
+    uvicorn_pid = lines[1].split(":", 2)[1]
+    assert parent_pid == uvicorn_pid, f"exec did not replace PID: {lines}"
+
+    for empty_val in ("", "   "):
+        res_empty, inv_empty = _run_entrypoint_with_stubs(
+            tmp_path,
+            {"PORT": empty_val, "UVICORN_WORKERS": empty_val},
+        )
+        assert res_empty.returncode == 0, res_empty.stderr
+        assert inv_empty == [
+            "uvicorn|app.main:app|--host|0.0.0.0|--port|8000|--workers|1|--proxy-headers|--forwarded-allow-ips=*"
+        ]
+
+
+def test_dockerfile_compose_and_env_example_alignment():
+    """Verify Dockerfile, .dockerignore, docker-compose.yml, CI build, and .env.example align with P0-3."""
+    dockerfile_text = (BACKEND_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM python:3.12-slim AS builder" in dockerfile_text
+    assert "FROM python:3.12-slim AS runtime" in dockerfile_text
+    assert "WORKDIR /app" in dockerfile_text
+    assert "COPY --from=builder /opt/venv /opt/venv" in dockerfile_text
+    assert 'ENV PATH="/opt/venv/bin:$PATH"' in dockerfile_text
+    assert 'CMD ["/app/entrypoint.sh"]' in dockerfile_text
+    assert "COPY --chown=appuser:appuser . /app" in dockerfile_text
+    assert "chmod 755 /app/entrypoint.sh" in dockerfile_text
+    assert "RUN_MIGRATIONS_ON_STARTUP:-true" not in dockerfile_text
+    assert "USER appuser" in dockerfile_text
+    assert "EXPOSE 8000" in dockerfile_text
+    assert "/api/v1/health/database" in dockerfile_text
+    assert (
+        dockerfile_text.index("COPY --chown=appuser:appuser . /app")
+        < dockerfile_text.index("chmod 755 /app/entrypoint.sh")
+        < dockerfile_text.index("USER appuser")
+    )
+
+    dockerignore_lines = [
+        line.strip()
+        for line in (BACKEND_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    entrypoint_ignored = False
+    for pattern in dockerignore_lines:
+        is_negation = pattern.startswith("!")
+        raw_pat = (pattern[1:] if is_negation else pattern).strip().lstrip("/").rstrip("/")
+        if fnmatch.fnmatch("entrypoint.sh", raw_pat):
+            entrypoint_ignored = not is_negation
+    assert not entrypoint_ignored, "backend/.dockerignore must not exclude entrypoint.sh from build context"
+
+    compose_data = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    backend_service = compose_data["services"]["backend"]
+    assert backend_service["build"]["context"] == "./backend"
+    assert backend_service["build"]["dockerfile"] == "Dockerfile"
+    assert backend_service["depends_on"]["postgres"]["condition"] == "service_healthy"
+    assert "./backend/.env" in backend_service["env_file"]
+    backend_env = backend_service["environment"]
+    assert backend_env["RUN_MIGRATIONS_ON_STARTUP"] == "${RUN_MIGRATIONS_ON_STARTUP:-true}"
+    assert "@postgres:5432/" in backend_env["DATABASE_URL"]
+
+    ci_data = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    build_steps = [
+        step
+        for job in ci_data.get("jobs", {}).values()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("docker/build-push-action@")
+    ]
+    assert build_steps, "CI workflow must include a docker/build-push-action step"
+    assert any(
+        step.get("with", {}).get("context") == "./backend"
+        and step.get("with", {}).get("file") == "./backend/Dockerfile"
+        for step in build_steps
+    ), "CI docker/build-push-action must build ./backend/Dockerfile with context ./backend"
+
+    env_example = (BACKEND_DIR / ".env.example").read_text(encoding="utf-8")
+    for required_token in (
+        "DATABASE_URL=",
+        "MIGRATION_DATABASE_URL=",
+        "RUN_MIGRATIONS_ON_STARTUP=false",
+        "ALLOW_BYPASSRLS_RUNTIME_ROLE=false",
+        "app_user",
+        "-pooler",
+        "neondb_owner",
+    ):
+        assert required_token in env_example, f"backend/.env.example missing {required_token!r}"

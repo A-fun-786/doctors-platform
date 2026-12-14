@@ -20,3 +20,16 @@ Approved plan: `docs/features/p0-3-startup-migration-vs-neon-rls-r/00_execution_
 - **`backend/app/main.py` (`lifespan`)**:
   - Enforces `verify_runtime_rls_role(engine, allow_bypass=settings.ALLOW_BYPASSRLS_RUNTIME_ROLE)` at startup when `ENVIRONMENT` (trimmed lowercase) is `"production"` or `"staging"`.
 - **Tests (`backend/tests/core/test_rls_role_separation.py`)**: 15 passing test cases (unit, mock, subprocess integration) — Phase 2 should append its container entrypoint/Dockerfile/compose tests to this file.
+
+## Phase 2: Fail-Safe Container Entrypoint, Dockerfile Default & Local Compose Alignment
+
+- **`backend/entrypoint.sh`** (`0755`, POSIX `#!/usr/bin/env sh`, `set -eu`):
+  - Normalizes `RUN_MIGRATIONS_ON_STARTUP` (default `false`; blank/whitespace defaults to `false`; case-insensitive `"true"`/`"false"` only — any other value exits `1` on stderr).
+  - When `true`, normalizes `ENVIRONMENT` (default `development`): in `production`/`staging`, requires non-empty/non-whitespace `MIGRATION_DATABASE_URL` or exits `1` with actionable stderr before invoking `alembic`.
+  - Runs `alembic upgrade head` when opted in (aborting before server launch on failure), normalizes blank/whitespace `PORT`/`UVICORN_WORKERS` to `8000`/`1`, then `exec uvicorn app.main:app --host 0.0.0.0 --port "${port_val}" --workers "${workers_val}" --proxy-headers --forwarded-allow-ips='*'`.
+- **`backend/Dockerfile`**:
+  - Sets `chmod 755 /app/entrypoint.sh` prior to `USER appuser` and replaces the legacy `RUN_MIGRATIONS_ON_STARTUP:-true` shell command with `CMD ["/app/entrypoint.sh"]`, preserving `EXPOSE 8000` and `/api/v1/health/database` `HEALTHCHECK`.
+- **`docker-compose.yml` & `backend/.env.example`**:
+  - `docker-compose.yml` (`services.backend.environment`) explicitly sets `RUN_MIGRATIONS_ON_STARTUP: "${RUN_MIGRATIONS_ON_STARTUP:-true}"` for local development parity.
+  - `backend/.env.example` documents `MIGRATION_DATABASE_URL` (direct `neondb_owner`), `DATABASE_URL` (`app_user` via `-pooler`), `RUN_MIGRATIONS_ON_STARTUP=false`, and `ALLOW_BYPASSRLS_RUNTIME_ROLE=false`.
+- **Tests (`backend/tests/core/test_rls_role_separation.py`)**: Added 8 Phase 2 test functions (36 parametrized cases; 51 total in file) — Phase 3 should append its provisioning/CI/DR tests as specified in the plan.

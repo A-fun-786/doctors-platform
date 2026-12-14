@@ -1,3 +1,3 @@
 # Feature Issues: P0-3. Startup Migration vs. Neon RLS Role Sep...
 
-_No open issues._
+- [DEFERRED] [LOW] `[feat:p0-3-startup-migration-vs-neon-rls-r:7dfa8998]` (Phase 2): `docker` CLI is absent on this local host (`docker not found`), so live `docker build` and `docker compose config` could not be executed locally; mitigated by static/structural assertions in `test_dockerfile_compose_and_env_example_alignment` (including `WORKDIR /app`), CI `docker/build-push-action@v5` verification, and hermetic `sh` execution of `backend/entrypoint.sh`.
