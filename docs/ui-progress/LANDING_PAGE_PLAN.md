@@ -50,7 +50,8 @@
 5. **Testimonials (`Testimonials.tsx`, `#testimonials`):** Social proof from verified clinic directors, rating strips, dynamic quotes using `{BRAND_CONFIG.name}`, and deterministic keys (`key={item.name}`).
 6. **FAQ Accordion (`FAQ.tsx`, `#faq`):** Accessible questions and answers with semantic `<button type="button" aria-expanded={isOpen} aria-controls="faq-answer-*">` headers and zero non-semantic wrappers.
 7. ~~**CTA (`CTA.tsx`):**~~ *(Removed from `app/page.tsx` in Issue #134 across desktop, tablet, and mobile views.)*
-8. **Footer (`Footer.tsx`):** Dynamic brand description, active platform section navigation, clinic portal links, and dynamic copyright notice with zero dead anchor tags.
+8. **Footer (`Footer.tsx`):** Dark slate theme (`bg-slate-900`) with subtle emerald waves, medical cross accent, and ECG pulse line; **Quick Links** (`Home`, `Features`, `How It Works`, `Testimonials`, `FAQ` — without `Our Doctors`); **Clinic Portals** (`Clinic Registration`, `Clinic Login`); and a dark bottom bar (`bg-slate-950/60`) with dynamic copyright plus `Terms` (`/terms`) and `Privacy and Policy` (`/privacy`) links (Issue #135).
+9. **Contact, Terms & Privacy Pages (`app/contact/page.tsx`, `components/landing/ContactForm.tsx`, `app/api/contact/route.ts`, `app/terms/page.tsx`, `app/privacy/page.tsx`):** Standalone centered Contact card featuring a centered `BrandLogo` with brand name, `Full Name`, `Email Address`, optional `Clinic Name`, `Message` (no `Subject` field), `POST /api/contact` validation, and a `Back to Home` link (`/`), alongside dedicated `/terms` and `/privacy` routes.
 
 ---
 
@@ -67,3 +68,4 @@
 - [x] Issue #132: Removed CareWell Polyclinic browser mockup from `Hero.tsx` across all viewports (`npm run test:issue132`).
 - [x] Issue #133: Removed `PreviewSection` ("Your Clinic's Own Website" / Live Preview) from `app/page.tsx` across all viewports and removed `/#preview` from `Footer.tsx` (`npm run test:issue133`).
 - [x] Issue #134: Removed `CTA` ("Get Started Today" / "Ready to Make Your Clinic Smarter & Faster?") from `app/page.tsx` across all viewports (`npm run test:issue134`).
+- [x] Issue #135: Updated `Footer.tsx` (dark slate theme with emerald accents, Quick Links without `Our Doctors`, Clinic Portals, and bottom `Terms` | `Privacy and Policy` bar) and added `/contact` (centered `BrandLogo` with name, streamlined form without `Subject`, `Back to Home` link, `POST /api/contact`), `/terms`, and `/privacy` (`npm run test:issue135`).
