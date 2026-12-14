@@ -45,3 +45,29 @@ Approved plan: `docs/features/p0-2-edge-middleware-forwards-client/00_execution_
   - [passed] `tsc_noemit_r3` (integration)
   - [passed] `npm_lint_r3` (integration)
 - Findings: None
+
+## Phase 2 — Phase 2: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-2-edge-middleware-forwards-client/phase_02_02_qa_r1.md`
+- Summary: Phase 2 passes QA. backend/app/core/host_context.py aligns classify_hostname() with lib/tenant-edge.ts by excluding api and admin alongside www and classifies empty proxied hosts as unknown. All 7 tests in backend/tests/test_tenant_auth_isolation.py and 486 tests in backend/tests (2 Postgres-only skips under SQLite) passed cleanly with local .env* files present. QA report written to docs/features/p0-2-edge-middleware-forwards-client/phase_02_02_qa_r1.md.
+- Tests executed:
+  - [passed (7 passed)] `backend/tests/test_tenant_auth_isolation.py` (integration)
+  - [passed (486 passed, 2 skipped)] `backend/tests` (integration)
+- Findings:
+  - [LOW] extract_verified_proxy_host() falls back to incoming Host when X-GSC-Proxy-Secret is valid and X-GSC-Tenant-Host is empty/missing (line 232). While api/admin/www, *.up.railway.app, and empty hosts now classify as unknown, an apex Host, dev/test loopback Host, or unlisted reserved subdomain Host would still fall back to Host classification.
+  - [LOW] _isolated_proxy_env() isolates TENANT_BASE_DOMAIN, PROXY_SHARED_SECRET, COOKIE_SECURE, and ENVIRONMENT, but does not override CORS_ORIGINS from local backend/.env (which already includes https://gosmartclinic.com and https://www.gosmartclinic.com), slightly masking apex origin injection in test_proxied_apex_requests_succeed_with_railway_upstream_host.
+  - [LOW] New Railway-host tests cover branding, login, /auth/me, PUT /doctor/profile, /owner/*, /auth/refresh, secret/tenant-host failures, and evil Origin, but do not explicitly combine Host: api.gosmartclinic.com with cross-tenant token replay, cookie-CSRF /auth/logout, or Sec-Fetch-Site/Referer-only checks.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 2 — Phase 2: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-2-edge-middleware-forwards-client/phase_02_04_qa_r2.md`
+- Summary: Phase 2 Round-2 QA re-verification passed with zero remaining issues. All three Round-1 low findings (P2-QA-1 host fallback removal in extract_verified_proxy_host, P2-QA-2 full CORS/cookie env isolation in _isolated_proxy_env, and P2-QA-3 Railway-host cross-tenant replay, cookie-CSRF logout, Referer-only, and Sec-Fetch-Site checks) are verified resolved. All 7 tests in backend/tests/test_tenant_auth_isolation.py, the adversarial conflicting outer-env run (3/3), and the full backend/tests suite (486 passed, 2 Postgres-only skips under SQLite) passed cleanly. Report written to docs/features/p0-2-edge-middleware-forwards-client/phase_02_04_qa_r2.md.
+- Tests executed:
+  - [passed (7 passed)] `backend/tests/test_tenant_auth_isolation.py` (integration)
+  - [passed (3 passed, 4 deselected)] `backend/tests/test_tenant_auth_isolation.py -k railway_upstream_host` (integration)
+  - [passed (486 passed, 2 skipped)] `backend/tests` (integration)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
