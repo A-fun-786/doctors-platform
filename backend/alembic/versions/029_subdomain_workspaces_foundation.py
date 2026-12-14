@@ -5,6 +5,7 @@ Revises: 028_add_refresh_tokens
 Create Date: 2026-12-13 00:15:00.000000
 
 """
+import os
 from typing import Sequence, Union
 
 from alembic import op
@@ -141,14 +142,21 @@ def upgrade() -> None:
     )
 
     # Backfill primary tenant_domains row for any pre-existing active/suspended tenants
+    tenant_base_domain = (
+        os.getenv("TENANT_BASE_DOMAIN", "gosmartclinic.com")
+        .strip()
+        .lower()
+        .lstrip(".")
+        or "gosmartclinic.com"
+    )
     op.execute(
         sa.text(
             "INSERT INTO tenant_domains (id, tenant_id, hostname, type, created_at, updated_at) "
-            "SELECT id, id, LOWER(slug) || '.gosmartclinic.com', 'primary', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP "
+            "SELECT id, id, LOWER(slug) || :domain_suffix, 'primary', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP "
             "FROM tenants "
             "WHERE status IN ('active', 'suspended') "
             "AND NOT EXISTS (SELECT 1 FROM tenant_domains td WHERE td.tenant_id = tenants.id AND td.type = 'primary')"
-        )
+        ).bindparams(domain_suffix=f".{tenant_base_domain}")
     )
 
     # 3. audit_events

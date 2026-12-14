@@ -163,7 +163,7 @@ export default function PortalAccountTab({
         <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-hospital-border text-xs text-hospital-textMuted">
           <Clock className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-0.5" />
           <span>
-            Public-facing clinic websites and online patient self-booking are currently disabled. These toggles configure your internal clinical dashboard and team workflows.
+            These toggles configure your clinic workspace modules, team workflows, and patient-facing booking features.
           </span>
         </div>
       </Card>
@@ -178,7 +178,7 @@ export default function PortalAccountTab({
             Private Clinic Workspace &amp; Team Portal
           </h3>
           <p className="text-xs text-hospital-textMuted">
-            Includes {workspaceDomain || `*.${baseDomain}`}, isolated staff access, and audit logging. Public clinic website support coming soon.
+            Includes {workspaceDomain || `*.${baseDomain}`}, isolated staff access, audit logging, and your public clinic booking website.
           </p>
         </div>
         <div className="text-left sm:text-right shrink-0">
