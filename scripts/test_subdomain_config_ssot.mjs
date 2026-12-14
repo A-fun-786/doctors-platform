@@ -27,8 +27,8 @@ function loadComponent(relPath, mocks = {}) {
     if (id === "lucide-react") return lucideReact;
     return nodeRequire(id);
   };
-  const fn = new Function("exports", "require", "module", outputText);
-  fn(mod.exports, customRequire, mod);
+  const fn = new Function("exports", "require", "module", "React", outputText);
+  fn(mod.exports, customRequire, mod, mocks.react || React);
   return mod.exports;
 }
 
@@ -454,6 +454,11 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/StaffResetCodeCard.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
+  "app/privacy/page.tsx",
+  "app/terms/page.tsx",
+  "components/legal/LegalDocumentLayout.tsx",
+  "components/legal/privacyContent.ts",
+  "components/legal/termsContent.ts",
 ];
 
 const SUBDOMAIN_PALETTE_STRICT_FILES = [
@@ -482,6 +487,11 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/portal/portalConfig.ts",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
+  "app/privacy/page.tsx",
+  "app/terms/page.tsx",
+  "components/legal/LegalDocumentLayout.tsx",
+  "components/legal/privacyContent.ts",
+  "components/legal/termsContent.ts",
 ];
 
 const HARDCODED_PALETTE_RE = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;
@@ -714,6 +724,201 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
   // Staff cannot render ClinicSubdomainSection
   const subStaffHtml = renderSubdomainAvailable({ currentSlug: "apollo", isStaff: true });
   assert.equal(subStaffHtml, "");
+});
+
+function createLegalPageHarness(brandConfig) {
+  const nextLinkMock = {
+    __esModule: true,
+    default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+  };
+  const brandLogoMock = {
+    __esModule: true,
+    default: () => React.createElement("span", null, brandConfig.name),
+  };
+  const utilsMock = {
+    cn: (...inputs) => inputs.flat().filter(Boolean).join(" "),
+  };
+  const badgeMod = loadComponent("components/ui/Badge.tsx", {
+    "@/lib/utils": utilsMock,
+  });
+  const cardMod = loadComponent("components/ui/Card.tsx", {
+    "@/lib/utils": utilsMock,
+  });
+  const navbarMock = {
+    __esModule: true,
+    default: () => React.createElement("header", { "data-testid": "legal-navbar" }),
+  };
+  const footerMod = loadComponent("components/landing/Footer.tsx", {
+    "next/link": nextLinkMock,
+    "@/components/brand/BrandLogo": brandLogoMock,
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+  });
+  const layoutMod = loadComponent("components/legal/LegalDocumentLayout.tsx", {
+    "next/link": nextLinkMock,
+    "@/components/landing/Navbar": navbarMock,
+    "@/components/landing/Footer": footerMod,
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+  });
+  const privacyContentMod = loadComponent("components/legal/privacyContent.ts", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+  });
+  const termsContentMod = loadComponent("components/legal/termsContent.ts", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+    "./privacyContent": privacyContentMod,
+  });
+  const privacyPageMod = loadComponent("app/privacy/page.tsx", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+    "@/components/legal/LegalDocumentLayout": layoutMod,
+    "@/components/legal/privacyContent": privacyContentMod,
+  });
+  const termsPageMod = loadComponent("app/terms/page.tsx", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+    "@/components/legal/LegalDocumentLayout": layoutMod,
+    "@/components/legal/termsContent": termsContentMod,
+  });
+  return { privacyPageMod, termsPageMod, privacyContentMod, termsContentMod };
+}
+
+function assertLegalTocAnchorParity(html, sections) {
+  const seenIds = new Set();
+  for (const section of sections) {
+    assert.match(section.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/, `Invalid kebab-case section id: ${section.id}`);
+    assert.ok(!seenIds.has(section.id), `Duplicate section id: ${section.id}`);
+    seenIds.add(section.id);
+    assert.ok(html.includes(`href="#${section.id}"`), `Missing TOC link href="#${section.id}"`);
+    assert.ok(html.includes(`id="${section.id}"`), `Missing section element id="${section.id}"`);
+  }
+  assert.ok(html.includes("scroll-mt-24"), "Legal sections must include scroll-mt-24 to clear sticky Navbar");
+}
+
+await testCase("test_privacy_page_metadata_and_ssr_content", () => {
+  const defaultBrand = loadBrandConfigWithEnv({});
+  const { privacyPageMod, privacyContentMod } = createLegalPageHarness(defaultBrand.BRAND_CONFIG);
+
+  assert.equal(privacyPageMod.metadata.title, "Privacy Policy - GoSmart Clinic");
+  assert.equal(privacyPageMod.metadata.alternates.canonical, "/privacy");
+  assert.deepEqual(privacyPageMod.metadata.robots, { index: true, follow: true });
+
+  const doc = privacyContentMod.getPrivacyDocumentData(defaultBrand.BRAND_CONFIG);
+  const html = renderToStaticMarkup(React.createElement(privacyPageMod.default));
+
+  assert.ok(html.includes("Privacy Policy"));
+  assert.ok(html.includes("Google API Services User Data Policy"));
+  assert.ok(html.includes("Limited Use"));
+  assert.ok(html.includes("Digital Personal Data Protection Act, 2023"));
+  assert.ok(html.includes("Patient Booking Information"));
+  assert.ok(html.includes("mailto:privacy@gosmartclinic.com"));
+  assert.ok(html.includes("mailto:support@gosmartclinic.com"));
+  assert.ok(html.includes('href="/terms"'));
+  assertLegalTocAnchorParity(html, doc.sections);
+});
+
+await testCase("test_terms_page_metadata_and_ssr_content", () => {
+  const defaultBrand = loadBrandConfigWithEnv({});
+  const { termsPageMod, termsContentMod } = createLegalPageHarness(defaultBrand.BRAND_CONFIG);
+
+  assert.equal(termsPageMod.metadata.title, "Terms of Service - GoSmart Clinic");
+  assert.equal(termsPageMod.metadata.alternates.canonical, "/terms");
+  assert.deepEqual(termsPageMod.metadata.robots, { index: true, follow: true });
+
+  const doc = termsContentMod.getTermsDocumentData(defaultBrand.BRAND_CONFIG);
+  const html = renderToStaticMarkup(React.createElement(termsPageMod.default));
+
+  assert.ok(html.includes("Terms of Service"));
+  assert.ok(html.includes("Not Medical Advice"));
+  assert.ok(html.includes("112"));
+  assert.ok(html.includes("911"));
+  assert.ok(html.includes("Clinic Accounts, Subdomains"));
+  assert.ok(html.includes("Acceptable Use Policy"));
+  assert.ok(html.includes("mailto:support@gosmartclinic.com"));
+  assert.ok(html.includes("mailto:privacy@gosmartclinic.com"));
+  assert.ok(html.includes('href="/privacy"'));
+  assertLegalTocAnchorParity(html, doc.sections);
+});
+
+await testCase("test_legal_pages_dynamic_rebrand_ssr_propagation", () => {
+  const fullRebrand = {
+    name: "RebrandMed Health",
+    domain: "rebrandmedhealth.com",
+    siteUrl: "https://rebrandmedhealth.com",
+    description: "RebrandMed Health clinic platform.",
+    backToHome: "Back to RebrandMed Health Home",
+    copyright: () => "© 2026 RebrandMed Health Platform. All rights reserved.",
+    contact: {
+      privacyEmail: "dpo@rebrandmedhealth.com",
+      supportEmail: "help@rebrandmedhealth.com",
+    },
+    formatMetaTitle: (t) => (t ? `${t} - RebrandMed Health` : "RebrandMed Health"),
+  };
+  const { privacyPageMod, termsPageMod } = createLegalPageHarness(fullRebrand);
+  const privacyHtml = renderToStaticMarkup(React.createElement(privacyPageMod.default));
+  const termsHtml = renderToStaticMarkup(React.createElement(termsPageMod.default));
+
+  assert.equal(privacyPageMod.metadata.title, "Privacy Policy - RebrandMed Health");
+  assert.equal(termsPageMod.metadata.title, "Terms of Service - RebrandMed Health");
+  for (const html of [privacyHtml, termsHtml]) {
+    assert.ok(html.includes("RebrandMed Health"));
+    assert.ok(html.includes("rebrandmedhealth.com"));
+    assert.ok(html.includes("mailto:dpo@rebrandmedhealth.com"));
+    assert.ok(html.includes("mailto:help@rebrandmedhealth.com"));
+    assert.ok(!HARDCODED_BRAND_RE.test(html), "Rebranded legal HTML leaked GoSmart brand literal");
+    assert.ok(!HARDCODED_PALETTE_RE.test(html), "Legal HTML leaked off-theme palette class");
+    assert.ok(!html.includes("undefined"), "Legal HTML rendered undefined fallback");
+  }
+
+  // Partial BRAND_CONFIG mock without `contact` must safely fall back without `undefined`
+  const partialRebrand = {
+    name: "PartialCare",
+    domain: "partialcare.io",
+    description: "PartialCare platform.",
+    copyright: () => "© 2026 PartialCare.",
+    formatMetaTitle: (t) => (t ? `${t} - PartialCare` : "PartialCare"),
+  };
+  const partialHarness = createLegalPageHarness(partialRebrand);
+  const partialPrivacyHtml = renderToStaticMarkup(React.createElement(partialHarness.privacyPageMod.default));
+  const partialTermsHtml = renderToStaticMarkup(React.createElement(partialHarness.termsPageMod.default));
+  for (const html of [partialPrivacyHtml, partialTermsHtml]) {
+    assert.ok(html.includes("mailto:privacy@partialcare.io"));
+    assert.ok(html.includes("mailto:support@partialcare.io"));
+    assert.ok(!html.includes("undefined"));
+    assert.ok(!HARDCODED_BRAND_RE.test(html));
+  }
+
+  // Whitespace-only direct inputs must trim before || fallback (P2-QA-001)
+  const whitespaceContact = partialHarness.privacyContentMod.buildLegalContact({
+    name: "   ",
+    domain: "\t ",
+    siteUrl: "  ",
+    backToHome: "   ",
+    contact: { privacyEmail: " ", supportEmail: "\n " },
+  });
+  assert.deepEqual(whitespaceContact, {
+    brandName: "Clinic Platform",
+    brandDomain: "example.com",
+    brandSiteUrl: "https://example.com",
+    backToHome: "Back to Clinic Platform Home",
+    privacyEmail: "privacy@example.com",
+    supportEmail: "support@example.com",
+  });
+});
+
+await testCase("test_legal_files_pass_brand_and_palette_ssot_gates", () => {
+  const legalFiles = [
+    "app/privacy/page.tsx",
+    "app/terms/page.tsx",
+    "components/legal/LegalDocumentLayout.tsx",
+    "components/legal/privacyContent.ts",
+    "components/legal/termsContent.ts",
+  ];
+  for (const rel of legalFiles) {
+    assert.ok(SUBDOMAIN_BRAND_SCOPED_FILES.includes(rel), `${rel} missing from SUBDOMAIN_BRAND_SCOPED_FILES`);
+    assert.ok(SUBDOMAIN_PALETTE_STRICT_FILES.includes(rel), `${rel} missing from SUBDOMAIN_PALETTE_STRICT_FILES`);
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(src.match(HARDCODED_BRAND_RE), null, `${rel} matched HARDCODED_BRAND_RE`);
+    assert.equal(src.match(HARDCODED_PALETTE_RE), null, `${rel} matched HARDCODED_PALETTE_RE`);
+    assert.equal(src.match(HARDCODED_HEX_RE), null, `${rel} matched HARDCODED_HEX_RE`);
+  }
 });
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);

@@ -14,3 +14,14 @@ Approved plan: `docs/features/p0-4-missing-privacy-policy-terms-of/00_execution_
   - Reserves `"privacy"`, `"terms"`, and `"legal"` case-insensitively in `validate_slug_format`.
 - **`app/sitemap.ts`**:
   - Apex sitemap emits `${siteUrl}/privacy` and `${siteUrl}/terms` (`changeFrequency: "yearly"`, `priority: 0.3`). Subdomain (`/` only) and staging (`[]`) sitemaps are unchanged.
+
+## Phase 2: Modular Legal Layout & `/privacy` + `/terms` App Router Pages
+- **`components/legal/LegalDocumentLayout.tsx`**:
+  - Server Component layout wrapping `<Navbar />`, `<header>` (`bg-hospital-surface border-b border-hospital-border`), sticky desktop Table of Contents (`<nav aria-label="Table of contents">`), `<article>` with `scroll-mt-24` `Card` sections, bottom Contact & Grievance Card (`mailto:` links from `document.contact`), and `<Footer />`.
+  - Exports types `LegalBrandInput`, `LegalSectionBullet`, `LegalCallout`, `LegalSection`, `LegalContactDetails`, `LegalDocumentData`.
+- **`components/legal/privacyContent.ts` & `components/legal/termsContent.ts`**:
+  - Pure TS builders (`getPrivacyDocumentData(brand = BRAND_CONFIG)` and `getTermsDocumentData(brand = BRAND_CONFIG)`) plus shared `buildLegalContact(brand)` (exported from `privacyContent.ts`), guarding partial `BRAND_CONFIG` mocks so `privacyEmail`/`supportEmail` fall back cleanly without `"undefined"`.
+  - `/privacy` includes Google API Services User Data Policy Limited Use disclosure, patient booking PII scope, multi-tenant RLS isolation, 90-day subdomain redirect retention, and DPDP Act 2023 rights; `/terms` includes emergency disclaimer (`112`/`911`), subdomain/staff security obligations, and acceptable use.
+- **`app/privacy/page.tsx` & `app/terms/page.tsx`**:
+  - Static App Router Server Components exporting `metadata` (`title`, `description`, `alternates.canonical`, `openGraph`, `robots: { index: true, follow: true }`) and rendering `<LegalDocumentLayout />`.
+  - Phase 3 note: All 5 legal files are registered in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in `scripts/test_subdomain_config_ssot.mjs`; `loadComponent` there passes `mocks.react || React` so `Footer.tsx` and App Router pages without `import React` can be SSR-tested directly in `scripts/test_legal_pages.mjs`.
