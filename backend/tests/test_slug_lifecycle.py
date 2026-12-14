@@ -67,6 +67,14 @@ def test_slug_validation_rules():
         assert reason
 
 
+def test_backend_slug_validation_rejects_privacy_terms_legal():
+    for reserved in ["privacy", "Privacy", "terms", "TERMS", "legal", "Legal"]:
+        ok, norm, reason = validate_slug_format(reserved)
+        assert ok is False, f"Expected reserved slug {reserved!r} to be rejected"
+        assert norm == reserved.lower()
+        assert reason and "reserved" in reason.lower()
+
+
 def test_slug_auto_suggestion_collision_chain(db_session):
     doc1 = Doctor(email="s1@clinic.com", full_name="Dr. One", auth_provider="email", is_active=True)
     doc2 = Doctor(email="s2@clinic.com", full_name="Dr. Two", auth_provider="email", is_active=True)

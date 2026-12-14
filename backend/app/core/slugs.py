@@ -68,6 +68,9 @@ RESERVED_SLUGS: Set[str] = {
     "pending",
     "deleted",
     "localhost",
+    "privacy",
+    "terms",
+    "legal",
 }
 
 BLOCKED_BRAND_AND_ABUSE_SLUGS: Set[str] = {
