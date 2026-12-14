@@ -49,7 +49,7 @@
 4. **How It Works (`HowItWorks.tsx`, `#how-it-works`):** 3-step clinic onboarding flow (Account creation, Doctor timings, Patient care) using dynamic `{BRAND_CONFIG.name}` and deterministic keys (`key={item.step}`).
 5. **Testimonials (`Testimonials.tsx`, `#testimonials`):** Social proof from verified clinic directors, rating strips, dynamic quotes using `{BRAND_CONFIG.name}`, and deterministic keys (`key={item.name}`).
 6. **FAQ Accordion (`FAQ.tsx`, `#faq`):** Accessible questions and answers with semantic `<button type="button" aria-expanded={isOpen} aria-controls="faq-answer-*">` headers and zero non-semantic wrappers.
-7. **CTA (`CTA.tsx`):** Emerald ambient glow banner with direct registration entry point.
+7. ~~**CTA (`CTA.tsx`):**~~ *(Removed from `app/page.tsx` in Issue #134 across desktop, tablet, and mobile views.)*
 8. **Footer (`Footer.tsx`):** Dynamic brand description, active platform section navigation, clinic portal links, and dynamic copyright notice with zero dead anchor tags.
 
 ---
@@ -66,3 +66,4 @@
 - [x] TypeScript type checking (`tsc --noEmit`), ESLint linting, and automated test suite 100% passed.
 - [x] Issue #132: Removed CareWell Polyclinic browser mockup from `Hero.tsx` across all viewports (`npm run test:issue132`).
 - [x] Issue #133: Removed `PreviewSection` ("Your Clinic's Own Website" / Live Preview) from `app/page.tsx` across all viewports and removed `/#preview` from `Footer.tsx` (`npm run test:issue133`).
+- [x] Issue #134: Removed `CTA` ("Get Started Today" / "Ready to Make Your Clinic Smarter & Faster?") from `app/page.tsx` across all viewports (`npm run test:issue134`).

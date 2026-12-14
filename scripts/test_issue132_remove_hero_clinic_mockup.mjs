@@ -154,7 +154,6 @@ function readSource(relPath) {
     "<HowItWorks />",
     "<Testimonials />",
     "<FAQ />",
-    "<CTA />",
     "<Footer />",
   ];
 

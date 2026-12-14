@@ -65,7 +65,6 @@ function loadTsxModule(relPath, mocks = {}) {
     "HowItWorks",
     "Testimonials",
     "FAQ",
-    "CTA",
     "Footer",
   ];
 
