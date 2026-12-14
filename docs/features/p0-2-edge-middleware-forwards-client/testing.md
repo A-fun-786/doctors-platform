@@ -89,3 +89,18 @@ Approved plan: `docs/features/p0-2-edge-middleware-forwards-client/00_execution_
 - Skipped / environment caveats:
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 3 — Post-Sync Verify (develop moved) (Round 5: PASS)
+- Detailed report: `docs/features/p0-2-edge-middleware-forwards-client/post_sync_verify.md`
+- Summary: Post-sync verification after merging develop (P0-4 legal pages & sitemap updates) into feat/p0-2-edge-middleware-forwards-client-branched-1 passed cleanly with zero regressions or semantic conflicts. All backend tests (487 passed, 2 PostgreSQL-only skipped), frontend and Edge middleware tests (npm test including test:subdomains and test:legal), TypeScript check, ESLint, and Next.js production build succeeded. Verification findings are documented in docs/features/p0-2-edge-middleware-forwards-client/post_sync_verify.md.
+- Tests executed:
+  - [PASS (487 passed, 2 skipped)] `PYTEST_ADDOPTS="" ALLOW_MOCK_AUTH=true PYTHONPATH=backend ../../backend/.venv/bin/pytest backend/tests -q` (pytest)
+  - [PASS] `npm test` (node)
+  - [PASS] `npx tsc --noEmit` (tsc)
+  - [PASS] `npm run lint` (eslint)
+  - [PASS] `NEXT_PUBLIC_API_URL="" npm run build` (next build)
+  - [PASS] `git diff --check` (git diff --check)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
