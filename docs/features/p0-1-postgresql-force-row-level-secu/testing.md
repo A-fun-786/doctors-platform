@@ -168,3 +168,19 @@ Approved plan: `docs/features/p0-1-postgresql-force-row-level-secu/00_execution_
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
   - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+
+## Phase 3 — Post-Sync Verify (prod-issue moved) (Round 5: PASS)
+- Detailed report: `docs/features/p0-1-postgresql-force-row-level-secu/post_sync_verify.md`
+- Summary: Post-sync verification for p0-1-postgresql-force-row-level-secu after merging prod-issue (a859882 / 5133b2b) passed with zero regressions or semantic conflicts. Inspected git diff acb0d15..HEAD (backend/tests/conftest.py only), verified full backend suite (506 passed, 5 PostgreSQL-gated skipped locally), RLS parity/postgres suite with --noconftest (4 passed, 4 PostgreSQL-gated skipped), targeted RLS/staff suites (45 passed), and Ruff lint (clean). Documented results in docs/features/p0-1-postgresql-force-row-level-secu/post_sync_verify.md.
+- Tests executed:
+  - [passed] `backend/tests` (pytest)
+  - [passed] `backend/tests/test_rls_postgres.py` (pytest)
+  - [passed] `backend/tests/test_rls_post_transaction_rebind.py tests/test_staff.py tests/test_rls_cross_tenant_helpers.py` (pytest)
+  - [passed] `backend/` (ruff)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_api_schedule_and_appointment_lifecycle_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_public_booking_idempotency_and_purge_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
+  - `tests/test_rls_postgres.py::test_postgres_rls_staff_reset_password_success_and_optimistic_lock_under_app_user`: RLS_APP_DATABASE_URL is missing or not a PostgreSQL URL; cannot verify PostgreSQL FORCE ROW LEVEL SECURITY under app_user.
