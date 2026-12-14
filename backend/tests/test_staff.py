@@ -1239,3 +1239,54 @@ def test_suggest_staff_username_and_edge_cases(client, test_doctor_and_auth):
         assert created.status_code == 201
         assert 3 <= len(created.json()["username"]) <= 150
         assert created.json()["username"].endswith(f"@{expected_domain}")
+
+
+def test_create_staff_integrity_retry_rebinds_rls_and_records_audit(db_session, test_doctor_and_auth, monkeypatch):
+    """On auto-generated username collision retry after rollback, re-bind RLS tenant context and re-record audit event."""
+    from sqlalchemy.exc import IntegrityError
+    from app.models.audit_event import AuditEvent
+    from app.schemas.staff import StaffMemberCreate
+    from app.services import staff_service as staff_service_mod
+    from app.services.staff_service import StaffService
+
+    doctor, _ = test_doctor_and_auth
+    tenant = db_session.query(Tenant).filter(Tenant.doctor_id == doctor.id).one()
+    svc = StaffService(db_session)
+
+    rls_calls = []
+    orig_set_ctx = staff_service_mod.set_db_tenant_context
+
+    def tracked_set_ctx(db, tid):
+        rls_calls.append(tid)
+        return orig_set_ctx(db, tid)
+
+    monkeypatch.setattr(staff_service_mod, "set_db_tenant_context", tracked_set_ctx)
+
+    orig_commit = db_session.commit
+    commit_state = {"calls": 0}
+
+    def commit_with_first_conflict():
+        commit_state["calls"] += 1
+        if commit_state["calls"] == 1:
+            raise IntegrityError("INSERT INTO staff_members ...", {}, Exception("uq_staff_username_lower"))
+        return orig_commit()
+
+    monkeypatch.setattr(db_session, "commit", commit_with_first_conflict)
+
+    created = svc.create_staff(
+        doctor.id,
+        StaffMemberCreate(full_name="Retry Nurse", role="Nurse", can_login=True),
+    )
+
+    assert commit_state["calls"] == 2
+    assert created.username.startswith("staff.")
+    # Initial bind, post-rollback retry bind before commit, and post-commit bind before refresh
+    assert rls_calls.count(tenant.id) >= 3
+
+    audits = (
+        db_session.query(AuditEvent)
+        .filter(AuditEvent.tenant_id == tenant.id, AuditEvent.action == "staff_created")
+        .all()
+    )
+    assert len(audits) == 1
+    assert audits[0].metadata_json["username"] == created.username

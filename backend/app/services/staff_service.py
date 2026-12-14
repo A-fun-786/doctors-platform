@@ -287,22 +287,29 @@ class StaffService:
             must_change_password=False,
             token_version=1,
         )
-        self.db.add(staff)
-        if tenant is not None:
+        tenant_id_for_rls = tenant.id if tenant is not None else None
+
+        def _queue_staff_created_audit(member: StaffMember) -> None:
+            if tenant_id_for_rls is None:
+                return
             record_audit_event(
                 self.db,
-                tenant_id=tenant.id,
+                tenant_id=tenant_id_for_rls,
                 actor_type="doctor",
                 actor_id=doctor_id,
                 action="staff_created",
                 metadata={
-                    "staff_name": staff.full_name,
-                    "role": staff.role,
-                    "username": staff.username,
-                    "can_login": staff.can_login,
+                    "staff_name": member.full_name,
+                    "role": member.role,
+                    "username": member.username,
+                    "can_login": member.can_login,
                 },
             )
-        tenant_id_for_rls = tenant.id if tenant is not None else None
+
+        if tenant_id_for_rls is not None:
+            set_db_tenant_context(self.db, tenant_id_for_rls)
+        self.db.add(staff)
+        _queue_staff_created_audit(staff)
         try:
             self.db.commit()
             if tenant_id_for_rls is not None:
@@ -315,7 +322,10 @@ class StaffService:
                 # Concurrent insert may have claimed the generated username; retry with a unique suffix
                 domain_part = username.split("@", 1)[1] if "@" in username else "clinic.gosmartclinic.com"
                 staff.username = f"staff.{uuid.uuid4().hex[:6]}@{domain_part}"
+                if tenant_id_for_rls is not None:
+                    set_db_tenant_context(self.db, tenant_id_for_rls)
                 self.db.add(staff)
+                _queue_staff_created_audit(staff)
                 try:
                     self.db.commit()
                     if tenant_id_for_rls is not None:
