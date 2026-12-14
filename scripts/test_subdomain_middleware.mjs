@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import http from "node:http";
+import { createRequire } from "node:module";
 import ts from "typescript";
 
+const require = createRequire(import.meta.url);
 const root = process.cwd();
 
 function loadTsModule(relPath, customRequire = () => { throw new Error("Unexpected import"); }) {
@@ -24,12 +26,126 @@ function loadTsModule(relPath, customRequire = () => { throw new Error("Unexpect
 
 const edgeMod = loadTsModule("lib/tenant-edge.ts");
 
+const ISOLATED_ENV_KEYS = [
+  "BACKEND_INTERNAL_URL",
+  "API_URL",
+  "NEXT_PUBLIC_API_URL",
+  "PROXY_SHARED_SECRET",
+  "TENANT_BASE_DOMAIN",
+  "NEXT_PUBLIC_TENANT_BASE_DOMAIN",
+  "NEXT_PUBLIC_BRAND_NAME",
+  "NODE_ENV",
+  "VERCEL_ENV",
+  "REVALIDATE_SECRET",
+  "KV_REST_API_URL",
+  "KV_REST_API_TOKEN",
+  "UPSTASH_REDIS_REST_URL",
+  "UPSTASH_REDIS_REST_TOKEN",
+];
+
+async function withIsolatedEnv(overrides, fn) {
+  const snapshot = {};
+  for (const key of ISOLATED_ENV_KEYS) {
+    snapshot[key] = process.env[key];
+    delete process.env[key];
+  }
+  for (const [key, val] of Object.entries(overrides || {})) {
+    if (!(key in snapshot)) {
+      snapshot[key] = process.env[key];
+    }
+    if (val === undefined || val === null) {
+      delete process.env[key];
+    } else {
+      process.env[key] = String(val);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, val] of Object.entries(snapshot)) {
+      if (val === undefined) delete process.env[key];
+      else process.env[key] = val;
+    }
+  }
+}
+
+function makeCloneableNextUrl(urlStr) {
+  const url = new URL(urlStr);
+  url.clone = () => makeCloneableNextUrl(url.toString());
+  return url;
+}
+
+function makeMockNextRequest(urlStr, { method = "GET", headers = {}, body = null } = {}) {
+  const nextUrl = makeCloneableNextUrl(urlStr);
+  const hdrs = new Headers(headers);
+  return {
+    url: nextUrl.toString(),
+    nextUrl,
+    method,
+    headers: hdrs,
+    clone() {
+      return {
+        async json() {
+          return JSON.parse(body || "{}");
+        },
+      };
+    },
+  };
+}
+
+function loadMiddlewareWithMockNext() {
+  const fakeNextServer = {
+    NextRequest: class MockNextRequest {},
+    NextResponse: {
+      rewrite(dest, init = {}) {
+        return {
+          action: "rewrite",
+          dest: dest instanceof URL ? dest.toString() : String(dest),
+          status: init.status,
+          forwardedRequestHeaders: init.request?.headers,
+          headers: new Headers(),
+        };
+      },
+      next(init = {}) {
+        return {
+          action: "next",
+          forwardedRequestHeaders: init.request?.headers,
+          headers: new Headers(),
+        };
+      },
+      redirect(dest, init = {}) {
+        return {
+          action: "redirect",
+          dest: dest instanceof URL ? dest.toString() : String(dest),
+          status: init.status || 307,
+          headers: new Headers(),
+        };
+      },
+    },
+  };
+  return loadTsModule("middleware.ts", (id) => {
+    if (id === "next/server") return fakeNextServer;
+    if (id === "@/lib/tenant-edge") return edgeMod;
+    throw new Error(`Unexpected import in middleware mock sandbox: ${id}`);
+  });
+}
+
+function loadMiddlewareWithRealNext() {
+  const realNextServer = require("next/server");
+  const mod = loadTsModule("middleware.ts", (id) => {
+    if (id === "next/server") return realNextServer;
+    if (id === "@/lib/tenant-edge") return edgeMod;
+    throw new Error(`Unexpected import in middleware real sandbox: ${id}`);
+  });
+  return { middleware: mod.middleware, ...realNextServer };
+}
+
 let passed = 0;
 let failed = 0;
 
 async function testCase(name, fn) {
   try {
-    await fn();
+    await withIsolatedEnv({}, fn);
     console.log(`  ✅ [PASS] ${name}`);
     passed++;
   } catch (err) {
@@ -347,6 +463,10 @@ try {
   });
 
   await testCase("Edge tenant cache hits on second lookup and clears via purgeTenantEdgeCache", async () => {
+    assert.equal(process.env.KV_REST_API_URL, undefined);
+    assert.equal(process.env.KV_REST_API_TOKEN, undefined);
+    assert.equal(process.env.UPSTASH_REDIS_REST_URL, undefined);
+    assert.equal(process.env.UPSTASH_REDIS_REST_TOKEN, undefined);
     edgeMod.clearLocalTenantEdgeCache();
     const before = resolveCalls;
     await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", mockOpts);
@@ -406,6 +526,468 @@ try {
       if (origPubBase === undefined) delete process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN;
       else process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = origPubBase;
     }
+  });
+
+  await testCase("test_evaluate_edge_request_strips_host_only_on_backend_proxy", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+
+    for (const [pathname, search] of [
+      ["/api/v1", ""],
+      ["/api/v1/auth/login", ""],
+      ["/api/v1/appointments/", "?status=booked"],
+    ]) {
+      const proxyDecision = await edgeMod.evaluateEdgeRequest(
+        { rawHost: "apollo.gosmartclinic.com", pathname, search, protocol: "https" },
+        mockOpts
+      );
+      assert.equal(proxyDecision.action, "rewrite");
+      assert.equal(proxyDecision.isBackendProxy, true);
+      assert.ok(
+        proxyDecision.stripRequestHeaders.includes("host"),
+        `Expected 'host' in stripRequestHeaders for ${pathname}`
+      );
+    }
+
+    const revalDecision = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/api/revalidate", search: "", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(revalDecision.isBackendProxy, undefined);
+    assert.equal(revalDecision.stripRequestHeaders.includes("host"), false);
+
+    for (const internalPath of [
+      "/api/v1/internal/tenant-resolve",
+      "/api/v1/%2569nternal/tenant-resolve",
+      "/api/v1/public/../internal/tenant-resolve",
+    ]) {
+      const blocked = await edgeMod.evaluateEdgeRequest(
+        { rawHost: "apollo.gosmartclinic.com", pathname: internalPath, search: "", protocol: "https" },
+        mockOpts
+      );
+      assert.equal(blocked.status, 404);
+      assert.equal(blocked.isBackendProxy, undefined);
+      assert.equal(blocked.stripRequestHeaders.includes("host"), false);
+    }
+
+    const internalSubdomainRewrite = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "apollo.gosmartclinic.com", pathname: "/", search: "", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(internalSubdomainRewrite.action, "rewrite");
+    assert.equal(internalSubdomainRewrite.target, "/tenant-site/apollo");
+    assert.equal(internalSubdomainRewrite.stripRequestHeaders.includes("host"), false);
+
+    const redirectDecision = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "old-apollo.gosmartclinic.com", pathname: "/book", search: "?x=1", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(redirectDecision.action, "redirect");
+    assert.equal(redirectDecision.stripRequestHeaders.includes("host"), false);
+
+    const apexNext = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "gosmartclinic.com", pathname: "/", search: "", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(apexNext.action, "next");
+    assert.equal(apexNext.stripRequestHeaders.includes("host"), false);
+  });
+
+  await testCase("test_middleware_deletes_host_on_subdomain_and_apex_api_proxy", async () => {
+    const { middleware } = loadMiddlewareWithMockNext();
+
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: "https://api.gosmartclinic.com",
+        PROXY_SHARED_SECRET: "edge-secret-123",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "production",
+      },
+      async () => {
+        const preservedHeaders = {
+          cookie: "gsc_session=sess-123; gsc_csrf=csrf-456",
+          authorization: "Bearer jwt-token-abc",
+          origin: "https://apollo.gosmartclinic.com",
+          referer: "https://apollo.gosmartclinic.com/login",
+          "content-type": "application/json",
+          "x-requested-with": "XMLHttpRequest",
+          "user-agent": "GoSmartClinic-Test/1.0",
+        };
+
+        for (const [host, urlPath] of [
+          ["apollo.gosmartclinic.com", "/api/v1/auth/login"],
+          ["apollo.gosmartclinic.com", "/api/v1"],
+          ["apollo.gosmartclinic.com", "/api/v1/appointments/"],
+          ["apollo.gosmartclinic.com", "/api/v1/public/available-slots?date=2026-12-15"],
+          ["gosmartclinic.com", "/api/v1/auth/me"],
+          ["www.gosmartclinic.com", "/api/v1/public/platform-stats"],
+        ]) {
+          const req = makeMockNextRequest(`https://${host}${urlPath}`, {
+            headers: { host, ...preservedHeaders },
+          });
+          const res = await middleware(req);
+          assert.equal(res.action, "rewrite");
+          assert.equal(res.dest, `https://api.gosmartclinic.com${urlPath}`);
+          assert.equal(res.forwardedRequestHeaders.has("host"), false, `host must be stripped for ${host}${urlPath}`);
+          assert.equal(res.forwardedRequestHeaders.get("host"), null);
+          assert.equal(res.forwardedRequestHeaders.get("x-gsc-tenant-host"), host);
+          assert.equal(res.forwardedRequestHeaders.get("x-gsc-proxy-secret"), "edge-secret-123");
+          for (const [k, v] of Object.entries(preservedHeaders)) {
+            assert.equal(res.forwardedRequestHeaders.get(k), v, `Header ${k} must be preserved`);
+          }
+        }
+      }
+    );
+
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: "https://backend-staging.up.railway.app",
+        PROXY_SHARED_SECRET: "staging-secret-999",
+        TENANT_BASE_DOMAIN: "staging.gosmartclinic.com",
+        VERCEL_ENV: "preview",
+        NODE_ENV: "production",
+      },
+      async () => {
+        const req = makeMockNextRequest(
+          "https://apollo.staging.gosmartclinic.com/api/v1/public/tenant-branding",
+          {
+            headers: {
+              host: "apollo.staging.gosmartclinic.com",
+              origin: "https://apollo.staging.gosmartclinic.com",
+            },
+          }
+        );
+        const res = await middleware(req);
+        assert.equal(res.action, "rewrite");
+        assert.equal(res.dest, "https://backend-staging.up.railway.app/api/v1/public/tenant-branding");
+        assert.equal(res.forwardedRequestHeaders.has("host"), false);
+        assert.equal(res.forwardedRequestHeaders.get("x-gsc-tenant-host"), "apollo.staging.gosmartclinic.com");
+        assert.equal(res.forwardedRequestHeaders.get("x-gsc-proxy-secret"), "staging-secret-999");
+        assert.equal(res.forwardedRequestHeaders.get("origin"), "https://apollo.staging.gosmartclinic.com");
+      }
+    );
+  });
+
+  await testCase("test_middleware_handles_case_variant_host_spoofed_headers_and_dev_mode", async () => {
+    const { middleware } = loadMiddlewareWithMockNext();
+
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: "https://api.gosmartclinic.com",
+        PROXY_SHARED_SECRET: "edge-secret-123",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "production",
+      },
+      async () => {
+        // Case-variant HOST + spoofed X-GSC-* headers
+        const reqUpperHost = makeMockNextRequest(
+          "https://apollo.gosmartclinic.com/api/v1/auth/login",
+          {
+            headers: [
+              ["HOST", "apollo.gosmartclinic.com"],
+              ["X-GSC-Tenant-Host", "evil.gosmartclinic.com"],
+              ["X-GSC-Proxy-Secret", "wrong-secret"],
+              ["Cookie", "sid=123"],
+            ],
+          }
+        );
+        const resUpper = await middleware(reqUpperHost);
+        assert.equal(resUpper.action, "rewrite");
+        assert.equal(resUpper.dest, "https://api.gosmartclinic.com/api/v1/auth/login");
+        assert.equal(resUpper.forwardedRequestHeaders.has("host"), false);
+        assert.equal(resUpper.forwardedRequestHeaders.has("HOST"), false);
+        assert.equal(resUpper.forwardedRequestHeaders.get("x-gsc-tenant-host"), "apollo.gosmartclinic.com");
+        assert.equal(resUpper.forwardedRequestHeaders.get("x-gsc-proxy-secret"), "edge-secret-123");
+        assert.equal(resUpper.forwardedRequestHeaders.get("cookie"), "sid=123");
+
+        // Host absent, x-forwarded-host present, trailing slash + query string
+        const reqForwardedHost = makeMockNextRequest(
+          "https://internal.local/api/v1/public/available-slots/?date=2026-12-15",
+          {
+            headers: {
+              "x-forwarded-host": "apollo.gosmartclinic.com",
+            },
+          }
+        );
+        const resForwarded = await middleware(reqForwardedHost);
+        assert.equal(resForwarded.action, "rewrite");
+        assert.equal(
+          resForwarded.dest,
+          "https://api.gosmartclinic.com/api/v1/public/available-slots/?date=2026-12-15"
+        );
+        assert.equal(resForwarded.forwardedRequestHeaders.has("host"), false);
+        assert.equal(resForwarded.forwardedRequestHeaders.get("x-gsc-tenant-host"), "apollo.gosmartclinic.com");
+      }
+    );
+
+    // Dev/default mode with PROXY_SHARED_SECRET unset
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: "http://127.0.0.1:8000",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "development",
+      },
+      async () => {
+        const reqDev = makeMockNextRequest("http://apollo.gosmartclinic.com/api/v1/auth/me", {
+          headers: {
+            host: "apollo.gosmartclinic.com",
+            "x-gsc-proxy-secret": "spoofed-dev-secret",
+            "x-gsc-tenant-host": "evil.gosmartclinic.com",
+          },
+        });
+        const resDev = await middleware(reqDev);
+        assert.equal(resDev.action, "rewrite");
+        assert.equal(resDev.dest, "http://127.0.0.1:8000/api/v1/auth/me");
+        assert.equal(resDev.forwardedRequestHeaders.has("host"), false);
+        assert.equal(resDev.forwardedRequestHeaders.get("x-gsc-tenant-host"), "apollo.gosmartclinic.com");
+        assert.equal(resDev.forwardedRequestHeaders.has("x-gsc-proxy-secret"), false);
+      }
+    );
+  });
+
+  await testCase("test_middleware_preserves_host_on_internal_rewrites_and_next", async () => {
+    const { middleware } = loadMiddlewareWithMockNext();
+    edgeMod.clearLocalTenantEdgeCache();
+
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: `http://127.0.0.1:${port}`,
+        PROXY_SHARED_SECRET: "edge-secret-123",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "production",
+      },
+      async () => {
+        // Subdomain / -> internal rewrite /tenant-site/apollo
+        const subReq = makeMockNextRequest("https://apollo.gosmartclinic.com/", {
+          headers: { host: "apollo.gosmartclinic.com" },
+        });
+        const subRes = await middleware(subReq);
+        assert.equal(subRes.action, "rewrite");
+        assert.equal(subRes.dest, "https://apollo.gosmartclinic.com/tenant-site/apollo");
+        assert.equal(subRes.forwardedRequestHeaders.get("host"), "apollo.gosmartclinic.com");
+
+        // Blocked internal API paths -> 404 rewrite to /tenant-not-found, host preserved
+        for (const blockedPath of [
+          "/api/v1/internal/tenant-resolve",
+          "/api/v1/%2569nternal/tenant-resolve",
+          "/api/v1/public/../internal/tenant-resolve",
+        ]) {
+          const blockedReq = makeMockNextRequest(`https://apollo.gosmartclinic.com${blockedPath}`, {
+            headers: { host: "apollo.gosmartclinic.com" },
+          });
+          const blockedRes = await middleware(blockedReq);
+          assert.equal(blockedRes.action, "rewrite");
+          assert.equal(blockedRes.status, 404);
+          assert.equal(blockedRes.dest, "https://apollo.gosmartclinic.com/tenant-not-found");
+          assert.equal(blockedRes.forwardedRequestHeaders.get("host"), "apollo.gosmartclinic.com");
+        }
+
+        // Direct internal route & apex /dashboard -> 404 rewrite, host preserved
+        const directInternal = await middleware(
+          makeMockNextRequest("https://gosmartclinic.com/tenant-site/apollo", {
+            headers: { host: "gosmartclinic.com" },
+          })
+        );
+        assert.equal(directInternal.action, "rewrite");
+        assert.equal(directInternal.status, 404);
+        assert.equal(directInternal.forwardedRequestHeaders.get("host"), "gosmartclinic.com");
+
+        const apexDash = await middleware(
+          makeMockNextRequest("https://gosmartclinic.com/dashboard", {
+            headers: { host: "gosmartclinic.com" },
+          })
+        );
+        assert.equal(apexDash.action, "rewrite");
+        assert.equal(apexDash.status, 404);
+        assert.equal(apexDash.dest, "https://gosmartclinic.com/apex-dashboard-not-found");
+        assert.equal(apexDash.forwardedRequestHeaders.get("host"), "gosmartclinic.com");
+
+        // next() pass-through routes preserve host
+        for (const [host, p] of [
+          ["gosmartclinic.com", "/api/revalidate"],
+          ["apollo.gosmartclinic.com", "/robots.txt"],
+          ["gosmartclinic.com", "/"],
+          ["gosmartclinic.com", "/portal"],
+        ]) {
+          const nextRes = await middleware(
+            makeMockNextRequest(`https://${host}${p}`, {
+              headers: { host },
+            })
+          );
+          assert.equal(nextRes.action, "next");
+          assert.equal(nextRes.forwardedRequestHeaders.get("host"), host);
+        }
+      }
+    );
+  });
+
+  await testCase("test_middleware_real_next_response_wire_headers_omit_host", async () => {
+    const { middleware, NextRequest } = loadMiddlewareWithRealNext();
+    edgeMod.clearLocalTenantEdgeCache();
+
+    // 1. External backend proxy rewrite must omit x-middleware-request-host & host override
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: "https://api.gosmartclinic.com",
+        PROXY_SHARED_SECRET: "edge-secret-123",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "production",
+      },
+      async () => {
+        const req = new NextRequest(
+          "https://apollo.gosmartclinic.com/api/v1/auth/login?next=%2Fdashboard",
+          {
+            headers: {
+              host: "apollo.gosmartclinic.com",
+              cookie: "gsc_session=abc",
+              authorization: "Bearer tok",
+              "x-gsc-tenant-host": "evil.gosmartclinic.com",
+              "x-gsc-proxy-secret": "wrong",
+            },
+          }
+        );
+        const res = await middleware(req);
+        assert.equal(
+          res.headers.get("x-middleware-rewrite"),
+          "https://api.gosmartclinic.com/api/v1/auth/login?next=%2Fdashboard"
+        );
+        assert.equal(res.headers.get("x-middleware-request-host"), null);
+        const overrideHeaders = (res.headers.get("x-middleware-override-headers") || "")
+          .split(",")
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean);
+        assert.equal(overrideHeaders.includes("host"), false);
+        assert.equal(
+          res.headers.get("x-middleware-request-x-gsc-tenant-host"),
+          "apollo.gosmartclinic.com"
+        );
+        assert.equal(
+          res.headers.get("x-middleware-request-x-gsc-proxy-secret"),
+          "edge-secret-123"
+        );
+        assert.equal(res.headers.get("x-middleware-request-cookie"), "gsc_session=abc");
+        assert.equal(res.headers.get("x-middleware-request-authorization"), "Bearer tok");
+
+        // 1b. Uppercase HOST + spoofed X-GSC-* headers with real NextRequest/NextResponse
+        const upperHostReq = new NextRequest(
+          "https://apollo.gosmartclinic.com/api/v1/appointments/",
+          {
+            headers: [
+              ["HOST", "apollo.gosmartclinic.com"],
+              ["X-GSC-Tenant-Host", "evil.gosmartclinic.com"],
+              ["X-GSC-Proxy-Secret", "wrong"],
+            ],
+          }
+        );
+        const upperHostRes = await middleware(upperHostReq);
+        assert.equal(
+          upperHostRes.headers.get("x-middleware-rewrite"),
+          "https://api.gosmartclinic.com/api/v1/appointments/"
+        );
+        assert.equal(upperHostRes.headers.get("x-middleware-request-host"), null);
+        const upperOverrides = (upperHostRes.headers.get("x-middleware-override-headers") || "")
+          .split(",")
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean);
+        assert.equal(upperOverrides.includes("host"), false);
+        assert.equal(
+          upperHostRes.headers.get("x-middleware-request-x-gsc-tenant-host"),
+          "apollo.gosmartclinic.com"
+        );
+        assert.equal(
+          upperHostRes.headers.get("x-middleware-request-x-gsc-proxy-secret"),
+          "edge-secret-123"
+        );
+
+        // 1c. Absent Host + x-forwarded-host fallback with real NextRequest/NextResponse
+        const forwardedHostReq = new NextRequest(
+          "https://internal.local/api/v1/public/available-slots/?date=2026-12-15",
+          {
+            headers: {
+              "x-forwarded-host": "apollo.gosmartclinic.com",
+            },
+          }
+        );
+        const forwardedHostRes = await middleware(forwardedHostReq);
+        assert.equal(
+          forwardedHostRes.headers.get("x-middleware-rewrite"),
+          "https://api.gosmartclinic.com/api/v1/public/available-slots/?date=2026-12-15"
+        );
+        assert.equal(forwardedHostRes.headers.get("x-middleware-request-host"), null);
+        const forwardedOverrides = (
+          forwardedHostRes.headers.get("x-middleware-override-headers") || ""
+        )
+          .split(",")
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean);
+        assert.equal(forwardedOverrides.includes("host"), false);
+        assert.equal(
+          forwardedHostRes.headers.get("x-middleware-request-x-gsc-tenant-host"),
+          "apollo.gosmartclinic.com"
+        );
+      }
+    );
+
+    // 1d. Verify withIsolatedEnv clears and restores KV/Upstash env vars (qa-p1-001)
+    const kvKeys = [
+      "KV_REST_API_URL",
+      "KV_REST_API_TOKEN",
+      "UPSTASH_REDIS_REST_URL",
+      "UPSTASH_REDIS_REST_TOKEN",
+    ];
+    const origKv = Object.fromEntries(kvKeys.map((k) => [k, process.env[k]]));
+    try {
+      for (const k of kvKeys) {
+        process.env[k] = `https://sentinel-${k.toLowerCase()}.example.invalid`;
+      }
+      await withIsolatedEnv({}, async () => {
+        for (const k of kvKeys) {
+          assert.equal(process.env[k], undefined, `${k} must be cleared inside withIsolatedEnv`);
+        }
+      });
+      for (const k of kvKeys) {
+        assert.equal(
+          process.env[k],
+          `https://sentinel-${k.toLowerCase()}.example.invalid`,
+          `${k} must be restored after withIsolatedEnv`
+        );
+      }
+    } finally {
+      for (const k of kvKeys) {
+        if (origKv[k] === undefined) delete process.env[k];
+        else process.env[k] = origKv[k];
+      }
+    }
+
+    // 2. Internal rewrite MUST retain x-middleware-request-host for App Router Server Components
+    await withIsolatedEnv(
+      {
+        BACKEND_INTERNAL_URL: `http://127.0.0.1:${port}`,
+        PROXY_SHARED_SECRET: "edge-secret-123",
+        TENANT_BASE_DOMAIN: "gosmartclinic.com",
+        NODE_ENV: "production",
+      },
+      async () => {
+        const internalReq = new NextRequest("https://apollo.gosmartclinic.com/", {
+          headers: {
+            host: "apollo.gosmartclinic.com",
+          },
+        });
+        const internalRes = await middleware(internalReq);
+        assert.equal(
+          internalRes.headers.get("x-middleware-rewrite"),
+          "https://apollo.gosmartclinic.com/tenant-site/apollo"
+        );
+        assert.equal(
+          internalRes.headers.get("x-middleware-request-host"),
+          "apollo.gosmartclinic.com"
+        );
+        const overrideHeaders = (internalRes.headers.get("x-middleware-override-headers") || "")
+          .split(",")
+          .map((h) => h.trim().toLowerCase())
+          .filter(Boolean);
+        assert.equal(overrideHeaders.includes("host"), true);
+      }
+    );
   });
 } finally {
   await new Promise((resolve) => mockServer.close(resolve));

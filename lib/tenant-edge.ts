@@ -558,7 +558,7 @@ export async function evaluateEdgeRequest(
       target: `${backendUrl}${proxyPath}${search}`,
       isBackendProxy: true,
       injectRequestHeaders,
-      stripRequestHeaders,
+      stripRequestHeaders: [...stripRequestHeaders, "host"],
       responseHeaders,
     };
   }
