@@ -189,7 +189,7 @@ Updated all landing page components to reflect Option 2 (Clinical Emerald & Vita
 - **Features ([`Features.tsx`](../components/landing/Features.tsx)):** Feature icon containers with emerald tints and hover inversion (`group-hover:bg-brand-600 group-hover:text-white`), `hover:border-brand-300`.
 - **How It Works ([`HowItWorks.tsx`](../components/landing/HowItWorks.tsx)):** Gradient step connector (`from-emerald-200 via-emerald-400 to-emerald-200`), counter badges (`bg-emerald-50 border-emerald-100 text-emerald-800`).
 - **CTA Banner ([`CTA.tsx`](../components/landing/CTA.tsx)):** Dark gradient (`from-brand-950 via-brand-900 to-slate-950`), emerald dot grid mesh, ambient center glow, high-contrast CTA button.
-- **Preview Section ([`PreviewSection.tsx`](../components/landing/PreviewSection.tsx)):** Unified with active `brand-*` emerald tokens for all mockup components and tags.
+- **Preview Section ([`PreviewSection.tsx`](../components/landing/PreviewSection.tsx)):** Unified with active `brand-*` emerald tokens for all mockup components and tags (removed from landing page `app/page.tsx` in Issue #133).
 
 ### ✅ Phase 5: Doctor Dashboard Shell & Primary Tabs (Completed)
 - **Dashboard Shell ([`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx)):**

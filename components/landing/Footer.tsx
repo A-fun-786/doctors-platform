@@ -27,11 +27,6 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/#preview" className="hover:text-white transition-colors">
-                  Live Preview
-                </Link>
-              </li>
-              <li>
                 <Link href="/#how-it-works" className="hover:text-white transition-colors">
                   How It Works
                 </Link>

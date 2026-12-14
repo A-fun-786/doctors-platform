@@ -151,7 +151,6 @@ function readSource(relPath) {
     "<Navbar />",
     "<Hero />",
     "<Features />",
-    "<PreviewSection />",
     "<HowItWorks />",
     "<Testimonials />",
     "<FAQ />",
