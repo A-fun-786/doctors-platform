@@ -185,7 +185,7 @@ The remaining components have been categorized into a structured 4-phase rollout
 ### ✅ Phase 4: Landing Page UI Revamp (Home Page) (Completed)
 Updated all landing page components to reflect Option 2 (Clinical Emerald & Vitality Mint):
 - **Navbar ([`Navbar.tsx`](../components/landing/Navbar.tsx)):** Frosted glassmorphism header (`bg-white/90 backdrop-blur-md border-emerald-100/70`), active button glow (`shadow-brand-600/25`), smooth emerald hover states.
-- **Hero Section ([`Hero.tsx`](../components/landing/Hero.tsx)):** Ambient radial glow, multi-tenant live pulse badge, dual-tone gradient headline, doctor profile mockup.
+- **Hero Section ([`Hero.tsx`](../components/landing/Hero.tsx)):** Ambient radial glow, dual-tone gradient headline, and primary CTAs (right-column clinic browser mockup removed in Issue #132).
 - **Features ([`Features.tsx`](../components/landing/Features.tsx)):** Feature icon containers with emerald tints and hover inversion (`group-hover:bg-brand-600 group-hover:text-white`), `hover:border-brand-300`.
 - **How It Works ([`HowItWorks.tsx`](../components/landing/HowItWorks.tsx)):** Gradient step connector (`from-emerald-200 via-emerald-400 to-emerald-200`), counter badges (`bg-emerald-50 border-emerald-100 text-emerald-800`).
 - **CTA Banner ([`CTA.tsx`](../components/landing/CTA.tsx)):** Dark gradient (`from-brand-950 via-brand-900 to-slate-950`), emerald dot grid mesh, ambient center glow, high-contrast CTA button.

@@ -43,7 +43,7 @@
 
 ## 3. Core Page Sections (`app/page.tsx`)
 
-1. **Hero (`Hero.tsx`):** Value proposition for clinics, primary CTAs, and interactive clinic website browser mockup with dynamic domain `carewellpolyclinic.${BRAND_CONFIG.slug}.com`.
+1. **Hero (`Hero.tsx`):** Value proposition for clinics and primary CTAs (`Get Started`, `Explore Features`). *(Issue #132: removed the right-column CareWell Polyclinic browser mockup card across desktop, tablet, and mobile views while keeping the remaining layout unchanged.)*
 2. **Features (`Features.tsx`, `#features`):** 5 core operational modules (Billing, Appointments, Staff, Medicine Inventory, Prescriptions/Labs) with deterministic React keys (`key={feature.title}`).
 3. **Live Preview (`PreviewSection.tsx`, `#preview`):** Rich interactive browser mockup of a live clinic website with active doctor roster, status badges, and dynamic domain.
 4. **How It Works (`HowItWorks.tsx`, `#how-it-works`):** 3-step clinic onboarding flow (Account creation, Doctor timings, Patient care) using dynamic `{BRAND_CONFIG.name}` and deterministic keys (`key={item.step}`).
@@ -64,3 +64,4 @@
 - [x] Competing smooth-scroll behavior eliminated in `Navbar.tsx` via `e.preventDefault()`.
 - [x] Dead footer anchors removed; all links resolve to valid sections or routes.
 - [x] TypeScript type checking (`tsc --noEmit`), ESLint linting, and automated test suite 100% passed.
+- [x] Issue #132: Removed CareWell Polyclinic browser mockup from `Hero.tsx` across all viewports (`npm run test:issue132`).
