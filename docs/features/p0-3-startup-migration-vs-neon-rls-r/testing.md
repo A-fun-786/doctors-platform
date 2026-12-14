@@ -272,3 +272,21 @@ PY
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Post-Sync Verify (develop moved) (Round 5: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/post_sync_verify.md`
+- Summary: Post-sync verification passed after merging develop (5d008fa) into p0-3-startup-migration-vs-neon-rls-r (33fba51). All 545 backend tests (3 PostgreSQL-env-gated skips), Ruff lint, npm test suites, TypeScript check, ESLint, Next.js production build, and git diff --check passed with zero regressions or conflicts. Documented in docs/features/p0-3-startup-migration-vs-neon-rls-r/post_sync_verify.md.
+- Tests executed:
+  - [passed] `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests -rs -q` (pytest)
+  - [passed] `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/core/test_rls_role_separation.py backend/tests/core/test_phase6_ops_and_dr.py backend/tests/test_rls_postgres.py -rs -v --tb=short` (pytest)
+  - [passed] `../../backend/.venv/bin/ruff check backend/ scripts/provision_rls_app_user.py` (ruff)
+  - [passed] `npm test` (npm_test)
+  - [passed] `npx tsc --noEmit` (tsc)
+  - [passed] `npm run lint` (eslint)
+  - [passed] `NEXT_PUBLIC_API_URL="" npm run build` (next_build)
+  - [passed] `git diff --check` (git_diff_check)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
