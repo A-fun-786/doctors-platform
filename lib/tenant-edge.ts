@@ -453,6 +453,46 @@ export interface EdgeRoutingDecision {
   responseHeaders: Record<string, string>;
 }
 
+export function normalizeEdgePathname(rawPathname: string): string | null {
+  let decoded = rawPathname || "/";
+  if (decoded.includes("\0")) {
+    return null;
+  }
+
+  for (let i = 0; i < 4; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      return null;
+    }
+    if (next.includes("\0")) {
+      return null;
+    }
+    if (next === decoded) {
+      break;
+    }
+    decoded = next;
+    if (i === 3 && /%[0-9a-f]{2}/i.test(decoded)) {
+      return null;
+    }
+  }
+
+  const normalizedSlashes = decoded.replace(/\\+/g, "/").replace(/\/+/g, "/");
+  const segments: string[] = [];
+  for (const part of normalizedSlashes.split("/")) {
+    if (!part || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  return `/${segments.join("/")}`;
+}
+
 export async function evaluateEdgeRequest(
   input: EdgeRoutingInput,
   options: ResolveEdgeTenantOptions = {}
@@ -463,8 +503,7 @@ export async function evaluateEdgeRequest(
   const staging = isStagingEnvironment(baseDomain);
 
   const rawPathname = input.pathname || "/";
-  const pathname =
-    rawPathname.length > 1 ? rawPathname.replace(/\/+$/, "") : rawPathname;
+  const pathname = normalizeEdgePathname(rawPathname);
   const search = input.search || "";
   const protocol = input.protocol || "https";
 
@@ -477,7 +516,18 @@ export async function evaluateEdgeRequest(
 
   const stripRequestHeaders = [TENANT_HOST_HEADER, PROXY_SECRET_HEADER];
   const classification = classifyEdgeHostname(input.rawHost, baseDomain);
-  const collapsedPathLower = pathname.replace(/\/+/g, "/").toLowerCase();
+
+  if (pathname === null) {
+    return {
+      action: "rewrite",
+      target: "/tenant-not-found",
+      status: 404,
+      stripRequestHeaders,
+      responseHeaders,
+    };
+  }
+
+  const collapsedPathLower = pathname.toLowerCase();
 
   // 0. Never proxy internal backend-only endpoints (/api/v1/internal/*) from external clients
   if (
@@ -501,9 +551,11 @@ export async function evaluateEdgeRequest(
     if (proxySecret) {
       injectRequestHeaders[PROXY_SECRET_HEADER] = proxySecret;
     }
+    const proxyPath =
+      rawPathname.endsWith("/") && pathname !== "/" ? `${pathname}/` : pathname;
     return {
       action: "rewrite",
-      target: `${backendUrl}${rawPathname}${search}`,
+      target: `${backendUrl}${proxyPath}${search}`,
       isBackendProxy: true,
       injectRequestHeaders,
       stripRequestHeaders,

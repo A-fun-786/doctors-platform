@@ -214,6 +214,11 @@ try {
       "/api/v1/internal/tenant-resolve",
       "/api/v1/internal/maintenance/cleanup",
       "/api/v1//INTERNAL/tenant-resolve",
+      "/api/v1/%69nternal/tenant-resolve",
+      "/api/v1/%2569nternal/tenant-resolve",
+      "/api/v1/public/../internal/tenant-resolve",
+      "/api/v1/public/%2e%2e/internal/tenant-resolve",
+      "/api/v1/%ZZ/tenant-resolve",
     ]) {
       const blockedInternal = await edgeMod.evaluateEdgeRequest(
         {

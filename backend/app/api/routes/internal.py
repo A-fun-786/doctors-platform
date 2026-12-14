@@ -1,5 +1,6 @@
 """Internal Edge-resolver and scheduled maintenance endpoints (Phase 0.3)."""
 from datetime import datetime, timedelta, timezone
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from app.models.tenant_domain import TenantDomain
 from app.schemas.tenant import InternalTenantResolveResponse, TenantBrandingInfo
 
 router = APIRouter(prefix="/internal", tags=["Internal"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/tenant-resolve", response_model=InternalTenantResolveResponse)
@@ -102,23 +104,31 @@ def internal_maintenance_cleanup(
         )
         .delete(synchronize_session=False)
     )
+    db.commit()
 
     tenant_ids = [row[0] for row in db.query(Tenant.id).all()]
     pruned_audit_events = 0
+    failed_tenants = 0
     for tid in tenant_ids:
-        set_db_tenant_context(db, tid)
-        deleted_for_tenant = (
-            db.query(AuditEvent)
-            .filter(
-                AuditEvent.tenant_id == tid,
-                AuditEvent.created_at < audit_cutoff,
+        try:
+            set_db_tenant_context(db, tid)
+            deleted_for_tenant = (
+                db.query(AuditEvent)
+                .filter(
+                    AuditEvent.tenant_id == tid,
+                    AuditEvent.created_at < audit_cutoff,
+                )
+                .delete(synchronize_session=False)
             )
-            .delete(synchronize_session=False)
-        )
-        pruned_audit_events += int(deleted_for_tenant or 0)
+            db.commit()
+            pruned_audit_events += int(deleted_for_tenant or 0)
+        except Exception:
+            db.rollback()
+            failed_tenants += 1
+            logger.exception("Maintenance audit cleanup failed for tenant_id=%s", tid)
 
-    db.commit()
     return {
         "deleted_expired_domains": int(expired_domains or 0),
         "deleted_old_audit_events": pruned_audit_events,
+        "failed_tenants": failed_tenants,
     }
