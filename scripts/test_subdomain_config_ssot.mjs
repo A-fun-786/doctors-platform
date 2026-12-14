@@ -59,6 +59,8 @@ function withIsolatedEnv(overrides, fn) {
   const keys = Array.from(
     new Set([
       "NEXT_PUBLIC_BRAND_NAME",
+      "NEXT_PUBLIC_SUPPORT_EMAIL",
+      "NEXT_PUBLIC_PRIVACY_EMAIL",
       "NEXT_PUBLIC_TENANT_BASE_DOMAIN",
       "TENANT_BASE_DOMAIN",
       "NEXT_PUBLIC_SITE_URL",
@@ -157,6 +159,32 @@ await testCase("test_brand_config_derives_domain_and_site_url", () => {
   assert.equal(paddedBrand.PRIMARY_BRAND_NAME, "Acme Health & Care!");
   assert.equal(paddedBrand.BRAND_CONFIG.slug, "acmehealthcare");
   assert.equal(paddedBrand.BRAND_CONFIG.domain, "acmehealthcare.com");
+});
+
+await testCase("test_brand_config_derives_contact_emails", () => {
+  const defaultBrand = loadBrandConfigWithEnv({});
+  assert.equal(defaultBrand.BRAND_CONFIG.contact.supportEmail, "support@gosmartclinic.com");
+  assert.equal(defaultBrand.BRAND_CONFIG.contact.privacyEmail, "privacy@gosmartclinic.com");
+
+  const customBrand = loadBrandConfigWithEnv({ NEXT_PUBLIC_BRAND_NAME: "Acme Health & Care!" });
+  assert.equal(customBrand.BRAND_CONFIG.contact.supportEmail, "support@acmehealthcare.com");
+  assert.equal(customBrand.BRAND_CONFIG.contact.privacyEmail, "privacy@acmehealthcare.com");
+
+  const explicitContacts = loadBrandConfigWithEnv({
+    NEXT_PUBLIC_BRAND_NAME: "Acme Health & Care!",
+    NEXT_PUBLIC_SUPPORT_EMAIL: "  care@acme-custom.org  ",
+    NEXT_PUBLIC_PRIVACY_EMAIL: "  dpo@acme-custom.org  ",
+  });
+  assert.equal(explicitContacts.BRAND_CONFIG.contact.supportEmail, "care@acme-custom.org");
+  assert.equal(explicitContacts.BRAND_CONFIG.contact.privacyEmail, "dpo@acme-custom.org");
+
+  const whitespaceContacts = loadBrandConfigWithEnv({
+    NEXT_PUBLIC_BRAND_NAME: "Acme Health & Care!",
+    NEXT_PUBLIC_SUPPORT_EMAIL: "   ",
+    NEXT_PUBLIC_PRIVACY_EMAIL: "\t  \n",
+  });
+  assert.equal(whitespaceContacts.BRAND_CONFIG.contact.supportEmail, "support@acmehealthcare.com");
+  assert.equal(whitespaceContacts.BRAND_CONFIG.contact.privacyEmail, "privacy@acmehealthcare.com");
 });
 
 await testCase("test_api_client_domain_uses_brand_config_and_handles_partial_mock", () => {

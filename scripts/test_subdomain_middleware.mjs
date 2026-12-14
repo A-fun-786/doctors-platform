@@ -407,6 +407,142 @@ try {
       else process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = origPubBase;
     }
   });
+
+  await testCase("test_apex_privacy_and_terms_bypass_legacy_slug_resolution", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    const before = resolveCalls;
+    for (const reqCase of [
+      { rawHost: "gosmartclinic.com", pathname: "/privacy", search: "", expectedTarget: "/privacy" },
+      { rawHost: "gosmartclinic.com", pathname: "/privacy/", search: "", expectedTarget: "/privacy/" },
+      { rawHost: "www.gosmartclinic.com", pathname: "//terms/", search: "", expectedTarget: "//terms/" },
+      { rawHost: "gosmartclinic.com", pathname: "/terms", search: "?src=oauth", expectedTarget: "/terms?src=oauth" },
+      { rawHost: "gosmartclinic.com", pathname: "/Privacy", search: "", expectedTarget: "/Privacy" },
+      { rawHost: "www.gosmartclinic.com", pathname: "/TERMS/", search: "?src=oauth", expectedTarget: "/TERMS/?src=oauth" },
+    ]) {
+      const res = await edgeMod.evaluateEdgeRequest(
+        { rawHost: reqCase.rawHost, pathname: reqCase.pathname, search: reqCase.search, protocol: "https" },
+        mockOpts
+      );
+      assert.equal(res.action, "next");
+      assert.equal(res.target, reqCase.expectedTarget);
+    }
+    assert.equal(resolveCalls, before, "Apex /privacy and /terms must issue 0 tenant-resolve calls");
+  });
+
+  await testCase("test_subdomain_privacy_and_terms_redirect_to_apex", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    for (const host of ["apollo.gosmartclinic.com", "paused.gosmartclinic.com"]) {
+      const priv = await edgeMod.evaluateEdgeRequest(
+        { rawHost: host, pathname: "/privacy/", search: "", protocol: "https" },
+        mockOpts
+      );
+      assert.equal(priv.action, "redirect");
+      assert.equal(priv.status, 307);
+      assert.equal(priv.target, "https://gosmartclinic.com/privacy");
+
+      const terms = await edgeMod.evaluateEdgeRequest(
+        { rawHost: host, pathname: "/terms", search: "?ref=clinic", protocol: "https" },
+        mockOpts
+      );
+      assert.equal(terms.action, "redirect");
+      assert.equal(terms.status, 307);
+      assert.equal(terms.target, "https://gosmartclinic.com/terms?ref=clinic");
+
+      const mixedPriv = await edgeMod.evaluateEdgeRequest(
+        { rawHost: host, pathname: "/Privacy", search: "?ref=mixed", protocol: "https" },
+        mockOpts
+      );
+      assert.equal(mixedPriv.action, "redirect");
+      assert.equal(mixedPriv.status, 307);
+      assert.equal(mixedPriv.target, "https://gosmartclinic.com/privacy?ref=mixed");
+
+      const mixedTerms = await edgeMod.evaluateEdgeRequest(
+        { rawHost: host, pathname: "/TERMS/", search: "", protocol: "https" },
+        mockOpts
+      );
+      assert.equal(mixedTerms.action, "redirect");
+      assert.equal(mixedTerms.status, 307);
+      assert.equal(mixedTerms.target, "https://gosmartclinic.com/terms");
+    }
+
+    const unknownPriv = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "nonexistent.gosmartclinic.com", pathname: "/privacy", protocol: "https" },
+      mockOpts
+    );
+    assert.equal(unknownPriv.action, "rewrite");
+    assert.equal(unknownPriv.target, "/tenant-not-found");
+    assert.equal(unknownPriv.status, 404);
+
+    const stagingPriv = await edgeMod.evaluateEdgeRequest(
+      { rawHost: "staging.gosmartclinic.com", pathname: "/privacy", protocol: "https" },
+      { ...mockOpts, baseDomain: "staging.gosmartclinic.com" }
+    );
+    assert.equal(stagingPriv.action, "next");
+    assert.equal(stagingPriv.responseHeaders["X-Robots-Tag"], "noindex, nofollow");
+  });
+
+  await testCase("test_sitemap_includes_privacy_and_terms_on_apex_only", async () => {
+    edgeMod.clearLocalTenantEdgeCache();
+    let currentHost = "gosmartclinic.com";
+    const fakeHeaders = async () => ({ get: (k) => (k.toLowerCase() === "host" ? currentHost : null) });
+    const fakeSeo = {
+      getSiteUrl: () => "https://gosmartclinic.com",
+      getTenantPublicUrl: (slug) => `https://${slug}.gosmartclinic.com`,
+    };
+    const customReq = (id) => {
+      if (id === "next/headers") return { headers: fakeHeaders };
+      if (id === "@/lib/seo") return fakeSeo;
+      if (id === "@/lib/tenant-edge") return edgeMod;
+      throw new Error(`Unexpected import: ${id}`);
+    };
+
+    const keys = [
+      "TENANT_BASE_DOMAIN",
+      "NEXT_PUBLIC_TENANT_BASE_DOMAIN",
+      "BACKEND_INTERNAL_URL",
+      "PROXY_SHARED_SECRET",
+      "VERCEL_ENV",
+    ];
+    const snapshot = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    try {
+      process.env.TENANT_BASE_DOMAIN = "gosmartclinic.com";
+      process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN = "gosmartclinic.com";
+      process.env.BACKEND_INTERNAL_URL = mockOpts.backendUrl;
+      process.env.PROXY_SHARED_SECRET = mockOpts.proxySecret;
+      delete process.env.VERCEL_ENV;
+
+      const sitemapMod = loadTsModule("app/sitemap.ts", customReq);
+
+      currentHost = "gosmartclinic.com";
+      const apexEntries = await sitemapMod.default();
+      const apexUrls = apexEntries.map((e) => e.url);
+      assert.ok(apexUrls.includes("https://gosmartclinic.com/privacy"));
+      assert.ok(apexUrls.includes("https://gosmartclinic.com/terms"));
+      const privEntry = apexEntries.find((e) => e.url === "https://gosmartclinic.com/privacy");
+      const termsEntry = apexEntries.find((e) => e.url === "https://gosmartclinic.com/terms");
+      assert.equal(privEntry.changeFrequency, "yearly");
+      assert.equal(privEntry.priority, 0.3);
+      assert.equal(termsEntry.changeFrequency, "yearly");
+      assert.equal(termsEntry.priority, 0.3);
+
+      currentHost = "apollo.gosmartclinic.com";
+      const subEntries = await sitemapMod.default();
+      assert.deepEqual(
+        subEntries.map((e) => e.url),
+        ["https://apollo.gosmartclinic.com/"]
+      );
+
+      process.env.TENANT_BASE_DOMAIN = "staging.gosmartclinic.com";
+      currentHost = "staging.gosmartclinic.com";
+      const stagingEntries = await sitemapMod.default();
+      assert.deepEqual(stagingEntries, []);
+    } finally {
+      for (const [k, v] of Object.entries(snapshot)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 } finally {
   await new Promise((resolve) => mockServer.close(resolve));
 }
