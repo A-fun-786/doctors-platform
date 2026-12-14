@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor, require_doctor_owner
+from app.api.deps import get_current_doctor, require_doctor_owner, require_tenant_scope
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -66,7 +66,7 @@ def _verify_task_ownership(task_id: str, current_doctor: Doctor) -> dict:
     return task_info
 
 
-@router.get("/preview")
+@router.get("/preview", dependencies=[Depends(require_tenant_scope)])
 def get_app_preview(
     current_doctor: Doctor = Depends(get_current_doctor),
 ):
@@ -88,7 +88,7 @@ def get_app_preview(
     }
 
 
-@router.post("/icon")
+@router.post("/icon", dependencies=[Depends(require_tenant_scope)])
 def upload_app_icon(
     file: UploadFile = File(...),
     current_doctor: Doctor = Depends(require_doctor_owner),
@@ -121,7 +121,11 @@ def upload_app_icon(
 
 
 
-@router.post("/build", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/build",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_tenant_scope)],
+)
 @limiter.limit("3/hour")
 def start_app_build(
     request: Request,
@@ -167,7 +171,7 @@ def start_app_build(
     }
 
 
-@router.get("/build/{task_id}/status")
+@router.get("/build/{task_id}/status", dependencies=[Depends(require_tenant_scope)])
 def check_build_status(
     task_id: str,
     current_doctor: Doctor = Depends(get_current_doctor),
@@ -176,7 +180,7 @@ def check_build_status(
     return _verify_task_ownership(task_id, current_doctor)
 
 
-@router.get("/build/{task_id}/logs")
+@router.get("/build/{task_id}/logs", dependencies=[Depends(require_tenant_scope)])
 def check_build_logs(
     task_id: str,
     current_doctor: Doctor = Depends(get_current_doctor),
@@ -257,6 +261,16 @@ def download_app_apk(
         )
 
     filename = task_info.get("apk_filename") or f"DocSpace_{task_id[:8]}.apk"
+    storage_key = task_info.get("storage_key")
+    if storage_key:
+        storage = get_storage()
+        download_url = storage.get_url(storage_key, expires_in=300)
+        if download_url.startswith(("http://", "https://")):
+            return RedirectResponse(
+                url=download_url,
+                status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+
     apk_path_str = task_info.get("apk_path")
     if apk_path_str:
         apk_path = Path(apk_path_str)
@@ -267,15 +281,8 @@ def download_app_apk(
                 media_type="application/vnd.android.package-archive",
             )
 
-    storage_key = task_info.get("storage_key")
     if storage_key:
         storage = get_storage()
-        download_url = storage.get_url(storage_key)
-        if download_url.startswith(("http://", "https://")):
-            return RedirectResponse(
-                url=download_url,
-                status_code=status.HTTP_307_TEMPORARY_REDIRECT,
-            )
         try:
             data, content_type = storage.get_file(storage_key)
         except FileNotFoundError as exc:

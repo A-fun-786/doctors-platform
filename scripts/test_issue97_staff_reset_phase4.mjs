@@ -237,9 +237,13 @@ check("lib/api.ts exports ApiError, reset endpoints, and StaffMember.has_passwor
   assert.equal(resetFnBlock.includes("requireAuth: true"), false);
 });
 
-check("EmailAuthForm.tsx links to staff reset page without toggle and clears resetSuccess on submit", () => {
-  assert.ok(emailAuthSrc.includes("Staff? Set up / reset password"));
-  assert.ok(emailAuthSrc.includes("/staff/reset-password?u=${encodeURIComponent(email.trim())}"));
+check("SubdomainLoginForm.tsx links to staff reset page cleanly and EmailAuthForm clears resetSuccess on submit", () => {
+  const subdomainLoginSrc = fs.readFileSync(
+    path.join(root, "components/auth/SubdomainLoginForm.tsx"),
+    "utf8"
+  );
+  assert.ok(subdomainLoginSrc.includes('href="/staff/reset-password"'));
+  assert.ok(subdomainLoginSrc.includes("Set up or reset password"));
   assert.ok(emailAuthSrc.includes("<ResetQueryObserver"));
   assert.ok(emailAuthSrc.includes("setResetSuccess(false);"));
   assert.ok(emailAuthSrc.includes("{resetSuccess && !error && ("));

@@ -88,6 +88,10 @@ def doctor_fixture(db_session):
     return doctor, headers
 
 
+SUB_DOMAIN = "lifecare-clinic.localhost:3000"
+SUB_HDR = {"X-GSC-Tenant-Host": SUB_DOMAIN}
+
+
 def _provision_staff_password_via_code(client, headers, staff_id: str, username: str, password: str) -> None:
     """Provision or reset a staff member's password via the Issue #97 one-time code flow."""
     code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=headers)
@@ -96,6 +100,7 @@ def _provision_staff_password_via_code(client, headers, staff_id: str, username:
     reset_res = client.post(
         "/api/v1/auth/staff/reset-password",
         json={"username": username, "code": code, "new_password": password},
+        headers=SUB_HDR,
     )
     assert reset_res.status_code == 200, reset_res.text
 
@@ -169,7 +174,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
     )
     assert res1.status_code == 201
     staff_data = res1.json()
-    expected_username = "john.doe@lifecareclinic.gosmartclinic.com"
+    expected_username = f"john.doe@{SUB_DOMAIN}"
     assert staff_data["username"] == expected_username
     assert staff_data["email"] is None
     assert staff_data["has_password"] is False
@@ -183,9 +188,10 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
             "password": "ValidPassword123",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert unset_login.status_code == 401
-    assert "Invalid User ID or password" in unset_login.json()["detail"]
+    assert "Invalid credentials" in unset_login.json()["detail"]
 
     # Once staff sets a password, login succeeds and has_password reflects True
     _provision_staff_password_via_code(client, headers, staff_data["id"], expected_username, "ValidPassword@123")
@@ -201,6 +207,7 @@ def test_create_staff_login_validation_failures(client, doctor_fixture, db_sessi
             "password": "ValidPassword@123",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login_res.status_code == 200
     assert login_res.json()["doctor"]["username"] == expected_username
@@ -250,11 +257,12 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
             "password": "NursePassword123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert at_login_res.status_code == 422
     assert "invalid user id or password" in str(at_login_res.json()).lower()
 
-    # 3. Authenticate Nurse via /api/v1/auth/login using exact User ID
+    # 3. Authenticate Nurse via /api/v1/auth/login using exact User ID on clinic subdomain
     login_res = client.post(
         "/api/v1/auth/login",
         json={
@@ -262,6 +270,7 @@ def test_staff_login_and_me_endpoint(client, doctor_fixture, db_session):
             "password": "NursePassword123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login_res.status_code == 200
     auth_data = login_res.json()
@@ -310,6 +319,7 @@ def test_staff_login_wrong_password_and_inactive(client, doctor_fixture, db_sess
     bad_login = client.post(
         "/api/v1/auth/login",
         json={"email": rohan_user, "password": "WrongPassword!", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert bad_login.status_code == 401
 
@@ -325,6 +335,7 @@ def test_staff_login_wrong_password_and_inactive(client, doctor_fixture, db_sess
     inactive_login = client.post(
         "/api/v1/auth/login",
         json={"email": rohan_user, "password": "RohanSecretPassword123!", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert inactive_login.status_code == 401
     assert "inactive" in inactive_login.json()["detail"].lower()
@@ -354,6 +365,7 @@ def test_staff_cannot_perform_admin_mutations(client, doctor_fixture, db_session
     auth_res = client.post(
         "/api/v1/auth/login",
         json={"email": rahul_user, "password": "JuniorPassword123!", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert auth_res.status_code == 200
     assert auth_res.json()["doctor"]["must_change_password"] is False
@@ -465,7 +477,7 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
     )
     assert staff_on_admin.status_code in (401, 403)
 
-    # 3. Staff tries to log in via "staff" portal using email -> Rejected with 422 (Staff requires User ID)
+    # 3. Staff tries to log in via "staff" tab using personal email -> Rejected on subdomain
     staff_email_rejected = client.post(
         "/api/v1/auth/login",
         json={
@@ -473,11 +485,12 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
             "password": "MayaPassword123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
-    assert staff_email_rejected.status_code == 401
-    assert "user id" in str(staff_email_rejected.json()).lower()
+    assert staff_email_rejected.status_code == 400
+    assert "doesn't belong to this clinic" in str(staff_email_rejected.json()).lower()
 
-    # 4. Staff logs in via "staff" portal using User ID -> Success 200
+    # 4. Staff logs in via "staff" tab on clinic subdomain using User ID -> Success 200
     staff_on_staff = client.post(
         "/api/v1/auth/login",
         json={
@@ -485,10 +498,11 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
             "password": "MayaPassword123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert staff_on_staff.status_code == 200
 
-    # 5. Doctor owner tries to log in via "staff" portal using email -> Rejected with 401 (Staff requires User ID)
+    # 5. Doctor owner tries to log in via "staff" tab using personal email -> Rejected
     doc_on_staff = client.post(
         "/api/v1/auth/login",
         json={
@@ -496,9 +510,10 @@ def test_portal_type_strict_enforcement(client, doctor_fixture, db_session):
             "password": "DoctorPass123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
-    assert doc_on_staff.status_code == 401
-    assert "user id" in str(doc_on_staff.json()).lower()
+    assert doc_on_staff.status_code == 400
+    assert "doesn't belong to this clinic" in str(doc_on_staff.json()).lower()
 
     # 6. Doctor owner logs in via "admin" portal -> Success 200
     doc_on_admin = client.post(
@@ -547,11 +562,11 @@ def test_staff_username_collision_resolution(client, doctor_fixture):
         assert res.status_code == 201, res.json()
         created_usernames.append(res.json()["username"])
 
-    # Verify Issue #108 sequence: default, then incremental numbers
-    assert created_usernames[0] == "john.doe@lifecareclinic.gosmartclinic.com"
-    assert created_usernames[1] == "john.doe1@lifecareclinic.gosmartclinic.com"
-    assert created_usernames[2] == "john.doe2@lifecareclinic.gosmartclinic.com"
-    assert created_usernames[3] == "john.doe3@lifecareclinic.gosmartclinic.com"
+    # Verify subdomain-locked sequence: default, then incremental numbers
+    assert created_usernames[0] == f"john.doe@{SUB_DOMAIN}"
+    assert created_usernames[1] == f"john.doe1@{SUB_DOMAIN}"
+    assert created_usernames[2] == f"john.doe2@{SUB_DOMAIN}"
+    assert created_usernames[3] == f"john.doe3@{SUB_DOMAIN}"
 
     # All generated usernames are unique
     assert len(set(created_usernames)) == 4
@@ -560,7 +575,7 @@ def test_staff_username_collision_resolution(client, doctor_fixture):
 def test_custom_username_validation_and_collision(client, doctor_fixture):
     doctor, doc_headers = doctor_fixture
 
-    # 1. Custom valid username
+    # 1. Custom valid username (locked to @{tenant.slug}.{TENANT_BASE_DOMAIN})
     res = client.post(
         "/api/v1/staff",
         json={
@@ -573,7 +588,7 @@ def test_custom_username_validation_and_collision(client, doctor_fixture):
         headers=doc_headers,
     )
     assert res.status_code == 201
-    assert res.json()["username"] == "alice.w"
+    assert res.json()["username"] == f"alice.w@{SUB_DOMAIN}"
 
     # 2. Collision with existing custom username
     res_dup = client.post(
@@ -623,7 +638,7 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db
     username = staff_res.json()["username"]
     _provision_staff_password_via_code(client, doc_headers, staff_id, username, "InitialPass123!")
 
-    # 2. Staff logs in with User ID
+    # 2. Staff logs in with User ID on clinic subdomain
     login_res = client.post(
         "/api/v1/auth/login",
         json={
@@ -631,6 +646,7 @@ def test_token_version_invalidation_on_password_reset(client, doctor_fixture, db
             "password": "InitialPass123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login_res.status_code == 200
     initial_token = login_res.json()["access_token"]
@@ -782,42 +798,46 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
     _provision_staff_password_via_code(client, doc_headers, staff_id, staff_res.json()["username"], "LoginSecret123!")
 
     # 2. Login using @poojashah -> Rejected (must NOT use @)
+    pooja_uid = staff_res.json()["username"]
     login1 = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "@poojashah",
+            "email": f"@{pooja_uid}",
             "password": "LoginSecret123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login1.status_code == 422
     assert "invalid user id or password" in str(login1.json()).lower()
 
-    # 3. Login using poojashah (exact lowercase)
+    # 3. Login using exact lowercase poojashah@{SUB_DOMAIN}
     login2 = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "poojashah",
+            "email": pooja_uid.lower(),
             "password": "LoginSecret123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login2.status_code == 200
     assert login2.json()["doctor"]["id"] == staff_id
 
-    # 4. Login using POOJASHAH (uppercase without @)
+    # 4. Login using uppercase POOJASHAH@{SUB_DOMAIN}
     login3 = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "POOJASHAH",
+            "email": pooja_uid.upper(),
             "password": "LoginSecret123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login3.status_code == 200
     assert login3.json()["doctor"]["id"] == staff_id
 
-    # 5. Attempt login using email pooja.shah@clinic.com on Staff portal -> Rejected (Staff must use User ID)
+    # 5. Attempt login using email pooja.shah@clinic.com on Staff tab -> Rejected cleanly
     login4 = client.post(
         "/api/v1/auth/login",
         json={
@@ -825,18 +845,20 @@ def test_staff_case_insensitive_login_resolution(client, doctor_fixture, db_sess
             "password": "LoginSecret123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
-    assert login4.status_code == 401
-    assert "user id" in str(login4.json()).lower()
+    assert login4.status_code == 400
+    assert "doesn't belong to this clinic" in str(login4.json()).lower()
 
-    # 6. Login using mixed-case User ID PoojaShah (without @)
+    # 6. Login using mixed-case User ID PoojaShah@{SUB_DOMAIN}
     login5 = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "PoojaShah",
+            "email": f"PoojaShah@{SUB_DOMAIN}",
             "password": "LoginSecret123!",
             "portal_type": "staff",
         },
+        headers=SUB_HDR,
     )
     assert login5.status_code == 200
     assert login5.json()["doctor"]["id"] == staff_id
@@ -882,6 +904,7 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture, 
     login_res = client.post(
         "/api/v1/auth/login",
         json={"email": maya_user, "password": "TempPass@123", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert login_res.status_code == 200
     auth_data = login_res.json()
@@ -950,6 +973,7 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture, 
     old_login = client.post(
         "/api/v1/auth/login",
         json={"email": maya_user, "password": "TempPass@123", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert old_login.status_code == 401
 
@@ -957,6 +981,7 @@ def test_must_change_password_enforcement_and_clearance(client, doctor_fixture, 
     new_login = client.post(
         "/api/v1/auth/login",
         json={"email": maya_user, "password": "MayaPrivatePass@789", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert new_login.status_code == 200
     assert new_login.json()["doctor"]["must_change_password"] is False
@@ -1004,7 +1029,7 @@ def test_can_login_toggle_without_password_and_code_invalidation(client, doctor_
     assert enable_res.status_code == 200
     enabled = enable_res.json()
     assert enabled["can_login"] is True
-    assert enabled["username"] == "meera.nair@lifecareclinic.gosmartclinic.com"
+    assert enabled["username"] == f"meera.nair@{SUB_DOMAIN}"
     assert enabled["has_password"] is False
     assert enabled["token_version"] == 1
 
@@ -1069,6 +1094,7 @@ def test_staff_can_only_edit_own_avatar_and_nothing_else(client, doctor_fixture,
     login_a = client.post(
         "/api/v1/auth/login",
         json={"email": staff_a["username"], "password": "StrongPass123!", "portal_type": "staff"},
+        headers=SUB_HDR,
     )
     assert login_a.status_code == 200
     headers_a = {"Authorization": f"Bearer {login_a.json()['access_token']}"}
@@ -1143,16 +1169,18 @@ def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, do
     )
     assert staff_res.status_code == 201
     staff_id = staff_res.json()["id"]
+    lockout_uid = staff_res.json()["username"]
 
     code_res = client.get(f"/api/v1/staff/{staff_id}/reset-code", headers=owner_headers)
     assert code_res.status_code == 200
     reset_res = client.post(
         "/api/v1/auth/staff/reset-password",
         json={
-            "username": "lockout.staff",
+            "username": lockout_uid,
             "code": code_res.json()["code"],
             "new_password": "StrongStaff@123",
         },
+        headers=SUB_HDR,
     )
     assert reset_res.status_code == 200
 
@@ -1160,15 +1188,15 @@ def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, do
     for i in range(5):
         res = client.post(
             "/api/v1/auth/login",
-            json={"email": "lockout.staff", "password": "WrongPassword@1", "portal_type": "staff"},
-            headers={"X-Forwarded-For": f"198.51.100.{i + 10}"},
+            json={"email": lockout_uid, "password": "WrongPassword@1", "portal_type": "staff"},
+            headers={"X-Forwarded-For": f"198.51.100.{i + 10}", **SUB_HDR},
         )
         assert res.status_code == 401
 
     locked_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "lockout.staff", "password": "StrongStaff@123", "portal_type": "staff"},
-        headers={"X-Forwarded-For": "198.51.100.99"},
+        json={"email": lockout_uid, "password": "StrongStaff@123", "portal_type": "staff"},
+        headers={"X-Forwarded-For": "198.51.100.99", **SUB_HDR},
     )
     assert locked_res.status_code == 403
     assert "temporarily locked" in locked_res.json()["detail"].lower()
@@ -1179,8 +1207,8 @@ def test_staff_login_per_account_lockout_and_reset_unlock(client, db_session, do
 
     ok_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "lockout.staff", "password": "StrongStaff@123", "portal_type": "staff"},
-        headers={"X-Forwarded-For": "198.51.100.100"},
+        json={"email": lockout_uid, "password": "StrongStaff@123", "portal_type": "staff"},
+        headers={"X-Forwarded-For": "198.51.100.100", **SUB_HDR},
     )
     assert ok_res.status_code == 200
 

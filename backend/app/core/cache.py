@@ -284,26 +284,40 @@ def invalidate_slug_cache(slug: Optional[str] = None) -> None:
             logger.warning("redis_slug_cache_invalidate_failed", error=str(exc))
 
 
-def trigger_public_clinic_revalidation(slug: Optional[str]) -> None:
+def trigger_public_clinic_revalidation(
+    slug: Optional[str],
+    old_slug: Optional[str] = None,
+    hosts: Optional[List[str]] = None,
+) -> None:
     """
-    Best-effort, non-fatal trigger for Next.js on-demand ISR revalidation (`POST /api/revalidate`).
-    Returns immediately when FRONTEND_REVALIDATE_URL or REVALIDATE_SECRET is not configured.
+    Best-effort, non-fatal trigger for Next.js on-demand ISR & Edge cache purge (`POST /api/revalidate`).
+    Returns immediately when REVALIDATE_URL / FRONTEND_REVALIDATE_URL or REVALIDATE_SECRET is not configured.
     """
     clean_slug = (slug or "").strip().lower()
     if not clean_slug:
         return
     settings = get_settings()
-    base_url = (getattr(settings, "FRONTEND_REVALIDATE_URL", "") or "").strip().rstrip("/")
+    base_url = (
+        getattr(settings, "REVALIDATE_URL", "")
+        or getattr(settings, "FRONTEND_REVALIDATE_URL", "")
+        or ""
+    ).strip().rstrip("/")
     secret = (getattr(settings, "REVALIDATE_SECRET", "") or "").strip()
     if not base_url or not secret:
         return
 
     target_url = base_url if base_url.endswith("/api/revalidate") else f"{base_url}/api/revalidate"
+    payload: Dict[str, Any] = {"slug": clean_slug}
+    if old_slug and old_slug.strip():
+        payload["old_slug"] = old_slug.strip().lower()
+    if hosts:
+        payload["hosts"] = [h.strip().lower() for h in hosts if h and h.strip()]
+
     try:
         with httpx.Client(timeout=httpx.Timeout(2.0, connect=1.0, read=2.0)) as client:
             resp = client.post(
                 target_url,
-                json={"slug": clean_slug},
+                json=payload,
                 headers={"x-revalidate-secret": secret},
             )
             if resp.status_code >= 400:

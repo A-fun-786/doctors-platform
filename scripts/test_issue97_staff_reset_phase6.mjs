@@ -68,7 +68,7 @@ check("StaffResetCodeCard exposes stable data-testid and status badges", () => {
   assert.match(codeCardSrc, /Not set up yet/);
   assert.match(codeCardSrc, /Show setup \/ reset code/);
   assert.match(codeCardSrc, /Hide code/);
-  assert.match(codeCardSrc, /Go to Staff Login → Forgot \/ set up password, enter User ID/);
+  assert.match(codeCardSrc, /Go to \$\{resetPageUrl\}, enter User ID/);
 });
 
 check("StaffResetCodeCard clears ephemeral state and timers on staff.id change, close, and unmount", () => {

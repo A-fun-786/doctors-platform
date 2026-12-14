@@ -24,6 +24,12 @@ class EmailVerificationToken(Base, TimestampMixin):
         ForeignKey("doctors.id", ondelete="CASCADE"),
         nullable=False,
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     token_hash: Mapped[str] = mapped_column(
         String(255),
         nullable=False,

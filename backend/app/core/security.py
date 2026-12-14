@@ -270,6 +270,8 @@ def create_access_token(
     subject: str,
     expires_delta: Optional[timedelta] = None,
     token_version: Optional[int] = None,
+    tenant_id: Optional[Union[uuid.UUID, str]] = None,
+    scope: Optional[str] = None,
     claims: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Create a signed JWT access token for a doctor or staff member."""
@@ -293,9 +295,15 @@ def create_access_token(
     elif not (claims and "staff_id" in claims):
         to_encode["token_version"] = 1
 
+    if tenant_id is not None:
+        to_encode["tenant_id"] = str(tenant_id)
+
+    if scope is not None:
+        to_encode["scope"] = str(scope)
+
     if claims:
         to_encode.update(claims)
-    
+
     encoded_jwt = jwt.encode(
         to_encode,
         settings.JWT_SECRET_KEY,
@@ -330,14 +338,21 @@ def set_auth_cookies(
     refresh_token: Optional[str] = None,
     settings_obj: Optional[Any] = None,
 ) -> None:
-    """Set HttpOnly access and optional refresh cookies on a FastAPI/Starlette response."""
+    """
+    Set host-only HttpOnly access and optional refresh cookies on a FastAPI/Starlette response.
+    Applies `__Host-` prefix when `is_cookie_secure` is True (requiring `Path=/` and no `Domain`).
+    """
     cfg = settings_obj or get_settings()
-    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    raw_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
     secure = cfg.is_cookie_secure
+    access_key = cfg.access_cookie_name
+    refresh_key = cfg.refresh_cookie_name
+    # RFC 6265bis __Host- cookies MUST NOT include a Domain attribute and MUST use Path=/
+    cookie_domain = None if access_key.startswith("__Host-") else raw_domain
     samesite = cfg.COOKIE_SAMESITE
 
     response.set_cookie(
-        key=cfg.ACCESS_COOKIE_NAME,
+        key=access_key,
         value=access_token,
         max_age=int(cfg.COOKIE_ACCESS_TOKEN_EXPIRE_MINUTES) * 60,
         path="/",
@@ -348,10 +363,10 @@ def set_auth_cookies(
     )
     if refresh_token:
         response.set_cookie(
-            key=cfg.REFRESH_COOKIE_NAME,
+            key=refresh_key,
             value=refresh_token,
             max_age=int(cfg.REFRESH_TOKEN_EXPIRE_DAYS) * 86400,
-            path="/api/v1/auth",
+            path="/",
             domain=cookie_domain,
             secure=secure,
             httponly=True,
@@ -363,14 +378,17 @@ def clear_auth_cookies(
     response: Any,
     settings_obj: Optional[Any] = None,
 ) -> None:
-    """Clear HttpOnly access and refresh cookies on logout or invalidation."""
+    """Clear host-only HttpOnly access and refresh cookies on logout or invalidation."""
     cfg = settings_obj or get_settings()
-    cookie_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
+    raw_domain = (cfg.COOKIE_DOMAIN or "").strip() or None
     secure = cfg.is_cookie_secure
+    access_key = cfg.access_cookie_name
+    refresh_key = cfg.refresh_cookie_name
+    cookie_domain = None if access_key.startswith("__Host-") else raw_domain
     samesite = cfg.COOKIE_SAMESITE
 
     response.delete_cookie(
-        key=cfg.ACCESS_COOKIE_NAME,
+        key=access_key,
         path="/",
         domain=cookie_domain,
         secure=secure,
@@ -378,8 +396,8 @@ def clear_auth_cookies(
         samesite=samesite,
     )
     response.delete_cookie(
-        key=cfg.REFRESH_COOKIE_NAME,
-        path="/api/v1/auth",
+        key=refresh_key,
+        path="/",
         domain=cookie_domain,
         secure=secure,
         httponly=True,

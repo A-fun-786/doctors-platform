@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
+import { buildTenantHostname, purgeTenantEdgeCache } from "@/lib/tenant-edge";
 
 function secretsMatch(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
@@ -35,10 +36,42 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Valid clinic slug is required" }, { status: 400 });
   }
 
+  const rawOldSlug =
+    body && typeof body === "object" && "old_slug" in body && typeof (body as { old_slug: unknown }).old_slug === "string"
+      ? (body as { old_slug: string }).old_slug.trim().toLowerCase()
+      : "";
+
+  const rawHosts =
+    body && typeof body === "object" && "hosts" in body && Array.isArray((body as { hosts: unknown }).hosts)
+      ? ((body as { hosts: unknown[] }).hosts.filter((h): h is string => typeof h === "string"))
+      : [];
+
   const tag = `clinic-${slug}`;
   revalidateTag(tag);
+  revalidatePath(`/tenant-site/${slug}`);
   revalidatePath(`/${slug}`);
   revalidatePath(`/dr/${slug}`);
 
-  return NextResponse.json({ revalidated: true, slug, tag }, { status: 200 });
+  const hostsToPurge = new Set<string>([buildTenantHostname(slug), ...rawHosts]);
+
+  if (rawOldSlug && /^[a-z0-9][a-z0-9-]*$/.test(rawOldSlug) && rawOldSlug !== slug) {
+    revalidateTag(`clinic-${rawOldSlug}`);
+    revalidatePath(`/tenant-site/${rawOldSlug}`);
+    revalidatePath(`/${rawOldSlug}`);
+    revalidatePath(`/dr/${rawOldSlug}`);
+    hostsToPurge.add(buildTenantHostname(rawOldSlug));
+  }
+
+  await purgeTenantEdgeCache(Array.from(hostsToPurge));
+
+  return NextResponse.json(
+    {
+      revalidated: true,
+      slug,
+      ...(rawOldSlug ? { old_slug: rawOldSlug } : {}),
+      tag,
+      purged_hosts: Array.from(hostsToPurge),
+    },
+    { status: 200 }
+  );
 }

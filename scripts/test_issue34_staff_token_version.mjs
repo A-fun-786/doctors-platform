@@ -47,8 +47,9 @@ it("1.1 deps.py enforces token_version presence and value match for staff", () =
     'deps.py must extract token_version from payload'
   );
   assert.ok(
-    depsSource.includes('jwt_token_version is None or staff.token_version != jwt_token_version'),
-    'deps.py must reject when jwt_token_version is None or does not match staff.token_version'
+    depsSource.includes("not isinstance(jwt_token_version, int)") &&
+      depsSource.includes("staff.token_version != jwt_token_version"),
+    "deps.py must reject when jwt_token_version is missing/invalid or does not match staff.token_version"
   );
   assert.ok(
     depsSource.includes('"Credentials have changed. Please log in again."'),
@@ -62,10 +63,11 @@ it("1.1 deps.py enforces token_version presence and value match for staff", () =
 const authServicePath = path.join(projectRoot, "backend", "app", "services", "auth_service.py");
 const authServiceSource = fs.readFileSync(authServicePath, "utf-8");
 
-it("2.1 auth_service._create_staff_auth_session always injects token_version", () => {
+it("2.1 auth_service._build_staff_auth_response always injects token_version", () => {
   assert.ok(
-    authServiceSource.includes('"token_version": staff.token_version'),
-    '_create_staff_auth_session must include staff.token_version in claims'
+    authServiceSource.includes('"token_version": staff_tv') ||
+      authServiceSource.includes("token_version=staff_tv"),
+    "_build_staff_auth_response must include staff token_version in claims"
   );
 });
 

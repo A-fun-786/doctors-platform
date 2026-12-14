@@ -377,8 +377,10 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
             service_video_consultation=True,
         )
         db.add(tenant)
+        db.flush()
         staff = StaffMember(
             doctor_id=doctor.id,
+            tenant_id=tenant.id,
             full_name="Dr. K6 Smoke",
             phone="+919876543210",
             role="Doctor",

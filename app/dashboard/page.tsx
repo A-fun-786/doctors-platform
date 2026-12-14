@@ -2,11 +2,11 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Activity, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
 import {
   ApiError,
+  buildApexDomainUrl,
   clearLegacyAuthStorage,
   getCurrentDoctor,
   getDoctorProfile,
@@ -353,14 +353,16 @@ export default function DashboardPage() {
   );
 
   const handleLogout = async () => {
+    const isOwner = doctorRef.current?.user_type !== "staff";
     logger.action("Dashboard", "Doctor initiated logout", {
       doctorId: doctor?.id,
       email: doctor?.email,
+      everywhere: isOwner,
     });
     doctorRef.current = null;
     setDoctor(null);
     resetOverlayStack();
-    await logoutSession();
+    await logoutSession({ everywhere: isOwner });
     router.replace("/login");
   };
 
@@ -424,8 +426,8 @@ export default function DashboardPage() {
                 </p>
               </div>
             </div>
-            <Link
-              href="/onboarding"
+            <a
+              href={buildApexDomainUrl("/portal")}
               onClick={() =>
                 logger.action("Dashboard", "Doctor clicked 'Complete Setup' banner button")
               }
@@ -433,7 +435,7 @@ export default function DashboardPage() {
             >
               <span>Complete Setup</span>
               <ExternalLink className="w-3.5 h-3.5" />
-            </Link>
+            </a>
           </div>
         )}
 

@@ -163,10 +163,16 @@ function createFakeWindow() {
     close() {}
   };
 
+  const loggedErrors = [];
+  const loggedWarnings = [];
   const fakeLogger = {
     api: () => {},
-    warn: () => {},
-    error: () => {},
+    warn: (...args) => {
+      loggedWarnings.push(args);
+    },
+    error: (...args) => {
+      loggedErrors.push(args);
+    },
     info: () => {},
     debug: () => {},
     getSessionId: () => "test-session",
@@ -199,6 +205,8 @@ function createFakeWindow() {
     assert.equal(unauthResult, null);
     assert.deepEqual(dispatchedEvents, []);
     assert.deepEqual(broadcastMessages, []);
+    assert.deepEqual(loggedErrors, []);
+    assert.deepEqual(loggedWarnings, []);
 
     // 2b. 401 -> refresh 200 -> retry /auth/me 200
     let meCalls = 0;
@@ -261,8 +269,12 @@ function createFakeWindow() {
   assert.ok(dashboard.includes("useUrlTabState"));
 
   const onboarding = read("app/onboarding/page.tsx");
-  assert.ok(onboarding.includes('router.replace("/dashboard")'));
-  assert.ok(onboarding.includes("useUrlTabState"));
+  assert.ok(onboarding.includes('router.replace("/portal")'));
+
+  const ownerPortal = read("components/portal/OwnerPortal.tsx");
+  const portalSetupTab = read("components/portal/PortalSetupTab.tsx");
+  assert.ok(ownerPortal.includes("PortalSetupTab"));
+  assert.ok(portalSetupTab.includes("submitOwnerOnboarding"));
 
   const portal = read("components/public-booking/PublicClinicPortal.tsx");
   assert.ok(portal.includes("useUrlTabState"));

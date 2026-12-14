@@ -21,6 +21,12 @@ class IdempotencyRecord(Base, TimestampMixin):
         ForeignKey("doctors.id", ondelete="CASCADE"),
         nullable=False,
     )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     endpoint: Mapped[str] = mapped_column(
         String(128),
         nullable=False,

@@ -13,12 +13,14 @@ import {
 import {
   StaffMember,
   StaffResetCodeResponse,
+  buildClinicSubdomainUrl,
   getStaffResetCode,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 
 interface StaffResetCodeCardProps {
   staff: StaffMember;
+  clinicSlug?: string | null;
   defaultOpen?: boolean;
 }
 
@@ -36,6 +38,7 @@ export function formatCodeWithSpace(code: string): string {
 
 export default function StaffResetCodeCard({
   staff,
+  clinicSlug,
   defaultOpen = false,
 }: StaffResetCodeCardProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
@@ -165,8 +168,11 @@ export default function StaffResetCodeCard({
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference * (1 - progress);
   const usernameDisplay = staff.username || "";
+  const resetPageUrl = clinicSlug
+    ? buildClinicSubdomainUrl(clinicSlug, "/staff/reset-password")
+    : "/staff/reset-password";
   const shareText = codeData
-    ? `Go to Staff Login → Forgot / set up password, enter User ID ${usernameDisplay} and code ${codeData.code}.`
+    ? `Go to ${resetPageUrl}, enter User ID ${usernameDisplay} and code ${codeData.code}.`
     : "";
 
   return (

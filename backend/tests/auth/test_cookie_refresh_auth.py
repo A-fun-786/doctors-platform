@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.core.security import decode_access_token, hash_refresh_token
 from app.models.doctor import Doctor
 from app.models.refresh_token import RefreshToken
+from app.models.tenant import Tenant
 
 
 def _extract_set_cookie_headers(response) -> dict[str, dict[str, str]]:
@@ -72,7 +73,7 @@ def test_login_sets_httponly_access_and_refresh_cookies(client, db_session):
 
     assert refresh_cookie["httponly"] is True
     assert refresh_cookie["samesite"] == "lax"
-    assert refresh_cookie["path"] == "/api/v1/auth"
+    assert refresh_cookie["path"] == "/"
     assert int(refresh_cookie["max-age"]) == settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
 
     # Cookie access JWT must carry short 15m TTL
@@ -245,14 +246,21 @@ def test_staff_cookie_refresh_and_access_revocation(client, db_session):
     """Verify staff login uses HttpOnly cookies, rotates on /refresh, and revokes on password reset or can_login=False."""
     settings = get_settings()
     _, owner = _register_verified_doctor(client, db_session, "owner.staffcookie@clinic.com")
+    owner_tenant = db_session.query(Tenant).filter(Tenant.doctor_id == owner.id).first()
+    owner_tenant.slug = "clinic"
+    owner_tenant.status = "active"
+    db_session.commit()
+    sub_hdr = {"X-GSC-Tenant-Host": "clinic.localhost:3000"}
     client.cookies.clear()
 
-    # Login as owner to provision staff
+    # Login as owner on clinic subdomain to provision staff
     owner_login = client.post(
         "/api/v1/auth/login",
-        json={"email": "owner.staffcookie@clinic.com", "password": "StrongPass123!"},
+        json={"email": "owner.staffcookie@clinic.com", "password": "StrongPass123!", "login_tab": "owner"},
+        headers=sub_hdr,
     )
-    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+    assert owner_login.status_code == 200
+    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}", **sub_hdr}
     client.cookies.clear()
 
     prov = client.post(
@@ -262,7 +270,7 @@ def test_staff_cookie_refresh_and_access_revocation(client, db_session):
             "role": "Nurse",
             "department": "Nursing",
             "can_login": True,
-            "username": "nurse.cookie@clinic.gosmartclinic.com",
+            "username": "nurse.cookie@clinic.localhost:3000",
         },
         headers=owner_headers,
     )
@@ -275,10 +283,11 @@ def test_staff_cookie_refresh_and_access_revocation(client, db_session):
     reset_res = client.post(
         "/api/v1/auth/staff/reset-password",
         json={
-            "username": "nurse.cookie@clinic.gosmartclinic.com",
+            "username": "nurse.cookie@clinic.localhost:3000",
             "code": code_res.json()["code"],
             "new_password": "NurseStrongPass!1",
         },
+        headers=sub_hdr,
     )
     assert reset_res.status_code == 200
 
@@ -286,24 +295,25 @@ def test_staff_cookie_refresh_and_access_revocation(client, db_session):
     staff_login = client.post(
         "/api/v1/auth/login",
         json={
-            "email": "nurse.cookie@clinic.gosmartclinic.com",
+            "email": "nurse.cookie@clinic.localhost:3000",
             "password": "NurseStrongPass!1",
             "portal_type": "staff",
         },
+        headers=sub_hdr,
     )
     assert staff_login.status_code == 200
     staff_cookies = _extract_set_cookie_headers(staff_login)
-    staff_rt = staff_cookies[settings.REFRESH_COOKIE_NAME]["value"]
+    staff_rt = staff_cookies[settings.refresh_cookie_name]["value"]
 
     # Cookie-based /auth/me works for staff
-    me_res = client.get("/api/v1/auth/me")
+    me_res = client.get("/api/v1/auth/me", headers=sub_hdr)
     assert me_res.status_code == 200
     assert me_res.json()["user_type"] == "staff"
 
     # Staff refresh rotates cleanly
-    rot_res = client.post("/api/v1/auth/refresh")
+    rot_res = client.post("/api/v1/auth/refresh", headers=sub_hdr)
     assert rot_res.status_code == 200
-    staff_rt_2 = _extract_set_cookie_headers(rot_res)[settings.REFRESH_COOKIE_NAME]["value"]
+    staff_rt_2 = _extract_set_cookie_headers(rot_res)[settings.refresh_cookie_name]["value"]
     assert staff_rt_2 != staff_rt
 
     # Owner disables can_login -> immediately invalidates staff refresh token
@@ -315,8 +325,8 @@ def test_staff_cookie_refresh_and_access_revocation(client, db_session):
     )
     assert disable_res.status_code == 200
 
-    client.cookies.set(settings.REFRESH_COOKIE_NAME, staff_rt_2, path="/api/v1/auth")
-    assert client.post("/api/v1/auth/refresh").status_code == 401
+    client.cookies.set(settings.refresh_cookie_name, staff_rt_2, path="/")
+    assert client.post("/api/v1/auth/refresh", headers=sub_hdr).status_code == 401
 
 
 def test_bearer_header_still_authenticates_alongside_cookie_mode(client, db_session):
@@ -445,6 +455,10 @@ def test_cookie_csrf_protection_on_refresh_and_logout(client, db_session, monkey
     monkeypatch.setenv("COOKIE_SECURE", "true")
     get_settings.cache_clear()
     try:
+        # Mirror current refresh cookie under __Host-refresh_token for COOKIE_SECURE=true
+        raw_rt_val = client.cookies.get(get_settings().REFRESH_COOKIE_NAME)
+        if raw_rt_val:
+            client.cookies.set(get_settings().refresh_cookie_name, raw_rt_val, path="/")
         assert client.post("/api/v1/auth/refresh").status_code == 403
         ok_res = client.post(
             "/api/v1/auth/refresh",
@@ -466,18 +480,24 @@ def test_cookie_csrf_protection_on_refresh_and_logout(client, db_session, monkey
 
 def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkeypatch):
     """Cookie-authenticated mutating endpoints enforce CSRF origin/header validation."""
-    _register_verified_doctor(client, db_session, "csrf.mutating@clinic.com")
+    _, owner = _register_verified_doctor(client, db_session, "csrf.mutating@clinic.com")
+    t = db_session.query(Tenant).filter(Tenant.doctor_id == owner.id).first()
+    t.slug = "csrf-mutating"
+    t.status = "active"
+    db_session.commit()
+    sub_hdr = {"X-GSC-Tenant-Host": "csrf-mutating.localhost:3000"}
     client.cookies.clear()
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "csrf.mutating@clinic.com", "password": "StrongPass123!"},
+        json={"email": "csrf.mutating@clinic.com", "password": "StrongPass123!", "login_tab": "owner"},
+        headers=sub_hdr,
     )
     assert login_res.status_code == 200
     access_token = login_res.json().get("access_token")
 
     # 1. Safe GET remains allowed even if Origin header is present
     assert (
-        client.get("/api/v1/auth/me", headers={"Origin": "https://evil.example"}).status_code
+        client.get("/api/v1/auth/me", headers={"Origin": "https://evil.example", **sub_hdr}).status_code
         == 200
     )
 
@@ -486,7 +506,7 @@ def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkey
         client.put(
             "/api/v1/doctor/profile",
             json={"bio": "Blocked"},
-            headers={"Origin": "https://evil.example"},
+            headers={"Origin": "https://evil.example", **sub_hdr},
         ).status_code
         == 403
     )
@@ -494,7 +514,7 @@ def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkey
         client.put(
             "/api/v1/doctor/profile",
             json={"bio": "Blocked"},
-            headers={"Sec-Fetch-Site": "cross-site"},
+            headers={"Sec-Fetch-Site": "cross-site", **sub_hdr},
         ).status_code
         == 403
     )
@@ -504,15 +524,18 @@ def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkey
     monkeypatch.setenv("COOKIE_SECURE", "true")
     get_settings.cache_clear()
     try:
+        raw_at_val = client.cookies.get(get_settings().ACCESS_COOKIE_NAME)
+        if raw_at_val:
+            client.cookies.set(get_settings().access_cookie_name, raw_at_val, path="/")
         assert (
-            client.put("/api/v1/doctor/profile", json={"bio": "Blocked"}).status_code
+            client.put("/api/v1/doctor/profile", json={"bio": "Blocked"}, headers=sub_hdr).status_code
             == 403
         )
         assert (
             client.put(
                 "/api/v1/doctor/profile",
                 json={"bio": "Allowed"},
-                headers={"X-Requested-With": "XMLHttpRequest"},
+                headers={"X-Requested-With": "XMLHttpRequest", **sub_hdr},
             ).status_code
             == 200
         )
@@ -530,6 +553,7 @@ def test_cookie_csrf_protection_on_mutating_endpoints(client, db_session, monkey
                 headers={
                     "Authorization": f"Bearer {access_token}",
                     "Origin": "https://evil.example",
+                    **sub_hdr,
                 },
             ).status_code
             == 200

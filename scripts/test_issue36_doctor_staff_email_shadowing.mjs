@@ -43,15 +43,19 @@ function it(desc, fn) {
 // ------------------------------------------------------------------
 const authServicePath = path.join(projectRoot, "backend", "app", "services", "auth_service.py");
 const authServiceSource = fs.readFileSync(authServicePath, "utf-8");
+const databasePath = path.join(projectRoot, "backend", "app", "core", "database.py");
+const databaseSource = fs.readFileSync(databasePath, "utf-8");
 
 it("1.1 register_email checks existing login-enabled staff email before creating doctor", () => {
+  const usesHelper = authServiceSource.includes("staff_login_email_exists(db, email)");
+  const usesInline = authServiceSource.includes("conflicting_staff = db.query(StaffMember).filter(");
   assert.ok(
-    authServiceSource.includes("conflicting_staff = db.query(StaffMember).filter("),
-    "register_email must query StaffMember for existing email"
+    usesHelper || usesInline,
+    "register_email must check StaffMember email via staff_login_email_exists or direct query"
   );
   assert.ok(
-    authServiceSource.includes("StaffMember.can_login.is_(True)"),
-    "register_email must filter for can_login.is_(True)"
+    (usesHelper ? databaseSource : authServiceSource).includes("StaffMember.can_login.is_(True)"),
+    "staff email conflict check must filter for can_login.is_(True)"
   );
   assert.ok(
     authServiceSource.includes("An account with this email address already exists as a clinic staff member"),
@@ -65,8 +69,10 @@ it("1.2 register_email enforces case-insensitivity on both doctor and staff look
     "Doctor lookup in register_email must be case-insensitive"
   );
   assert.ok(
-    authServiceSource.includes("func.lower(StaffMember.email) == email.lower()"),
-    "Staff lookup in register_email must be case-insensitive"
+    authServiceSource.includes("func.lower(StaffMember.email) == email.lower()") ||
+      (databaseSource.includes("func.lower(StaffMember.email) == norm_email") &&
+        databaseSource.includes("norm_email = (email or \"\").strip().lower()")),
+    "Staff lookup in register_email / staff_login_email_exists must be case-insensitive"
   );
 });
 
@@ -144,8 +150,8 @@ it("4.1 auth_service login_email rejects leading @ and invalid staff IDs in staf
     "Staff portal must reject leading @ in User IDs"
   );
   assert.ok(
-    authServiceSource.includes("Invalid User ID or password"),
-    "Must return uniform Invalid User ID or password error"
+    authServiceSource.includes('detail="Invalid credentials"'),
+    "Must return uniform Invalid credentials error on failed staff login"
   );
 });
 
@@ -163,18 +169,19 @@ it("4.2 auth_service login_email queries staff strictly by username", () => {
 
 const formPath = path.join(projectRoot, "components", "auth", "EmailAuthForm.tsx");
 const formSource = fs.readFileSync(formPath, "utf-8");
+const subdomainFormPath = path.join(projectRoot, "components", "auth", "SubdomainLoginForm.tsx");
+const subdomainFormSource = fs.readFileSync(subdomainFormPath, "utf-8");
 
-it("4.3 EmailAuthForm routes domain-qualified Staff User IDs and rejects invalid staff IDs with uniform message", () => {
+it("4.3 EmailAuthForm keeps staff username helper and SubdomainLoginForm validates clinic-locked User IDs", () => {
   assert.ok(
     formSource.includes("USERNAME_REGEX = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+)?$/") &&
-      formSource.includes("isValidStaffUsername(cleanEmail)") &&
-      formSource.includes('!cleaned.startsWith("@")') &&
-      formSource.includes('.endsWith(".gosmartclinic.com")'),
-    "Form must support domain-qualified Staff User IDs and reject leading @"
+      formSource.includes('!cleaned.startsWith("@")'),
+    "EmailAuthForm must retain isValidStaffUsername helper rejecting leading @"
   );
   assert.ok(
-    formSource.includes("Please enter a valid email address or Staff User ID."),
-    "Form must display uniform invalid identifier error"
+    subdomainFormSource.includes('cleanId.startsWith("@")') &&
+      subdomainFormSource.includes("expectedDomainSuffix"),
+    "SubdomainLoginForm must reject leading @ and validate clinic subdomain suffix"
   );
 });
 

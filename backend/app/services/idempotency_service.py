@@ -116,12 +116,14 @@ def build_idempotency_record(
     status_code: int = status.HTTP_201_CREATED,
     ttl_seconds: Optional[int] = None,
     now: Optional[datetime] = None,
+    tenant_id: Optional[uuid.UUID] = None,
 ) -> IdempotencyRecord:
     """Instantiate a new IdempotencyRecord ready to flush inside a transaction."""
     ttl = ttl_seconds if ttl_seconds is not None else get_settings().IDEMPOTENCY_TTL_SECONDS
     current_time = _utc_now(now)
     return IdempotencyRecord(
         doctor_id=doctor_id,
+        tenant_id=tenant_id,
         endpoint=endpoint,
         idempotency_key=idempotency_key,
         request_hash=request_hash,

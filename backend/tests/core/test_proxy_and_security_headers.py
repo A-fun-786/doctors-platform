@@ -57,6 +57,8 @@ def test_production_cors_validation():
         EMAIL_BACKEND="resend",
         RESEND_API_KEY="re_test_key_placeholder",
         EMAIL_FROM="noreply@gosmartclinic.com",
+        REDIS_URL="redis://localhost:6379/0",
+        PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
     )
     assert prod_settings.CORS_ORIGINS == [
         "https://doctors.example.com",

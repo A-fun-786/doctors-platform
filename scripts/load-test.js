@@ -212,16 +212,22 @@ export function setup() {
   let token = (__ENV.AUTH_TOKEN || '').trim();
   let sessionCookie = '';
 
+  const tenantHost = (__ENV.TENANT_HOST || (TENANT_SLUG ? `${TENANT_SLUG}.localhost:3000` : '')).trim();
   if (!token && __ENV.DOCTOR_EMAIL && __ENV.DOCTOR_PASSWORD) {
+    const loginHeaders = { 'Content-Type': 'application/json' };
+    if (tenantHost && (BASE_URL.includes('127.0.0.1') || BASE_URL.includes('localhost'))) {
+      loginHeaders['X-GSC-Tenant-Host'] = tenantHost;
+    }
     const loginRes = http.post(
       `${BASE_URL}/api/v1/auth/login`,
       JSON.stringify({
         email: __ENV.DOCTOR_EMAIL.trim(),
         password: __ENV.DOCTOR_PASSWORD,
         portal_type: 'admin',
+        login_tab: 'owner',
       }),
       {
-        headers: { 'Content-Type': 'application/json' },
+        headers: loginHeaders,
         responseCallback: http.expectedStatuses(200, 401, 423, 429),
       }
     );

@@ -122,8 +122,13 @@ function loadPortalLoginAccessCard() {
   }).outputText;
 
   const mod = { exports: {} };
+  const fakeApi = {
+    getClientTenantBaseDomain: () => "gosmartclinic.com",
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.gosmartclinic.com${p}`,
+  };
   const customRequire = (specifier) => {
     if (specifier === "@/lib/staffUtils") return staffUtils;
+    if (specifier === "@/lib/api") return fakeApi;
     if (specifier === "lucide-react") return lucideReact;
     return nodeRequire(specifier);
   };
@@ -202,15 +207,33 @@ check("Edge Cases: parseSalaryRupeesToPaise safely parses and clamps invalid/neg
   assert.equal(parseSalaryRupeesToPaise(Number.POSITIVE_INFINITY), 0);
 });
 
+function withProdDomainEnv(fn) {
+  const keys = ["NODE_ENV", "NEXT_PUBLIC_TENANT_BASE_DOMAIN", "NEXT_PUBLIC_BRAND_NAME"];
+  const snapshot = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    delete process.env.NEXT_PUBLIC_TENANT_BASE_DOMAIN;
+    delete process.env.NEXT_PUBLIC_BRAND_NAME;
+    process.env.NODE_ENV = "production";
+    return fn();
+  } finally {
+    for (const [k, v] of Object.entries(snapshot)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
 check("Edge Cases: derivePreviewUsername strips honorifics and handles single/multi/empty names", () => {
-  assert.equal(derivePreviewUsername("Dr. Rajesh Sharma", "City Care Clinic"), "rajesh.sharma@citycareclinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("Nurse Priya", "City Care"), "priya@citycare.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("John Robert Doe"), "john.doe@clinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("Ananya"), "ananya@clinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername(""), "username@clinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("   "), "username@clinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("---"), "staff@clinic.gosmartclinic.com");
-  assert.equal(derivePreviewUsername("Dr."), "dr@clinic.gosmartclinic.com");
+  withProdDomainEnv(() => {
+    assert.equal(derivePreviewUsername("Dr. Rajesh Sharma", "City Care Clinic"), "rajesh.sharma@citycareclinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("Nurse Priya", "City Care"), "priya@citycare.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("John Robert Doe"), "john.doe@clinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("Ananya"), "ananya@clinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername(""), "username@clinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("   "), "username@clinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("---"), "staff@clinic.gosmartclinic.com");
+    assert.equal(derivePreviewUsername("Dr."), "dr@clinic.gosmartclinic.com");
+  });
 });
 
 check("Edge Cases: getEmailWarning & validatePhoneAndEmail treat email as optional and validate formats", () => {
@@ -291,12 +314,14 @@ check("Scalability: computeStaffFilterCounts and filterStaffMembers process 5,00
 });
 
 check("Issue #108: derivePreviewUsername handles honorifics, truncation, and length bounds", () => {
-  assert.strictEqual(derivePreviewUsername("Dr. John Doe", "Apollo Heart Clinic"), "john.doe@apolloheartclinic.gosmartclinic.com");
-  assert.strictEqual(derivePreviewUsername("A B", "LifeCare"), "a.b@lifecare.gosmartclinic.com");
-  assert.strictEqual(derivePreviewUsername("..."), "staff@clinic.gosmartclinic.com");
-  const longPreview = derivePreviewUsername("VeryLongFirstNameExceedingThirtyChars VeryLongLastNameExceedingThirtyChars", "VeryLongClinicNameExceedingThirtyChars");
-  assert(longPreview.length >= 3 && longPreview.length <= 150, `Expected 3..150 chars, got ${longPreview.length}`);
-  assert(longPreview.endsWith(".gosmartclinic.com"));
+  withProdDomainEnv(() => {
+    assert.strictEqual(derivePreviewUsername("Dr. John Doe", "Apollo Heart Clinic"), "john.doe@apolloheartclinic.gosmartclinic.com");
+    assert.strictEqual(derivePreviewUsername("A B", "LifeCare"), "a.b@lifecare.gosmartclinic.com");
+    assert.strictEqual(derivePreviewUsername("..."), "staff@clinic.gosmartclinic.com");
+    const longPreview = derivePreviewUsername("VeryLongFirstNameExceedingThirtyChars VeryLongLastNameExceedingThirtyChars", "VeryLongClinicNameExceedingThirtyChars");
+    assert(longPreview.length >= 3 && longPreview.length <= 150, `Expected 3..150 chars, got ${longPreview.length}`);
+    assert(longPreview.endsWith(".gosmartclinic.com"));
+  });
 });
 
 console.log(`Scorecard: ${passed}/${total} checks passed`);

@@ -1,2 +1,2 @@
-export const revalidate = 60;
-export { default, generateMetadata } from "../../[slug]/page";
+export const dynamic = "force-dynamic";
+export { default } from "../../[slug]/page";
