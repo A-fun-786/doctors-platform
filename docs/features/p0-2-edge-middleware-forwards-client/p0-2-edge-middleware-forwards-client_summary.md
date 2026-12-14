@@ -1,0 +1,3 @@
+# P0-2. Edge Middleware Forwards Client Host He...
+
+Approved plan: `docs/features/p0-2-edge-middleware-forwards-client/00_execution_plan.md`
