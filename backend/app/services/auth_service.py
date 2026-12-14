@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 import app.core.database as db_module
 from app.core.config import get_settings
-from app.core.host_context import HostContext
+from app.core.host_context import HostContext, resolve_tenant_for_hostname
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.core.security import (
@@ -1333,6 +1333,7 @@ class AuthService:
                         detail="Service not available. This clinic's account is currently inactive. Please contact your clinic.",
                     )
 
+                db_module.set_db_tenant_context(db, host_tenant.id)
                 staff = (
                     db.query(StaffMember)
                     .options(joinedload(StaffMember.doctor))
@@ -2484,6 +2485,21 @@ class AuthService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="This User ID doesn't belong to this clinic.",
                 )
+        elif norm_username.count("@") == 1:
+            dom_part = norm_username.split("@", 1)[1]
+            resolved_host = resolve_tenant_for_hostname(db, dom_part, settings_obj=cfg)
+            if (
+                resolved_host is not None
+                and resolved_host.host_type == "primary"
+                and resolved_host.tenant is not None
+            ):
+                if resolved_host.tenant.status == "suspended":
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Service not available. This clinic's account is currently inactive. Please contact your clinic.",
+                    )
+                if resolved_host.tenant.status == "active":
+                    db_module.set_db_tenant_context(db, resolved_host.tenant.id)
 
         settings = get_settings()
         fail_limit_item = parse_rate_limit(settings.STAFF_RESET_MAX_FAILS)
@@ -2566,12 +2582,15 @@ class AuthService:
             )
 
         expected_version = staff.token_version or 1
+        staff_id = staff.id
+        staff_id_str = str(staff_id)
+        staff_tenant_id = staff.tenant_id
         now = datetime.now(timezone.utc)
         new_hash = hash_password(new_password)
         updated_rows = (
             db.query(StaffMember)
             .filter(
-                StaffMember.id == staff.id,
+                StaffMember.id == staff_id,
                 StaffMember.token_version == expected_version,
                 StaffMember.can_login.is_(True),
                 StaffMember.status == "active",
@@ -2588,27 +2607,29 @@ class AuthService:
         )
         if updated_rows != 1:
             db.rollback()
+            db_module.set_db_tenant_context(db, staff_tenant_id)
             limiter._limiter.hit(fail_limit_item, fail_key)
             logger.warning(
                 "staff_reset_password_failed",
-                staff_id=str(staff.id),
+                staff_id=staff_id_str,
                 success=False,
             )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid User ID or code",
             )
-        revoke_user_refresh_tokens(db, "staff", staff.id, now=now)
+        revoke_user_refresh_tokens(db, "staff", staff_id, now=now)
         record_audit_event(
             db,
-            tenant_id=staff.tenant_id,
+            tenant_id=staff_tenant_id,
             actor_type="staff",
-            actor_id=staff.id,
+            actor_id=staff_id,
             action="password_changed",
             request=request,
             metadata={"method": "staff_reset_code"},
         )
         db.commit()
+        db_module.set_db_tenant_context(db, staff_tenant_id)
         db.expire(staff)
 
         limiter._limiter.clear(fail_limit_item, fail_key)
@@ -2616,7 +2637,7 @@ class AuthService:
         limiter._limiter.clear(login_fail_item, f"staff-login-fail:{norm_username}")
         logger.info(
             "staff_reset_password_succeeded",
-            staff_id=str(staff.id),
+            staff_id=staff_id_str,
             success=True,
         )
         return StaffCodeResetResponse(detail="Password set. Please log in.")

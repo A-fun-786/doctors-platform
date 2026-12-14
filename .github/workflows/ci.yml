@@ -84,6 +84,19 @@ jobs:
             DATABASE_URL="$RLS_APP_DATABASE_URL" MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check
           )
 
+      - name: Run PostgreSQL RLS Lifecycle Suite (app_user)
+        env:
+          JWT_SECRET_KEY: "ci-dummy-jwt-secret-minimum-32-chars-hs256"
+          ENVIRONMENT: "test"
+          DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          TEST_DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
+          RLS_APP_DATABASE_URL: "postgresql+psycopg://app_user:app_user_ci@localhost:5432/doctor_platform_ci"
+          REQUIRE_POSTGRES_RLS_TESTS: "true"
+          ALLOW_MOCK_AUTH: "true"
+        run: |
+          cd backend
+          python -m pytest tests/test_rls_postgres.py -v -rs --noconftest
+
       - name: Run Backend Pytest Suite with Coverage
         env:
           JWT_SECRET_KEY: "ci-dummy-jwt-secret-minimum-32-chars-hs256"
@@ -91,6 +104,7 @@ jobs:
           DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
           TEST_DATABASE_URL: "postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform_ci"
           RLS_APP_DATABASE_URL: "postgresql+psycopg://app_user:app_user_ci@localhost:5432/doctor_platform_ci"
+          REQUIRE_POSTGRES_RLS_TESTS: "true"
           ALLOW_MOCK_AUTH: "true"
         run: |
           cd backend
