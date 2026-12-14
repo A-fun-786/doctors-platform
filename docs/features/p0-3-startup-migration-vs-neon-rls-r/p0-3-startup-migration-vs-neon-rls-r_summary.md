@@ -46,3 +46,15 @@ Approved plan: `docs/features/p0-3-startup-migration-vs-neon-rls-r/00_execution_
   - `ci.yml` provisions and verifies `app_user` using `scripts/provision_rls_app_user.py` and runs `DATABASE_URL="$RLS_APP_DATABASE_URL" MIGRATION_DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check` on PostgreSQL 16.
   - `dr-backup.yml` (`check-secrets` and `dump-db`) accepts `secrets.MIGRATION_DATABASE_URL` alongside `secrets.DATABASE_URL` and resolves `BACKUP_DATABASE_URL="${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}"` (treating whitespace-only `MIGRATION_DATABASE_URL` as unset).
 - **Tests**: Added 4 tests in `backend/tests/core/test_rls_role_separation.py`, 2 tests in `backend/tests/core/test_phase6_ops_and_dr.py`, and `test_postgres_rls_role_separation_e2e` in `backend/tests/test_rls_postgres.py` (Phase 4 docs/runbooks can reference `scripts/provision_rls_app_user.py` CLI flags and `dr-backup.yml` `MIGRATION_DATABASE_URL` secret contract directly).
+
+## Phase 4: Production Cutover Runbook, Deployment Documentation & Final Verification
+
+- **`docs/production/dr_and_cutover_runbook.md`**:
+  - Section 2.1 documents the ordered Neon RLS cutover: (1) out-of-band `MIGRATION_DATABASE_URL` (`neondb_owner` direct) `alembic upgrade head`, (2) `scripts/provision_rls_app_user.py --role app_user` + equivalent Neon SQL Editor SQL reference, (3) `--verify-only --app-url` live `-pooler` check, (4) Railway `DATABASE_URL` -> `app_user` `-pooler` & `RUN_MIGRATIONS_ON_STARTUP="false"` (without `MIGRATION_DATABASE_URL`), (5) temporary `ALLOW_BYPASSRLS_RUNTIME_ROLE` staged-rollout guidance, and (6) ongoing release migration workflow.
+  - Sections 2.2, 5.1, 8.1, and 8.2 align PITR checks, pre-deploy migrations, `.github/workflows/dr-backup.yml` secrets (`MIGRATION_DATABASE_URL` preferred over `DATABASE_URL`), and post-restore `app_user` provisioning.
+- **`docs/production/deployment.md` & `docs/production/pre_prod_audit_and_hardening.md`**:
+  - `deployment.md` replaces runtime `neondb_owner` / `DATABASE_URL="<neon-db-url>"` examples with `app_user` (`NOBYPASSRLS`) via `-pooler`, documents `RUN_MIGRATIONS_ON_STARTUP=false` and `ALLOW_BYPASSRLS_RUNTIME_ROLE=false` in the Railway table, and updates CLI commands to `MIGRATION_DATABASE_URL="..." python3 -m alembic upgrade head`.
+  - `pre_prod_audit_and_hardening.md` adds Section 2.7 (`P0-3 Update`) and updates Section 2.1 & Section 4 to reflect `backend/entrypoint.sh` defaulting `RUN_MIGRATIONS_ON_STARTUP=false` and role-separated runtime/migration env vars.
+- **Tests & Verification**:
+  - `backend/tests/core/test_phase6_ops_and_dr.py`: Extended `test_dr_and_cutover_runbook_completeness()` with P0-3 markers + `\bDIRECT_DATABASE_URL\b` absence guard and added `test_deployment_docs_reflect_role_separation()`.
+  - Full repository verification passed: `pytest backend/tests` (`541 passed, 3 skipped`), `ruff check backend/ scripts/provision_rls_app_user.py` (`All checks passed!`), `npm test`, `npx tsc --noEmit`, and `npm run lint` (`No ESLint warnings or errors`).

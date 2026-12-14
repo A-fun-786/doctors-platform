@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -19,6 +20,8 @@ VERIFY_DR_SH = REPO_ROOT / "scripts" / "verify_dr_restore.sh"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 DR_BACKUP_YML = REPO_ROOT / ".github" / "workflows" / "dr-backup.yml"
 RUNBOOK_MD = REPO_ROOT / "docs" / "production" / "dr_and_cutover_runbook.md"
+DEPLOYMENT_MD = REPO_ROOT / "docs" / "production" / "deployment.md"
+PRE_PROD_AUDIT_MD = REPO_ROOT / "docs" / "production" / "pre_prod_audit_and_hardening.md"
 
 
 def _free_port() -> int:
@@ -142,6 +145,11 @@ def test_dr_and_cutover_runbook_completeness():
         "RTO",
         "scripts/load-test.js",
         "EXPECTED_SHA=",
+        "MIGRATION_DATABASE_URL",
+        "app_user",
+        "NOBYPASSRLS",
+        "provision_rls_app_user.py",
+        "ALLOW_BYPASSRLS_RUNTIME_ROLE",
     ]
     for marker in required_markers:
         assert marker in text, f"Runbook missing required topic/marker: {marker}"
@@ -150,6 +158,42 @@ def test_dr_and_cutover_runbook_completeness():
     assert "sha256sum -c /tmp/restore.dump.enc.sha256" not in text
     assert "`redis_unavailable`" not in text
     assert "`slots:*`" not in text
+    assert re.search(r"\bDIRECT_DATABASE_URL\b", text) is None
+    # P4-QA-001: Ensure bare `cd backend` never strands the operator outside the repo root
+    assert re.search(r"^\s*cd backend\s*$", text, flags=re.MULTILINE) is None
+    assert "(cd backend && MIGRATION_DATABASE_URL=" in text
+
+
+def test_deployment_docs_reflect_role_separation():
+    """Verify deployment.md and pre_prod_audit_and_hardening.md reflect P0-3 role separation."""
+    assert DEPLOYMENT_MD.exists(), f"Missing {DEPLOYMENT_MD}"
+    deploy_text = DEPLOYMENT_MD.read_text(encoding="utf-8")
+
+    for marker in (
+        "app_user",
+        "NOBYPASSRLS",
+        "-pooler",
+        "RUN_MIGRATIONS_ON_STARTUP",
+        "MIGRATION_DATABASE_URL",
+        "ALLOW_BYPASSRLS_RUNTIME_ROLE",
+        "alembic upgrade head",
+    ):
+        assert marker in deploy_text, f"deployment.md missing required P0-3 marker: {marker}"
+
+    assert 'DATABASE_URL="<neon-db-url>"' not in deploy_text
+    assert "postgresql+psycopg://neondb_owner:" not in deploy_text or "MIGRATION_DATABASE_URL=\"postgresql+psycopg://neondb_owner:" in deploy_text
+
+    assert PRE_PROD_AUDIT_MD.exists(), f"Missing {PRE_PROD_AUDIT_MD}"
+    audit_text = PRE_PROD_AUDIT_MD.read_text(encoding="utf-8")
+    for marker in (
+        "P0-3",
+        "RUN_MIGRATIONS_ON_STARTUP=false",
+        "MIGRATION_DATABASE_URL",
+        "app_user",
+        "ALLOW_BYPASSRLS_RUNTIME_ROLE",
+        "provision_rls_app_user.py",
+    ):
+        assert marker in audit_text, f"pre_prod_audit_and_hardening.md missing required P0-3 marker: {marker}"
 
 
 def test_verify_dr_restore_script_dry_check(tmp_path):

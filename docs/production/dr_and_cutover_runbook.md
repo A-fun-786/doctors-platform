@@ -22,24 +22,83 @@ Before modifying production services, confirm all code and CI gates are green:
 
 ## 2. Neon `-pooler` URL Cutover & PITR Verification (`#87`, `#90`)
 
-### 2.1 Switch Runtime Traffic to Neon PgBouncer (`-pooler`)
+### 2.1 Switch Runtime Traffic to Neon PgBouncer (`-pooler`) & Role Separation (`app_user` vs. `neondb_owner`)
 
-1. Retrieve the **pooled** connection string from Neon Console (or `neonctl connection-string --pooled`):
-   ```text
-   postgresql+psycopg://<user>:<password>@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require
+PostgreSQL Row-Level Security (`FORCE ROW LEVEL SECURITY` on `staff_members`, `appointments`, `schedules`, `idempotency_records`, and `audit_events`) is bypassed whenever the runtime connection uses `neondb_owner` (`BYPASSRLS`). Meanwhile, `app_user` (`NOBYPASSRLS`) cannot execute DDL or `alembic_version` writes on startup. Resolve this cleanly by separating runtime traffic from schema migrations:
+
+1. **Run Out-of-Band Migrations First (Direct `neondb_owner`):**
+   Keep the **direct (non-pooler)** `neondb_owner` connection string in CI/operator secrets as `MIGRATION_DATABASE_URL` (never attach `MIGRATION_DATABASE_URL` to runtime Railway containers), because PostgreSQL transactional DDL and advisory locks require a direct connection and table ownership:
+   ```bash
+   (cd backend && MIGRATION_DATABASE_URL="postgresql+psycopg://neondb_owner:<owner-password>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require" \
+     alembic upgrade head)
    ```
-2. Keep the **direct (non-pooler)** URL in CI/operator secrets as `DIRECT_DATABASE_URL` for Alembic DDL migrations, because PostgreSQL transactional DDL and advisory locks behave more predictably on direct connections than PgBouncer transaction pooling.
-3. Set the pooled URL and Phase 3 pool tuning variables on Railway:
+2. **Provision Least-Privilege `app_user` (`NOBYPASSRLS`):**
+   Run the idempotent provisioning CLI against the direct `neondb_owner` `MIGRATION_DATABASE_URL` (requires password length `>= 16` in production):
+   ```bash
+   export MIGRATION_DATABASE_URL="postgresql+psycopg://neondb_owner:<owner-password>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require"
+   export APP_USER_PASSWORD="<strong-random-password-at-least-16-chars>"
+
+   python3 scripts/provision_rls_app_user.py --role app_user
+   ```
+   <details>
+   <summary>Equivalent Raw SQL Reference (Neon SQL Editor — run as <code>neondb_owner</code>)</summary>
+
+   ```sql
+   CREATE ROLE app_user LOGIN PASSWORD '<strong-random-password>'
+     NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+
+   GRANT CONNECT ON DATABASE neondb TO app_user;
+   REVOKE CREATE ON SCHEMA public FROM app_user;
+   GRANT USAGE ON SCHEMA public TO app_user;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
+   REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.alembic_version FROM app_user;
+
+   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO app_user;
+   REVOKE ALL ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.rls_staff_login_email_exists(TEXT, UUID) TO app_user;
+   REVOKE ALL ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) FROM PUBLIC;
+   GRANT EXECUTE ON FUNCTION public.rls_conflicting_staff_usernames(UUID, TEXT) TO app_user;
+
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public
+     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public
+     GRANT USAGE, SELECT ON SEQUENCES TO app_user;
+   ```
+
+   </details>
+3. **Verify `app_user` Isolation & `FORCE RLS` Enforcement Live:**
+   Construct the **pooled** `-pooler` connection string for `app_user` and verify both catalog privileges and fail-closed runtime RLS:
+   ```bash
+   python3 scripts/provision_rls_app_user.py \
+     --verify-only \
+     --role app_user \
+     --migration-url "$MIGRATION_DATABASE_URL" \
+     --app-url "postgresql+psycopg://app_user:${APP_USER_PASSWORD}@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require"
+   ```
+4. **Update Railway `backend` Variables (`app_user` `-pooler` + `RUN_MIGRATIONS_ON_STARTUP=false`):**
+   Point runtime `DATABASE_URL` to `app_user` via Neon `-pooler`, keep `RUN_MIGRATIONS_ON_STARTUP="false"`, and explicitly **do not** set `MIGRATION_DATABASE_URL` on the runtime Railway container:
    ```bash
    railway variable set \
-     DATABASE_URL="postgresql+psycopg://<user>:<password>@<endpoint>-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require" \
+     DATABASE_URL="postgresql+psycopg://app_user:<app-user-password>@<endpoint>-pooler.<region>.aws.neon.tech/neondb?sslmode=require" \
+     RUN_MIGRATIONS_ON_STARTUP="false" \
      DB_POOL_SIZE="10" \
      DB_MAX_OVERFLOW="10" \
      DB_POOL_TIMEOUT="10" \
      DB_CONNECT_TIMEOUT="5" \
      --service backend
    ```
-4. **Connection Budget Formula** (verify against Neon plan's `max_connections`):
+   > **Fail-Closed Startup Guard (`app/main.py`):** In `ENVIRONMENT=production` or `staging`, backend startup runs `verify_runtime_rls_role()` against `DATABASE_URL` and refuses to boot if `current_user` has `rolsuper` or `rolbypassrls`.
+   >
+   > **Emergency Staged-Rollout Escape Hatch (`ALLOW_BYPASSRLS_RUNTIME_ROLE`):** Only if you must deploy application code *before* switching Railway `DATABASE_URL` from `neondb_owner` to `app_user`, temporarily set `ALLOW_BYPASSRLS_RUNTIME_ROLE="true"` (logs a `CRITICAL` `runtime_db_role_bypasses_rls` event instead of crashing). Immediately unset `ALLOW_BYPASSRLS_RUNTIME_ROLE` (or set it to `"false"`) as soon as `DATABASE_URL` is switched to `app_user`.
+5. **Ongoing Release Migration Workflow:**
+   Before rolling out new Railway replicas for any release containing schema changes, execute Alembic migrations out-of-band from CI/CD or an operator shell using `MIGRATION_DATABASE_URL` (direct `neondb_owner`):
+   ```bash
+   (cd backend && MIGRATION_DATABASE_URL="postgresql+psycopg://neondb_owner:<owner-password>@<endpoint>.<region>.aws.neon.tech/neondb?sslmode=require" \
+     alembic upgrade head)
+   ```
+   *(If a migration creates new tables or sequences, re-run `python3 scripts/provision_rls_app_user.py --verify-only`—or full provisioning if new `SECURITY DEFINER` helpers were added—before deploying app containers.)*
+6. **Connection Budget Formula** (verify against Neon plan's `max_connections`):
    $$\text{Max App Connections} = \text{Railway Replicas} \times \text{UVICORN\_WORKERS} \times (\text{DB\_POOL\_SIZE} + \text{DB\_MAX\_OVERFLOW})$$
    With `2` replicas × `2` workers × `(10 + 10)` = `80` worst-case SQLAlchemy connections multiplexed cleanly through Neon's `-pooler` (PgBouncer supports up to `10,000` client connections).
 
@@ -53,7 +112,7 @@ Before modifying production services, confirm all code and CI gates are green:
      --name dr-pitr-check-$(date -u +%Y%m%d) \
      --parent main
    ```
-3. Verify schema revision against the branched DB (`DATABASE_URL=... alembic current`), then delete the temporary branch (`neonctl branches delete ...`).
+3. Verify schema revision against the branched DB (`(cd backend && MIGRATION_DATABASE_URL=... alembic current)`), then delete the temporary branch (`neonctl branches delete ...`).
 
 ---
 
@@ -125,7 +184,7 @@ Local `/app/uploads` storage on Railway containers is ephemeral across redeploys
      TRUSTED_PROXY_COUNT="1" \
      --service backend
    ```
-   Run `alembic upgrade head` explicitly against `DIRECT_DATABASE_URL` during CD/deploy before rolling out new replicas.
+   Run `alembic upgrade head` out-of-band against `MIGRATION_DATABASE_URL` (direct `neondb_owner`) during CD/deploy before rolling out new replicas.
 2. **Scale Railway Replicas (`>= 2`):** In Railway Dashboard -> **backend -> Settings -> Deploy -> Replicas**, set replicas to `2` (or `railway up` with replica count `2` in `railway.toml` / service settings).
 3. **Verify Docker Healthcheck (`backend/Dockerfile`):** Railway probes `/api/v1/health/database` (`timeout=4`, interval `30s`). Verify all replicas report **Healthy** before draining old containers.
 
@@ -201,7 +260,8 @@ feature/*  --PR-->  develop  --PR-->  main  --PR/FF-->  production
 ### 8.1 Nightly GitHub Actions Workflow (`.github/workflows/dr-backup.yml`)
 
 Configure the following GitHub Repository / Environment Secrets:
-- `DATABASE_URL`: Direct Neon PostgreSQL URI (`postgresql://...` or `postgresql+psycopg://...`) for `pg_dump`.
+- `MIGRATION_DATABASE_URL` *(recommended for RLS-enabled Neon)*: Direct Neon PostgreSQL URI using the `neondb_owner` (`BYPASSRLS`) role (`postgresql://...` or `postgresql+psycopg://...`) for `pg_dump`. `.github/workflows/dr-backup.yml` prefers `MIGRATION_DATABASE_URL` over `DATABASE_URL` because `pg_dump` sets `row_security = off` and fails under `app_user` (`NOBYPASSRLS`) on `FORCE ROW LEVEL SECURITY` tables. Never store `app_user` in `MIGRATION_DATABASE_URL`.
+- `DATABASE_URL`: Fallback Neon PostgreSQL URI when `MIGRATION_DATABASE_URL` is unset (if runtime `DATABASE_URL` uses `app_user`, `MIGRATION_DATABASE_URL` **must** be configured for DR backups).
 - `R2_BUCKET_NAME`: Cloudflare R2 bucket name (e.g. `gosmartclinic-uploads`).
 - `R2_ENDPOINT_URL`: `https://<account-id>.r2.cloudflarestorage.com`.
 - `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`: R2 API credentials.
@@ -234,7 +294,7 @@ Schedule & Behavior:
      --target-admin-url "$RECOVERY_ADMIN_URL" \
      --rto-threshold-seconds 900
    ```
-3. Restore into a fresh target Neon branch/database (`pg_restore --no-owner --no-privileges --exit-on-error --dbname="$NEW_DIRECT_DB_URL" /tmp/restore.dump`), run `alembic current`, update Railway `DATABASE_URL` to the recovered `-pooler` endpoint, and re-run `./scripts/smoke-test.sh`.
+3. Restore into a fresh target Neon branch/database (`pg_restore --no-owner --no-privileges --exit-on-error --dbname="$NEW_DIRECT_DB_URL" /tmp/restore.dump`), run `(cd backend && MIGRATION_DATABASE_URL="$NEW_DIRECT_DB_URL" alembic current)`, provision/verify `app_user` on the recovered database (`python3 scripts/provision_rls_app_user.py --migration-url "$NEW_DIRECT_DB_URL" --role app_user`), update Railway `DATABASE_URL` to the recovered `app_user` `-pooler` endpoint, and re-run `./scripts/smoke-test.sh`.
 
 ---
 

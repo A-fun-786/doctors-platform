@@ -223,3 +223,36 @@ PY
   - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
   - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
   - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 1 (Round 1: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_04_02_qa_r1.md`
+- Summary: Phase 4 production cutover runbook, deployment documentation, and documentation regression tests verified cleanly, alongside a cross-phase holistic review across all P0-3 phases (`develop...HEAD`). All executed checks passed (`541 passed, 3 skipped` in full backend pytest due to absent local PostgreSQL 16; `62 passed` in targeted P0-3/ops suite; `ruff`, `npm test`, `npx tsc --noEmit`, and `npm run lint` all passed). Only one low-severity working-directory ergonomics issue (`P4-QA-001`) was found in `docs/production/dr_and_cutover_runbook.md`. Report written to `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_04_02_qa_r1.md`.
+- Tests executed:
+  - [passed (541 passed, 3 skipped)] `backend/tests` (pytest)
+  - [passed (62 passed)] `backend/tests/core/test_phase6_ops_and_dr.py backend/tests/core/test_rls_role_separation.py` (pytest)
+  - [passed] `ruff check backend/ scripts/provision_rls_app_user.py` (lint)
+  - [passed] `npm test` (unit)
+  - [passed] `npx tsc --noEmit` (typecheck)
+  - [passed] `npm run lint` (lint)
+- Findings:
+  - [LOW] Section 2.1 Step 1 runs `cd backend` without returning to the repository root before Steps 2 and 3 run `python3 scripts/provision_rls_app_user.py` from the repo root, and Step 5 runs `cd backend` again.
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+
+## Phase 4 — Phase 4: QA Round 2 Re-Verify (Round 2: PASS)
+- Detailed report: `docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_04_04_qa_r2.md`
+- Summary: Phase 4 Round 2 re-verification passed. Confirmed P4-QA-001 is resolved: all Alembic migration and current commands in docs/production/dr_and_cutover_runbook.md (Section 2.1 Steps 1 & 5, Section 2.2 Step 3, Section 8.2 Step 3) and docs/production/deployment.md (Section 6) now run inside subshells `(cd backend && ...)` and are regression-guarded by test_dr_and_cutover_runbook_completeness in backend/tests/core/test_phase6_ops_and_dr.py. Re-ran full backend pytest (541 passed, 3 skipped), targeted P0-3/ops pytest (62 passed), ruff check, npm test, npx tsc --noEmit, and npm run lint with zero errors. Report written to docs/features/p0-3-startup-migration-vs-neon-rls-r/phase_04_04_qa_r2.md.
+- Tests executed:
+  - [passed (541 passed, 3 skipped)] `backend/tests` (pytest)
+  - [passed (62 passed)] `backend/tests/core/test_phase6_ops_and_dr.py backend/tests/core/test_rls_role_separation.py` (pytest)
+  - [passed] `ruff check backend/ scripts/provision_rls_app_user.py` (lint)
+  - [passed] `npm test` (unit)
+  - [passed] `npx tsc --noEmit` (typecheck)
+  - [passed] `npm run lint` (lint)
+- Findings: None
+- Skipped / environment caveats:
+  - `tests/test_migrations_populated.py::test_populated_postgres_migration_chain_and_gist_constraint`: TEST_DATABASE_URL is not PostgreSQL; skipping PostgreSQL populated migration test
+  - `tests/test_rls_postgres.py::test_postgres_rls_fail_closed_and_cross_tenant_isolation`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
+  - `tests/test_rls_postgres.py::test_postgres_rls_role_separation_e2e`: RLS_APP_DATABASE_URL is not configured for PostgreSQL app_user testing.
