@@ -420,7 +420,6 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/StaffTab.tsx",
   "components/dashboard/StaffResetCodeCard.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
-  "components/dashboard/settings/SecurityAuditLogSection.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
 ];
 
@@ -444,7 +443,6 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/auth/SuspendedDashboardView.tsx",
   "components/insights/OwnerInsightsPortal.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
-  "components/dashboard/settings/SecurityAuditLogSection.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
 ];
 
@@ -505,12 +503,7 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
   assert.ok(staffResetSrc.includes("var(--hospital-border)"), "StaffResetPasswordForm must use --hospital-border");
   assert.ok(staffResetSrc.includes("text-brand-700 uppercase tracking-wider"), "StaffResetPasswordForm clinic label must use text-brand-700");
 
-  // 5. SecurityAuditLogSection.tsx filter focus rings & ClinicSubdomainSection.tsx brand tokens
-  const auditSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/SecurityAuditLogSection.tsx"), "utf8");
-  assert.ok(auditSrc.includes("text-brand-600"), "SecurityAuditLogSection icons/spinner must use text-brand-600");
-  const focusRingMatches = auditSrc.match(/focus:ring-brand-500\/10 focus:border-brand-600/g) || [];
-  assert.equal(focusRingMatches.length, 4, "SecurityAuditLogSection must apply focus:ring-brand-500/10 focus:border-brand-600 to all 4 filter inputs");
-
+  // 5. ClinicSubdomainSection.tsx brand tokens
   const renameSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/ClinicSubdomainSection.tsx"), "utf8");
   assert.ok(renameSrc.includes("bg-brand-50") && renameSrc.includes("text-brand-800") && renameSrc.includes("bg-brand-700"));
 });
@@ -590,13 +583,12 @@ await testCase("test_dynamic_rebrand_ssr_propagation", () => {
   assert.ok(!HARDCODED_PALETTE_RE.test(suspHtml));
 });
 
-await testCase("test_clinic_subdomain_and_audit_ssr_render_smoke", () => {
+await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
   const apiMock = {
     buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.testmedclinic.com${p}`,
     checkTenantSlugAvailability: async () => ({ available: true, normalized_slug: "apollo-care", affected_staff_count: 2, has_android_build: true, suggestions: [] }),
     getClientTenantBaseDomain: () => "testmedclinic.com",
     renameTenantSlug: async () => ({}),
-    getTenantAuditEvents: async () => ({ items: [], total: 0 }),
   };
 
   function createHookHarness(relPath, initialOverrides = {}) {
@@ -678,52 +670,9 @@ await testCase("test_clinic_subdomain_and_audit_ssr_render_smoke", () => {
   assert.ok(subUnavailHtml.includes("taken-slug-1") && subUnavailHtml.includes("bg-brand-50"));
   assert.ok(!HARDCODED_PALETTE_RE.test(subUnavailHtml), "ClinicSubdomainSection unavailable HTML must have zero hardcoded palette classes");
 
-  // Staff cannot render ClinicSubdomainSection or SecurityAuditLogSection
+  // Staff cannot render ClinicSubdomainSection
   const subStaffHtml = renderSubdomainAvailable({ currentSlug: "apollo", isStaff: true });
   assert.equal(subStaffHtml, "");
-
-  // SecurityAuditLogSection: loading + populated + error
-  const renderAuditLoading = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
-    loading: true,
-  });
-  const auditLoadingHtml = renderAuditLoading({ isStaff: false });
-  assert.ok(auditLoadingHtml.includes('data-testid="security-audit-log-section"'));
-  assert.ok(auditLoadingHtml.includes("text-brand-600"));
-  assert.ok(auditLoadingHtml.includes("focus:border-brand-600"));
-  assert.ok(!HARDCODED_PALETTE_RE.test(auditLoadingHtml), "SecurityAuditLogSection loading HTML must have zero hardcoded palette classes");
-
-  const renderAuditPopulated = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
-    loading: false,
-    total: 1,
-    items: [
-      {
-        id: "ev-1",
-        action: "slug_renamed",
-        actor_type: "doctor",
-        ip: "127.0.0.1",
-        metadata: { old_slug: "apollo", new_slug: "apollo-care" },
-        created_at: "2026-12-13T10:00:00Z",
-      },
-    ],
-  });
-  const auditPopHtml = renderAuditPopulated({ isStaff: false });
-  assert.ok(auditPopHtml.includes("slug_renamed") && auditPopHtml.includes("127.0.0.1"));
-  assert.ok(!HARDCODED_PALETTE_RE.test(auditPopHtml), "SecurityAuditLogSection table HTML must have zero hardcoded palette classes");
-
-  const renderAuditError = createHookHarness("components/dashboard/settings/SecurityAuditLogSection.tsx", {
-    loading: false,
-    error: "Audit service temporarily unavailable",
-    items: [],
-    total: 0,
-  });
-  const auditErrorHtml = renderAuditError({ isStaff: false });
-  assert.ok(auditErrorHtml.includes("Audit service temporarily unavailable"));
-  assert.ok(auditErrorHtml.includes("bg-rose-50") && auditErrorHtml.includes("text-rose-800"));
-  assert.ok(auditErrorHtml.includes("No audit events match the selected filters."));
-  assert.ok(!HARDCODED_PALETTE_RE.test(auditErrorHtml), "SecurityAuditLogSection error HTML must have zero hardcoded palette classes");
-
-  const auditStaffHtml = renderAuditPopulated({ isStaff: true });
-  assert.equal(auditStaffHtml, "");
 });
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);

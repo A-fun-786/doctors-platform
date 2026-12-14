@@ -277,18 +277,15 @@ check("SuspendedDashboardView and 7 subdomain App Router pages use BRAND_CONFIG 
   assert.ok(staffResetSrc.includes("text-brand-700 uppercase tracking-wider"), "StaffResetPasswordForm clinic label must use text-brand-700");
 });
 
-check("SettingsTab ClinicSubdomainSection & SecurityAuditLogSection include rename modal & audit filters", () => {
+check("SettingsTab ClinicSubdomainSection includes rename modal and omits SecurityAuditLogSection UI", () => {
   const renameSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/ClinicSubdomainSection.tsx"), "utf8");
-  const auditSrc = fs.readFileSync(path.join(root, "components/dashboard/settings/SecurityAuditLogSection.tsx"), "utf8");
+  const settingsSrc = fs.readFileSync(path.join(root, "components/dashboard/SettingsTab.tsx"), "utf8");
   assert.ok(renameSrc.includes("checkTenantSlugAvailability"));
   assert.ok(renameSrc.includes("renameTenantSlug"));
   assert.ok(renameSrc.includes("This will change the User IDs of"));
   assert.ok(renameSrc.includes("availability.has_android_build"));
-  assert.ok(auditSrc.includes("getTenantAuditEvents"));
-  assert.ok(auditSrc.includes("Filter by actor type"));
-  assert.ok(auditSrc.includes("Filter by audit action"));
-  assert.ok(auditSrc.includes('value="doctor"'), "Audit actor filter must use backend actor_type='doctor'");
-  assert.ok(auditSrc.includes('"login_succeeded"') && auditSrc.includes('"staff_reset_code_issued"'), "Audit action filter must match backend action names");
+  assert.ok(!settingsSrc.includes("SecurityAuditLogSection"), "SettingsTab must not render SecurityAuditLogSection UI");
+  assert.ok(!fs.existsSync(path.join(root, "components/dashboard/settings/SecurityAuditLogSection.tsx")), "SecurityAuditLogSection.tsx must be removed");
 });
 
 check("OwnerInsightsPortal, handoff callers & STAFF_USERNAME_REGEX align with backend contracts", () => {

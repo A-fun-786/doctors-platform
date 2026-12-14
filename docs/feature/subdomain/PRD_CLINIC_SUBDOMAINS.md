@@ -54,7 +54,7 @@ Today every clinic is served from one domain (`gosmartclinic.com/dashboard`, `/l
 | D19 | Email links | Tenant-scoped transactional emails use `https://{slug}.gosmartclinic.com`; owner-account & billing emails use `gosmartclinic.com`. No third-party SMS/email for staff slug-rename alerts in v1. |
 | D20 | Data isolation | Shared tables + Postgres Row‑Level Security on `tenant_id` (`FORCE ROW LEVEL SECURITY`, fail-closed `NULLIF(current_setting('app.tenant_id', true), '')::uuid`, non-owner `app_user` role). |
 | D21 | Custom domains | Deferred to post‑v1 (no clinic gets a custom domain now; when added later, will serve public patient page only). |
-| D22 | v1 extras in scope | RLS isolation (CI Postgres suite), per‑tenant audit log, staging mirror `*.staging.gosmartclinic.com`, clean pre-launch data wipe (no legacy data migration). |
+| D22 | v1 extras in scope | RLS isolation (CI Postgres suite), silent per‑tenant DB audit log (`audit_events`; UI viewer deferred), staging mirror `*.staging.gosmartclinic.com`, clean pre-launch data wipe (no legacy data migration). |
 
 ---
 
@@ -106,7 +106,7 @@ flowchart LR
 | Log in on another clinic's subdomain | — | ❌ | ❌ | ❌ | — |
 | Google Sign‑In | — | ✅ | ❌ | ❌ | — |
 | Rename slug / manage custom domain | — | ✅ | ❌ | ❌ | — |
-| View tenant audit log | — | ✅ | ❌ | ❌ | — |
+| View tenant audit log in UI | — | ❌ *(Deferred; backend API & DB logging active)* | ❌ | ❌ | — |
 
 Existing RBAC inside the dashboard (owner vs staff doctor vs receptionist, see `AGENTS.md`) is unchanged.
 
@@ -243,7 +243,7 @@ Existing RBAC inside the dashboard (owner vs staff doctor vs receptionist, see `
 - **Dashboard UI updates (`{slug}.gosmartclinic.com/dashboard`):**
   - All clinic URL display/copy surfaces (Overview, Settings, `StaffResetCodeCard`) switch from `gosmartclinic.com/{slug}` to `https://{slug}.gosmartclinic.com`.
   - Owner-only **Insights** reverse-handoff link in `DashboardShell` and **Log out everywhere** (`FR-11`).
-  - **Slug Rename** and **Security / Audit Log** viewer live inside `SettingsTab` (owner-only).
+  - **Slug Rename** lives inside `SettingsTab` (owner-only). *(Security / Audit Log UI viewer is omitted from `SettingsTab` in v1; audit events remain recorded silently in the database.)*
 
 ### 5.7 Custom domains (Post‑v1 / Deferred)
 
@@ -251,7 +251,7 @@ Existing RBAC inside the dashboard (owner vs staff doctor vs receptionist, see `
 
 ### 5.8 Audit log
 
-**FR‑16** Per‑tenant append‑only `audit_events`: login success/failure, logout, handoff issue/redeem, password change/reset‑code issued, slug rename, custom domain changes, suspension/reactivation, staff create/deactivate, role changes. Fields: `tenant_id, actor_type, actor_id, action, ip, user_agent, metadata JSONB, created_at`. Owner can view/filter (date, actor, action, paginated) in `SettingsTab` (Security section). Retention 1 year (pruned via daily cleanup cron).
+**FR‑16** Per‑tenant append‑only `audit_events`: login success/failure, logout, handoff issue/redeem, password change/reset‑code issued, slug rename, custom domain changes, suspension/reactivation, staff create/deactivate, role changes. Fields: `tenant_id, actor_type, actor_id, action, ip, user_agent, metadata JSONB, created_at`. Retention 1 year (pruned via daily cleanup cron). Events are recorded silently in the database and exposed via the owner-only `GET /api/v1/tenant/audit-events` API (date, actor, action, paginated); the `SettingsTab` UI viewer was removed/deferred so clinic owners are not surfaced raw audit logs in v1.
 
 ### 5.9 Staging & Local Dev
 
@@ -419,7 +419,7 @@ erDiagram
 | GET | `/api/v1/owner/insights` | `scope=owner_portal`. Simple admin-overview KPIs, onboarding status, plan/service status. |
 | POST/PATCH | `/api/v1/owner/onboarding` | `scope=owner_portal`. Saves basic clinic info (name, location, phone, slug) from `/insights` tab and activates tenant. |
 | POST/DELETE | `/api/v1/tenant/custom-domain` | *(Post‑v1)* Owner. Vercel Domains API. |
-| GET | `/api/v1/tenant/audit-events` | Owner, paginated & filterable (date, actor, action). |
+| GET | `/api/v1/tenant/audit-events` | Owner, paginated & filterable (date, actor, action); retained in backend while UI viewer is hidden from `SettingsTab`. |
 | Changed | `/api/v1/auth/login` | Unified endpoint, host + tab/scope-aware: tenant-scoped staff/owner lookup on subdomains; owner-only on apex; format-only domain mismatch error; `scope` + `tenant_id` claims. |
 | Changed | `/api/v1/auth/google` | Main domain only; when initiated from a subdomain, verifies email belongs to that clinic's owner (no auto-register) before handoff. |
 | Changed | `/api/v1/auth/refresh`, `/auth/logout` | Enforces refresh token `(scope, tenant_id)` ↔ host match (revokes family on mismatch); owner logout revokes all families across both hosts + increments `token_version`. |
