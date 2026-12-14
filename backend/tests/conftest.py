@@ -18,6 +18,7 @@ from app.core.rate_limit import limiter
 from app.main import app
 from app.models.appointment import Appointment
 from app.models.base import Base
+from app.models.doctor import Doctor
 from app.models.idempotency import IdempotencyRecord
 from app.models.refresh_token import RefreshToken
 from app.models.schedule import Schedule
@@ -118,12 +119,11 @@ def _track_test_session_begin(session: Session, _transaction, _connection) -> No
     _record_session_bind(session)
 
 
-@event.listens_for(Session, "before_flush")
-def _populate_test_fixture_tenant_id(session: Session, _flush_context, _instances) -> None:
+def _ensure_test_fixture_tenants(session: Session) -> None:
     """
-    Backfill `tenant_id` on direct ORM test fixtures that instantiate child records
-    (StaffMember, Appointment, Schedule, IdempotencyRecord, EmailVerificationToken, RefreshToken)
-    without going through onboarding/auth services.
+    Backfill `tenant_id` and ensure backing `Tenant` rows exist on direct ORM test fixtures
+    that instantiate child records (StaffMember, Appointment, Schedule, IdempotencyRecord,
+    EmailVerificationToken, RefreshToken) without going through onboarding/auth services.
     """
     _record_session_bind(session)
     doctor_child_types = (
@@ -138,13 +138,48 @@ def _populate_test_fixture_tenant_id(session: Session, _flush_context, _instance
         for obj in session.new
         if isinstance(obj, Tenant) and obj.doctor_id is not None
     }
+    pending_by_tid: dict[uuid.UUID, Tenant] = {
+        obj.id: obj
+        for obj in session.new
+        if isinstance(obj, Tenant) and obj.id is not None
+    }
+    pending_doctors: set[uuid.UUID] = {
+        obj.id
+        for obj in session.new
+        if isinstance(obj, Doctor) and obj.id is not None
+    }
 
     with session.no_autoflush:
         for obj in list(session.new):
-            if isinstance(obj, doctor_child_types) and getattr(obj, "tenant_id", None) is None:
+            if isinstance(obj, doctor_child_types):
                 doc_id = getattr(obj, "doctor_id", None)
                 if doc_id is None:
                     continue
+                existing_tid = getattr(obj, "tenant_id", None)
+                if existing_tid is not None:
+                    tenant = pending_by_tid.get(existing_tid) or pending_by_doc.get(doc_id)
+                    if tenant is None:
+                        tenant = (
+                            session.query(Tenant)
+                            .filter((Tenant.id == existing_tid) | (Tenant.doctor_id == doc_id))
+                            .first()
+                        )
+                    if tenant is None:
+                        doc_exists = (doc_id in pending_doctors) or (
+                            session.query(Doctor.id).filter(Doctor.id == doc_id).first() is not None
+                        )
+                        if doc_exists:
+                            tenant = Tenant(
+                                id=existing_tid,
+                                doctor_id=doc_id,
+                                slug=f"test-{uuid.UUID(str(doc_id)).hex[:12]}",
+                                status="active",
+                            )
+                            session.add(tenant)
+                            pending_by_doc[doc_id] = tenant
+                            pending_by_tid[existing_tid] = tenant
+                    continue
+
                 tenant = pending_by_doc.get(doc_id)
                 if tenant is None:
                     tenant = session.query(Tenant).filter(Tenant.doctor_id == doc_id).first()
@@ -158,6 +193,7 @@ def _populate_test_fixture_tenant_id(session: Session, _flush_context, _instance
                     )
                     session.add(tenant)
                     pending_by_doc[doc_id] = tenant
+                    pending_by_tid[det_tid] = tenant
                 if tenant.id is None:
                     tenant.id = uuid.uuid4()
                 obj.tenant_id = tenant.id
@@ -174,6 +210,40 @@ def _populate_test_fixture_tenant_id(session: Session, _flush_context, _instance
                     st = session.query(StaffMember).filter(StaffMember.id == uid).first()
                     if st is not None and st.tenant_id is not None:
                         obj.tenant_id = st.tenant_id
+
+
+_real_session_flush = Session.flush
+
+
+def _test_session_flush(self: Session, objects=None) -> None:
+    """
+    Ensure `Doctor` and `Tenant` rows are flushed before child rows (`StaffMember`,
+    `Schedule`, `Appointment`, etc.) because child models reference `tenants.id` via
+    FK without an ORM `relationship()`, so UOW otherwise emits child inserts first.
+    """
+    if self.info.get("_in_test_flush_split"):
+        return _real_session_flush(self, objects)
+
+    _ensure_test_fixture_tenants(self)
+    new_doctors = [o for o in self.new if isinstance(o, Doctor)]
+    new_tenants = [o for o in self.new if isinstance(o, Tenant)]
+    has_other = any(not isinstance(o, (Doctor, Tenant)) for o in self.new)
+
+    if (new_doctors or new_tenants) and has_other:
+        self.info["_in_test_flush_split"] = True
+        try:
+            if new_doctors:
+                _real_session_flush(self, new_doctors)
+            if new_tenants:
+                _real_session_flush(self, new_tenants)
+            return _real_session_flush(self, objects)
+        finally:
+            self.info.pop("_in_test_flush_split", None)
+
+    return _real_session_flush(self, objects)
+
+
+Session.flush = _test_session_flush
 
 
 _real_create_access_token = security_mod.create_access_token
