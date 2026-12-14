@@ -54,6 +54,7 @@ def record_audit_event(
     db.add(evt)
     if commit:
         db.commit()
+        set_db_tenant_context(db, tenant_id)
         db.refresh(evt)
     return evt
 

@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
-from app.core.database import set_db_tenant_context
+from app.core.database import (
+    get_conflicting_staff_usernames_for_host,
+    set_db_tenant_context,
+)
 from app.core.slugs import (
     is_slug_available,
     purge_expired_domain_reservations_for_host,
@@ -235,15 +238,8 @@ def rename_tenant_slug(
         .all()
     )
 
-    taken_usernames: Set[str] = set(
-        row[0]
-        for row in db.query(func.lower(StaffMember.username))
-        .filter(
-            StaffMember.tenant_id != tenant.id,
-            StaffMember.username.isnot(None),
-        )
-        .all()
-        if row[0]
+    taken_usernames: Set[str] = get_conflicting_staff_usernames_for_host(
+        db, tenant.id, new_host
     )
 
     rewrites: List[StaffUsernameRewriteItem] = []

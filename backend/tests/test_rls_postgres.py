@@ -4,12 +4,21 @@ import os
 import time as py_time
 import uuid
 
+from fastapi.security import HTTPAuthorizationCredentials
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
+from starlette.requests import Request
 
-from app.core.database import set_db_tenant_context
+from app.api.deps import get_current_doctor
+from app.core.database import (
+    get_conflicting_staff_usernames_for_host,
+    set_db_tenant_context,
+    staff_login_email_exists,
+)
+from app.core.security import create_access_token, hash_refresh_token
+from app.services.auth_service import AuthService
 from app.models.appointment import Appointment
 from app.models.audit_event import AuditEvent
 from app.models.doctor import Doctor
@@ -57,8 +66,32 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
         ])
         admin_db.flush()
         admin_db.add_all([
-            StaffMember(id=staff_a_id, doctor_id=doc_a_id, tenant_id=ten_a_id, full_name="Staff A", role="Doctor", status="active"),
-            StaffMember(id=staff_b_id, doctor_id=doc_b_id, tenant_id=ten_b_id, full_name="Staff B", role="Doctor", status="active"),
+            StaffMember(
+                id=staff_a_id,
+                doctor_id=doc_a_id,
+                tenant_id=ten_a_id,
+                full_name="Staff A",
+                role="Doctor",
+                status="active",
+                can_login=True,
+                email=f"staff-a-{staff_a_id.hex[:6]}@clinic.com",
+                username=f"priya@rls-target-{ten_a_id.hex[:6]}.gosmartclinic.com",
+                token_version=1,
+            ),
+            StaffMember(
+                id=staff_b_id,
+                doctor_id=doc_b_id,
+                tenant_id=ten_b_id,
+                full_name="Staff B",
+                role="Doctor",
+                status="active",
+                can_login=True,
+                email=f"staff-b-{staff_b_id.hex[:6]}@clinic.com",
+                username=f"priya@rls-target-{ten_a_id.hex[:6]}.gosmartclinic.com"
+                if False
+                else f"alex@rls-b-{ten_b_id.hex[:6]}.gosmartclinic.com",
+                token_version=1,
+            ),
             Schedule(doctor_id=doc_a_id, tenant_id=ten_a_id, date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(12, 0), type="AVAILABLE"),
             Schedule(doctor_id=doc_b_id, tenant_id=ten_b_id, date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(12, 0), type="AVAILABLE"),
             Appointment(doctor_id=doc_a_id, tenant_id=ten_a_id, staff_id=staff_a_id, patient_name="Pat A", date=date(2026, 12, 20), start_time=time(9, 0), end_time=time(9, 30), status="BOOKED"),
@@ -132,6 +165,75 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation():
             app_db.execute(text("SELECT id FROM appointments WHERE tenant_id = :tid"), {"tid": str(ten_a_id)}).fetchall()
         elapsed_ms = (py_time.perf_counter() - t0) * 1000.0
         assert elapsed_ms < 1000.0
+        app_db.rollback()
+
+        # 8. Cross-tenant SECURITY DEFINER email-shadowing helper works under NOBYPASSRLS
+        staff_a_email = f"staff-a-{staff_a_id.hex[:6]}@clinic.com"
+        assert staff_login_email_exists(app_db, staff_a_email.upper()) is True
+        assert staff_login_email_exists(app_db, staff_a_email, exclude_staff_id=staff_a_id) is False
+        assert staff_login_email_exists(app_db, f"missing-{staff_a_id.hex[:6]}@clinic.com") is False
+        app_db.rollback()
+
+        # 9. Cross-tenant SECURITY DEFINER username collision helper sees foreign tenant host
+        set_db_tenant_context(app_db, ten_a_id)
+        b_host = f"rls-b-{ten_b_id.hex[:6]}.gosmartclinic.com"
+        conflicts = get_conflicting_staff_usernames_for_host(app_db, ten_a_id, b_host)
+        assert f"alex@{b_host}" in conflicts
+        app_db.rollback()
+
+        # 10. get_current_doctor binds app.tenant_id before querying StaffMember under app_user
+        staff_jwt = create_access_token(
+            subject=str(staff_a_id),
+            token_version=1,
+            tenant_id=str(ten_a_id),
+            scope="tenant",
+            claims={
+                "user_type": "staff",
+                "staff_id": str(staff_a_id),
+                "doctor_id": str(doc_a_id),
+                "token_version": 1,
+            },
+        )
+        fake_req = Request({
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/auth/me",
+            "headers": [],
+            "query_string": b"",
+            "client": ("127.0.0.1", 12345),
+        })
+        resolved_doc = get_current_doctor(
+            request=fake_req,
+            credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=staff_jwt),
+            db=app_db,
+        )
+        assert resolved_doc.id == doc_a_id
+        assert resolved_doc._staff_id == staff_a_id
+        app_db.rollback()
+
+        # 11. refresh_session binds app.tenant_id before querying StaffMember and post-commit reload
+        raw_staff_rt = f"rt_{uuid.uuid4().hex}"
+        admin_rt_db = AdminSession()
+        try:
+            admin_rt_db.add(
+                RefreshToken(
+                    user_id=staff_a_id,
+                    tenant_id=ten_a_id,
+                    scope="tenant",
+                    user_type="staff",
+                    token_hash=hash_refresh_token(raw_staff_rt),
+                    family_id=uuid.uuid4(),
+                    token_version=1,
+                    expires_at=now + timedelta(days=7),
+                )
+            )
+            admin_rt_db.commit()
+        finally:
+            admin_rt_db.close()
+
+        refreshed = AuthService.refresh_session(app_db, raw_staff_rt, host_ctx=None, request=None)
+        assert refreshed.access_token
+        assert refreshed.doctor.staff_id == staff_a_id
         app_db.rollback()
     finally:
         app_db.close()

@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.database import set_db_tenant_context, staff_login_email_exists
 from app.core.logging import get_logger
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
@@ -251,15 +252,7 @@ class StaffService:
 
         # Validate email uniqueness against any active login-enabled staff account or doctor
         if email:
-            existing_staff = self.db.scalar(
-                select(StaffMember).where(
-                    and_(
-                        func.lower(StaffMember.email) == email,
-                        StaffMember.can_login.is_(True),
-                    )
-                )
-            )
-            if existing_staff:
+            if staff_login_email_exists(self.db, email):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="A staff member with this login email already exists",
@@ -309,8 +302,11 @@ class StaffService:
                     "can_login": staff.can_login,
                 },
             )
+        tenant_id_for_rls = tenant.id if tenant is not None else None
         try:
             self.db.commit()
+            if tenant_id_for_rls is not None:
+                set_db_tenant_context(self.db, tenant_id_for_rls)
             self.db.refresh(staff)
         except IntegrityError as exc:
             self.db.rollback()
@@ -322,6 +318,8 @@ class StaffService:
                 self.db.add(staff)
                 try:
                     self.db.commit()
+                    if tenant_id_for_rls is not None:
+                        set_db_tenant_context(self.db, tenant_id_for_rls)
                     self.db.refresh(staff)
                     return staff
                 except IntegrityError as retry_exc:
@@ -417,16 +415,7 @@ class StaffService:
                 else None
             )
             if norm_email:
-                existing_email_staff = self.db.scalar(
-                    select(StaffMember).where(
-                        and_(
-                            func.lower(StaffMember.email) == norm_email,
-                            StaffMember.id != staff.id,
-                            StaffMember.can_login.is_(True),
-                        )
-                    )
-                )
-                if existing_email_staff:
+                if staff_login_email_exists(self.db, norm_email, exclude_staff_id=staff.id):
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="A staff member with this login email already exists",
@@ -482,8 +471,11 @@ class StaffService:
                     },
                 )
 
+        tenant_id_for_rls = tenant.id if tenant is not None else staff.tenant_id
         try:
             self.db.commit()
+            if tenant_id_for_rls is not None:
+                set_db_tenant_context(self.db, tenant_id_for_rls)
             self.db.refresh(staff)
         except IntegrityError as exc:
             self.db.rollback()

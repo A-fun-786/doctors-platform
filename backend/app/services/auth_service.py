@@ -244,6 +244,9 @@ def _build_staff_auth_response(
     now: Optional[datetime] = None,
 ) -> AuthResponse:
     """Build AuthResponse for staff with tenant-scoped Bearer JWT, short-lived cookie JWT, and refresh token."""
+    # Re-bind transaction-local RLS context in case the caller committed right before calling this
+    # helper (which expires `staff` and triggers a post-commit reload on `staff_members`).
+    db_module.set_db_tenant_context(db, tenant.id)
     staff_tv = int(staff.token_version or 1)
     claims = {
         "doctor_id": str(clinic_doctor.id),
@@ -751,11 +754,7 @@ class AuthService:
             db.refresh(tenant)
         else:
             # Guard against shadowing existing login-enabled staff email (Issue #36)
-            conflicting_staff = db.query(StaffMember).filter(
-                func.lower(StaffMember.email) == email.lower(),
-                StaffMember.can_login.is_(True),
-            ).first()
-            if conflicting_staff:
+            if db_module.staff_login_email_exists(db, email):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="This Google account is registered as a clinic staff member. Please sign in via the Staff portal using your clinic User ID and password.",
@@ -834,7 +833,7 @@ class AuthService:
                 auth_res.handoff_code = code
                 auth_res.redirect_url = redirect_url
             else:
-                auth_res.redirect_url = f"{apex_base_url()}/insights"
+                auth_res.redirect_url = f"{apex_base_url()}/portal"
 
         return auth_res
 
@@ -912,11 +911,7 @@ class AuthService:
                 )
 
         # Guard against shadowing existing login-enabled staff email (Issue #36)
-        conflicting_staff = db.query(StaffMember).filter(
-            func.lower(StaffMember.email) == email.lower(),
-            StaffMember.can_login.is_(True),
-        ).first()
-        if conflicting_staff:
+        if db_module.staff_login_email_exists(db, email):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="An account with this email address already exists as a clinic staff member. Please sign in via the Staff portal or contact your clinic administrator.",
@@ -1457,8 +1452,8 @@ class AuthService:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={
                         "code": "CLINIC_SUSPENDED_OWNER",
-                        "message": "This clinic workspace is currently suspended. Manage your account in GoSmartClinic Insights.",
-                        "redirect_url": f"{apex_base_url(cfg)}/insights",
+                        "message": "This clinic workspace is currently suspended. Manage your account in GoSmartClinic Owner Portal.",
+                        "redirect_url": f"{apex_base_url(cfg)}/portal",
                     },
                 )
 
@@ -2388,6 +2383,7 @@ class AuthService:
                 metadata={"method": "self_service"},
             )
             db.commit()
+            db_module.set_db_tenant_context(db, tenant.id)
             db.refresh(staff)
 
             return _build_staff_auth_response(
@@ -2481,6 +2477,7 @@ class AuthService:
             )
 
         if host_tenant is not None:
+            db_module.set_db_tenant_context(db, host_tenant.id)
             expected_dom = cfg.tenant_hostname(host_tenant.slug)
             if norm_username.count("@") != 1 or norm_username.split("@", 1)[1] != expected_dom:
                 raise HTTPException(
@@ -2814,6 +2811,7 @@ class AuthService:
             )
 
         if rt.user_type == "staff":
+            db_module.set_db_tenant_context(db, rt.tenant_id)
             staff = (
                 db.query(StaffMember)
                 .options(joinedload(StaffMember.doctor).joinedload(Doctor.tenant))
@@ -2977,6 +2975,8 @@ class AuthService:
             return
 
         if user_type == "staff":
+            if tenant_id is not None:
+                db_module.set_db_tenant_context(db, tenant_id)
             if family_id is not None:
                 db.query(RefreshToken).filter(
                     RefreshToken.family_id == family_id,

@@ -9,7 +9,7 @@ from app.api.deps import get_current_doctor, require_doctor_owner, resolve_host_
 from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
 from app.core.csrf import validate_cookie_csrf
-from app.core.database import get_db
+from app.core.database import get_db, set_db_tenant_context
 from app.core.host_context import HostContext
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -332,7 +332,7 @@ def create_owner_handoff(
     db: Session = Depends(get_db),
 ) -> HandoffCreateResponse:
     """
-    Mint a 60s single-use handoff code between apex `/insights` (`owner_portal`)
+    Mint a 60s single-use handoff code between apex `/portal` (`owner_portal`)
     and `{slug}.{TENANT_BASE_DOMAIN}/dashboard` (`tenant`).
     """
     tenant = current_doctor.tenant
@@ -544,8 +544,10 @@ def save_user_avatar(
     file_url = storage.get_url(storage_path)
 
     if is_staff:
+        staff_tenant_id = getattr(current_doctor, "_jwt_tenant_id", None) or staff.tenant_id
         staff.avatar_url = storage_path
         db.commit()
+        set_db_tenant_context(db, staff_tenant_id)
         db.refresh(staff)
     else:
         current_doctor.avatar_url = storage_path
@@ -597,8 +599,10 @@ def remove_my_avatar(
     """Clear only the authenticated user's own avatar_url."""
     if getattr(current_doctor, "_is_staff", False):
         staff = current_doctor._current_staff
+        staff_tenant_id = getattr(current_doctor, "_jwt_tenant_id", None) or staff.tenant_id
         staff.avatar_url = None
         db.commit()
+        set_db_tenant_context(db, staff_tenant_id)
         db.refresh(staff)
     else:
         current_doctor.avatar_url = None

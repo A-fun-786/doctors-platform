@@ -133,6 +133,10 @@ def get_current_doctor(
         if jwt_scope != "tenant":
             raise credentials_exception
 
+        # Bind transaction-local Postgres RLS context from the validated JWT/host tenant_id
+        # BEFORE querying staff_members so NOBYPASSRLS roles pass FORCE ROW LEVEL SECURITY.
+        set_db_tenant_context(db, jwt_tenant_uuid)
+
         staff = (
             db.query(StaffMember)
             .options(joinedload(StaffMember.doctor).joinedload(Doctor.tenant))
@@ -294,7 +298,7 @@ def require_owner_portal_scope(
     if host_ctx.is_proxied and not host_ctx.is_apex:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Owner insights endpoints are only available on the main domain.",
+            detail="Owner portal endpoints are only available on the main domain.",
         )
     if getattr(current_doctor, "_is_staff", False):
         raise HTTPException(
