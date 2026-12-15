@@ -7,7 +7,7 @@ This document summarizes the dashboard navigation menu and Settings tab UI struc
 The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
 
 - **Clinic Workspace Header (`ClinicHeaderBrand`):**
-  - Mobile top bar, desktop top bar, and mobile slide-out drawer header render `<ClinicHeaderBrand />` displaying the clinic logo (`clinicLogo` with `DEFAULT_CLINIC_LOGO` fallback and `handleClinicLogoError`) and `clinicName`. Clicking the header brand navigates directly to `overview`.
+  - Mobile top bar and desktop top bar render `<ClinicHeaderBrand />` displaying the clinic logo (`clinicLogo` with `DEFAULT_CLINIC_LOGO` fallback and `handleClinicLogoError`) and `clinicName`. Clicking the header brand navigates directly to `overview`.
 - **Desktop Sidebar (`desktopNavItems`):**
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
@@ -16,7 +16,8 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
   - `Android App` (`android`) — shown when `enableAndroidBuild && !isStaff`
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Replaces a persistent mobile bottom bar so `<main>` keeps full vertical height (`pt-[72px] md:pt-20 pr-1 pb-8`) on narrow viewports.
-  - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, and a clickable personal profile card navigating to `profile`.
+  - Renders a compact `MENU` header bar with close (`X`) button, followed by a clinic & doctor identity block featuring the rounded-square clinic logo (`bg-brand-700` for `DEFAULT_CLINIC_LOGO`, bordered card for custom logos) with active dot, `clinicName`, and `formattedDoctorName` (clicking navigates to `profile`), an external clinic subdomain link pill (`buildClinicSubdomainUrl`), and a role badge (`Clinic Admin` or staff role) alongside practice status (`Practice Active` / `Setup Pending` / `Practice Suspended`).
+  - Includes all `desktopNavItems` (with `bg-brand-50 text-brand-700` active pill styling), `Android App` (`android`) when `enableAndroidBuild && !isStaff`, an `Owner Portal` action for clinic owners, and a rose-bordered `Sign Out` button (`border-rose-200`).
 - **Overview Snapshot (`components/dashboard/OverviewTab.tsx`):**
   - Displays a simplified `bg-brand-700` welcome banner, a **Today's Snapshot** KPI section (`<MobileCarousel snapAlign="start" />` on `< md`, 3-column grid on `md+`), **Today's Appointments**, and Quick Actions.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**

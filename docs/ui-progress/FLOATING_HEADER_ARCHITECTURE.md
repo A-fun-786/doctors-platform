@@ -64,8 +64,8 @@ Both the marketing homepage ([`components/landing/Navbar.tsx`](../../components/
 - **Positioning**: `fixed top-0 left-0 right-0 z-40 w-full` (Dashboard) / `sticky top-0 z-50 w-full` (Landing).
 - **Surface**: `bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs`.
 - **Height**: Mobile `h-14` (56px), Desktop `h-16` (64px).
-- **Clinic Header Identity (`ClinicHeaderBrand`)**: Mobile top bar, desktop top bar, and mobile drawer header display the active clinic logo (`DEFAULT_CLINIC_LOGO` fallback with `handleClinicLogoError`) and `clinicName`, clicking through to the `overview` tab.
-- **Mobile Navigation**: Uses the top hamburger button + slide-out drawer rather than a fixed bottom bar, reclaiming full bottom vertical height (`pb-8`).
+- **Clinic Header Identity (`ClinicHeaderBrand`)**: Mobile and desktop top bars display the active clinic logo (`DEFAULT_CLINIC_LOGO` fallback with `handleClinicLogoError`) and `clinicName`, clicking through to the `overview` tab.
+- **Mobile Navigation**: Uses the top hamburger button + slide-out drawer (with `MENU` header, clinic/doctor identity block, public subdomain link pill, role/practice status row, `navItems`, and rose-bordered `Sign Out` footer) rather than a fixed bottom bar, reclaiming full bottom vertical height (`pb-8`).
 - **Physical Content Flow**: Content within `<main>` passes physically underneath the header. The top padding on `<main>` (`pt-[72px] md:pt-20` / 72px mobile, 80px desktop) offsets the header height with breathing margin, so elements are never occluded on initial load.
 
 ---
