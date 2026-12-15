@@ -145,3 +145,9 @@ body {
 .animate-stat-lr:hover {
   animation-play-state: paused;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-stat-lr {
+    animation: none;
+  }
+}

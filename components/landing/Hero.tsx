@@ -126,6 +126,9 @@ export default function Hero() {
     <>
       {/* Desktop & Tablet Hero: Website Screen Show Gallery */}
       <section className="hidden md:block bg-hospital-card border-b border-hospital-border">
+        <h1 className="sr-only">
+          {BRAND_CONFIG.name} — {BRAND_CONFIG.tagline}
+        </h1>
         <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-10 flex flex-col gap-4 lg:gap-5">
           {/* Horizontal Scroll-Snap Gallery Track (Single Screen View) */}
           <div className="relative">
@@ -206,17 +209,16 @@ export default function Hero() {
           </div>
 
           {/* Centered Gallery Scroll Dots */}
-          <div className="flex items-center justify-center gap-2" role="tablist" aria-label="Gallery slide indicators">
+          <div className="flex items-center justify-center gap-2" role="group" aria-label="Gallery slide indicators">
             {GALLERY_SLIDES.map((slide, i) => {
               const active = i === currentSlide;
               return (
                 <button
                   key={slide.badge}
                   type="button"
-                  role="tab"
                   onClick={() => scrollToSlide(i)}
                   aria-label={`Show screen ${i + 1}`}
-                  aria-selected={active}
+                  aria-current={active ? "true" : undefined}
                   className={
                     active
                       ? "h-2 w-6 rounded-full bg-brand-700 transition-all duration-150 ease-out"

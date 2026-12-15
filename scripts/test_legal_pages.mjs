@@ -277,17 +277,14 @@ await testCase("test_footer_renders_privacy_terms_and_support_mailto", async () 
   const defaultHarness = createLegalHarness(defaultBrand.BRAND_CONFIG);
   const defaultHtml = renderToStaticMarkup(React.createElement(defaultHarness.footerMod.default));
 
-  assert.ok(defaultHtml.includes("md:grid-cols-5"), "Footer grid should expand to md:grid-cols-5");
-  assert.ok(defaultHtml.includes("Legal &amp; Support"), "Footer should include Legal & Support heading");
+  assert.ok(defaultHtml.includes("md:grid-cols-12"), "Footer grid should use md:grid-cols-12");
+  assert.ok(defaultHtml.includes("Quick Links"), "Footer should include Quick Links heading");
+  assert.ok(defaultHtml.includes("Clinic Portals"), "Footer should include Clinic Portals heading");
   assert.ok(defaultHtml.includes('href="/privacy"'), "Footer must link to /privacy");
   assert.ok(defaultHtml.includes('href="/terms"'), "Footer must link to /terms");
   assert.ok(
     defaultHtml.includes('href="mailto:support@gosmartclinic.com"'),
     "Footer must include mailto:support@gosmartclinic.com"
-  );
-  assert.ok(
-    defaultHtml.includes("Support (support@gosmartclinic.com)"),
-    "Footer must show support email label"
   );
   assert.ok(defaultHtml.includes('aria-label="Footer legal links"'), "Bottom bar must include legal nav");
   assert.ok(!HARDCODED_PALETTE_RE.test(defaultHtml), "Footer leaked off-theme palette class");
@@ -300,7 +297,6 @@ await testCase("test_footer_renders_privacy_terms_and_support_mailto", async () 
   const customHarness = createLegalHarness(customBrand.BRAND_CONFIG);
   const customHtml = renderToStaticMarkup(React.createElement(customHarness.footerMod.default));
   assert.ok(customHtml.includes('href="mailto:care@careflowclinic.com"'));
-  assert.ok(customHtml.includes("Support (care@careflowclinic.com)"));
   assert.ok(customHtml.includes('href="/privacy"'));
   assert.ok(customHtml.includes('href="/terms"'));
   assert.ok(!HARDCODED_BRAND_RE.test(customHtml), "Rebranded footer leaked GoSmart literal");

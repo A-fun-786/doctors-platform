@@ -138,7 +138,7 @@ export default function Footer() {
           <span className="text-xs font-semibold text-slate-300">
             {BRAND_CONFIG.copyright()}
           </span>
-          <div className="flex items-center gap-3">
+          <nav aria-label="Footer legal links" className="flex items-center gap-3">
             <Link
               href="/terms"
               className="text-xs font-semibold text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
@@ -163,7 +163,7 @@ export default function Footer() {
             >
               Contact
             </a>
-          </div>
+          </nav>
         </div>
       </div>
     </footer>
