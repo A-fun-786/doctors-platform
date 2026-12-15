@@ -146,8 +146,26 @@ body {
   animation-play-state: paused;
 }
 
+@keyframes stat-row-lr {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(calc(-100% + 100cqw));
+  }
+}
+
+.animate-stat-row {
+  animation: stat-row-lr 7s ease-in-out infinite alternate;
+}
+
+.animate-stat-row:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-stat-lr {
+  .animate-stat-lr,
+  .animate-stat-row {
     animation: none;
   }
 }

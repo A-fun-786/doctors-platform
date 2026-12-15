@@ -7,6 +7,7 @@ import {
   Pill,
   ReceiptText,
 } from "lucide-react";
+import MobileCarousel from "@/components/landing/MobileCarousel";
 
 interface FeatureItem {
   icon: typeof ReceiptText;
@@ -58,10 +59,10 @@ const features: FeatureItem[] = [
 
 export default function Features() {
   return (
-    <section id="features" className="py-16 bg-hospital-surface">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col gap-10">
+    <section id="features" className="py-10 md:py-16 bg-hospital-surface">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col gap-6 md:gap-10">
         {/* Centered Section Header */}
-        <div className="flex flex-col items-center text-center gap-3 max-w-4xl mx-auto">
+        <div className="flex flex-col items-center text-center gap-2 md:gap-3 max-w-4xl mx-auto">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-700/30 bg-brand-100/50 text-brand-800 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
             <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Simple &amp; Powerful Tools</span>
@@ -74,8 +75,55 @@ export default function Features() {
           </p>
         </div>
 
-        {/* Asymmetric 2 + 3 Bento Grid on Desktop */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Mobile Horizontal Carousel */}
+        <div className="md:hidden">
+          <MobileCarousel
+            itemCount={features.length}
+            ariaLabel="Clinic management features"
+            dotsAriaLabel="Features slides"
+            itemLabelPrefix="Feature"
+          >
+            {features.map((feature, index) => {
+              const Icon = feature.icon;
+              const isHighlighted = index === 3;
+              const cleanBadge = feature.badge.replace(/^\d+\s*•\s*/, "");
+              return (
+                <article
+                  key={feature.title}
+                  className={`w-80 shrink-0 snap-center rounded-2xl bg-hospital-card p-4 flex flex-col gap-2 ${
+                    isHighlighted
+                      ? "border-2 border-brand-700"
+                      : "border border-hospital-border"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isHighlighted
+                          ? "bg-brand-700 text-white"
+                          : "bg-brand-100 text-brand-800"
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <span className="rounded-full border border-brand-700/25 bg-brand-100/40 text-brand-800 px-3 py-0.5 text-[11px] font-semibold">
+                      {cleanBadge}
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-bold text-hospital-textMain">
+                    {feature.title}
+                  </h3>
+                  <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
+                    {feature.description}
+                  </p>
+                </article>
+              );
+            })}
+          </MobileCarousel>
+        </div>
+
+        {/* Asymmetric 2 + 3 Bento Grid on Tablet/Desktop */}
+        <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-12 gap-4 items-stretch">
           {features.map((feature, index) => {
             const Icon = feature.icon;
             const isWide = index < 2;

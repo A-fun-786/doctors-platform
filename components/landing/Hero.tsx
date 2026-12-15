@@ -5,7 +5,6 @@ import Link from "next/link";
 import Image from "next/image";
 import {
   ArrowRight,
-  Building2,
   Calendar,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,7 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { BRAND_CONFIG } from "@/config/brand.config";
+import MobileCarousel from "@/components/landing/MobileCarousel";
 
 interface GallerySlide {
   badge: string;
@@ -254,131 +254,69 @@ export default function Hero() {
         </div>
       </section>
 
-      {/* Mobile Hero (Preserved) */}
-      <section className="md:hidden relative overflow-hidden pt-12 pb-20 bg-gradient-to-b from-brand-50/50 via-hospital-surface/20 to-white">
-        <div
-          className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[450px] bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-brand-200/35 via-brand-100/20 to-transparent pointer-events-none -z-10"
-          aria-hidden="true"
-        />
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="grid grid-cols-1 gap-12 items-center">
-            <div className="space-y-6 text-center">
-              <h1 className="text-4xl sm:text-5xl font-extrabold text-hospital-textMain tracking-tight leading-[1.15]">
-                Empower Your Clinic with a Branded{" "}
-                <span className="bg-gradient-to-r from-brand-600 via-brand-700 to-brand-800 bg-clip-text text-transparent">
-                  Digital Operating System.
-                </span>
-              </h1>
-
-              <p className="text-lg sm:text-xl text-hospital-textMuted max-w-2xl mx-auto leading-relaxed">
-                Manage doctor schedules, book patient appointments, handle bills, and share lab reports—all from one simple place.
-              </p>
-
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
-                <Link
-                  href="/register"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-md shadow-brand-600/25 hover:shadow-lg hover:shadow-brand-600/35 transition-all text-base"
-                >
-                  <span>Get Started</span>
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-                <a
-                  href="#features"
-                  className="w-full sm:w-auto inline-flex items-center justify-center px-6 py-3.5 rounded-lg bg-white hover:bg-brand-50/40 text-hospital-textMuted hover:text-brand-800 font-semibold border border-hospital-borderDark hover:border-brand-200 shadow-sm transition-all text-base"
-                >
-                  Explore Features
-                </a>
-              </div>
-            </div>
-
-            <div className="relative">
-              <div className="relative mx-auto max-w-md">
-                <div className="absolute -inset-1.5 bg-gradient-to-r from-brand-200/70 via-brand-100/50 to-brand-100/60 rounded-2xl blur-xl opacity-80 -z-10" />
-                <div className="bg-white rounded-xl border border-hospital-border shadow-xl overflow-hidden transition-transform duration-300">
-                  <div className="bg-slate-100/80 px-3.5 py-2.5 border-b border-hospital-border flex items-center justify-between">
-                    <div className="flex items-center space-x-1.5">
-                      <div className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                      <div className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                      <div className="w-2.5 h-2.5 rounded-full bg-slate-300" />
-                    </div>
-                    <div className="bg-white px-3 py-0.5 rounded text-[11px] text-hospital-textSubtle font-mono flex items-center gap-1 border border-hospital-border">
-                      <Globe className="w-3 h-3 text-brand-600" />
-                      <span>carewellpolyclinic.{BRAND_CONFIG.domain}</span>
-                    </div>
-                    <div className="w-6" />
-                  </div>
-
-                  <div className="p-4 bg-white space-y-3">
-                    <div className="flex items-start justify-between border-b border-slate-100 pb-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-10 h-10 rounded-lg bg-brand-600 text-white flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
-                          <Building2 className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <h4 className="text-xs font-bold text-hospital-textMain truncate">
-                              CareWell Polyclinic &amp; Diagnostics
-                            </h4>
-                            <span className="text-[9px] font-semibold bg-brand-50 text-brand-700 border border-brand-200 px-1 py-0.2 rounded">
-                              Verified
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-hospital-textSubtle">
-                            14 On-Duty Doctors &middot; Open Daily 8 AM - 9 PM
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="p-2 rounded-lg bg-hospital-surface border border-slate-100 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 font-bold text-[10px] flex items-center justify-center">
-                            SJ
-                          </div>
-                          <div>
-                            <p className="font-semibold text-hospital-textMain text-[11px]">Dr. Sarah Johnson</p>
-                            <p className="text-[10px] text-brand-600">Cardiology &middot; Slot: 3:00 PM</p>
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
-                          Available
-                        </span>
-                      </div>
-
-                      <div className="p-2 rounded-lg bg-hospital-surface border border-slate-100 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 font-bold text-[10px] flex items-center justify-center">
-                            AR
-                          </div>
-                          <div>
-                            <p className="font-semibold text-hospital-textMain text-[11px]">Dr. Alex Rivera</p>
-                            <p className="text-[10px] text-brand-600">Pediatrics &middot; Slot: 4:30 PM</p>
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
-                          Available
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] text-center">
-                      <div className="p-1 rounded bg-hospital-surface border border-slate-100 font-medium text-hospital-textMuted">
-                        Patient Queue
-                      </div>
-                      <div className="p-1 rounded bg-hospital-surface border border-slate-100 font-medium text-hospital-textMuted">
-                        Lab Tests
-                      </div>
-                      <div className="p-1 rounded bg-hospital-surface border border-slate-100 font-medium text-hospital-textMuted">
-                        Pharmacy
-                      </div>
-                    </div>
-                  </div>
+      {/* Mobile Hero: Website Screen Gallery Scroll View */}
+      <section className="md:hidden bg-hospital-card border-b border-hospital-border px-4 py-6 flex flex-col gap-4">
+        <MobileCarousel
+          itemCount={GALLERY_SLIDES.length}
+          ariaLabel={`${BRAND_CONFIG.name} website screens gallery`}
+          dotsAriaLabel="Website screen slides"
+          itemLabelPrefix="Screen"
+          trackClassName="flex overflow-x-auto snap-x snap-mandatory no-scrollbar rounded-2xl border border-hospital-border"
+        >
+          {GALLERY_SLIDES.map((slide, index) => (
+            <figure
+              key={slide.badge}
+              className="w-full shrink-0 snap-center bg-hospital-surface flex flex-col"
+            >
+              <div className="bg-slate-100 border-b border-hospital-border px-3 py-1.5 flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1" aria-hidden="true">
+                  <span className="w-2 h-2 rounded-full bg-hospital-textSubtle/40" />
+                  <span className="w-2 h-2 rounded-full bg-hospital-textSubtle/40" />
+                  <span className="w-2 h-2 rounded-full bg-hospital-textSubtle/40" />
                 </div>
+                <span className="text-[11px] font-semibold text-hospital-textMuted truncate">
+                  {slide.url}
+                </span>
+                <span className="rounded-full bg-brand-100 text-brand-800 px-2 py-0.5 text-[11px] font-semibold shrink-0">
+                  {slide.badge.split(" ")[0]}
+                </span>
               </div>
-            </div>
-          </div>
+
+              <Image
+                src={slide.imageSrc}
+                alt={slide.imageAlt}
+                width={slide.width}
+                height={slide.height}
+                priority={index === 0}
+                className="w-full aspect-video object-cover object-top block"
+              />
+
+              <figcaption className="bg-hospital-card border-t border-hospital-border px-3 py-2 flex flex-col gap-0.5">
+                <span className="text-[15px] font-semibold text-hospital-textMain">
+                  {slide.title}
+                </span>
+                <span className="text-xs text-hospital-textMuted">
+                  {slide.subtitle}
+                </span>
+              </figcaption>
+            </figure>
+          ))}
+        </MobileCarousel>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Link
+            href="/register"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white py-3 px-3 text-sm font-semibold transition-colors duration-150 ease-out"
+          >
+            <span>Get Started</span>
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          </Link>
+          <a
+            href="#features"
+            className="inline-flex items-center justify-center rounded-xl border border-hospital-border bg-hospital-card text-hospital-textMain py-3 px-3 text-sm font-semibold hover:bg-hospital-surface transition-colors duration-150 ease-out"
+          >
+            Explore Features
+          </a>
         </div>
       </section>
     </>

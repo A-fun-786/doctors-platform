@@ -87,48 +87,49 @@ export default function Footer() {
           </svg>
         </div>
 
-        {/* Quick Links Column */}
-        <div className="md:col-span-3 flex flex-col gap-2">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-1 h-4 rounded-full bg-brand-400" />
-            <span className="text-[15px] font-semibold text-slate-50">
-              Quick Links
-            </span>
+        {/* Quick Links & Clinic Portals (2-column grid on mobile, 7 cols on desktop) */}
+        <div className="md:col-span-7 grid grid-cols-2 gap-6 items-start">
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="w-1 h-4 rounded-full bg-brand-400" />
+              <span className="text-[15px] font-semibold text-slate-50">
+                Quick Links
+              </span>
+            </div>
+            {quickLinks.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="inline-flex items-center gap-1 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              >
+                <ChevronRight className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
+                <span>{link.label}</span>
+              </Link>
+            ))}
           </div>
-          {quickLinks.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className="inline-flex items-center gap-1 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
-            >
-              <ChevronRight className="w-4 h-4 text-brand-400" aria-hidden="true" />
-              <span>{link.label}</span>
-            </Link>
-          ))}
-        </div>
 
-        {/* Clinic Portals Column */}
-        <div className="md:col-span-4 flex flex-col gap-2">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="w-1 h-4 rounded-full bg-brand-400" />
-            <span className="text-[15px] font-semibold text-slate-50">
-              Clinic Portals
-            </span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="w-1 h-4 rounded-full bg-brand-400" />
+              <span className="text-[15px] font-semibold text-slate-50">
+                Clinic Portals
+              </span>
+            </div>
+            <Link
+              href="/register"
+              className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+            >
+              <ShieldPlus className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
+              <span>Clinic Registration</span>
+            </Link>
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+            >
+              <LogIn className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
+              <span>Clinic Login</span>
+            </Link>
           </div>
-          <Link
-            href="/register"
-            className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
-          >
-            <ShieldPlus className="w-4 h-4 text-brand-400" aria-hidden="true" />
-            <span>Clinic Registration</span>
-          </Link>
-          <Link
-            href="/login"
-            className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
-          >
-            <LogIn className="w-4 h-4 text-brand-400" aria-hidden="true" />
-            <span>Clinic Login</span>
-          </Link>
         </div>
       </div>
 

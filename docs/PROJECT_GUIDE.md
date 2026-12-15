@@ -1,20 +1,26 @@
-# DocSpace — Central Project & Architecture Guide
+# GoSmart Clinic — Central Project & Architecture Guide
 
 > **For developers and AI coding agents.** Reading this document end-to-end should give you a complete mental model of the project: what every file does, how files link to each other, where data flows, and which file to open when you want to change something specific.
+>
+> For concise repository rules, quick verification commands, and recent guardrails, also see [`AGENTS.md`](../AGENTS.md).
 
 ---
 
 ## 1. What This Project Is
 
-DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each doctor who registers gets their own branded website subdomain / slug route (e.g. `drsarahjohnson.platform.com` or `/dr-sarah-johnson`) and a patient-facing web application, all managed from a single dashboard.
+**GoSmart Clinic** (formerly DocSpace; white-labeled via `config/brand.config.ts`) is a **multi-tenant white-label SaaS platform** for clinics and doctors. Each clinic owner who registers gets their own branded subdomain / slug route (e.g. `carewell.gosmartclinic.com` or `/dr-sarah-johnson`), a patient-facing web portal, a multi-doctor & staff workspace, and an optional custom Android APK, all managed from a unified dashboard and private Owner Portal (`/portal`).
 
-- **Phase 1 (Complete):** Foundation setup and public-facing marketing landing page with initial `/register` and `/login` routes.
-- **Phase 2 (Complete):** Backend foundation and database layer (FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic migrations, `Doctor` + `Tenant` multi-tenant identity boundary).
-- **Phase 3 (Complete):** Authentication and Doctor Registration (Email/Password registration & login, Google Sign-In with GCP OAuth / mock token support, PBKDF2-HMAC-SHA256 password hashing, auto-provisioning Doctor + Tenant with deterministic slug generation, stateless JWT access tokens, `/api/v1/auth/*` endpoints, and protected `/dashboard` entry point).
-- **Phase 4 (Complete):** Doctor Onboarding & Live Practice Profile Management (3-step onboarding wizard at `/onboarding`, profile photo upload with default healthcare fallback, speciality selector, bio editor, 4-service feature toggles: Appointments, Video Consultation, Medicine Inventory, Lab Reports; in-dashboard profile editor at `/dashboard` with instant live synchronization to patient webpage).
-- **Phase 5 (Complete):** Public Patient-Facing Practice Portal Architecture (`/[slug]` and `/dr/[slug]`): Sticky service navigation tabs, Practice Home with doctor credentials, healthcare philosophy/bio, 4 clinical commitment pillars, services showcase cards, dedicated full-page service views (In-Clinic Booking, Telehealth Video Scheduling, Pharmacy Medicine Orders, Lab & Diagnostic Reports Upload), and public patient API endpoints with feature toggle enforcement.
-- **Phase 6 (Complete):** Native Android APK Builder & Doctor Dashboard App Management — Automated Jetpack Compose Android template (`android-template/`) with build-time doctor metadata injection (`DoctorConfig.kt`), headless Gradle `assembleRelease` background compilation via `AppBuildService`, custom launcher icon upload, real-time build status polling and live compilation log streaming in the Doctor Dashboard, unauthenticated APK download endpoint for patient sideloading, APK caching by clinic identity to avoid rebuilds, and `scripts/start-servers.sh` / `scripts/stop-servers.sh` operational scripts for unified platform startup.
-- **Upcoming Phases:** Phase 7 (Custom Branding & Subdomain Routing), Phase 8 (Patient Management & Clinical Records), Phase 9 (Payment Gateway Integration).
+- **Phase 1 (Complete):** Foundation setup and public-facing marketing landing page (`/`, `/register`, `/login`) with `BRAND_CONFIG` & `HOSPITAL_THEME_COLORS` Single Source of Truth (SSOT) and mobile-first carousels (`MobileCarousel`).
+- **Phase 2 (Complete):** Backend foundation and database layer (FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic migrations `001`–`031`, `Doctor` + `Tenant` multi-tenant identity boundary).
+- **Phase 3 (Complete):** Authentication and Doctor Registration (Email/Password registration & login, email verification `/verify-email`, forgot/reset password `/auth/forgot-password` & `/auth/reset-password`, Google Sign-In with GCP OAuth, PBKDF2-HMAC-SHA256 password hashing, auto-provisioning Doctor + Tenant, stateless JWT access tokens + rotating refresh tokens, `/api/v1/auth/*` endpoints).
+- **Phase 4 (Complete):** Doctor Onboarding & Live Practice Profile Management (3-step onboarding wizard at `/onboarding`, profile photo & clinic logo upload, speciality selector, bio editor, 4-service feature toggles, in-dashboard profile & clinic settings editors at `/dashboard`).
+- **Phase 5 (Complete):** Public Patient-Facing Practice Portal Architecture (`/[slug]`, `/dr/[slug]`, and `app/tenant-site/[slug]/*`): Sticky service navigation tabs, Practice Home, dedicated service views (In-Clinic Booking, Telehealth Video Scheduling, Pharmacy Medicine Orders, Lab Reports), and public patient API endpoints with feature toggle enforcement.
+- **Phase 6 (Complete):** Native Android APK Builder & Doctor Dashboard App Management (`android-template/`, `AppBuildService`, Gradle `assembleRelease`, custom launcher icon upload, live build log streaming, unauthenticated APK download endpoint, APK caching).
+- **Phase 7 (Complete):** Multi-Tenant Subdomain Routing & Owner Portal (`middleware.ts`, `lib/tenant-edge.ts`, `TenantDomain`, `handoff_service.py`, `app/tenant-site/[slug]/*`, and private Owner Portal at `/portal` via `components/portal/*` & `backend/app/api/routes/owner.py`).
+- **Phase 8 (Complete):** Staff Management, Domain-Qualified User IDs & RBAC (`name@clinicname.gosmartclinic.com`, `is_doctor_role`, `require_doctor_owner`, mandatory password change, `token_version` session invalidation, code-based `/staff/reset-password`, sensitive roster masking).
+- **Phase 9 (Complete):** Appointment, Schedule & Calendar Engine (`appointment.py`, `schedule.py`, `calendar.py`, partial unique slot indexes, `lock_doctor_for_scheduling`, `O(1)` calendar preloading, practitioner availability boundaries, clinic working hours).
+- **Phase 10 (Complete):** Legal, Compliance & Production Hardening (`/privacy`, `/terms`, PostgreSQL Row-Level Security via migrations `030`–`031`, moving-window rate limiting, `IdempotencyRecord`, `AuditEvent`, `apiFetch` timeouts/retries, CI/CD & DR cutover runbooks).
+- **Upcoming Phases:** Payment Gateway Integration (Stripe / Razorpay checkout for appointment fees and medicine orders) and full EHR / Clinical Records.
 
 ---
 
@@ -25,7 +31,9 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | :--- | :--- |
 | **Next.js 14 (App Router)** | File-system routing, server components, dynamic route matching (`app/[slug]/page.tsx`), and client-side tab state management |
 | **TypeScript** | Strict type safety enforced across all components and API responses in `tsconfig.json` |
-| **Tailwind CSS** | Utility-first styling — consistent design tokens via `tailwind.config.ts`, medical-grade `brand` blue palette |
+| **Tailwind CSS & Theme SSOT** | Utility-first styling — semantic `brand-*` (Clinical Emerald) and `hospital-*` tokens sourced from `config/theme.config.ts` (`HOSPITAL_THEME_COLORS`) via `tailwind.config.ts` |
+| **Brand SSOT (`config/brand.config.ts`)** | Single Source of Truth (`BRAND_CONFIG`) for brand name, slug, domains, assets, metadata icons, storage keys, and Android package prefix |
+| **Edge Middleware (`middleware.ts`)** | Host-header subdomain routing rewriting `<slug>.gosmartclinic.com` to `/tenant-site/[slug]/*` via zero-import `lib/tenant-edge.ts` |
 | **Lucide React** | Lightweight, tree-shakeable healthcare icon set (`Stethoscope`, `Calendar`, `Video`, `Pill`, `FileText`, `ShieldCheck`, etc.) |
 | **Client-Side API Utility (`lib/api.ts`)** | Native `fetch` client with JWT storage, doctor profile CRUD, public tenant endpoints, patient submission handlers, and `DEFAULT_DOCTOR_AVATAR` SVG fallback |
 | **Base64 / Data URL Avatar Support** | `avatar_url` stored as `Text` allowing instant zero-dependency image previews and uploads without requiring S3/cloud storage setup during development |
@@ -38,7 +46,8 @@ DocSpace is a **multi-tenant white-label SaaS platform** for doctors. Each docto
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `019_remove_primary_doctor`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `031_rls_cross_tenant_helpers`) |
+| **PostgreSQL RLS & Rate Limiting** | Tenant isolation enforced via PostgreSQL Row-Level Security (`030`/`031`) and moving-window rate limiting (`backend/app/core/rate_limit.py`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
 
@@ -280,15 +289,17 @@ The Hero CTA "Explore Platform" uses `<a href="#features">` (plain anchor, not N
 Every visual property traces back to one of two places:
 
 ```
-Brand colors           → tailwind.config.ts (theme.extend.colors.brand)
-                          e.g. brand-600 = #2563eb
+Brand & Surface colors → config/theme.config.ts (HOSPITAL_THEME_COLORS)
+                          → tailwind.config.ts (brand-*, hospital-*)
+                          → app/globals.css (--brand-*, --hospital-*)
 
 Spacing/layout/text    → Tailwind defaults (no custom config needed)
 
 Body font              → app/layout.tsx (className="font-sans antialiased ...")
                           font-sans = system font stack (Inter/Helvetica/Arial)
 
-Smooth scroll          → app/globals.css (html { scroll-behavior: smooth; })
+Smooth scroll & motion → app/globals.css (html { scroll-behavior: smooth; },
+                          .no-scrollbar, .animate-stat-lr, .animate-stat-row)
 
 Component-level styles → Inline Tailwind classes in each .tsx file
                           No separate .css files per component
@@ -1313,21 +1324,21 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 
 ---
 
-## 8. Future Phase Extension Points
+## 8. Platform Phase & Capability Status
 
-When future phases are implemented, here are the exact extension points:
-
-| Feature Phase | Status | Where to Add / Extend |
+| Feature Phase | Status | Where Implemented / Extended |
 | :--- | :--- | :--- |
-| **Foundation & Landing (Phase 1)** | **Complete** | Public marketing landing page, brand system, and responsive shell |
-| **Backend & DB Foundation (Phase 2)** | **Complete** | FastAPI, PostgreSQL, SQLAlchemy 2.x, Alembic, `Doctor` + `Tenant` models |
-| **Auth & Doctor Registration (Phase 3)** | **Complete** | Email/Password & Google auth, PBKDF2 hashing, JWT tokens, auto-provisioning |
-| **Doctor Onboarding & Live Profile Sync (Phase 4)** | **Complete** | 3-step wizard (`/onboarding`), profile photo upload + fallback, 4-service toggles, `/dashboard` live sync editor |
-| **Patient-Facing Webpage Architecture (Phase 5)** | **Complete** | Sticky tabs, Practice Home (credentials, philosophy, commitment pillars, service cards), dedicated service views, public API endpoints with feature toggle enforcement |
-| **Native Android APK Builder (Phase 6)** | **Complete** | Jetpack Compose template, `AppBuildService`, Gradle headless compilation, dashboard build UI, APK caching, `scripts/start-servers.sh` / `scripts/stop-servers.sh` operational scripts |
-| **Custom Branding & Subdomain Routing (Phase 7)** | Next | Add `app/models/branding.py`, Next.js `middleware.ts` host header routing for `[subdomain].docspace.com` |
-| **Patient Management & Clinical Records (Phase 8)** | Planned | Add `app/models/patient.py`, `app/models/appointment.py`, doctor dashboard patient charts & EHR |
-| **Payment Gateway Integration (Phase 9)** | Planned | Stripe / Razorpay checkout integration for appointment fees and medicine orders |
+| **Foundation, Brand SSOT & Landing (Phase 1)** | **Complete** | `config/brand.config.ts`, `config/theme.config.ts`, `components/landing/*` (`MobileCarousel`) |
+| **Backend & DB Foundation (Phase 2)** | **Complete** | FastAPI, PostgreSQL, SQLAlchemy 2.x, Alembic (`001`–`031`), `Doctor` + `Tenant` models |
+| **Auth, Email Verification & Reset (Phase 3)** | **Complete** | Email/Password & Google auth, PBKDF2 hashing, JWT + refresh tokens, `/verify-email`, `/auth/*` |
+| **Doctor Onboarding & Live Profile Sync (Phase 4)** | **Complete** | 3-step wizard (`/onboarding`), photo/logo upload, 4-service toggles, `/dashboard` live sync |
+| **Patient-Facing Webpage Architecture (Phase 5)** | **Complete** | Sticky tabs, Practice Home, dedicated service views, public API endpoints with toggle enforcement |
+| **Native Android APK Builder (Phase 6)** | **Complete** | Jetpack Compose template, `AppBuildService`, Gradle headless compilation, APK caching |
+| **Subdomain Routing & Owner Portal (Phase 7)** | **Complete** | `middleware.ts`, `lib/tenant-edge.ts`, `TenantDomain`, `app/tenant-site/[slug]/*`, `/portal` |
+| **Staff Management & RBAC (Phase 8)** | **Complete** | `staff.py`, `staff_service.py`, `name@clinic.domain` User IDs, `is_doctor_role`, `/staff/reset-password` |
+| **Appointments, Schedules & Calendar (Phase 9)** | **Complete** | `appointment.py`, `schedule.py`, `calendar.py`, partial unique slot indexes, row locks |
+| **Legal & Production Hardening (Phase 10)** | **Complete** | `/privacy`, `/terms`, PostgreSQL RLS (`030`/`031`), moving-window rate limits, DR/cutover runbooks |
+| **Payment Gateway & EHR (Upcoming)** | Planned | Stripe / Razorpay checkout for appointment fees and medicine orders; clinical EHR records |
 
 ---
 
@@ -1361,11 +1372,14 @@ When future phases are implemented, here are the exact extension points:
 
 For deep-dive technical specifications and design systems, refer to the following companion architecture guides:
 
-- **[Header Navigation, Scroll Isolation & Profile Menu Architecture](file:///Users/emanur/doctors-platform/docs/FLOATING_HEADER_ARCHITECTURE.md)**: Comprehensive technical specifications for the transparent edge-to-edge sticky headers (`DashboardShell.tsx`, `Navbar.tsx`), isolated viewport scrolling (`overscroll-behavior-y: none`), zero-re-render auto-hiding scrollbars, compact sidebar hugging, and the modular `ProfileDropdownMenu` popover.
-- **[Staff Management Architecture](file:///Users/emanur/doctors-platform/docs/STAFF_MANAGEMENT_ARCHITECTURE.md)**: Comprehensive architectural specification for the workforce roster directory, dual-portal authentication (`portal_type: "admin" | "staff"`), case-insensitive identity uniqueness (`uq_staff_username_lower`, `uq_staff_login_email_lower`), token version session invalidation (`token_version`), role-isolated access control, admin credential provisioning with 1-click copy delivery, session password caching, and Alembic migrations (`010_staff_management`, `011_staff_authentication`, `015_staff_case_insensitive_unique_indexes`).
-- **[DashboardShell Refactoring Guide](file:///Users/emanur/doctors-platform/docs/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
-- **[Appointment System Specification](file:///Users/emanur/doctors-platform/docs/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
-- **[Menu & Settings UI Architecture](./menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`, buffered logo upload).
+- **[Landing Page Architecture & Plan](./ui-progress/LANDING_PAGE_PLAN.md)**: Mobile-first landing page sections, `MobileCarousel`, `BRAND_CONFIG` & `HOSPITAL_THEME_COLORS` integration, and accessibility/WCAG checks.
+- **[Header Navigation, Scroll Isolation & Profile Menu Architecture](./ui-progress/FLOATING_HEADER_ARCHITECTURE.md)**: Technical specifications for transparent edge-to-edge sticky headers (`DashboardShell.tsx`, `Navbar.tsx`), isolated viewport scrolling, and `ProfileDropdownMenu`.
+- **[Staff Management Architecture](./feature/staff%20management/STAFF_MANAGEMENT_ARCHITECTURE.md)**: Workforce roster directory, dual-portal authentication, domain-qualified User IDs, case-insensitive identity uniqueness, `token_version` session invalidation, and role-isolated access control.
+- **[Clinic Subdomains PRD](./feature/subdomain/PRD_CLINIC_SUBDOMAINS.md)**: Multi-tenant subdomain routing, `middleware.ts` host resolution, Owner Portal (`/portal`), and cross-domain handoff.
+- **[DashboardShell Refactoring Guide](./ui-progress/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
+- **[Appointment System Specification](./feature/appointment/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
+- **[Menu & Settings UI Architecture](./ui-progress/menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, buffered logo upload).
+- **[Production Deployment & DR Cutover Runbook](./production/dr_and_cutover_runbook.md)**: Neon PostgreSQL RLS provisioning (`app_user`), migration cutover, and disaster recovery procedures.
 - **[Productionization Progress & Architecture Log](./production/productionization_progress.md)**: Chronological log of security hardening, Alembic migrations, CI/CD, OAuth/CSP fixes, and clinic settings/storage hardening.
 - **[Architecture Milestone Hardening Log](./production/architecture_hardening_log.md)**: Detailed technical record for Issues `#87`, `#88`, `#90`, `#91`, `#93`, `#94`, `#95`, and `#101` (calendar N+1 elimination, moving-window rate limiting, scheduling row locks, atomic lockouts, APK workspace cleanup, container healthchecks, and `apiFetch` timeout/retry resilience).
 

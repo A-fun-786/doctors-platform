@@ -1,84 +1,49 @@
-# DocSpace Platform — Operational Scripts
+# GoSmart Clinic — Documentation Index
 
-This directory contains operational and process management scripts for the DocSpace full-stack platform.
+This directory contains the architecture guides, feature specifications, UI progress trackers, and production runbooks for the **GoSmart Clinic** multi-tenant SaaS platform.
 
----
-
-## 📋 Available Scripts
-
-| Script | Alias | Description |
-|---|---|---|
-| [`start-servers.sh`](start-servers.sh) | `start.sh` | Starts both Backend (FastAPI on `:8000`) and Frontend (Next.js on `:3000`), tracks PIDs in `.pids/`, and streams combined logs from `logs/`. |
-| [`stop-servers.sh`](stop-servers.sh) | `stop.sh` | Gracefully terminates both platform servers using recorded PIDs and port inspection (`lsof`), with fallback `SIGKILL`. |
-| [`start-tunnel.sh`](start-tunnel.sh) | `tunnel.sh` | Opens an SSH reverse tunnel via Pinggy to expose localhost:3000 (or custom port) publicly, writing the URL to `TUNNEL_URL.txt`. |
+> For repository-wide coding rules, verification commands, and quick file lookups, see [`AGENTS.md`](../AGENTS.md) at the repository root.
 
 ---
 
-## ⚡ NPM Shortcuts (`package.json`)
+## Core Architecture & Guides
 
-You can run these scripts directly or via `npm run`:
-
-```bash
-# Start both servers and stream logs (foreground)
-npm run servers:start
-# or: ./scripts/start.sh
-
-# Start both servers in background / daemon mode
-npm run servers:start:bg
-# or: ./scripts/start.sh --background
-
-# Stop both servers
-npm run servers:stop
-# or: ./scripts/stop.sh
-
-# Restart both servers
-npm run servers:restart
-
-# Stream live server logs
-npm run servers:logs
-
-# Launch Pinggy remote tunnel (port 3000)
-npm run tunnel:pinggy
-# or: ./scripts/tunnel.sh
-```
+| Document | Description |
+| :--- | :--- |
+| [`PROJECT_GUIDE.md`](./PROJECT_GUIDE.md) | Central project & architecture guide covering frontend, backend, database, multi-tenant subdomains, Android APK pipeline, and file-by-file references. |
+| [`AGENTS.md`](../AGENTS.md) | Repository-wide coding rules, architecture map, and verification commands. |
 
 ---
 
-## 🛠️ Usage Details
+## Feature & Subsystem Documentation
 
-### 1. `start-servers.sh` / `start.sh`
-- **Foreground mode** (default):
-  ```bash
-  ./scripts/start.sh
-  ```
-  Runs both servers, monitors their status, and displays live log output in your terminal. Press `Ctrl+C` to gracefully terminate both servers.
+| Directory / Document | Scope |
+| :--- | :--- |
+| [`docs/feature/appointment/`](./feature/appointment/) | Appointment concurrency, slot capacity, schedule engine, calendar UI (`APPOINTMENT_SYSTEM.md`, `CALENDAR_UI_DOCUMENTATION.md`). |
+| [`docs/feature/staff management/`](./feature/staff%20management/) | Staff roster architecture, domain-qualified User IDs, RBAC, and authentication (`STAFF_MANAGEMENT_ARCHITECTURE.md`). |
+| [`docs/feature/subdomain/`](./feature/subdomain/) | Multi-tenant clinic subdomain routing and workspace PRD (`PRD_CLINIC_SUBDOMAINS.md`, `clinic_subdomains_progress.md`). |
+| [`docs/feature/email/`](./feature/email/) | Email registration, verification tokens, and password reset flows. |
+| [`docs/features/`](./features/) | Feature execution plans, QA logs, and implementation summaries (e.g., `p0-3-startup-migration-vs-neon-rls-r`, `p0-4-missing-privacy-policy-terms-of`, `p1-high-priority-launch-risks`). |
 
-- **Background mode**:
-  ```bash
-  ./scripts/start.sh --background
-  # or
-  ./scripts/start.sh -d
-  ```
-  Spawns both processes detached, writes PIDs to `.pids/`, logs to `logs/`, and returns control to the terminal immediately.
+---
 
-### 2. `stop-servers.sh` / `stop.sh`
-```bash
-./scripts/stop.sh
-```
-1. Checks `.pids/backend.pid` and `.pids/frontend.pid` and sends `SIGTERM`.
-2. Inspects ports `8000` and `3000` for listening processes to terminate any stray workers.
-3. Issues `SIGKILL` if processes do not release ports within 0.5 seconds.
-4. Cleans up stale PID files and verifies port availability.
+## UI, Refactoring & Bug Architecture
 
-### 3. `start-tunnel.sh` / `tunnel.sh`
-```bash
-# Default (port 3000)
-./scripts/tunnel.sh
+| Directory | Scope |
+| :--- | :--- |
+| [`docs/ui-progress/`](./ui-progress/) | Landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), DashboardShell refactor, theme plan, and responsive QA. |
+| [`docs/refactor/`](./refactor/) | Refactoring implementation plan and progress logs. |
+| [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`). |
 
-# Custom port (e.g., port 8000 for backend API)
-./scripts/tunnel.sh 8000
-```
-- Establishes a secure Pinggy tunnel without requiring external CLI installations.
-- Automatically saves the generated public HTTPS URL to `TUNNEL_URL.txt` at the project root.
-- Provides a local web inspection dashboard at `http://localhost:4300`.
-- Auto-reconnects in 3 seconds if the connection drops.
+---
+
+## Production & Operations
+
+| Document | Description |
+| :--- | :--- |
+| [`docs/production/deployment.md`](./production/deployment.md) | Production deployment guide and environment configuration. |
+| [`docs/production/dr_and_cutover_runbook.md`](./production/dr_and_cutover_runbook.md) | Disaster recovery, Neon PostgreSQL RLS provisioning, and production cutover runbook. |
+| [`docs/production/architecture_hardening_log.md`](./production/architecture_hardening_log.md) | Architectural hardening log (calendar N+1 fixes, moving-window rate limiting, scheduling row locks, `apiFetch` resilience). |
+| [`docs/production/pre_prod_audit_and_hardening.md`](./production/pre_prod_audit_and_hardening.md) | Pre-production security audit and hardening checklist. |
+| [`docs/production/account_migration_guide.md`](./production/account_migration_guide.md) | Account and tenant migration procedures. |
+| [`docs/production/productionization_progress.md`](./production/productionization_progress.md) | Chronological productionization progress log. |

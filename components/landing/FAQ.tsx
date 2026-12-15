@@ -52,10 +52,10 @@ export default function FAQ() {
   return (
     <section
       id="faq"
-      className="py-16 bg-hospital-card border-t border-hospital-border"
+      className="py-10 md:py-16 bg-hospital-card border-t border-hospital-border"
     >
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-col gap-10">
-        <div className="flex flex-col items-center text-center gap-3">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 flex flex-col gap-6 md:gap-10">
+        <div className="flex flex-col items-center text-center gap-2 md:gap-3">
           <span className="rounded-full border border-brand-700/30 bg-brand-100/50 text-brand-800 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
             Questions &amp; Answers
           </span>
@@ -79,7 +79,7 @@ export default function FAQ() {
                   aria-expanded={isOpen}
                   aria-controls={`faq-answer-${faq.id}`}
                   onClick={() => handleToggle(idx)}
-                  className="w-full px-6 py-4 flex items-center justify-between gap-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  className="w-full px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
                   <span className="text-[15px] font-semibold text-hospital-textMain">
                     {faq.question}
@@ -97,7 +97,7 @@ export default function FAQ() {
                     id={`faq-answer-${faq.id}`}
                     role="region"
                     aria-labelledby={`faq-trigger-${faq.id}`}
-                    className="px-6 pb-4"
+                    className="px-4 sm:px-6 pb-4"
                   >
                     <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
                       {faq.answer}
