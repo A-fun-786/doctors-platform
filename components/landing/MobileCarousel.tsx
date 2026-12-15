@@ -9,6 +9,7 @@ interface MobileCarouselProps {
   dotsAriaLabel: string;
   itemLabelPrefix: string;
   trackClassName?: string;
+  snapAlign?: "center" | "start";
 }
 
 /**
@@ -21,6 +22,7 @@ export default function MobileCarousel({
   dotsAriaLabel,
   itemLabelPrefix,
   trackClassName = "flex overflow-x-auto snap-x snap-mandatory gap-3 no-scrollbar -mx-4 px-4 pb-1",
+  snapAlign = "center",
 }: MobileCarouselProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -35,6 +37,16 @@ export default function MobileCarousel({
       scrollTimer = setTimeout(() => {
         const cards = Array.from(track.children) as HTMLElement[];
         if (!cards.length) return;
+        if (snapAlign === "start") {
+          const maxScroll = track.scrollWidth - track.clientWidth;
+          if (maxScroll <= 0 || cards.length <= 1) {
+            setActiveIndex(0);
+            return;
+          }
+          const progress = Math.min(1, Math.max(0, track.scrollLeft / maxScroll));
+          setActiveIndex(Math.round(progress * (cards.length - 1)));
+          return;
+        }
         const trackCenter = track.scrollLeft + track.clientWidth / 2;
         let closestIdx = 0;
         let closestDist = Infinity;
@@ -55,7 +67,7 @@ export default function MobileCarousel({
       clearTimeout(scrollTimer);
       track.removeEventListener("scroll", handleScroll);
     };
-  }, [itemCount]);
+  }, [itemCount, snapAlign]);
 
   const goTo = (index: number) => {
     const track = trackRef.current;
@@ -64,7 +76,15 @@ export default function MobileCarousel({
     const targetIdx = Math.max(0, Math.min(cards.length - 1, index));
     const card = cards[targetIdx];
     if (!card) return;
-    card.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    const inlineAlign: ScrollLogicalPosition =
+      snapAlign === "start"
+        ? targetIdx === 0
+          ? "start"
+          : targetIdx === cards.length - 1
+          ? "end"
+          : "center"
+        : "center";
+    card.scrollIntoView({ behavior: "smooth", inline: inlineAlign, block: "nearest" });
     setActiveIndex(targetIdx);
   };
 

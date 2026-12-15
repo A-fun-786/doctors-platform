@@ -6,13 +6,19 @@ This document summarizes the dashboard navigation menu and Settings tab UI struc
 ## Navigation Menu (`components/dashboard/DashboardShell.tsx`)
 The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
 
-- **Desktop Sidebar & Mobile Bottom Bar (`desktopNavItems`):**
+- **Clinic Workspace Header (`ClinicHeaderBrand`):**
+  - Mobile top bar, desktop top bar, and mobile slide-out drawer header render `<ClinicHeaderBrand />` displaying the clinic logo (`clinicLogo` with `DEFAULT_CLINIC_LOGO` fallback and `handleClinicLogoError`) and `clinicName`. Clicking the header brand navigates directly to `overview`.
+- **Desktop Sidebar (`desktopNavItems`):**
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
   - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
   - `Settings` (`settings`) — shown for clinic owners (`!isStaff`); `app/dashboard/page.tsx` also blocks staff from switching to or rendering `settings`
+  - `Android App` (`android`) — shown when `enableAndroidBuild && !isStaff`
 - **Mobile Slide-Out Drawer (`navItems`):**
-  - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
+  - Replaces a persistent mobile bottom bar so `<main>` keeps full vertical height (`pt-[72px] md:pt-20 pr-1 pb-8`) on narrow viewports.
+  - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, and a clickable personal profile card navigating to `profile`.
+- **Overview Snapshot (`components/dashboard/OverviewTab.tsx`):**
+  - Displays a simplified `bg-brand-700` welcome banner, a **Today's Snapshot** KPI section (`<MobileCarousel snapAlign="start" />` on `< md`, 3-column grid on `md+`), **Today's Appointments**, and Quick Actions.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
   - Uses `resolveProfileIdentity` (`components/dashboard/profileIdentity.ts`) and `<UserAvatar />` (`components/dashboard/UserAvatar.tsx`) to separate personal identity from clinic workspace branding:
     - **Active Clinic Context Header:** Displays `clinicLogo` and `clinicName`.

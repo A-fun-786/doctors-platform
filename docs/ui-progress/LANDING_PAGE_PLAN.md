@@ -46,7 +46,7 @@
 
 ## 3. Core Page Sections (`app/page.tsx`)
 
-`app/page.tsx` wraps `<ApexOwnerAutoRedirect />` and the 7 active landing sections inside `<main id="top" className="min-h-screen flex flex-col bg-hospital-surface">`. Reusable mobile horizontal carousels are powered by `components/landing/MobileCarousel.tsx` (scroll-snap track with synchronized `role="group"` dot indicators).
+`app/page.tsx` wraps `<ApexOwnerAutoRedirect />` and the 7 active landing sections inside `<main id="top" className="min-h-screen flex flex-col bg-hospital-surface">`. Reusable mobile horizontal carousels are powered by `components/landing/MobileCarousel.tsx` (scroll-snap track with synchronized `role="group"` dot indicators and configurable `snapAlign?: "center" | "start"`).
 
 1. **Navbar (`Navbar.tsx`, client):** Sticky navigation bar with desktop inline links and collapsible mobile menu.
 2. **Hero (`Hero.tsx`, client):**

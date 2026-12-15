@@ -30,7 +30,7 @@ This architecture provides a unified, production-grade navigation and viewport s
 │ WINDOW ROOT (h-screen w-full overflow-hidden overscroll-none)                           │
 │ ┌────────────────────────────────────────────────────────────────────────────────────┐ │
 │ │ FIXED HEADER (top-0 left-0 right-0 z-40 h-14 md:h-16 bg-white/80 backdrop-blur-md)  │ │
-│ │  [BrandLogo]                                 [Doctor Avatar Trigger + Dropdown]    │ │
+│ │  [ClinicHeaderBrand (Logo + Name)]             [Doctor Avatar Trigger + Dropdown]    │ │
 │ └────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                        │
 │ ┌────────────────────────────────────────────────────────────────────────────────────┐ │
@@ -38,7 +38,7 @@ This architecture provides a unified, production-grade navigation and viewport s
 │ │                                                                                    │ │
 │ │  ┌─────────────────────┐  ┌─────────────────────────────────────────────────────┐  │ │
 │ │  │ SIDEBAR (<aside>)   │  │ MAIN VIEWPORT (<main>)                              │  │ │
-│ │  │ pt-20 pb-6          │  │ pt-18 md:pt-20 pb-24 md:pb-8 pr-1                   │  │ │
+│ │  │ pt-20 pb-6          │  │ pt-[72px] md:pt-20 pb-8 pr-1                        │  │ │
 │ │  │ self-start          │  │ h-full overflow-y-auto overscroll-contain           │  │ │
 │ │  │ w-60 (w-20 collapse)│  │ auto-hide-scrollbar                                 │  │ │
 │ │  │                     │  │                                                     │  │ │
@@ -58,13 +58,15 @@ This architecture provides a unified, production-grade navigation and viewport s
 ## 3. Core Subsystems
 
 ### 3.1 Transparent Sticky Header System
-Both the marketing homepage ([`components/landing/Navbar.tsx`](file:///Users/emanur/doctors-platform/components/landing/Navbar.tsx)) and the doctor portal ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)) use an edge-to-edge transparent sticky header.
+Both the marketing homepage ([`components/landing/Navbar.tsx`](../../components/landing/Navbar.tsx)) and the doctor portal ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)) use an edge-to-edge transparent sticky header.
 
 #### Design Tokens & Configuration:
 - **Positioning**: `fixed top-0 left-0 right-0 z-40 w-full` (Dashboard) / `sticky top-0 z-50 w-full` (Landing).
 - **Surface**: `bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs`.
 - **Height**: Mobile `h-14` (56px), Desktop `h-16` (64px).
-- **Physical Content Flow**: Content within `<main>` passes physically underneath the header. The top padding on `<main>` (`pt-18 md:pt-20` / 80px) offsets the 64px header height with 16px of breathing margin, so elements are never occluded on initial load.
+- **Clinic Header Identity (`ClinicHeaderBrand`)**: Mobile top bar, desktop top bar, and mobile drawer header display the active clinic logo (`DEFAULT_CLINIC_LOGO` fallback with `handleClinicLogoError`) and `clinicName`, clicking through to the `overview` tab.
+- **Mobile Navigation**: Uses the top hamburger button + slide-out drawer rather than a fixed bottom bar, reclaiming full bottom vertical height (`pb-8`).
+- **Physical Content Flow**: Content within `<main>` passes physically underneath the header. The top padding on `<main>` (`pt-[72px] md:pt-20` / 72px mobile, 80px desktop) offsets the header height with breathing margin, so elements are never occluded on initial load.
 
 ---
 
@@ -72,7 +74,7 @@ Both the marketing homepage ([`components/landing/Navbar.tsx`](file:///Users/ema
 A recurring issue on macOS trackpads and mobile touch devices is **rubber-band bouncing**: when reaching the top or bottom of a scrollable section, the entire browser window shifts, causing fixed and sticky elements to visibly jitter.
 
 #### The Multi-Layer Solution:
-1. **Root HTML/Body Settings** ([`app/globals.css`](file:///Users/emanur/doctors-platform/app/globals.css)):
+1. **Root HTML/Body Settings** ([`app/globals.css`](../../app/globals.css)):
    ```css
    html, body {
      scroll-behavior: smooth;
@@ -81,7 +83,7 @@ A recurring issue on macOS trackpads and mobile touch devices is **rubber-band b
    }
    ```
    - Note: Overscroll locking is scoped strictly to the dashboard container rather than globally, preserving mobile pull-to-refresh on public and marketing routes.
-2. **Dashboard Shell Root Lock** ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)):
+2. **Dashboard Shell Root Lock** ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)):
    ```tsx
    <div className="h-screen w-full bg-slate-50 flex flex-col overflow-hidden overscroll-none">
    ```
@@ -90,7 +92,7 @@ A recurring issue on macOS trackpads and mobile touch devices is **rubber-band b
    <main
      ref={mainRef}
      onScroll={handleMainScroll}
-     className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+     className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-[72px] md:pt-20 pr-1 pb-8"
    >
    ```
    - Because `<main>` is the primary scrollable container in the dashboard, any child tab logic requiring programmatic scrolling should target this container (e.g. `mainRef.current?.scrollTo()`) rather than `window.scrollTo()`. Boundary overscroll is isolated via `overscroll-contain`.
@@ -100,7 +102,7 @@ A recurring issue on macOS trackpads and mobile touch devices is **rubber-band b
 ### 3.3 Auto-Hiding Custom Scrollbar Engine
 Native custom scrollbars (`::-webkit-scrollbar`) traditionally stay permanently visible once defined, cluttering the UI. We solved this with a performant CSS + DOM hybrid:
 
-#### 1. CSS Engine ([`app/globals.css`](file:///Users/emanur/doctors-platform/app/globals.css)):
+#### 1. CSS Engine ([`app/globals.css`](../../app/globals.css)):
 ```css
 /* At rest: completely invisible */
 .auto-hide-scrollbar {
@@ -137,7 +139,7 @@ Native custom scrollbars (`::-webkit-scrollbar`) traditionally stay permanently 
 }
 ```
 
-#### 2. Zero-Re-Render Event Listener ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)):
+#### 2. Zero-Re-Render Event Listener ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)):
 ```tsx
 const mainRef = useRef<HTMLElement>(null);
 const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -173,7 +175,7 @@ When temporary development modules were removed, having `h-full` and `flex-1 min
 
 #### Architectural Fix:
 - **`self-start` Content Hugging**: Changed `<aside>` from `h-full` to `self-start`.
-- **Natural Content Sizing**: Removed `flex-1 min-h-0` from `<nav>`. The card now sizes directly to its 2 primary items: **Overview** and **Appointments** (~110px).
+- **Natural Content Sizing**: Removed `flex-1 min-h-0` from `<nav>`. The card now sizes directly to its active navigation items (**Overview**, **Appointments**, and role-permitted **Manage Staff**, **Settings**, **Android App**).
 - **Proportional Width**: Refined expanded sidebar width from `w-64` (256px) to `w-60` (240px). Collapsed rail remains `w-20` (80px).
 - **Profile Relocation**: Profile navigation was intentionally removed from the sidebar since it is prominently accessible in the top-right avatar popover.
 

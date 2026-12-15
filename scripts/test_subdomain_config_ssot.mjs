@@ -505,11 +505,12 @@ const HARDCODED_HEX_RE = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a
 const HARDCODED_BRAND_RE = /(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i;
 
 function extractBlock(src, startMarker, endMarker, label) {
-  const start = src.indexOf(startMarker);
+  const normalized = src.replace(/\r\n/g, "\n");
+  const start = normalized.indexOf(startMarker);
   assert.notEqual(start, -1, `Missing start marker for ${label}: ${startMarker}`);
-  const end = src.indexOf(endMarker, start);
+  const end = normalized.indexOf(endMarker, start);
   assert.notEqual(end, -1, `Missing end marker for ${label}: ${endMarker}`);
-  return src.slice(start, end + endMarker.length);
+  return normalized.slice(start, end + endMarker.length);
 }
 
 await testCase("test_zero_hardcoded_brand_literals_across_subdomain_files", () => {

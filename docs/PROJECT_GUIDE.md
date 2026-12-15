@@ -29,7 +29,7 @@
 ### Frontend
 | Technology | Why |
 | :--- | :--- |
-| **Next.js 14 (App Router)** | File-system routing, server components, dynamic route matching (`app/[slug]/page.tsx`), and client-side tab state management |
+| **Next.js 15 (App Router)** | File-system routing, server components, ISR (`app/tenant-site/[slug]/page.tsx`), and URL-synced client tab state management |
 | **TypeScript** | Strict type safety enforced across all components and API responses in `tsconfig.json` |
 | **Tailwind CSS & Theme SSOT** | Utility-first styling — semantic `brand-*` (Clinical Emerald) and `hospital-*` tokens sourced from `config/theme.config.ts` (`HOSPITAL_THEME_COLORS`) via `tailwind.config.ts` |
 | **Brand SSOT (`config/brand.config.ts`)** | Single Source of Truth (`BRAND_CONFIG`) for brand name, slug, domains, assets, metadata icons, storage keys, and Android package prefix |
@@ -60,36 +60,37 @@ The project is structured as a modular frontend + backend workspace.
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────┐
 │                               FRONTEND: NEXT.JS CLIENT                                  │
-│   • Marketing Landing Page (/)                                                          │
-│   • Auth Pages (/login, /register) ─── Auto-redirects to /onboarding if setup pending   │
-│   • Doctor Onboarding Wizard (/onboarding) ─── 3-step practice & services configuration  │
-│   • Protected Doctor Dashboard (/dashboard) ─── Real-time profile & service toggle sync │
-│   │   └── Android App Builder UI ─── Build trigger, live log console, APK download      │
-│   • Patient-Facing Portal (/[slug], /dr/[slug]) ─── Practice Home + Dedicated Services  │
-│   • Central API Client (lib/api.ts)                                                     │
+│   • Marketing Landing Page (/) ─── MobileCarousel + 7 sections via BRAND_CONFIG SSOT    │
+│   • Auth Pages (/login, /register) ─── AuthSplitShell + Email Verification + GIS OAuth  │
+│   • Owner Portal (/portal) ─── Practice setup, slug/domain provisioning & launch        │
+│   • Protected Clinic Dashboard (/dashboard) ─── DashboardShell + OverviewTab + lazy     │
+│   │   tabs (CalendarTab, StaffTab, SettingsTab, ProfileTab, AndroidAppTab)              │
+│   • Subdomain & Patient Portal (/tenant-site/[slug]/*, /[slug] -> subdomain redirect)   │
+│   • Central API Client (lib/api.ts) & Server SEO/URL Helpers (lib/seo.ts)               │
 │   (Port 3000)                                                                           │
 └────────────────────────────────────┬────────────────────────────────────────────────────┘
-                                     │ HTTP / CORS (http://localhost:3000)
+                                     │ HTTP / Same-Origin Proxy (/api/v1/*)
                                      │ Bearer JWT / Public API Requests
 ┌────────────────────────────────────▼────────────────────────────────────────────────────┐
 │                            BACKEND: FASTAPI API SERVICE (backend/)                      │
 │                                                                                         │
-│  backend/app/main.py ───────────────── Root health check, CORS middleware, OpenAPI docs │
-│  ├── backend/app/core/ ─────────────── Settings (config.py), DB Session & transactional │
-│  │                                     (database.py), Exceptions (exceptions.py),       │
-│  │                                     Security & JWT (security.py)                     │
-│  ├── backend/app/api/ ──────────────── API Routers:                                     │
-│  │   ├── routes/auth.py ────────────── /api/v1/auth (register, login, google, me)       │
-│  │   ├── routes/doctor.py ──────────── /api/v1/doctor/profile (GET, PUT) [Protected]    │
+│  backend/app/main.py ───────────────── Health check, CORS, GZip, OpenAPI docs           │
+│  ├── backend/app/core/ ─────────────── Settings (config.py), DB & RLS (database.py),    │
+│  │                                     Rate Limit (rate_limit.py), Security & JWT       │
+│  ├── backend/app/api/ ──────────────── API Routers (/api/v1):                           │
+│  │   ├── routes/auth.py ────────────── register, login, google, verify, change-password │
+│  │   ├── routes/owner.py ───────────── /api/v1/owner/portal, status, handoff            │
+│  │   ├── routes/doctor.py ──────────── /api/v1/doctor/profile, clinic-settings, logo    │
+│  │   ├── routes/schedule.py ────────── /api/v1/doctor/schedule, working-hours, slots    │
+│  │   ├── routes/appointment.py ─────── /api/v1/doctor/appointments/* [Tenant Scoped]    │
+│  │   ├── routes/calendar.py ────────── /api/v1/doctor/calendar [Tenant Scoped]          │
+│  │   ├── routes/staff.py ───────────── /api/v1/staff/* (roster, reset-code, RBAC)     │
 │  │   ├── routes/app_build.py ───────── /api/v1/doctor/app/* (preview, build, download)  │
-│  │   ├── routes/public.py ──────────── /api/v1/public/tenants/{slug}/* [Unauthenticated]│
-│  │   │                                 (GET tenant, POST appointments, reports, orders)│
-│  │   └── routes/health.py ──────────── /api/v1/health, /api/v1/health/database          │
-│  ├── backend/app/repositories/ ─────── base.py (BaseRepository, escape_ilike),          │
-│  │                                     staff_repository.py, appointment_repository.py   │
-│  ├── backend/app/services/ ─────────── auth_service.py (provisioning & slug generation) │
-│  │                                     staff_service.py, app_build_service.py           │
-│  └── backend/app/models/ ───────────── SQLAlchemy models (Base, Doctor, Tenant, Staff)  │
+│  │   ├── routes/public.py & tenant.py  /api/v1/public/tenants/{slug}/* & host resolution│
+│  │   └── routes/health.py & internal.py /api/v1/health/* & internal maintenance         │
+│  ├── backend/app/repositories/ ─────── base.py, staff_repository.py, appointment_repo   │
+│  ├── backend/app/services/ ─────────── auth, owner, handoff, staff, schedule, app_build │
+│  └── backend/app/models/ ───────────── Doctor, Tenant, TenantDomain, Staff, Appointment │
 │  (Port 8000)                                                                            │
 └────────────────────┬──────────────────────────────┬────────────────────────────────────┘
                      │ SQLAlchemy 2.x / PostgreSQL   │ Build-time injection
@@ -115,11 +116,11 @@ The project is structured as a modular frontend + backend workspace.
 ┌─────────────────────────────────────────────────────────────────────────────────────────┐
 │                          OPERATIONAL SCRIPTS (scripts/ Directory)                       │
 │                                                                                         │
-│  scripts/start-servers.sh ── Launches Backend (uvicorn :8000) + Frontend (npm :3000)   │
-│  scripts/stop-servers.sh ─── Gracefully terminates both servers by port detection       │
-│  scripts/start-tunnel.sh ─── Opens Pinggy SSH tunnel for remote access to localhost:3000│
+│  scripts/start-servers.sh / .ps1 ── Launches Backend (uvicorn :8000) + Frontend (:3000) │
+│  scripts/stop-servers.sh / .ps1  ── Gracefully terminates both servers by port/PID      │
+│  scripts/start-tunnel.sh ────────── Opens Pinggy SSH tunnel for remote access to :3000  │
 │  (Aliases: scripts/start.sh, scripts/stop.sh, scripts/tunnel.sh)                        │
-│  (npm scripts: servers:start, servers:stop, servers:restart, tunnel:pinggy)            │
+│  (npm scripts: servers:start, servers:start:ps, servers:stop, servers:stop:ps)          │
 └─────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -143,7 +144,7 @@ package.json
                                                generates brand-* CSS variables
 ```
 
-Every component that uses `brand-600`, `brand-50`, etc., is getting that color from `tailwind.config.ts`. **Changing a color there changes it everywhere** across all 7 components simultaneously.
+Every component that uses `brand-600`, `brand-700`, `hospital-surface`, etc., resolves those tokens through `tailwind.config.ts` from `config/theme.config.ts` (`HOSPITAL_THEME_COLORS`). **Changing a token in `config/theme.config.ts` updates it across the entire frontend** simultaneously.
 
 ### 4.2 Render chain (runtime)
 
@@ -186,93 +187,69 @@ Browser → GET "/login" or "/register"
                     └── Redirects to /portal (Owner Portal)
 ```
 
-When a browser visits `/onboarding`:
+When a browser visits `/portal` (or legacy `/onboarding`):
 
 ```
-Browser → GET "/onboarding"
-  └── Next.js App Router matches app/onboarding/page.tsx
-        ├── Verifies JWT session via getAuthToken() (redirects to /login if missing)
-        ├── Loads current profile via getDoctorProfile() (GET /api/v1/doctor/profile)
-        └── Renders 3-Step Guided Onboarding Wizard:
-              ├── Step 1 (Profile & Practice Details):
-              │     ├── Photo Upload (base64 data URL) + Default healthcare avatar fallback
-              │     ├── Full Name, Clinic Name, Location, Phone, Bio/Philosophy
-              │     └── Speciality quick-select suggestion pills (Cardiologist, Dermatologist, etc.)
-              ├── Step 2 (Services Selection):
-              │     ├── In-Clinic Appointments (Toggle)
-              │     ├── Video Consultation (Toggle)
-              │     ├── Medicine Inventory & Orders (Toggle)
-              │     └── Lab Reports Management (Toggle)
-              └── Step 3 (Launch & Publish):
-                    ├── Submits payload via updateDoctorProfile() (PUT /api/v1/doctor/profile)
-                    │     → Sets onboarding_completed: true atomically in backend
-                    ├── Displays personalized live patient URL (/[slug] and /dr/[slug])
-                    ├── 1-Click "Copy Public Webpage Link" with clipboard confirmation
-                    └── Action buttons: "Preview Patient Webpage" (/[slug]) or "Go to Dashboard" (/dashboard)
+Browser → GET "/portal" (or "/onboarding" → redirects to "/portal")
+  └── Next.js App Router matches app/portal/page.tsx → components/portal/OwnerPortal.tsx
+        ├── Verifies owner session via getCurrentDoctor() (redirects staff/unauthenticated to /login)
+        ├── Loads workspace status & domain metrics via getOwnerPortal() (GET /api/v1/owner/portal)
+        └── Renders modular views:
+              ├── PortalHeader.tsx ─── Brand identity, clinic status badge, & tab navigation
+              ├── PortalSetupTab.tsx ─ Clinic name, subdomain slug setup (lib/slugUtils.ts), & service config
+              ├── PortalOverviewTab.tsx ─ Live subdomain URL, handoff launch to clinic dashboard, & metrics
+              └── PortalAccountTab.tsx ── Owner account settings & clinic status toggle (pause/reactivate)
 ```
 
-When a browser visits `/dashboard`:
+When a browser visits `/dashboard` (either on apex or a clinic subdomain `/tenant-site/[slug]/dashboard`):
 
 ```
 Browser → GET "/dashboard"
-  └── Next.js App Router matches app/dashboard/page.tsx
-        └── Client-side auth check:
-              ├── Reads token from localStorage via getAuthToken() (redirects to /login if missing)
-              ├── Fetches current doctor & practice via getDoctorProfile() (GET /api/v1/doctor/profile)
-              ├── If un-onboarded (onboarding_completed: false):
-              │     └── Shows prominent alert banner with "Complete Practice Setup" CTA → /onboarding
-              ├── Renders "Your Live Patient Webpage" Banner:
-              │     ├── Displays doctor slug URL (e.g. localhost:3000/dr-rajesh-kumar)
-              │     ├── "Copy Patient Link" button
-              │     └── "Visit Live Patient Webpage" external navigation link
-              ├── Renders "Practice Profile & Services Management" Real-Time Editor:
-              │     ├── Doctor photo upload, name, speciality, clinic, location, bio
-              │     ├── Real-time toggles for 4 services (Appointments, Video, Medicines, Reports)
-              │     └── "Save Profile Changes" button → PUT /api/v1/doctor/profile
-              │           └── Changes immediately reflect on the live patient webpage on reload
-              └── Logout button → clears localStorage JWT and redirects to /login
+  └── Next.js App Router matches app/dashboard/page.tsx (or app/tenant-site/[slug]/dashboard/page.tsx)
+        ├── Verifies JWT session via getCurrentDoctor() & subscribes to cross-tab auth sync
+        ├── If staff.must_change_password === true:
+        │     └── Unmounts <DashboardShell> completely and renders <MandatoryChangePasswordModal />
+        └── Renders <DashboardShell> (components/dashboard/DashboardShell.tsx):
+              ├── Fixed Top Header (Mobile & Desktop) + Slide-Out Mobile Drawer:
+              │     ├── ClinicHeaderBrand (clinicLogo + clinicName → navigates to "overview")
+              │     └── ProfileDropdownMenu (UserAvatar, resolveProfileIdentity, Profile link, Sign Out)
+              ├── Collapsible Desktop Sidebar (Overview, Appointments, Manage Staff, Settings, Android App)
+              └── Active Tab Workspace (URL-synced via useUrlTabState ?tab=...):
+                    ├── "overview" ──── OverviewTab.tsx (Welcome banner, Today's Snapshot MobileCarousel/Grid,
+                    │                   Today's Appointments, Quick Actions)
+                    ├── "appointment" ─ CalendarTab.tsx (lazy-loaded: Month/Week/Day/Agenda, slots, modals)
+                    ├── "staff" ─────── StaffTab.tsx (lazy-loaded: roster, User IDs, reset codes)
+                    ├── "settings" ──── SettingsTab.tsx (lazy-loaded, owner-only: Clinic Profile & Working Hours)
+                    ├── "profile" ───── ProfileTab.tsx (lazy-loaded: personal profile & service toggles)
+                    └── "android" ───── AndroidAppTab.tsx (lazy-loaded, feature-flagged APK builder)
 ```
 
-When a patient visits `/[slug]` or `/dr/[slug]`:
+When a patient visits a clinic subdomain (`<slug>.gosmartclinic.com`) or legacy `/[slug]` / `/dr/[slug]`:
 
 ```
-Patient Browser → GET "/[slug]" or "/dr/[slug]" (e.g. /dr-rajesh-kumar)
-  └── Next.js App Router matches app/[slug]/page.tsx (or alias app/dr/[slug]/page.tsx)
-        ├── Server Component exports generateMetadata() (canonical "/[slug]", OpenGraph, Twitter)
-        └── Renders PatientDoctorClient (app/[slug]/PatientDoctorClient.tsx)
-        ├── Calls getPublicDoctorProfile(slug) → GET /api/v1/public/tenants/{slug}
-        │     ├── If tenant not found (404) → renders custom "Practice Not Found" card
-        │     └── If active tenant (200) → receives public doctor info + enabled services
-        ├── Renders Sticky Services Navigation Bar:
-        │     ├── "Practice Home" tab (always present)
-        │     └── Dynamic tabs for enabled services: "In-Clinic Appointments", "Video Consultation",
-        │         "Medicine Orders", "Lab Reports"
-        │
-        ├── VIEW A: Practice Home (activeTab === "home"):
-        │     ├── Hero Section: Doctor avatar (with healthcare fallback), verified badge,
-        │     │   credentials, clinic name, location, and quick CTA buttons
-        │     ├── Healthcare Philosophy & Bio: Doctor bio, credentials, and 4 clinical commitment
-        │     │   pillars (Verified Credentials, Patient-Centric Care, Prompt Scheduling, Integrated Care)
-        │     └── Care Offerings Grid: Responsive showcase cards for active services with
-        │         direct click-through triggers that switch activeTab to that service
-        │
-        └── VIEW B: Dedicated Detailed Service View (activeTab === [service]):
-              ├── Top navigation bar with "← Back to Practice Home" button and breadcrumbs
-              ├── Doctor context card reiterating doctor name, avatar, clinic, and safety badge
-              └── Isolated full-page interactive workflow:
-                    ├── appointments → Date picker, time slot selector, patient details, and instant reference ID
-                    ├── teleconsult  → Video consult date/time scheduler, symptoms notes, and HD room notice
-                    ├── medicines    → Clinic pharmacy medicine ordering, dosage notes, patient delivery address
-                    └── reports      → Diagnostic report uploader (PDF/scans), test category, clinical symptoms
-              └── Success state with booking reference ID, "Submit Another", and "Return to Practice Home"
+Patient Browser → GET "https://<slug>.gosmartclinic.com/"
+  └── Edge middleware (middleware.ts + lib/tenant-edge.ts) rewrites host to /tenant-site/[slug]/
+        └── app/tenant-site/[slug]/page.tsx (ISR revalidate = 60, generateMetadata canonical)
+              ├── Fetches public profile & practitioners server-side via getServerApiUrl()
+              └── Renders PublicClinicPortal (components/public-booking/PublicClinicPortal.tsx):
+                    ├── Sticky Services Navigation Bar ("Practice Home" + enabled service tabs)
+                    ├── Practice Home: Hero clinic/doctor profile, bio, commitment pillars, service cards
+                    └── Service Workflows:
+                          ├── appointments / teleconsult → AppointmentBookingForm + TimeSlotPicker + BookingConfirmationCard
+                          ├── medicines ────────────────── Clinic pharmacy medicine ordering form
+                          └── reports ──────────────────── Diagnostic report uploader (PDF/scans)
+
+Legacy Path Redirects → GET "/[slug]" or "/dr/[slug]"
+  └── app/[slug]/page.tsx (or re-exported app/dr/[slug]/page.tsx)
+        └── Resolves tenant via resolveEdgeTenant() and issues permanentRedirect() to https://<slug>.<baseDomain>/
 ```
 
 #### SEO & Search Indexing Configuration
-- **`lib/seo.ts`**: Centralizes `SITE_URL` (`NEXT_PUBLIC_SITE_URL`, defaulting to `https://gosmartclinic.com`) and `getServerApiUrl()`.
-- **`app/robots.ts`**: Generates `/robots.txt` allowing public routes while disallowing `/dashboard`, `/onboarding`, `/staff/`, and `/api/`, and pointing to `${SITE_URL}/sitemap.xml`.
-- **`app/sitemap.ts`**: Generates `/sitemap.xml` for public entry routes (`/`, `/register`, `/login`).
-- **`app/layout.tsx`**: Sets `metadataBase`, canonical URL, `robots` (`index: true, follow: true`), `openGraph`, and `twitter` metadata.
-- **Private route `noindex` layouts**: `app/dashboard/layout.tsx`, `app/onboarding/layout.tsx`, and `app/staff/reset-password/layout.tsx` set `robots: { index: false, follow: false }`.
+- **`lib/seo.ts`**: Centralizes `getTenantBaseDomain()`, `getSiteUrl()`, `getTenantPublicUrl()`, `isStagingDomain()`, and `getServerApiUrl()`.
+- **`app/robots.ts`**: Generates `/robots.txt` allowing public routes while disallowing `/dashboard`, `/portal`, `/onboarding`, `/staff/`, and `/api/`, and pointing to `${SITE_URL}/sitemap.xml`.
+- **`app/sitemap.ts`**: Generates `/sitemap.xml` for public entry routes (`/`, `/register`, `/login`, `/privacy`, `/terms`).
+- **`app/layout.tsx`**: Sets `metadataBase`, canonical URL, `robots` (`index: true, follow: true`), `openGraph`, `twitter`, and `BRAND_CONFIG.getMetadataIcons()`.
+- **Private route `noindex` layouts**: `app/dashboard/layout.tsx`, `app/onboarding/layout.tsx`, `app/staff/reset-password/layout.tsx`, and `app/tenant-site/[slug]/dashboard/layout.tsx` set `robots: { index: false, follow: false }`.
 
 ### 4.3 Navigation linkages inside the app
 
@@ -317,26 +294,40 @@ HTTP Client (Browser / Frontend / cURL)
   │
   ├── /api/v1/auth ─────────────────── app/main.py → app/api/routes/auth.py
   │     ├── POST /api/v1/auth/register          → registers doctor, auto-creates tenant with slug, returns JWT
-  │     ├── POST /api/v1/auth/login             → verifies password hash, returns JWT + onboarding_completed
+  │     ├── POST /api/v1/auth/login             → verifies doctor or staff User ID credentials, returns JWT
   │     ├── POST /api/v1/auth/google            → verifies Google token, provisions doctor+tenant, returns JWT
-  │     └── GET /api/v1/auth/me                 → returns current authenticated doctor profile
+  │     ├── POST /api/v1/auth/change-password   → enforces strong password & clears must_change_password
+  │     └── GET /api/v1/auth/me                 → returns current authenticated doctor or staff profile
   │
-  ├── /api/v1/doctor ───────────────── app/main.py → app/api/routes/doctor.py [Protected: Bearer JWT]
-  │     ├── GET /api/v1/doctor/profile          → returns doctor profile + tenant clinic & 4 service flags
-  │     └── PUT /api/v1/doctor/profile          → updates full_name, avatar_url, speciality, bio, clinic_name,
-  │                                               location, onboarding_completed, and 4 service flags
+  ├── /api/v1/owner ────────────────── app/main.py → app/api/routes/owner.py [Owner Only]
+  │     └── GET/PATCH /api/v1/owner/portal, status, handoff → Owner Portal setup & cross-domain handoff
+  │
+  ├── /api/v1/doctor ───────────────── app/main.py → app/api/routes/doctor.py [Tenant Scoped]
+  │     ├── GET / PUT /api/v1/doctor/profile          → doctor profile, clinic info & 4 service flags
+  │     ├── GET / PUT /api/v1/doctor/clinic-settings  → owner-only clinic profile & overrides
+  │     └── POST /api/v1/doctor/clinic-logo           → validated clinic logo upload
+  │
+  ├── /api/v1/doctor/schedule, appointments, calendar ── schedule.py, appointment.py, calendar.py
+  │     ├── GET/POST/DELETE /api/v1/doctor/schedule, working-hours, available-slots
+  │     ├── GET/POST/PATCH /api/v1/doctor/appointments/* (create, reschedule, complete, cancel)
+  │     └── GET /api/v1/doctor/calendar               → O(1) preloaded calendar aggregator
+  │
+  ├── /api/v1/staff ────────────────── app/main.py → app/api/routes/staff.py [Tenant Scoped]
+  │     └── GET/POST/PATCH/DELETE /api/v1/staff/*, GET /api/v1/staff/{id}/reset-code
   │
   ├── /api/v1/doctor/app ─────────── app/main.py → app/api/routes/app_build.py [Protected: Bearer JWT]
   │     ├── GET /api/v1/doctor/app/preview              → returns app branding preview + latest built APK info
-  │     ├── POST /api/v1/doctor/app/icon                → uploads custom 512×512 PNG launcher icon to backend
+  │     ├── POST /api/v1/doctor/app/icon                → uploads custom launcher icon to storage
   │     ├── POST /api/v1/doctor/app/build (202)         → triggers background Gradle assembleRelease thread
   │     │     └── Calls: trigger_app_build() → prepare_project_workspace() → run_gradle_build() (daemon thread)
   │     ├── GET /api/v1/doctor/app/build/{task_id}/status → polls compilation progress (preparing → compiling → completed | failed)
   │     ├── GET /api/v1/doctor/app/build/{task_id}/logs → returns full Gradle stdout/stderr compilation output
   │     └── GET /api/v1/doctor/app/download/{task_id}   → [UNAUTHENTICATED] direct .apk FileResponse download
   │
-  └── /api/v1/public ───────────────── app/main.py → app/api/routes/public.py [Unauthenticated]
+  └── /api/v1/public & /api/v1/tenants ── app/main.py → public.py & tenant.py [Unauthenticated]
         ├── GET /api/v1/public/tenants/{slug}                   → returns public doctor profile & enabled services
+        ├── GET /api/v1/public/tenants/{slug}/practitioners     → returns clinic practitioners for booking
+        ├── GET /api/v1/public/tenants/{slug}/available-slots   → returns practitioner/clinic candidate slots
         ├── POST /api/v1/public/tenants/{slug}/appointments     → verifies service_appointment is true; returns booking ID
         ├── POST /api/v1/public/tenants/{slug}/reports          → verifies service_lab_reports is true; returns tracking ID
         └── POST /api/v1/public/tenants/{slug}/medicine-orders  → verifies service_medicine_inventory is true; returns order ID
@@ -382,22 +373,22 @@ Tenant (app/models/tenant.py)
 
 ---
 
-#### [`package.json`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/package.json)
+#### [`package.json`](../package.json)
 
 **Purpose:** Declares all runtime and dev dependencies. Defines npm scripts.
 
 **Key content:**
-- `dependencies`: `next`, `react`, `react-dom`, `lucide-react`
-- `devDependencies`: `typescript`, `tailwindcss`, `autoprefixer`, `postcss`, type definitions
-- Scripts: `npm run dev` (local dev server), `npm run build` (production build), `npm run start` (serve build), `npm run lint` (ESLint)
+- `dependencies`: `next` (`^15.5.29`), `react`, `react-dom`, `lucide-react`, `@sentry/nextjs`, `flag-icons`, `clsx`, `tailwind-merge`
+- `devDependencies`: `typescript`, `tailwindcss`, `autoprefixer`, `postcss`, `eslint`, `eslint-config-next`, `@types/*`
+- Scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint`, `npm test` (full Node regression suite including `test:subdomains`, `test:legal`, `test:calendar:all`, `test:staff`, `test:settings`, `test:issues`), plus `servers:start` / `servers:start:ps` and `servers:stop` / `servers:stop:ps`
 
 **When to touch:** Adding a new npm package, or changing script behavior.
 
-**Downstream effect:** Any change here requires running `npm install` before it takes effect.
+**Downstream effect:** Any dependency change requires running `npm install` before it takes effect.
 
 ---
 
-#### [`tsconfig.json`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/tsconfig.json)
+#### [`tsconfig.json`](../tsconfig.json)
 
 **Purpose:** TypeScript compiler configuration.
 
@@ -413,33 +404,21 @@ Tenant (app/models/tenant.py)
 
 ---
 
-#### [`tailwind.config.ts`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/tailwind.config.ts)
+#### [`tailwind.config.ts`](../tailwind.config.ts) & [`config/theme.config.ts`](../config/theme.config.ts)
 
-**Purpose:** Design token definition for the entire UI.
+**Purpose:** Design token Single Source of Truth (SSOT) for the entire UI (Clinical Emerald & Vitality Mint).
 
 **Key content:**
-```ts
-theme.extend.colors.brand = {
-  50:  "#eff6ff",  // lightest — used for icon backgrounds, subtle tints
-  100: "#dbeafe",  // badge backgrounds
-  200: "#bfdbfe",  // borders on light backgrounds
-  ...
-  600: "#2563eb",  // PRIMARY — buttons, active icons, accents
-  700: "#1d4ed8",  // button hover state
-  ...
-  900: "#1e3a8a",  // CTA section background
-  950: "#172554",  // darkest — deep dark UI elements
-}
-```
-`content` paths tell Tailwind which files to scan for class usage, so unused classes get purged from the production CSS bundle.
+- Imports `HOSPITAL_THEME_COLORS` from `config/theme.config.ts` and binds `brand` (`50`–`950`, primary `#059669` / accessible text `#047857`) and `hospital` (`navy`, `navyDark`, `cyan`, `surface`, `card`, `border`, `borderDark`, `textMain`, `textMuted`, `textSubtle`) into `theme.extend.colors`.
+- `content` paths scan `./pages/**`, `./components/**`, `./app/**`, and `./config/**`.
 
-**When to touch:** Changing the brand color (e.g. switching from blue to teal), adding a new color scale, adding custom spacing or typography tokens.
+**When to touch:** Updating palette tokens or adding semantic surface tokens in `config/theme.config.ts`.
 
-**Downstream effect:** Every `brand-*` class across all 7 components reflects the new color immediately on next build/hot-reload. This is the single source of truth for the visual identity.
+**Downstream effect:** Every `brand-*` and `hospital-*` utility across the frontend reflects the updated tokens immediately on next build/hot-reload.
 
 ---
 
-#### [`postcss.config.mjs`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/postcss.config.mjs)
+#### [`postcss.config.mjs`](../postcss.config.mjs)
 
 **Purpose:** Wires Tailwind CSS into the PostCSS processing pipeline.
 
@@ -447,14 +426,15 @@ theme.extend.colors.brand = {
 
 ---
 
-#### [`next.config.mjs`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/next.config.mjs)
+#### [`next.config.mjs`](../next.config.mjs)
 
-**Purpose:** Next.js runtime configuration. Currently minimal (empty config object).
+**Purpose:** Next.js runtime, security header, image domain, and Sentry configuration.
 
-**When to touch (future):**
-- Adding `rewrites` or `redirects` for subdomain routing
-- Configuring `images.domains` when external doctor profile images are added
-- Enabling experimental Next.js features
+**Key content:**
+- Enforces `NEXT_PUBLIC_API_URL === ""` in production builds so browser requests use the same-origin `/api/v1/*` proxy.
+- Sets `distDir` (`.next` in prod, `.next-dev` in dev), optional `output: "standalone"`, `experimental.optimizePackageImports: ["lucide-react"]`, and `images.remotePatterns` (`lh3.googleusercontent.com`, `images.unsplash.com`).
+- Adds dev-only `/uploads/:path*` rewrites to `apiUrl` and strict response headers (`Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and `Content-Security-Policy` allowing Google Identity Services, Sentry, and configured S3/R2 media origins).
+- Wraps exported config with `withSentryConfig` when `@sentry/nextjs` is available.
 
 ---
 
@@ -462,72 +442,30 @@ theme.extend.colors.brand = {
 
 ---
 
-#### [`app/layout.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/layout.tsx)
+#### [`app/layout.tsx`](../app/layout.tsx)
 
-**Purpose:** Root layout component. Wraps every single page in the application. Rendered once for every route.
+**Purpose:** Root layout component. Wraps every page in the application.
 
 **Key content:**
-```tsx
-export const metadata: Metadata = {
-  title: "DocSpace — ...",   // <title> tag in browser tab
-  description: "...",        // <meta name="description"> for SEO
-};
-
-export default function RootLayout({ children }) {
-  return (
-    <html lang="en">
-      <body className="font-sans antialiased text-slate-900 bg-white">
-        {children}   {/* ← This renders the matched page.tsx */}
-      </body>
-    </html>
-  );
-}
-```
-
-**Linkage:**
-- Imports `./globals.css` → injects all Tailwind CSS + base styles
-- `{children}` slot receives `app/page.tsx`, `app/login/page.tsx`, or `app/register/page.tsx` depending on route
-- `metadata` object is used by Next.js to populate `<head>` tags
-
-**When to touch:**
-- Changing the browser tab title or SEO meta description → edit `metadata`
-- Changing the body-level font, background color, or text color → edit `className` on `<body>`
-- Adding a global `<Providers>` wrapper (future: context, theme, auth) → wrap `{children}` here
-- Adding analytics scripts (future) → add `<Script>` tags here
+- Exports `metadata: Metadata` populated via `BRAND_CONFIG` (`formatMetaTitle()`, `description`, `name`, `assets.logo`, `getMetadataIcons()`) and `SITE_URL` (`metadataBase`, canonical `/`, `robots`, `openGraph`, `twitter`).
+- Exports `viewport: Viewport` (`device-width`, `initialScale: 1`, `maximumScale: 5`, `viewportFit: "cover"`).
+- Imports `./globals.css` and wraps `{children}` in `<body className="font-sans antialiased text-slate-900 bg-white">`.
 
 ---
 
-#### [`app/globals.css`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/globals.css)
+#### [`app/globals.css`](../app/globals.css)
 
 **Purpose:** Global stylesheet loaded by `layout.tsx` for every page.
 
 **Key content:**
-```css
-@tailwind base;        /* Resets: margin, padding, box-sizing via Preflight */
-@tailwind components;  /* Component classes (none custom currently) */
-@tailwind utilities;   /* All utility classes: flex, p-4, text-brand-600, etc. */
-
-html { scroll-behavior: smooth; }  /* Enables smooth scrolling for anchor links */
-
-body {
-  color: #1e293b;
-  background-color: #ffffff;
-  -webkit-font-smoothing: antialiased;  /* Makes fonts crisper on macOS/iOS */
-}
-```
-
-**Linkage:**
-- Must be imported in `app/layout.tsx` — this is what activates Tailwind across the app
-- `scroll-behavior: smooth` is what makes Navbar's `href="#features"` and Hero's `href="#features"` smooth-scroll instead of jumping
-
-**When to touch:**
-- Adding custom global CSS classes (e.g. `.prose`, `.container`)
-- Adjusting base body colors or antialiasing
-- Adding CSS custom properties (variables) for theming
+- `@tailwind base; @tailwind components; @tailwind utilities;`
+- `:root` custom properties for `--brand-50`–`--brand-950`, `--hospital-*` surface/text tokens, and safe-area inset variables (`--sat`, `--sab`, `--sal`, `--sar`).
+- `html, body` use `scroll-behavior: smooth` and `overflow-x: clip` (preserving `position: sticky` in WebKit/Blink) with legacy `@supports not (overflow-x: clip)` fallback.
+- Utility classes: `.pb-safe`, `.pt-safe`, `.custom-scrollbar`, `.auto-hide-scrollbar` (zero-rerender `.is-scrolling` support), `.no-scrollbar`, `.animate-stat-lr`, and `.animate-stat-row` (respecting `prefers-reduced-motion: reduce`).
 
 ---
 
-#### [`app/page.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/page.tsx)
+#### [`app/page.tsx`](../app/page.tsx)
 
 **Purpose:** The landing page. Matched by Next.js when visiting `/`. Acts as the composition root for all 7 landing sections.
 
@@ -560,7 +498,7 @@ export default function Home() {
 
 ---
 
-#### [`app/register/page.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/register/page.tsx)
+#### [`app/register/page.tsx`](../app/register/page.tsx)
 
 **Purpose:** Doctor practice registration and onboarding route `/register`. Renders `EmailAuthForm` in registration mode.
 
@@ -575,7 +513,7 @@ export default function Home() {
 
 ---
 
-#### [`app/login/page.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/login/page.tsx)
+#### [`app/login/page.tsx`](../app/login/page.tsx)
 
 **Purpose:** Doctor portal login route `/login`. Renders `EmailAuthForm` in login mode.
 
@@ -590,78 +528,38 @@ export default function Home() {
 
 ---
 
-#### [`app/onboarding/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/onboarding/page.tsx)
+#### [`app/onboarding/page.tsx`](../app/onboarding/page.tsx) & [`app/portal/page.tsx`](../app/portal/page.tsx)
 
-**Purpose:** 3-step doctor onboarding and initial practice setup wizard (`/onboarding`).
+**Purpose:** Clinic owner workspace setup and onboarding.
 
 **Key content:**
-- **Step 1 (Practice & Doctor Details):**
-  - Profile photo upload with instant browser FileReader preview and `DEFAULT_DOCTOR_AVATAR` SVG fallback.
-  - Doctor name, clinic name, location, contact phone, and clinical bio / philosophy.
-  - Interactive speciality suggestion pills (*Cardiologist*, *General Physician*, *Dermatologist*, *Pediatrician*, *Orthopedic*, *Gynecologist*, *Neurologist*, *Psychiatrist*, *Dentist*, *ENT Specialist*).
-- **Step 2 (Care Offerings / Services Selection):**
-  - 4 interactive service toggle cards: *In-Clinic Appointments*, *Video Consultation*, *Medicine Inventory & Orders*, and *Lab Reports Management* (Staff management explicitly excluded from patient offerings).
-- **Step 3 (Launch & Publish):**
-  - Submits profile and toggles via `updateDoctorProfile()` (`PUT /api/v1/doctor/profile`), setting `onboarding_completed: true`.
-  - Displays personalized public URL (e.g. `http://localhost:3000/dr-rajesh-kumar`).
-  - Copy-to-clipboard action with visual toast confirmation.
-  - Quick action buttons: **"Preview Patient Webpage"** (`/[slug]`) and **"Go to Dashboard"** (`/dashboard`).
-
-**Architectural Rationale:**
-- Separating onboarding into a dedicated wizard ensures doctors complete necessary clinical credentials and select their offered services before publishing their public patient link.
-- Doctors who log in or register with `onboarding_completed: false` are automatically redirected here to prevent unconfigured public profile pages.
+- Clinic onboarding is consolidated inside **Owner Portal (`/portal`)** rendered by [`components/portal/OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) and modular tabs (`PortalHeader`, `PortalSetupTab`, `PortalOverviewTab`, `PortalAccountTab`).
+- `app/onboarding/page.tsx` (`OnboardingRedirectPage`) immediately redirects legacy `/onboarding` visits to `/portal` alongside edge middleware redirects.
 
 ---
 
-#### [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/app/dashboard/page.tsx)
+#### [`app/dashboard/page.tsx`](../app/dashboard/page.tsx)
 
-**Purpose:** Protected doctor practice management dashboard (`/dashboard`) with real-time profile editing and service sync.
+**Purpose:** Protected clinic dashboard (`/dashboard` and `/tenant-site/[slug]/dashboard`) supporting clinic owners, staff doctors, and receptionists/staff.
 
 **Key content:**
-- Client-side route protection: verifies presence of JWT in `localStorage` (`getAuthToken()`).
-- Calls `getDoctorProfile()` (`GET /api/v1/doctor/profile`) to load authenticated doctor details and tenant service flags.
-- Displays prominent setup banner if `onboarding_completed: false` with direct link to `/onboarding`.
-- **"Your Live Patient Webpage" Card:** Displays doctor slug URL, 1-click copy button, and direct link to open the public patient portal (`/[slug]`).
-- **"Practice Profile & Services Management" Editor:**
-  - In-place doctor photo upload, full name, speciality, clinic name, location, and bio editor.
-  - 4 one-click toggle switches for practice services (*In-Clinic Appointments*, *Video Consultation*, *Medicine Inventory*, *Lab Reports*).
-  - "Save Profile Changes" button calls `updateDoctorProfile()` (`PUT /api/v1/doctor/profile`) — any changes made here sync immediately to the live patient-facing website.
-- Session **Logout** button which clears localStorage and redirects to `/login`.
-
-**Linkage:**
-- Wrapped by `app/layout.tsx`.
-- Consumes `lib/api.ts` (`getDoctorProfile`, `updateDoctorProfile`, `removeAuthToken`).
+- Loads authenticated session via `getCurrentDoctor()`, subscribes to cross-tab session changes (`subscribeToAuthSessionChanges`) and 403 forced-password events (`subscribeToForbiddenResponses`).
+- Unmounts `<DashboardShell>` completely and dynamically renders `<MandatoryChangePasswordModal />` if `doctor.must_change_password` is `true`.
+- Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`ClinicHeaderBrand` + `ProfileDropdownMenu` + collapsible sidebar + mobile slide-out drawer) and 6 tabs:
+  - `overview`: `OverviewTab` (welcome banner, `Today's Snapshot` KPIs via `MobileCarousel` on mobile / 3-col grid on `md+`, `Today's Appointments`, quick actions)
+  - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
+- Enforces owner/staff RBAC boundaries (e.g., blocking non-owner staff from `settings` and `android` tabs).
 
 ---
 
-#### [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) & [`app/dr/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dr/%5Bslug%5D/page.tsx)
+#### [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx), [`app/[slug]/page.tsx`](../app/%5Bslug%5D/page.tsx) & [`app/dr/[slug]/page.tsx`](../app/dr/%5Bslug%5D/page.tsx)
 
-**Purpose:** Public-facing patient portal customized per doctor based on their URL slug (e.g. `/dr-rajesh-kumar` or `/dr/dr-rajesh-kumar`).
+**Purpose:** Public patient-facing clinic portal served on `<slug>.gosmartclinic.com` with ISR (`revalidate = 60`), plus permanent redirects from legacy path routes.
 
-**Key Architecture & State Design:**
-- **Dynamic Data Fetching:** On mount, queries `GET /api/v1/public/tenants/{slug}` via `getPublicDoctorProfile(slug)`. If the practice does not exist, displays a user-friendly "Practice Not Found" card.
-- **Sticky Top Tab Navigation Bar:**
-  - Always includes `Practice Home` tab.
-  - Dynamically renders tabs only for services enabled by the doctor (`In-Clinic Appointments`, `Video Consultation`, `Medicine Orders`, `Lab Reports`).
-  - Active tab highlighting (`bg-brand-600 text-white`) and smooth scroll to top on tab switch.
-- **Home View (`activeTab === "home"`):**
-  - **Doctor Hero Profile:** High-resolution doctor avatar (or default healthcare SVG fallback), verified practice badge, full name, clinical speciality, clinic name, location, and quick CTA buttons.
-  - **Doctor & Healthcare Philosophy:** Detailed clinical bio, practice introduction, and 4 healthcare commitment pillars (*Verified Credentials*, *Patient-Centric Care*, *Prompt Scheduling*, *Integrated Digital Care*).
-  - **Care Offerings Cards Grid:** Visual service cards highlighting features, capabilities, and direct click-through action buttons that switch `activeTab` to that specific service.
-- **Dedicated Detailed Service Views (`activeTab === [service]`):**
-  - Isolates the chosen service on its own full page, hiding other services to prevent visual clutter and cognitive overload.
-  - Top navigation bar with **"← Back to Practice Home"** button and breadcrumb path (`Home / [Service Name]`).
-  - Clinical reassurance card showing doctor credentials and privacy/encryption badges.
-  - **Full Interactive Workflows:**
-    - 📅 **In-Clinic Appointments:** Preferred date picker, interactive time slot selection (`09:00 AM`, `10:00 AM`, etc.), patient details, and confirmation reference ID with return-to-home actions.
-    - 📹 **Video Consultation:** Telehealth scheduling form, HD encrypted room notice, date/time slot picker, and consultation link dispatch notice.
-    - 💊 **Clinic Pharmacy & Medicine Orders:** Prescription medicine request form, medication name/dosage, delivery address, and pharmacy verification ticket.
-    - 🧪 **Lab & Diagnostic Reports:** Secure file uploader supporting PDFs and medical scans (`.pdf`, `image/*`), test category selector, symptoms notes, and tracking ID.
-- **Auto-Guard Synchronization:** If a doctor disables a service while a patient is viewing that tab, an active `useEffect` guard automatically redirects the view back to `"home"`.
-
-**Architectural Rationale:**
-- **Client-Side Tab Isolation vs. Multi-Page Routing:** Implementing single-route tab state (`activeTab`) within `/[slug]` provides instant, zero-latency transitions without full-page reloads, retains client-side form draft states if needed, and allows single-URL sharing for the doctor's entire practice.
-- **`app/dr/[slug]/page.tsx` Alias:** Re-exports `app/[slug]/page.tsx` directly, allowing doctors and patients to access practice portals via both `/dr-rajesh-kumar` and `/dr/dr-rajesh-kumar` interchangeably.
+**Key Architecture:**
+- **Subdomain Page (`app/tenant-site/[slug]/page.tsx`):** Rewritten from `<slug>.gosmartclinic.com` by `middleware.ts`. Fetches public tenant info & practitioners server-side via `getServerApiUrl()`, exports `generateMetadata()` with canonical subdomain URLs and staging `noindex` handling, and renders [`components/public-booking/PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx).
+- **`PublicClinicPortal`:** Renders sticky service tabs (`Practice Home`, `In-Clinic Appointments`, `Video Consultation`, `Medicine Orders`, `Lab Reports`), practitioner selection, `AppointmentBookingForm` + `TimeSlotPicker` + `BookingConfirmationCard`, medicine order form, and diagnostic report upload.
+- **Legacy Path Redirects (`app/[slug]/page.tsx` & `app/dr/[slug]/page.tsx`):** `app/dr/[slug]/page.tsx` re-exports `app/[slug]/page.tsx`, which resolves the tenant via `resolveEdgeTenant()` and issues a `permanentRedirect()` to the clinic's canonical subdomain URL (`getTenantPublicUrl(targetSlug)`).
 
 ---
 
@@ -669,7 +567,7 @@ export default function Home() {
 
 ---
 
-#### [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts)
+#### [`lib/api.ts`](../lib/api.ts)
 
 **Purpose:** Centralized API client, type definitions, and authentication token manager for the frontend.
 
@@ -695,7 +593,7 @@ export default function Home() {
 
 ---
 
-#### [`components/auth/EmailAuthForm.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/EmailAuthForm.tsx)
+#### [`components/auth/EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx)
 
 **Purpose:** Email, password, and Google Identity Services authentication & registration flow with 6-digit email verification.
 
@@ -707,7 +605,7 @@ export default function Home() {
 
 ---
 
-#### [`components/auth/AuthSplitShell.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/AuthSplitShell.tsx)
+#### [`components/auth/AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx)
 
 **Purpose:** Reusable full-screen split-panel authentication layout (`12`-column grid on `md+`, stacked on mobile).
 
@@ -718,7 +616,7 @@ export default function Home() {
 
 ---
 
-#### [`components/auth/AuthInput.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/AuthInput.tsx)
+#### [`components/auth/AuthInput.tsx`](../components/auth/AuthInput.tsx)
 
 **Purpose:** Reusable soft-surface form input (`bg-hospital-surface`, `rounded-xl`, `h-10`) for auth screens.
 
@@ -727,7 +625,7 @@ export default function Home() {
 
 ---
 
-#### [`components/auth/PasswordStrengthChecklist.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/PasswordStrengthChecklist.tsx)
+#### [`components/auth/PasswordStrengthChecklist.tsx`](../components/auth/PasswordStrengthChecklist.tsx)
 
 **Purpose:** Real-time password strength indicators backed by `evaluatePasswordStrength` in `lib/staffReset.ts`.
 
@@ -737,11 +635,11 @@ export default function Home() {
 
 ### Landing Page Components (`components/landing/`)
 
-Components in this directory are **server components by default**, except `Navbar.tsx` (mobile drawer state & smooth scroll), `Hero.tsx` (scroll-snap gallery slide state), and `FAQ.tsx` (accordion toggle state) which use `"use client"`.
+Components in this directory are **server components by default**, except `Navbar.tsx` (mobile drawer state & smooth scroll), `Hero.tsx` (scroll-snap gallery slide state), `MobileCarousel.tsx` (scroll tracking & dot navigation), `ApexOwnerAutoRedirect.tsx` (client owner redirect), and `FAQ.tsx` (accordion toggle state) which use `"use client"`.
 
 ---
 
-#### [`components/landing/Navbar.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Navbar.tsx)
+#### [`components/landing/Navbar.tsx`](../components/landing/Navbar.tsx)
 
 **Purpose:** Sticky navigation header (`bg-hospital-card`, `h-16`) with smooth-scrolling section links and an accessible slide-in mobile drawer.
 
@@ -761,14 +659,14 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/Hero.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Hero.tsx)
+#### [`components/landing/Hero.tsx`](../components/landing/Hero.tsx) & [`components/landing/MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx)
 
-**Purpose:** Above-the-fold hero section featuring an interactive product screenshot gallery on desktop/tablet and a preserved clinical browser mockup on mobile.
+**Purpose:** Above-the-fold hero section showcasing 4 live product screens (`GALLERY_SLIDES`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) and reusable mobile horizontal snap-scroll carousel.
 
 **Key content:**
-- `"use client"` directive → manages `currentSlide` state and horizontal scroll-snap tracking (`trackRef`)
-- **Desktop & Tablet (`hidden md:block`):** 4-slide horizontal scroll-snap gallery (`GALLERY_SLIDES`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) rendering `next/image` assets from `public/images/landing/*.jpg`, with browser chrome, `lg:` prev/next chevron controls, `role="tablist"` slide dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs
-- **Mobile (`md:hidden`):** Headline, supporting copy, CTAs, and CSS clinic website browser mockup (`carewellpolyclinic.${BRAND_CONFIG.slug}.com`)
+- **Desktop & Tablet (`hidden md:block`):** Headline, value proposition, 4-slide horizontal scroll-snap gallery (`next/image` assets from `public/images/landing/*.jpg`) with browser chrome (`carewell.${BRAND_CONFIG.domain}`, `app.${BRAND_CONFIG.domain}/*`), prev/next chevron buttons, `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
+- **Mobile (`md:hidden`):** Renders the same 4 `GALLERY_SLIDES` inside `<MobileCarousel>` followed by a 2-column **Get Started** + **Explore Features** CTA grid.
+- **`MobileCarousel.tsx`:** Reusable scroll-snap carousel with synchronized `role="group"` dot indicators and configurable `snapAlign?: "center" | "start"` (default `"center"` on landing sections; `"start"` used in dashboard `OverviewTab` KPI cards).
 
 **Linkage:**
 - Imported in `app/page.tsx`, renders directly below `Navbar`
@@ -777,11 +675,11 @@ Components in this directory are **server components by default**, except `Navba
 
 **When to touch:**
 - Adding/updating product gallery screenshots → update `GALLERY_SLIDES` and images in `public/images/landing/`
-- Updating mobile headline, copy, or browser mockup → edit the `md:hidden` section in `Hero.tsx`
+- Adjusting mobile carousel dot alignment or track behavior → edit `MobileCarousel.tsx`
 
 ---
 
-#### [`components/landing/Features.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Features.tsx)
+#### [`components/landing/Features.tsx`](../components/landing/Features.tsx)
 
 **Purpose:** Explains the 5 core clinic operational modules using an asymmetric 2 + 3 desktop bento grid.
 
@@ -799,9 +697,9 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/HowItWorks.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/HowItWorks.tsx)
+#### [`components/landing/HowItWorks.tsx`](../components/landing/HowItWorks.tsx)
 
-**Purpose:** Explains the clinic onboarding flow as a 3-column step grid.
+**Purpose:** Explains the clinic onboarding flow as a 3-column step grid (`md:grid-cols-3`) on desktop/tablet and a `<MobileCarousel>` on mobile.
 
 **Key content:**
 - `steps` array (`STEP 01` Create Your Clinic Account, `STEP 02` Add Doctors & Timings, `STEP 03` Start Welcoming Patients)
@@ -816,13 +714,13 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/Testimonials.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Testimonials.tsx)
+#### [`components/landing/Testimonials.tsx`](../components/landing/Testimonials.tsx)
 
 **Purpose:** Social proof section combining key platform metrics with verified clinic director testimonials.
 
 **Key content:**
-- `STATS` array rendered in a dark 4-column summary row (`bg-slate-900`, `lg:animate-stat-lr` horizontal float animation defined in `app/globals.css`)
-- `testimonials: TestimonialItem[]` rendered in a 3-column card grid with 5-star ratings, metric badges, highlight labels, dynamic `{BRAND_CONFIG.name}` quotes, and verified doctor footers
+- `STATS` array rendered in a dark 4-stat summary row (`bg-slate-900`, `.animate-stat-row` on mobile and `lg:animate-stat-lr` on desktop defined in `app/globals.css`)
+- `testimonials: TestimonialItem[]` rendered via `<MobileCarousel>` on mobile and a 3-column card grid on tablet/desktop with 5-star ratings, metric badges, highlight labels, dynamic `{BRAND_CONFIG.name}` quotes, and verified doctor footers
 
 **Linkage:**
 - Has `id="testimonials"` on `<section>` → scroll target for `Navbar` and `Footer` links
@@ -833,7 +731,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/FAQ.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/FAQ.tsx)
+#### [`components/landing/FAQ.tsx`](../components/landing/FAQ.tsx)
 
 **Purpose:** Accessible 5-item accordion answering common clinic onboarding, billing, and scheduling questions.
 
@@ -850,7 +748,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/Footer.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Footer.tsx)
+#### [`components/landing/Footer.tsx`](../components/landing/Footer.tsx)
 
 **Purpose:** Dark clinical platform footer (`bg-slate-900`) with brand identity, section navigation, clinic portal links, and legal/contact bar.
 
@@ -872,7 +770,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`docker-compose.yml`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/docker-compose.yml)
+#### [`docker-compose.yml`](../docker-compose.yml)
 
 **Purpose:** Containerizes local PostgreSQL 16 on port 5432 with persistent volume storage (`postgres_data`).
 
@@ -882,31 +780,31 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/requirements.txt`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/requirements.txt)
+#### [`backend/requirements.txt`](../backend/requirements.txt)
 
 **Purpose:** Python dependency manifest for FastAPI, SQLAlchemy 2.x, psycopg3, Alembic, Pydantic v2, pytest, HTTPX, google-auth, requests, and PyJWT.
 
 ---
 
-#### [`backend/.env.example`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/.env.example) & [`backend/.env`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/.env)
+#### [`backend/.env.example`](../backend/.env.example) & [`backend/.env`](../backend/.env)
 
 **Purpose:** Environment configuration specifying `APP_NAME`, `ENVIRONMENT`, `DATABASE_URL`, `CORS_ORIGINS`, `GOOGLE_CLIENT_ID`, `JWT_SECRET_KEY`, `JWT_ALGORITHM`, and `ACCESS_TOKEN_EXPIRE_MINUTES`.
 
 ---
 
-#### [`backend/app/main.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/main.py)
+#### [`backend/app/main.py`](../backend/app/main.py)
 
 **Purpose:** Application entry point. Configures `FastAPI` instance, CORS middleware with configurable origins, root `GET /health` endpoint, interactive OpenAPI docs (`/docs`), and mounts versioned `/api/v1` router.
 
 ---
 
-#### [`backend/app/core/config.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/config.py)
+#### [`backend/app/core/config.py`](../backend/app/core/config.py)
 
 **Purpose:** Centralized settings singleton using `pydantic-settings`. Loads `.env`, parses comma-separated `CORS_ORIGINS` into a list, parses Google OAuth & JWT settings, and provides cached `get_settings()` helper.
 
 ---
 
-#### [`backend/app/core/security.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/security.py)
+#### [`backend/app/core/security.py`](../backend/app/core/security.py)
 
 **Purpose:** Core cryptographic security, password hashing, and token verification module.
 - `hash_password(password: str)`: generates PBKDF2-HMAC-SHA256 hash with cryptographically secure 16-byte salt via `secrets.token_hex()`. Returns `salt$hash` format string
@@ -917,7 +815,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/core/database.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/core/database.py)
+#### [`backend/app/core/database.py`](../backend/app/core/database.py)
 
 **Purpose:** SQLAlchemy 2.x database connectivity layer.
 - Configures `create_engine` with `pool_pre_ping=True`, `pool_size=3`, `max_overflow=5`, and `pool_recycle=300` (plus `check_same_thread=False` for SQLite) so stale connections are recycled without per-request `SELECT 1` overhead.
@@ -925,7 +823,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/models/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/doctor.py)
+#### [`backend/app/models/doctor.py`](../backend/app/models/doctor.py)
 
 **Purpose:** `Doctor` model representing the registered practitioner with profile and onboarding metadata.
 - **Fields:**
@@ -947,7 +845,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/models/tenant.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/tenant.py)
+#### [`backend/app/models/tenant.py`](../backend/app/models/tenant.py)
 
 **Purpose:** `Tenant` model representing the isolated practice workspace and enabled service catalog.
 - **Fields:**
@@ -967,7 +865,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/schemas/profile.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/schemas/profile.py)
+#### [`backend/app/schemas/profile.py`](../backend/app/schemas/profile.py)
 
 **Purpose:** Pydantic validation schemas for doctor profile management, service configurations, and public patient actions.
 - `ServicesConfig`: schema for 4 boolean toggles (`appointment`, `video_consultation`, `medicine_inventory`, `lab_reports`).
@@ -982,7 +880,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/api/routes/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/doctor.py)
+#### [`backend/app/api/routes/doctor.py`](../backend/app/api/routes/doctor.py)
 
 **Purpose:** Authenticated profile endpoints for the logged-in doctor.
 - `GET /api/v1/doctor/profile`: Returns the authenticated doctor's full profile and associated tenant's clinic information and service toggles.
@@ -990,7 +888,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/api/routes/public.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/public.py)
+#### [`backend/app/api/routes/public.py`](../backend/app/api/routes/public.py)
 
 **Purpose:** Unauthenticated public endpoints for patient-facing web interactions.
 - `GET /api/v1/public/tenants/{slug}`: Looks up tenant by slug, ensures `status == "active"`, and returns public doctor profile and active service toggles. Returns 404 if not found.
@@ -1000,17 +898,19 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/alembic/versions/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/versions/)
+#### [`backend/alembic/versions/`](../backend/alembic/versions/)
 
-**Purpose:** Database migration manifests (`001` through `018`).
+**Purpose:** Database migration manifests (`001` through `031`).
 - `001_initial_foundation.py` – `005_alter_avatar_url_to_text.py`: Core `doctors` and `tenants` tables, auth providers, onboarding/services, `app_icon_url`, and `Text` `avatar_url`.
 - `006_appointment_system_foundation.py` – `009_add_working_hours_to_doctor.py`: Appointment & schedule models, active-slot unique indexes, patient details, and doctor working hours.
-- `010_staff_management.py` – `015_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
-- `016_align_doctor_working_hours_closed_days.py` – `018_add_appointments_doctor_date_status_index.py`: Working-hours closed-day alignment, clinic-centric settings (`clinic_phone`, `clinic_email`, `clinic_bio`, `clinic_logo_url`) on `tenants`, and composite appointment index `ix_appointments_doctor_date_status`.
+- `010_add_email_verification_and_security.py` – `014_align_doctor_working_hours_closed_days.py`: Email verification tokens, password reset support, `token_version` on doctors, and working-hours closed-day alignment.
+- `015_staff_management.py` – `020_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
+- `021_add_clinic_settings_to_tenants.py` – `028_add_refresh_tokens.py`: Clinic-centric settings on `tenants`, `ix_appointments_doctor_date_status`, primary-doctor removal (`023`), staff avatar/phone/username updates, architecture cleanup indexes, and rotating `refresh_tokens`.
+- `029_subdomain_workspaces_foundation.py` – `031_rls_cross_tenant_helpers.py`: Subdomain `tenant_domains`, PostgreSQL Row-Level Security (`030`), and RLS cross-tenant helper functions (`031`).
 
 ---
 
-#### [`backend/tests/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/tests/)
+#### [`backend/tests/`](../backend/tests/)
 
 **Purpose:** Automated test suites using SQLite in-memory engine with `StaticPool`.
 - `test_health_and_models.py`: Verifies root health, v1 health, database connectivity check, CORS headers, and OpenAPI schema routes.
@@ -1028,7 +928,7 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`backend/app/services/app_build_service.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/services/app_build_service.py)
+#### [`backend/app/services/app_build_service.py`](../backend/app/services/app_build_service.py)
 
 **Purpose:** Core Android APK compilation orchestrator. Manages template cloning, doctor metadata injection, headless Gradle build execution, and built APK caching.
 
@@ -1065,7 +965,7 @@ backend/builds/
 
 ---
 
-#### [`backend/app/api/routes/app_build.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/app_build.py)
+#### [`backend/app/api/routes/app_build.py`](../backend/app/api/routes/app_build.py)
 
 **Purpose:** REST API routes under `/api/v1/doctor/app/` for the Android APK builder feature.
 
@@ -1088,7 +988,7 @@ backend/builds/
 
 ---
 
-#### [`android-template/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/) — Overview
+#### [`android-template/`](../android-template/) — Overview
 
 **Purpose:** Fully decoupled, standalone Jetpack Compose Android project serving as the **compilation template** for per-doctor white-labeled native apps.
 
@@ -1109,7 +1009,7 @@ backend/builds/
 
 ---
 
-#### [`android-template/app/build.gradle.kts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/build.gradle.kts)
+#### [`android-template/app/build.gradle.kts`](../android-template/app/build.gradle.kts)
 
 **Purpose:** Gradle build configuration with injectable `applicationId` placeholder.
 
@@ -1122,7 +1022,7 @@ backend/builds/
 
 ---
 
-#### [`android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt)
+#### [`android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt`](../android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt)
 
 **Purpose:** Template configuration object with 14 injectable placeholders. All values are `const` so they're inlined at compile time for maximum performance.
 
@@ -1175,7 +1075,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 
 ---
 
-#### [`scripts/start-servers.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/start-servers.sh) (alias: [`scripts/start.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/start.sh))
+#### [`scripts/start-servers.sh`](../scripts/start-servers.sh) (alias: [`scripts/start.sh`](../scripts/start.sh))
 
 **Purpose:** One-command launcher for the full DocSpace platform (Backend + Frontend).
 
@@ -1190,7 +1090,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 
 ---
 
-#### [`scripts/stop-servers.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/stop-servers.sh) (alias: [`scripts/stop.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/stop.sh))
+#### [`scripts/stop-servers.sh`](../scripts/stop-servers.sh) (alias: [`scripts/stop.sh`](../scripts/stop.sh))
 
 **Purpose:** Gracefully terminates both platform servers.
 
@@ -1204,7 +1104,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 
 ---
 
-#### [`scripts/start-tunnel.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/start-tunnel.sh) (alias: [`scripts/tunnel.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/tunnel.sh))
+#### [`scripts/start-tunnel.sh`](../scripts/start-tunnel.sh) (alias: [`scripts/tunnel.sh`](../scripts/tunnel.sh))
 
 **Purpose:** Opens a Pinggy SSH tunnel for remote access to the local Next.js frontend (or custom port).
 
@@ -1218,7 +1118,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 
 ---
 
-#### [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) — Phase 6 Additions
+#### [`lib/api.ts`](../lib/api.ts) — Phase 6 Additions
 
 **New TypeScript Interfaces:**
 - `AppPreviewResponse`: `{ app_name, package_name, has_custom_icon, app_icon_url, latest_apk }`
@@ -1239,9 +1139,9 @@ android-template/app/src/main/kotlin/com/docspace/template/
 
 ---
 
-#### [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) — Phase 6 Additions
+#### [`components/dashboard/AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) — Phase 6 Android Builder UI
 
-**New UI Sections (appended to existing dashboard):**
+**UI Sections (dynamically loaded inside `/dashboard` when `NEXT_PUBLIC_ENABLE_ANDROID_BUILD=true` for owners):**
 
 - **App Branding Preview Card:** Shows computed app name, package name, and custom icon upload button.
 - **Build & Compilation Controls:**
@@ -1259,60 +1159,58 @@ android-template/app/src/main/kotlin/com/docspace/template/
 ### Frontend
 | I want to change... | Open this file | What to edit |
 | :--- | :--- | :--- |
-| **Brand primary color** | [`tailwind.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/tailwind.config.ts) | `theme.extend.colors.brand.600` (and neighboring shades) |
-| **Browser tab title / SEO description** | [`app/layout.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/layout.tsx) | `export const metadata` object |
-| **Navbar links or logo** | [`Navbar.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/landing/Navbar.tsx) | Nav links, logo, and mobile dropdown |
-| **Hero headline, copy, or mockups** | [`Hero.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/landing/Hero.tsx) | Left column text & right column device mockup JSX |
-| **Doctor Onboarding Wizard (Steps 1-3)** | [`app/onboarding/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/onboarding/page.tsx) | Step indicators, form fields, photo upload, service cards, and launch preview |
-| **Speciality suggestion pills** | [`app/onboarding/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/onboarding/page.tsx) | `SPECIALITY_SUGGESTIONS` array |
-| **Default healthcare avatar fallback** | [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` SVG constant |
-| **Doctor Dashboard profile & service editor** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | In-dashboard profile form, service switches, and live link card |
-| **Patient Webpage Layout & Navigation Tabs** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Sticky tab navigation bar, `activeTab` state, and view switching |
-| **Patient Webpage Home Section** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Hero profile, credentials, bio, 4 commitment pillars, and services showcase cards |
-| **In-Clinic Appointment Booking View** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Service 1 section: date/slot picker, patient inputs, confirmation reference |
-| **Video Consultation Scheduling View** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Service 2 section: telehealth date/time slots, symptoms notes, confirmation screen |
-| **Medicine Orders & Pharmacy View** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Service 3 section: medicine inputs, delivery address, order submission |
-| **Lab Reports Upload View** | [`app/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/%5Bslug%5D/page.tsx) | Service 4 section: PDF/scan file uploader, report category, tracking receipt |
-| **Patient Route Alias (`/dr/[slug]`)** | [`app/dr/[slug]/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dr/%5Bslug%5D/page.tsx) | Re-exports `app/[slug]/page.tsx` |
-| **Frontend API client & type interfaces** | [`lib/api.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/api.ts) | Types (`ServicesConfig`, `PublicDoctorProfileResponse`, `AppBuildStatusResponse`), API request helpers |
-| **Dashboard APK Builder UI** | [`app/dashboard/page.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/dashboard/page.tsx) | Build trigger button, progress bar, terminal log console, download section |
-| **Dashboard Shell, Header & Profile Identity** | [`components/dashboard/DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | Floating header, sidebar/mobile navigation, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, and `ProfileViewCard` |
-| **Clinic Settings Tab & Cards** | [`components/dashboard/SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
+| **Brand name, domain, assets, storage keys** | [`config/brand.config.ts`](../config/brand.config.ts) | `BRAND_CONFIG` (`name`, `domain`, `assets`, `storage.*`, `formatMetaTitle()`) |
+| **Brand & surface color tokens** | [`config/theme.config.ts`](../config/theme.config.ts) & [`tailwind.config.ts`](../tailwind.config.ts) | `HOSPITAL_THEME_COLORS.brand` & `.hospital` semantic tokens |
+| **Browser tab title / SEO description** | [`app/layout.tsx`](../app/layout.tsx) | `metadata` object (`BRAND_CONFIG.formatMetaTitle()`, `openGraph`, `twitter`) |
+| **Navbar links or logo** | [`Navbar.tsx`](../components/landing/Navbar.tsx) | `navLinks`, `BrandLogo`, and mobile drawer |
+| **Hero headline, gallery, or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx) & [`MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx) | `GALLERY_SLIDES` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
+| **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) & [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) | Workspace status, slug setup (`lib/slugUtils.ts`), service config, and subdomain launch |
+| **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
+| **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
+| **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `ClinicHeaderBrand`, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, sidebar & mobile drawer |
+| **Dashboard Overview & KPI Snapshot** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) | Welcome banner, `Today's Snapshot` (`MobileCarousel` / 3-col grid), `Today's Appointments`, quick actions |
+| **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
+| **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
+| **Public Appointment Booking Flow** | [`AppointmentBookingForm.tsx`](../components/public-booking/AppointmentBookingForm.tsx) | Practitioner picker, `TimeSlotPicker`, and `BookingConfirmationCard` |
+| **Legacy Patient Route Redirects (`/[slug]`, `/dr/[slug]`)** | [`app/[slug]/page.tsx`](../app/%5Bslug%5D/page.tsx) & [`app/dr/[slug]/page.tsx`](../app/dr/%5Bslug%5D/page.tsx) | Permanent redirect to canonical clinic subdomain (`getTenantPublicUrl`) |
+| **Frontend API client & type interfaces** | [`lib/api.ts`](../lib/api.ts) | Types, timeout/retry `apiFetch`, URL builders (`buildClinicSubdomainUrl`, `buildApexDomainUrl`), API helpers |
+| **Dashboard APK Builder UI** | [`AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) | Build trigger button, progress bar, terminal log console, APK download section |
+| **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
-| **Calendar Views & Working Hours UI** | [`components/dashboard/CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `DayView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, and `calendarUtils` per-day shift helpers |
-| **Buffered Image Upload & Picker** | [`components/ui/ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
+| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `DayView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, and `calendarUtils` per-day shift helpers |
+| **Buffered Image Upload & Picker** | [`ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database
 | I want to change... | Open this file | What to edit |
 | :--- | :--- | :--- |
-| **Database connection string** | [`backend/.env`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/.env) | `DATABASE_URL` variable |
-| **Doctor database columns** | [`backend/app/models/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/doctor.py) | `Doctor` class mapped columns + Alembic migration |
-| **Tenant database columns & services** | [`backend/app/models/tenant.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/models/tenant.py) | `Tenant` class mapped columns + service toggles |
-| **Profile validation schemas** | [`backend/app/schemas/profile.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/schemas/profile.py) | `DoctorProfileUpdateRequest`, `ClinicSettingsResponse`, `ClinicSettingsUpdateRequest`, `ServicesConfig` |
-| **Doctor profile & clinic settings API** | [`backend/app/api/routes/doctor.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/doctor.py) | `get_doctor_profile`, `update_doctor_profile`, `get_clinic_settings`, `update_clinic_settings`, `upload_clinic_logo` |
+| **Database connection string** | [`backend/.env`](../backend/.env) | `DATABASE_URL` variable |
+| **Doctor database columns** | [`backend/app/models/doctor.py`](../backend/app/models/doctor.py) | `Doctor` class mapped columns + Alembic migration |
+| **Tenant database columns & services** | [`backend/app/models/tenant.py`](../backend/app/models/tenant.py) | `Tenant` class mapped columns + service toggles |
+| **Profile validation schemas** | [`backend/app/schemas/profile.py`](../backend/app/schemas/profile.py) | `DoctorProfileUpdateRequest`, `ClinicSettingsResponse`, `ClinicSettingsUpdateRequest`, `ServicesConfig` |
+| **Doctor profile & clinic settings API** | [`backend/app/api/routes/doctor.py`](../backend/app/api/routes/doctor.py) | `get_doctor_profile`, `update_doctor_profile`, `get_clinic_settings`, `update_clinic_settings`, `upload_clinic_logo` |
 | **Media & file storage abstraction** | [`backend/app/core/storage.py`](../backend/app/core/storage.py) | `LocalStorage`, `S3Storage`, `normalize_storage_key`, `resolve_storage_url` |
-| **Android APK build API endpoints** | [`backend/app/api/routes/app_build.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/app_build.py) | Preview, icon upload, build trigger, status poll, log fetch, download routes |
-| **APK compilation & template injection logic** | [`backend/app/services/app_build_service.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/services/app_build_service.py) | `prepare_project_workspace`, `run_gradle_build`, `trigger_app_build` |
-| **Public tenant & patient API endpoints** | [`backend/app/api/routes/public.py`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/app/api/routes/public.py) | `get_public_tenant`, `book_appointment`, `upload_report`, `order_medicine` |
-| **Database Migrations** | [`backend/alembic/versions/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/alembic/versions/) | Add new migration version scripts |
-| **Automated backend tests** | [`backend/tests/`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/backend/tests/) | `test_auth.py`, `test_profile_and_public.py` |
+| **Android APK build API endpoints** | [`backend/app/api/routes/app_build.py`](../backend/app/api/routes/app_build.py) | Preview, icon upload, build trigger, status poll, log fetch, download routes |
+| **APK compilation & template injection logic** | [`backend/app/services/app_build_service.py`](../backend/app/services/app_build_service.py) | `prepare_project_workspace`, `run_gradle_build`, `trigger_app_build` |
+| **Public tenant & patient API endpoints** | [`backend/app/api/routes/public.py`](../backend/app/api/routes/public.py) | `get_public_tenant`, `list_public_practitioners`, `get_public_available_slots`, `book_appointment`, `upload_report`, `order_medicine` |
+| **Database Migrations** | [`backend/alembic/versions/`](../backend/alembic/versions/) | Add new migration version scripts (`001`–`031`+) |
+| **Automated backend tests** | [`backend/tests/`](../backend/tests/) | `test_auth.py`, `test_profile_and_public.py`, `test_staff*.py`, `test_schedule.py`, `test_rls_*.py` |
 
 ### Android Template
 | I want to change... | Open this file | What to edit |
 | :--- | :--- | :--- |
-| **Injected doctor metadata placeholders** | [`DoctorConfig.kt`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt) | `{{PLACEHOLDER}}` tokens — must match `app_build_service.py` replacements |
-| **Android app UI (Profile & Services)** | [`HomeScreen.kt`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/src/main/kotlin/com/docspace/template/ui/screens/HomeScreen.kt) | Main screen with tab navigation |
-| **Android app color theme** | [`Color.kt`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/src/main/kotlin/com/docspace/template/ui/theme/Color.kt) | DocSpace palette (Slate, Brand, Emerald, Indigo) |
-| **Gradle build config (SDK, compose)** | [`build.gradle.kts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/build.gradle.kts) | compileSdk, minSdk, applicationId placeholder, compose version |
-| **Android manifest & permissions** | [`AndroidManifest.xml`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/android-template/app/src/main/AndroidManifest.xml) | Internet permission, activity declarations, theme |
+| **Injected doctor metadata placeholders** | [`DoctorConfig.kt`](../android-template/app/src/main/kotlin/com/docspace/template/config/DoctorConfig.kt) | `{{PLACEHOLDER}}` tokens — must match `app_build_service.py` replacements |
+| **Android app UI (Profile & Services)** | [`HomeScreen.kt`](../android-template/app/src/main/kotlin/com/docspace/template/ui/screens/HomeScreen.kt) | Main screen with tab navigation |
+| **Android app color theme** | [`Color.kt`](../android-template/app/src/main/kotlin/com/docspace/template/ui/theme/Color.kt) | App color palette |
+| **Gradle build config (SDK, compose)** | [`build.gradle.kts`](../android-template/app/build.gradle.kts) | compileSdk, minSdk, applicationId placeholder, compose version |
+| **Android manifest & permissions** | [`AndroidManifest.xml`](../android-template/app/src/main/AndroidManifest.xml) | Internet permission, activity declarations, theme |
 
 ### Operational Scripts
 | I want to change... | Open this file | What to edit |
 | :--- | :--- | :--- |
-| **Start both servers** | [`scripts/start-servers.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/start-servers.sh) | Port detection, uvicorn command, npm dev command |
-| **Stop both servers** | [`scripts/stop-servers.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/stop-servers.sh) | Port scanning, PID cleanup, SIGTERM/SIGKILL logic |
-| **Remote tunnel access** | [`scripts/start-tunnel.sh`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/scripts/start-tunnel.sh) | Pinggy SSH tunnel configuration |
-| **npm script aliases** | [`package.json`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/package.json) | `servers:start`, `servers:stop`, `servers:restart`, `tunnel:pinggy` |
+| **Start both servers** | [`scripts/start-servers.sh`](../scripts/start-servers.sh) & [`scripts/start-servers.ps1`](../scripts/start-servers.ps1) | Port detection, uvicorn command, Next.js dev command (macOS/Linux & Windows) |
+| **Stop both servers** | [`scripts/stop-servers.sh`](../scripts/stop-servers.sh) & [`scripts/stop-servers.ps1`](../scripts/stop-servers.ps1) | Port scanning, PID cleanup, termination logic |
+| **Remote tunnel access** | [`scripts/start-tunnel.sh`](../scripts/start-tunnel.sh) | Pinggy SSH tunnel configuration |
+| **npm script aliases** | [`package.json`](../package.json) | `servers:start`, `servers:start:ps`, `servers:stop`, `servers:stop:ps`, `test`, `test:subdomains` |
 
 ---
 
@@ -1322,15 +1220,15 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 
 | Rule | Files Involved | What breaks if violated |
 | :--- | :--- | :--- |
-| `onboarding_completed` flag must be checked on login/register | `EmailAuthForm.tsx`, `GoogleAuthForm.tsx` → `app/onboarding` | New doctors bypass onboarding and end up with unconfigured public webpages |
-| `avatar_url` must remain `Text` (not `String(255)`) | `app/models/doctor.py`, `alembic` migration 003 | Uploading base64 image data URLs crashes with SQL string length error |
+| Owner setup state must route through `/portal` | `EmailAuthForm.tsx`, `OwnerPortal.tsx`, `app/onboarding` | New owners bypass subdomain/practice setup and end up with unconfigured workspaces |
+| `avatar_url` must remain `Text` (not `String(255)`) | `app/models/doctor.py`, `alembic` migration 005 | Uploading base64 image data URLs crashes with SQL string length error |
 | 4 Service Toggle keys must match across models and schemas | `app/models/tenant.py` ↔ `schemas/profile.py` ↔ `lib/api.ts` | Service state fails to save or synchronize to the public patient page |
 | Disabled services must return HTTP 400 on public submission | `backend/app/api/routes/public.py` | Patients could book or order disabled services via direct API calls |
-| `app/dr/[slug]` must re-export `app/[slug]/page.tsx` | `app/dr/[slug]/page.tsx` → `app/[slug]/page.tsx` | `/dr/[slug]` patient links return 404 or diverge in styling |
-| `DEFAULT_DOCTOR_AVATAR` must be a valid self-contained SVG data URL | `lib/api.ts` → `app/[slug]/page.tsx`, `onboarding`, `dashboard` | Broken avatar images appear before a doctor uploads their photo |
+| `app/dr/[slug]` must re-export `app/[slug]/page.tsx` | `app/dr/[slug]/page.tsx` → `app/[slug]/page.tsx` | `/dr/[slug]` legacy path redirects diverge or return 404 |
+| `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` must remain valid fallback assets | `lib/api.ts` → `PublicClinicPortal.tsx`, `DashboardShell.tsx`, `ProfileTab.tsx` | Broken avatar or clinic logo images appear before custom uploads |
 | `doctor_id` in `tenants` must remain `unique=True` | `app/models/tenant.py` | Breaks 1:1 doctor-tenant workspace isolation guarantee |
-| `CORS_ORIGINS` must include frontend port (`http://localhost:3000`) | `backend/.env` → `app/main.py` | Browser blocks frontend API requests with CORS errors |
-| `TOKEN_STORAGE_KEY` must match across auth helpers | `lib/api.ts` | Token persistence or logout fails to clear active JWT session |
+| `CORS_ORIGINS` must include frontend origins | `backend/.env` → `app/main.py` | Browser blocks cross-origin API requests with CORS errors |
+| `BRAND_CONFIG.storage.authTokenKey` must match across auth helpers | `config/brand.config.ts` ↔ `lib/api.ts` | Token persistence, cross-tab sync, or logout fails to clear active JWT session |
 | `hash_password` salt format must be `hex$hex` | `security.py` `hash_password` ↔ `verify_password` | Password verification always fails, locking out all email-registered doctors |
 | `DoctorConfig.kt` placeholder tokens must match `app_build_service.py` replacements | `DoctorConfig.kt` ↔ `app_build_service.py` `prepare_project_workspace()` | Uninjected `{{PLACEHOLDER}}` tokens cause Kotlin compilation errors or show raw template strings in the app |
 | `namespace` in `build.gradle.kts` must stay `com.docspace.template` | `android-template/app/build.gradle.kts` | Changing namespace breaks R class imports across all UI components |
@@ -1367,7 +1265,7 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 2. **Run `npx tsc --noEmit` before declaring a frontend change complete** — zero type errors required
 3. **Add `"use client"` only when the component uses `useState`, `useEffect`, or browser APIs** — keep components as server components by default
 4. **All styling via Tailwind classes** — no `style={{}}` props or separate `.module.css` files unless absolutely unavoidable
-5. **Use `brand-*` colors from `tailwind.config.ts`** — never hardcode hex values in component JSX
+5. **Use `BRAND_CONFIG` and semantic `brand-*` / `hospital-*` tokens** — source brand strings/domains from `config/brand.config.ts` and colors from `config/theme.config.ts` (`tailwind.config.ts`); never hardcode hex values or brand literals in component JSX
 6. **Use `DEFAULT_DOCTOR_AVATAR` from `lib/api.ts`** as the fallback for doctor profile images
 
 ### Backend Rules
@@ -1381,7 +1279,7 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 12. **Never change `namespace` in `build.gradle.kts`** — it must remain `com.docspace.template` for R class resolution; only `applicationId` is dynamic
 13. **All new DoctorConfig fields must use `{{PLACEHOLDER}}` format** and have matching replacements in `app_build_service.py` `prepare_project_workspace()`
 14. **Keep the template offline-first** — do not add network API calls; all doctor data comes from compiled `DoctorConfig.kt` constants
-15. **Use Material3 and DocSpace theme colors** from `Color.kt` — never hardcode hex values in Compose composables
+15. **Use Material3 and theme colors** from `Color.kt` — never hardcode hex values in Compose composables
 16. **Test template compilation** via `./gradlew assembleRelease` in `android-template/` after any template changes
 
 ---
