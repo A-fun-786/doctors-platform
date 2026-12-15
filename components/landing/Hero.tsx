@@ -31,7 +31,7 @@ interface GallerySlide {
 const GALLERY_SLIDES: GallerySlide[] = [
   {
     badge: "01 Portal",
-    url: `carewell.${BRAND_CONFIG.slug}.com`,
+    url: `carewell.${BRAND_CONFIG.domain}`,
     imageSrc: "/images/landing/portal-preview.jpg",
     imageAlt: `${BRAND_CONFIG.name} Branded Website Homepage showing specialist doctors and online booking`,
     width: 1024,
@@ -42,7 +42,7 @@ const GALLERY_SLIDES: GallerySlide[] = [
   },
   {
     badge: "02 Schedules",
-    url: `app.${BRAND_CONFIG.slug}.com/schedules`,
+    url: `app.${BRAND_CONFIG.domain}/schedules`,
     imageSrc: "/images/landing/schedules-preview.jpg",
     imageAlt: `${BRAND_CONFIG.name} Doctor Schedules and Live Patient Queue dashboard`,
     width: 697,
@@ -53,7 +53,7 @@ const GALLERY_SLIDES: GallerySlide[] = [
   },
   {
     badge: "03 Billing",
-    url: `app.${BRAND_CONFIG.slug}.com/billing`,
+    url: `app.${BRAND_CONFIG.domain}/billing`,
     imageSrc: "/images/landing/billing-preview.jpg",
     imageAlt: `${BRAND_CONFIG.name} Billing, Invoices and Pharmacy Inventory screen`,
     width: 683,
@@ -64,7 +64,7 @@ const GALLERY_SLIDES: GallerySlide[] = [
   },
   {
     badge: "04 Reports",
-    url: `app.${BRAND_CONFIG.slug}.com/reports`,
+    url: `app.${BRAND_CONFIG.domain}/reports`,
     imageSrc: "/images/landing/reports-preview.jpg",
     imageAlt: `${BRAND_CONFIG.name} Digital Prescriptions and Lab Reports portal`,
     width: 682,
@@ -113,7 +113,7 @@ export default function Hero() {
           }
         });
         setCurrentSlide(closestIdx);
-      }, 60);
+      }, 150);
     };
     track.addEventListener("scroll", handleScroll, { passive: true });
     return () => {
@@ -126,10 +126,16 @@ export default function Hero() {
     <>
       {/* Desktop & Tablet Hero: Website Screen Show Gallery */}
       <section className="hidden md:block bg-hospital-card border-b border-hospital-border">
-        <h1 className="sr-only">
-          {BRAND_CONFIG.name} — {BRAND_CONFIG.tagline}
-        </h1>
-        <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-10 flex flex-col gap-4 lg:gap-5">
+        <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-8 flex flex-col gap-4 lg:gap-5">
+          <div className="text-center max-w-3xl mx-auto flex flex-col gap-2">
+            <h1 className="text-3xl lg:text-4xl font-extrabold text-hospital-textMain tracking-tight text-balance">
+              Empower Your Clinic with a Branded{" "}
+              <span className="text-brand-700">Digital Operating System</span>
+            </h1>
+            <p className="text-sm lg:text-base text-hospital-textMuted text-pretty">
+              Manage doctor schedules, book patient appointments, handle bills, and share lab reports—all from one simple place.
+            </p>
+          </div>
           {/* Horizontal Scroll-Snap Gallery Track (Single Screen View) */}
           <div className="relative">
             <div
@@ -193,7 +199,7 @@ export default function Hero() {
               onClick={() => scrollToSlide(currentSlide - 1)}
               disabled={currentSlide === 0}
               aria-label="Previous screen"
-              className="hidden lg:inline-flex items-center justify-center absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-hospital-card/90 border border-hospital-border text-hospital-textMain shadow-sm hover:bg-hospital-card disabled:opacity-0 disabled:pointer-events-none transition-opacity"
+              className="hidden md:inline-flex items-center justify-center absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-hospital-card/90 border border-hospital-border text-hospital-textMain shadow-sm hover:bg-hospital-card disabled:opacity-0 disabled:pointer-events-none transition-opacity"
             >
               <ChevronLeft className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -202,7 +208,7 @@ export default function Hero() {
               onClick={() => scrollToSlide(currentSlide + 1)}
               disabled={currentSlide === GALLERY_SLIDES.length - 1}
               aria-label="Next screen"
-              className="hidden lg:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-hospital-card/90 border border-hospital-border text-hospital-textMain shadow-sm hover:bg-hospital-card disabled:opacity-0 disabled:pointer-events-none transition-opacity"
+              className="hidden md:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-hospital-card/90 border border-hospital-border text-hospital-textMain shadow-sm hover:bg-hospital-card disabled:opacity-0 disabled:pointer-events-none transition-opacity"
             >
               <ChevronRight className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -298,7 +304,7 @@ export default function Hero() {
                     </div>
                     <div className="bg-white px-3 py-0.5 rounded text-[11px] text-hospital-textSubtle font-mono flex items-center gap-1 border border-hospital-border">
                       <Globe className="w-3 h-3 text-brand-600" />
-                      <span>carewellpolyclinic.{BRAND_CONFIG.slug}.com</span>
+                      <span>carewellpolyclinic.{BRAND_CONFIG.domain}</span>
                     </div>
                     <div className="w-6" />
                   </div>

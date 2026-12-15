@@ -66,7 +66,7 @@ export default function Features() {
             <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Simple &amp; Powerful Tools</span>
           </span>
-          <h2 className="text-2xl sm:text-3xl lg:text-[34px] lg:leading-[40px] lg:tracking-[-0.5px] font-bold text-hospital-textMain lg:whitespace-nowrap">
+          <h2 className="text-2xl sm:text-3xl lg:text-[34px] lg:leading-[40px] lg:tracking-[-0.5px] font-bold text-hospital-textMain text-balance">
             Everything Your Clinic Needs to Run Smoothly
           </h2>
           <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty max-w-2xl">
