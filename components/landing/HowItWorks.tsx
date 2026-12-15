@@ -1,17 +1,17 @@
-import { Building2, Sliders, Rocket, CheckCircle } from "lucide-react";
+import { Rocket, SlidersHorizontal, UserPlus } from "lucide-react";
 import { BRAND_CONFIG } from "@/config/brand.config";
 
 const steps = [
   {
     step: "01",
-    icon: Building2,
+    icon: UserPlus,
     title: "Create Your Clinic Account",
     description:
       "Sign up in 2 minutes with your clinic name, address, and phone number. No technical skills needed.",
   },
   {
     step: "02",
-    icon: Sliders,
+    icon: SlidersHorizontal,
     title: "Add Doctors & Timings",
     description:
       "Add your doctors, set their consultation timings and visit fees, and select your clinic services.",
@@ -27,57 +27,50 @@ const steps = [
 
 export default function HowItWorks() {
   return (
-    <section id="how-it-works" className="py-20 bg-white border-t border-slate-200/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="how-it-works"
+      className="py-16 bg-hospital-card border-b border-hospital-border"
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col gap-10">
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold uppercase tracking-wider">
+        <div className="flex flex-col items-center text-center gap-3 max-w-2xl mx-auto">
+          <span className="rounded-full border border-brand-700/30 bg-brand-100/50 text-brand-800 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
             Quick &amp; Easy Setup
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">
+          </span>
+          <h2 className="text-2xl sm:text-3xl lg:text-[34px] lg:leading-[40px] lg:tracking-[-0.5px] font-bold text-hospital-textMain text-balance">
             How {BRAND_CONFIG.name} Works
           </h2>
-          <p className="text-base sm:text-lg text-slate-600">
+          <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
             Get your clinic online and running in three simple steps.
           </p>
         </div>
 
-        {/* Steps Flow */}
-        <div className="relative">
-          {/* Connector Line (Desktop) */}
-          <div className="hidden lg:block absolute top-1/2 left-1/6 right-1/6 h-0.5 bg-gradient-to-r from-emerald-200 via-emerald-400 to-emerald-200 -translate-y-12 z-0" />
-
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 relative z-10">
-            {steps.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.step}
-                  className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-8 text-center relative flex flex-col items-center hover:bg-white hover:border-emerald-300 hover:shadow-lg hover:-translate-y-1 transition-all duration-300"
-                >
-                  {/* Step Number Badge */}
-                  <span className="absolute top-4 right-4 text-xs font-bold text-emerald-800/60 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded font-mono">
-                    STEP {item.step}
-                  </span>
-
-                  {/* Icon with Ring */}
-                  <div className="w-16 h-16 rounded-full bg-white border-2 border-brand-500 shadow-md shadow-brand-500/10 flex items-center justify-center text-brand-600 mb-6 relative">
-                    <Icon className="w-7 h-7" />
-                    <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-brand-600 rounded-full flex items-center justify-center text-white text-[10px] shadow-sm">
-                      <CheckCircle className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-
-                  <h3 className="text-xl font-bold text-slate-900 mb-3">
+        {/* 3-Column Steps */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+          {steps.map((item) => {
+            const Icon = item.icon;
+            return (
+              <article
+                key={item.step}
+                className="h-full rounded-2xl border border-hospital-border bg-hospital-surface p-6 flex flex-col items-center text-center gap-3"
+              >
+                <span className="self-end rounded-md border border-brand-700/25 bg-brand-100/40 text-brand-800 px-2 py-0.5 text-[11px] font-semibold">
+                  STEP {item.step}
+                </span>
+                <div className="w-12 h-12 rounded-full border border-brand-700/30 bg-brand-100 text-brand-800 flex items-center justify-center">
+                  <Icon className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-lg font-bold text-hospital-textMain">
                     {item.title}
                   </h3>
-                  <p className="text-sm text-slate-600 leading-relaxed max-w-xs">
+                  <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
                     {item.description}
                   </p>
                 </div>
-              );
-            })}
-          </div>
+              </article>
+            );
+          })}
         </div>
       </div>
     </section>

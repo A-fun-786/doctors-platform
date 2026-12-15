@@ -151,13 +151,13 @@ Browser → GET "/"
                     └── @tailwind directives resolve to compiled CSS from tailwind.config.ts
 
   app/page.tsx renders:
-    <main>
+    <main id="top" className="min-h-screen flex flex-col bg-hospital-surface">
       <Navbar />          ← components/landing/Navbar.tsx
       <Hero />            ← components/landing/Hero.tsx
       <Features />        ← components/landing/Features.tsx
       <HowItWorks />      ← components/landing/HowItWorks.tsx
-      <PreviewSection />  ← components/landing/PreviewSection.tsx
-      <CTA />             ← components/landing/CTA.tsx
+      <Testimonials />    ← components/landing/Testimonials.tsx
+      <FAQ />             ← components/landing/FAQ.tsx
       <Footer />          ← components/landing/Footer.tsx
     </main>
 ```
@@ -525,13 +525,13 @@ body {
 ```tsx
 export default function Home() {
   return (
-    <main className="min-h-screen flex flex-col bg-white">
+    <main id="top" className="min-h-screen flex flex-col bg-hospital-surface">
       <Navbar />
       <Hero />
       <Features />
       <HowItWorks />
-      <PreviewSection />
-      <CTA />
+      <Testimonials />
+      <FAQ />
       <Footer />
     </main>
   );
@@ -539,9 +539,9 @@ export default function Home() {
 ```
 
 **Linkage:**
-- Imports all 7 components from `@/components/landing/*`
+- Imports all 7 active components from `@/components/landing/*`
 - Rendered inside `app/layout.tsx`'s `{children}` slot
-- `<main>` wrapper ensures the page has a minimum full viewport height
+- `<main id="top">` provides the top scroll anchor for Footer's `Home` link and ensures full viewport height
 
 **When to touch:**
 - Reordering sections → reorder the component JSX
@@ -561,7 +561,7 @@ export default function Home() {
 
 **Linkage:**
 - Wrapped by `app/layout.tsx`
-- Linked from: `Navbar.tsx` (Register button), `Hero.tsx` (primary CTA), `CTA.tsx` (register button)
+- Linked from: `Hero.tsx` (primary "Get Started" CTA), `Footer.tsx` ("Clinic Registration"), and `EmailAuthForm` mode switcher
 
 ---
 
@@ -576,7 +576,7 @@ export default function Home() {
 
 **Linkage:**
 - Wrapped by `app/layout.tsx`
-- Linked from: `Navbar.tsx` (Login link) and `EmailAuthForm` mode switcher
+- Linked from: `Navbar.tsx` ("Signup / Login" button), `Footer.tsx` ("Clinic Login"), and `EmailAuthForm` mode switcher
 
 ---
 
@@ -708,176 +708,134 @@ export default function Home() {
 
 ### Landing Page Components (`components/landing/`)
 
-All components in this directory are **server components by default** (no `"use client"` directive), except `Navbar.tsx` which requires client state for the mobile menu toggle.
+Components in this directory are **server components by default**, except `Navbar.tsx` (mobile drawer state & smooth scroll), `Hero.tsx` (scroll-snap gallery slide state), and `FAQ.tsx` (accordion toggle state) which use `"use client"`.
 
 ---
 
 #### [`components/landing/Navbar.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Navbar.tsx)
 
-**Purpose:** Sticky navigation header. The only component with client-side interactivity (mobile menu open/close state).
+**Purpose:** Sticky navigation header (`bg-hospital-card`, `h-16`) with smooth-scrolling section links and an accessible slide-in mobile drawer.
 
 **Key content:**
-- `"use client"` directive → enables `useState` for `mobileMenuOpen` boolean
-- Desktop layout: logo left, nav links center-left, action buttons (`Login` + `Register as Doctor`) right
-- Mobile layout: BrandLogo with shrink-prevention, direct mobile action buttons (`Login` link + `Sign Up` button) next to the hamburger button (`Menu`/`X`), and an expandable dropdown menu below
-- Nav links use anchor hrefs (`#features`, `#how-it-works`) that scroll to sections
-- Action buttons use Next.js `<Link>` for route navigation (`/login`, `/register`)
+- `"use client"` directive → manages `mobileMenuOpen` state, body scroll lock, and `Escape` key dismissal
+- Desktop layout: `BrandLogo` left, `<nav aria-label="Primary">` center links (`Features`, `How It Works`, `Testimonials`, `FAQ`), combined **Signup / Login** pill button (`/login`) right
+- Mobile layout: hamburger button + `BrandLogo` left, **Signup / Login** button right, and slide-in drawer panel
 
 **Linkage:**
 - Imported in `app/page.tsx`
-- Nav anchor targets `#features` → must match `id="features"` in `Features.tsx`
-- Nav anchor target `#how-it-works` → must match `id="how-it-works"` in `HowItWorks.tsx`
-- Login button → routes to `app/login/page.tsx`
-- Register / Sign Up button → routes to `app/register/page.tsx`
+- Nav anchor targets `#features`, `#how-it-works`, `#testimonials`, `#faq` → match section IDs in their respective components
+- Signup / Login button → routes to `app/login/page.tsx`
 
 **When to touch:**
-- Adding a new navigation link → add `<Link>` to both desktop nav and mobile dropdown
-- Changing the platform logo icon or name → edit logo JSX block
-- Making the mobile menu animated → add transition classes to the dropdown div
-- Adjusting mobile action CTA styling → edit mobile action group in `Navbar.tsx`
+- Adding a new navigation link → update the `navLinks` array (used by both desktop nav and mobile drawer)
+- Adjusting mobile drawer or CTA styling → edit `Navbar.tsx`
 
 ---
 
 #### [`components/landing/Hero.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Hero.tsx)
 
-**Purpose:** Above-the-fold hero section. First impression of the platform. Communicates the core value proposition and drives initial conversions.
+**Purpose:** Above-the-fold hero section featuring an interactive product screenshot gallery on desktop/tablet and a preserved clinical browser mockup on mobile.
 
 **Key content:**
-- 12-column CSS grid: 7 cols for copy, 5 cols for visual mockups
-- Left column: badge, h1 headline, paragraph, two CTAs, three trust badges
-- Right column: browser frame mockup (CSS only) + phone mockup (CSS only) positioned with slight rotation and overlap for visual depth
-- Primary CTA `"Create Your Digital Presence"` → `/register`
-- Secondary CTA `"Explore Platform"` → `#features` (anchor scroll)
+- `"use client"` directive → manages `currentSlide` state and horizontal scroll-snap tracking (`trackRef`)
+- **Desktop & Tablet (`hidden md:block`):** 4-slide horizontal scroll-snap gallery (`GALLERY_SLIDES`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) rendering `next/image` assets from `public/images/landing/*.jpg`, with browser chrome, `lg:` prev/next chevron controls, `role="tablist"` slide dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs
+- **Mobile (`md:hidden`):** Headline, supporting copy, CTAs, and CSS clinic website browser mockup (`carewellpolyclinic.${BRAND_CONFIG.slug}.com`)
 
 **Linkage:**
 - Imported in `app/page.tsx`, renders directly below `Navbar`
-- The secondary CTA anchor `#features` depends on `id="features"` in `Features.tsx`
-- Visual mockups use icons from Lucide React: `Globe`, `Video`, `Calendar`, `FileText`, `Pill`, etc.
+- Uses `.no-scrollbar` utility from `app/globals.css` and `BRAND_CONFIG` from `config/brand.config.ts`
+- Primary CTA links to `/register`; secondary CTA `#features` targets `id="features"` in `Features.tsx`
 
 **When to touch:**
-- Changing the main headline or supporting copy → left column `<h1>` and `<p>`
-- Updating the sample doctor data in the browser mockup → the mockup JSX in the right column
-- Updating service icons in the phone mockup → the 2×2 grid in the phone frame
-- Adjusting the trust badges below CTAs → the three `<div>` elements in the bottom row
+- Adding/updating product gallery screenshots → update `GALLERY_SLIDES` and images in `public/images/landing/`
+- Updating mobile headline, copy, or browser mockup → edit the `md:hidden` section in `Hero.tsx`
 
 ---
 
 #### [`components/landing/Features.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Features.tsx)
 
-**Purpose:** Explains what the platform offers through 4 feature cards.
+**Purpose:** Explains the 5 core clinic operational modules using an asymmetric 2 + 3 desktop bento grid.
 
 **Key content:**
-```tsx
-const features: FeatureItem[] = [
-  { icon: Globe,           title: "Personalized Website",   description: "...", badge: "Web Presence" },
-  { icon: Smartphone,      title: "Branded Mobile App",     description: "...", badge: "Mobile Presence" },
-  { icon: Palette,         title: "Complete Brand Control", description: "...", badge: "White-Label" },
-  { icon: LayoutDashboard, title: "One Central Platform",   description: "...", badge: "All-in-One" },
-];
-```
-- Cards rendered by `.map()` — no hardcoded JSX per card
-- The `FeatureItem` interface enforces type safety on the data array
-- Grid: 1 col → 2 col (md) → 4 col (lg)
+- `features: FeatureItem[]` array with 5 modules: Billing & Accounts (with highlight chips), Appointments & Live Queue (with highlight chips), Doctor and Staff Management, Medicine Inventory Management, and Prescriptions & Lab Reports
+- Responsive grid (`grid-cols-1 md:grid-cols-2 lg:grid-cols-12`): first 2 cards span `lg:col-span-6`, remaining 3 cards span `lg:col-span-4`
+- Styled with semantic `hospital-*` and `brand-*` tokens
 
 **Linkage:**
-- Has `id="features"` on the `<section>` tag → this is the scroll target for Navbar and Hero CTAs
+- Has `id="features"` on `<section>` → scroll target for `Navbar` and `Hero` CTAs
 - Imported in `app/page.tsx`
 
 **When to touch:**
-- Adding/removing/editing a feature → modify the `features` array
-- Changing the section title/subtitle → edit the section header div
-- Adding a 5th card → add an object to `features` array; extend `FeatureItem` type if needed
+- Adding/editing a feature module or highlight chip → modify the `features` array in `Features.tsx`
 
 ---
 
 #### [`components/landing/HowItWorks.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/HowItWorks.tsx)
 
-**Purpose:** Explains the onboarding process as a 3-step visual flow.
+**Purpose:** Explains the clinic onboarding flow as a 3-column step grid.
 
 **Key content:**
-```tsx
-const steps = [
-  { step: "01", icon: UserPlus, title: "Register Your Practice",  description: "..." },
-  { step: "02", icon: Sliders,  title: "Customize & Brand",       description: "..." },
-  { step: "03", icon: Rocket,   title: "Publish & Launch",        description: "..." },
-];
-```
-- Desktop: horizontal 3-column grid with a CSS gradient line connecting the steps
-- Mobile: vertical stacked cards (connector line hidden)
-- Each card has a step number badge (top-right), icon with ring, title, and description
+- `steps` array (`STEP 01` Create Your Clinic Account, `STEP 02` Add Doctors & Timings, `STEP 03` Start Welcoming Patients)
+- `bg-hospital-card` section with 3 `bg-hospital-surface` step cards, circular icon badges, and dynamic `{BRAND_CONFIG.name}` heading
 
 **Linkage:**
-- Has `id="how-it-works"` on the `<section>` tag → scroll target for Navbar link
+- Has `id="how-it-works"` on `<section>` → scroll target for `Navbar` and `Footer` links
 - Imported in `app/page.tsx`
 
 **When to touch:**
-- Editing step copy → modify `steps` array objects
-- Adding a step → add an object to `steps` array (connector line will still render but may need CSS adjustment)
-- Changing icons → swap Lucide icon imports and update `icon` property in array
+- Editing step copy or icons → modify the `steps` array in `HowItWorks.tsx`
 
 ---
 
-#### [`components/landing/PreviewSection.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/PreviewSection.tsx)
+#### [`components/landing/Testimonials.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Testimonials.tsx)
 
-**Purpose:** Shows doctors what their final branded output will look like: a web portal and a mobile patient app, both themed to a sample doctor's profile.
+**Purpose:** Social proof section combining key platform metrics with verified clinic director testimonials.
 
 **Key content:**
-- Dark (`bg-slate-900`) section for visual contrast — creates clear separation from the features section
-- Left column (7 cols): browser chrome frame → website inner content with doctor profile, bio, services, a "Book Consultation" button
-- Right column (5 cols): phone device frame → app screen with profile widget, 2×2 service card grid (Consultation, Appointment, Lab Tests, Medicine)
-- Sample data: `Dr. Sarah Johnson`, `Cardiologist`, `MBBS MD`, `10+ Years`, `4.9 Rating`
-- All elements are pure CSS/Tailwind — no real functionality
+- `STATS` array rendered in a dark 4-column summary row (`bg-slate-900`, `lg:animate-stat-lr` horizontal float animation defined in `app/globals.css`)
+- `testimonials: TestimonialItem[]` rendered in a 3-column card grid with 5-star ratings, metric badges, highlight labels, dynamic `{BRAND_CONFIG.name}` quotes, and verified doctor footers
 
 **Linkage:**
+- Has `id="testimonials"` on `<section>` → scroll target for `Navbar` and `Footer` links
 - Imported in `app/page.tsx`
-- Uses icons: `Globe`, `Smartphone`, `Video`, `Calendar`, `FlaskConical`, `Pill`, `Award`, `Clock`, `ShieldCheck`, `Star` from Lucide React
 
 **When to touch:**
-- Changing sample doctor name/data → update text strings directly in JSX (no data array — it's a standalone visual)
-- Adding a third service or changing service icons → update the service card grid inside the phone/browser mockup JSX
-- Changing dark section background → edit `bg-slate-900` on the `<section>`
+- Updating platform stats or clinic testimonials → edit `STATS` or `testimonials` in `Testimonials.tsx`
 
 ---
 
-#### [`components/landing/CTA.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/CTA.tsx)
+#### [`components/landing/FAQ.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/FAQ.tsx)
 
-**Purpose:** Bottom-of-page conversion section. Creates urgency and drives registration before the user reaches the footer.
+**Purpose:** Accessible 5-item accordion answering common clinic onboarding, billing, and scheduling questions.
 
 **Key content:**
-- `bg-brand-900` background with a CSS dot-grid overlay (`bg-[radial-gradient(...)]`) for subtle texture
-- Headline, supporting copy, single CTA button "Register as Doctor" → `/register`
-- Trust badges at the bottom: "Secure Multi-Tenant Architecture", "Zero Code Setup", "Instant Subdomain Provisioning"
+- `"use client"` directive → manages `openIndex` state for single-item accordion expansion
+- Semantic `<button type="button">` triggers with `aria-expanded`, `aria-controls`, and `role="region"` / `aria-labelledby` answer panels
 
 **Linkage:**
+- Has `id="faq"` on `<section>` → scroll target for `Navbar` and `Footer` links
 - Imported in `app/page.tsx`
-- Register button links to `app/register/page.tsx`
 
 **When to touch:**
-- Editing the CTA headline or supporting text → change the `<h2>` and `<p>` directly
-- Changing trust badge copy → edit the three `<span>` elements in the bottom row
-- Changing background pattern or color → edit `bg-brand-900` and the `bg-[radial-gradient...]` class
+- Adding or updating FAQ entries → modify the `faqs` array in `FAQ.tsx`
 
 ---
 
 #### [`components/landing/Footer.tsx`](file:///Users/mdaffanahmed/VS Code/Full stack/Doctors Platform/components/landing/Footer.tsx)
 
-**Purpose:** Platform footer with branding, navigation links, and legal placeholders.
+**Purpose:** Dark clinical platform footer (`bg-slate-900`) with brand identity, section navigation, clinic portal links, and legal/contact bar.
 
 **Key content:**
-- 4-column grid: brand column (2 cols wide), Platform links, Company links
-- Platform column links to real routes (`/register`, `/login`) and anchor links (`#features`, `#how-it-works`)
-- Company column links are all `href="#"` placeholders (About, Contact, Privacy, Terms)
-- Dynamic copyright year: `{new Date().getFullYear()}` — updates automatically each year
+- Decorative brand waves and ECG heartbeat SVG accents
+- 3-column grid (`md:grid-cols-12`): Brand column (`BrandLogo variant="dark"` + `BRAND_CONFIG.description`), Quick Links (`Home` `/#top`, `Features`, `How It Works`, `Testimonials`, `FAQ`), and Clinic Portals (`/register`, `/login`)
+- Bottom bar (`bg-slate-800`): dynamic `BRAND_CONFIG.copyright()`, `/terms`, `/privacy`, and `mailto:${supportEmail}` (`Contact`)
 
 **Linkage:**
 - Imported in `app/page.tsx`
-- Platform links mirror Navbar routes for consistency
-- Company links are stubs — will need real pages in future phases
+- Consumes `BRAND_CONFIG` from `config/brand.config.ts` and `BrandLogo` from `components/brand/BrandLogo.tsx`
 
 **When to touch:**
-- Adding new footer links or columns → add `<li>` items or new column `<div>`
-- Changing platform description → edit the `<p>` below the logo
-- Implementing legal pages (future) → change `href="#privacy"` to `href="/privacy"` etc.
+- Adding footer links or updating legal/contact links → edit `quickLinks` or the bottom bar in `Footer.tsx`
 
 ---
 

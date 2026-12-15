@@ -119,3 +119,29 @@ body {
 .min-w-0 {
   min-width: 0;
 }
+
+/* Landing page gallery & stat animation utilities */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes stat-float-lr {
+  0% {
+    transform: translateX(-14px);
+  }
+  100% {
+    transform: translateX(14px);
+  }
+}
+
+.animate-stat-lr {
+  animation: stat-float-lr 4s ease-in-out infinite alternate;
+}
+
+.animate-stat-lr:hover {
+  animation-play-state: paused;
+}

@@ -61,15 +61,15 @@ export default function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-xs transition-all">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between">
+      <header className="sticky top-0 z-40 w-full bg-hospital-card border-b border-hospital-border transition-all">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
 
           {/* Left: Mobile Hamburger & Brand Logo */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 sm:p-2 -ml-1 rounded-lg text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="lg:hidden p-1.5 sm:p-2 -ml-1 rounded-lg text-hospital-textMuted hover:text-hospital-textMain hover:bg-slate-100 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500"
               aria-label="Open navigation menu"
             >
               <Menu className="w-6 h-6" />
@@ -78,13 +78,13 @@ export default function Navbar() {
           </div>
 
           {/* Center Navigation Links (Desktop: smooth scroll) */}
-          <nav className="hidden lg:flex items-center space-x-8">
+          <nav aria-label="Primary" className="hidden lg:flex items-center gap-6">
             {navLinks.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
                 onClick={(e) => handleLinkClick(e, link.href)}
-                className="text-sm font-semibold text-slate-700 hover:text-brand-600 transition-colors"
+                className="text-sm font-semibold text-hospital-textMuted hover:text-brand-700 transition-colors duration-150 ease-out"
               >
                 {link.label}
               </Link>
@@ -92,10 +92,10 @@ export default function Navbar() {
           </nav>
 
           {/* Right Action: Single Combined Signup / Login Button */}
-          <div className="flex items-center">
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/login"
-              className="inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-xs hover:shadow transition-all hover:scale-[1.01] active:scale-98 whitespace-nowrap"
+              className="inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-white bg-brand-700 hover:bg-brand-800 px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-full transition-colors duration-150 ease-out whitespace-nowrap"
             >
               Signup / Login
             </Link>
