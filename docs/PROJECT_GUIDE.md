@@ -211,6 +211,7 @@ Browser → GET "/dashboard"
         │     └── Unmounts <DashboardShell> completely and renders <MandatoryChangePasswordModal />
         └── Renders <DashboardShell> (components/dashboard/DashboardShell.tsx):
               ├── Fixed Top Header (Mobile & Desktop) + Slide-Out Mobile Drawer:
+              │     ├── MobileTopBar (non-overview tabs: back-to-overview + title + menu toggle)
               │     ├── ClinicHeaderBrand (clinicLogo + clinicName → navigates to "overview")
               │     └── ProfileDropdownMenu (UserAvatar, resolveProfileIdentity, Profile link, Sign Out)
               ├── Collapsible Desktop Sidebar (Overview, Appointments, Manage Staff, Settings, Android App)
@@ -218,7 +219,7 @@ Browser → GET "/dashboard"
                     ├── "overview" ──── OverviewTab.tsx (Welcome banner, Today's Snapshot MobileCarousel/Grid,
                     │                   Today's Appointments, Quick Actions)
                     ├── "appointment" ─ CalendarTab.tsx (lazy-loaded: Month/Week/Day/Agenda, slots, modals)
-                    ├── "staff" ─────── StaffTab.tsx (lazy-loaded: roster, User IDs, reset codes)
+                    ├── "staff" ─────── StaffTab.tsx (lazy-loaded: StaffDirectory / StaffMobileDirectory, User IDs, reset codes)
                     ├── "settings" ──── SettingsTab.tsx (lazy-loaded, owner-only: Clinic Profile & Working Hours)
                     ├── "profile" ───── ProfileTab.tsx (lazy-loaded: personal profile & service toggles)
                     └── "android" ───── AndroidAppTab.tsx (lazy-loaded, feature-flagged APK builder)
@@ -545,7 +546,7 @@ export default function Home() {
 **Key content:**
 - Loads authenticated session via `getCurrentDoctor()`, subscribes to cross-tab session changes (`subscribeToAuthSessionChanges`) and 403 forced-password events (`subscribeToForbiddenResponses`).
 - Unmounts `<DashboardShell>` completely and dynamically renders `<MandatoryChangePasswordModal />` if `doctor.must_change_password` is `true`.
-- Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`ClinicHeaderBrand` + `ProfileDropdownMenu` + collapsible sidebar + mobile slide-out drawer) and 6 tabs:
+- Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`MobileTopBar` on non-overview mobile tabs, `ClinicHeaderBrand` + `ProfileDropdownMenu` + collapsible sidebar + mobile slide-out drawer) and 6 tabs:
   - `overview`: `OverviewTab` (welcome banner, `Today's Snapshot` KPIs via `MobileCarousel` on mobile / 3-col grid on `md+`, `Today's Appointments`, quick actions)
   - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
 - Enforces owner/staff RBAC boundaries (e.g., blocking non-owner staff from `settings` and `android` tabs).
@@ -1167,8 +1168,10 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) & [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) | Workspace status, slug setup (`lib/slugUtils.ts`), service config, and subdomain launch |
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
-| **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `ClinicHeaderBrand`, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, sidebar & mobile drawer |
+| **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand`, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, sidebar & mobile drawer |
 | **Dashboard Overview & KPI Snapshot** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) | Welcome banner, `Today's Snapshot` (`MobileCarousel` / 3-col grid), `Today's Appointments`, quick actions |
+| **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) | `StaffDirectory`, `StaffMobileDirectory`, `StaffResetCodeCard`, `PortalLoginAccessCard`, and add/edit roster forms |
+| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
 | **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
 | **Public Appointment Booking Flow** | [`AppointmentBookingForm.tsx`](../components/public-booking/AppointmentBookingForm.tsx) | Practitioner picker, `TimeSlotPicker`, and `BookingConfirmationCard` |

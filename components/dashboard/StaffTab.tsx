@@ -47,6 +47,7 @@ import {
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
 import PortalLoginAccessCard from "./PortalLoginAccessCard";
+import StaffDirectory from "./StaffDirectory";
 import { DashboardTabId } from "./DashboardShell";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
 import { validateStaffPhoneValue } from "@/lib/phone";
@@ -1514,252 +1515,28 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         </div>
       ) : (
         /* =========================================================================
-            DEFAULT: STAFF DIRECTORY TABLE & EXECUTIVE DASHBOARD
+            DEFAULT: UNIFIED STAFF DIRECTORY & SUMMARY
            ========================================================================= */
-        <div className="space-y-4">
-          {/* Executive Roster Summary KPI Strip (Unified Modern Bar) */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-              <button
-                type="button"
-                onClick={() => setQuickFilter("all")}
-                className={`p-3.5 sm:p-4 text-left transition-all cursor-pointer group ${quickFilter === "all" ? "bg-slate-50/90 ring-1 ring-inset ring-slate-200" : "hover:bg-slate-50/50"
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Total Roster
-                  </span>
-                  <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Users className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {filterCounts.all}
-                  </span>
-                  <span className="text-[11px] text-slate-500 font-medium">clinic members</span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setQuickFilter("doctors")}
-                className={`p-3.5 sm:p-4 text-left transition-all cursor-pointer group ${quickFilter === "doctors" ? "bg-purple-50/70 ring-1 ring-inset ring-purple-200" : "hover:bg-slate-50/50"
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">
-                    Doctors & Specialists
-                  </span>
-                  <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Stethoscope className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {filterCounts.doctors}
-                  </span>
-                  <span className="text-[11px] text-purple-700 font-semibold">care providers</span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setQuickFilter("active")}
-                className={`p-3.5 sm:p-4 text-left transition-all cursor-pointer group ${quickFilter === "active" ? "bg-teal-50/70 ring-1 ring-inset ring-teal-200" : "hover:bg-slate-50/50"
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-teal-700 uppercase tracking-wider block">
-                    Active On Duty
-                  </span>
-                  <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <UserCheck className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {filterCounts.active}
-                  </span>
-                  <span className="text-[11px] text-teal-700 font-semibold">active shifts</span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setQuickFilter("portal")}
-                className={`p-3.5 sm:p-4 text-left transition-all cursor-pointer group ${quickFilter === "portal" ? "bg-emerald-50/70 ring-1 ring-inset ring-emerald-200" : "hover:bg-slate-50/50"
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
-                    Portal Sign-In
-                  </span>
-                  <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Key className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                    {filterCounts.portal}
-                  </span>
-                  <span className="text-[11px] text-emerald-700 font-semibold">login enabled</span>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Directory Table Container */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-            {/* Minimalist Executive Toolbar */}
-            <div className="p-4 sm:p-4.5 border-b border-slate-200/80 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-gradient-to-r from-slate-50/80 via-white to-transparent">
-              {/* 1-Click Quick Filter Pills */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setQuickFilter("all")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${quickFilter === "all"
-                      ? "bg-slate-900 text-white shadow-2xs"
-                      : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
-                    }`}
-                >
-                  All ({filterCounts.all})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickFilter("doctors")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${quickFilter === "doctors"
-                      ? "bg-purple-700 text-white shadow-2xs"
-                      : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
-                    }`}
-                >
-                  Doctors ({filterCounts.doctors})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickFilter("active")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${quickFilter === "active"
-                      ? "bg-teal-700 text-white shadow-2xs"
-                      : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
-                    }`}
-                >
-                  Active ({filterCounts.active})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickFilter("portal")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${quickFilter === "portal"
-                      ? "bg-emerald-700 text-white shadow-2xs"
-                      : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
-                    }`}
-                >
-                  Sign-In ({filterCounts.portal})
-                </button>
-              </div>
-
-              {/* Right Side: Search + Refresh + Add Staff */}
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Search Input */}
-                <div className="relative flex items-center group flex-1 sm:flex-initial">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-brand-600 transition-colors pointer-events-none shrink-0" />
-                  <input
-                    type="text"
-                    placeholder="Search staff, role, ID..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-9 pl-9 pr-3 text-xs bg-slate-50/70 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-slate-800 focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 w-full sm:w-48 shadow-2xs transition-all font-medium placeholder:text-slate-400"
-                  />
-                </div>
-
-                {/* Refresh */}
-                <button
-                  type="button"
-                  onClick={loadData}
-                  title="Refresh Roster"
-                  className="h-9 w-9 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-slate-200/80 bg-white shadow-2xs transition-colors cursor-pointer shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-                </button>
-
-                {/* Add Staff Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStaffFormTouched({});
-                    setAddUsernameManual(false);
-                    setIsAddStaffOpen(true);
-                  }}
-                  className="h-9 inline-flex items-center gap-1.5 px-3.5 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Staff</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Classic Clean Table View */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50/80 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
-                  <tr>
-                    <th className="py-3.5 px-4">Staff Member</th>
-                    <th className="py-3.5 px-4">Role</th>
-                    <th className="py-3.5 px-4">Specialist</th>
-                    <th className="py-3.5 px-4 text-right">View</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredStaff.map((staff) => (
-                      <tr
-                        key={staff.id}
-                        onClick={() => {
-                          setAutoOpenCodeCardForStaffId(null);
-                          setSelectedStaff(staff);
-                        }}
-                        className="hover:bg-slate-50/70 transition-colors cursor-pointer group"
-                      >
-                        {/* Staff Member Name */}
-                        <td className="py-3.5 px-4 font-bold text-slate-900 group-hover:text-brand-700 transition-colors">
-                          {staff.full_name}
-                        </td>
-
-                        {/* Role */}
-                        <td className="py-3.5 px-4 text-slate-700 font-medium">
-                          {staff.role}
-                        </td>
-
-                        {/* Specialist */}
-                        <td className="py-3.5 px-4 text-slate-600">
-                          {staff.speciality || "—"}
-                        </td>
-
-                        {/* View Action */}
-                        <td className="py-3.5 px-4 text-right">
-                          <span className="text-slate-400 group-hover:text-brand-700 inline-flex items-center gap-1 text-xs font-semibold transition-colors">
-                            <span>View</span>
-                            <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                          </span>
-                        </td>
-                      </tr>
-                  ))}
-
-                  {filteredStaff.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="py-12 text-center text-slate-400">
-                        <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <p className="text-xs font-medium text-slate-600">No staff members found.</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          Click &quot;Add Staff&quot; above to register clinic doctors or personnel.
-                        </p>
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <StaffDirectory
+          staffList={staffList}
+          filteredStaff={filteredStaff}
+          filterCounts={filterCounts}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          quickFilter={quickFilter}
+          onQuickFilterChange={setQuickFilter}
+          loading={loading}
+          onRefresh={loadData}
+          onSelectStaff={(staff) => {
+            setAutoOpenCodeCardForStaffId(null);
+            setSelectedStaff(staff);
+          }}
+          onOpenAddStaff={() => {
+            setStaffFormTouched({});
+            setAddUsernameManual(false);
+            setIsAddStaffOpen(true);
+          }}
+        />
       )}
 
       {/* =========================================================================

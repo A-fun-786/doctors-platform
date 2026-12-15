@@ -19,6 +19,7 @@ import {
   ExternalLink,
   Globe,
 } from "lucide-react";
+import { MobileTopBar } from "@/components/ui/MobileTopBar";
 import {
   DoctorMeResponse,
   DoctorProfileResponse,
@@ -38,6 +39,14 @@ export type DashboardTabId =
   | "settings"
   | "profile"
   | "android";
+
+const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
+  appointment: "Appointments",
+  staff: "Manage Staff",
+  settings: "Settings",
+  profile: "Profile",
+  android: "Android App",
+};
 
 interface DashboardShellProps {
   doctor: DoctorMeResponse;
@@ -444,7 +453,17 @@ export default function DashboardShell({
           MOBILE TOP BAR (< md)
           Fixed full-width header with backdrop blur
           ========================================================================= */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
+      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
+        {activeTab !== "overview" ? (
+          <MobileTopBar
+            title={MOBILE_TAB_TITLES[activeTab]}
+            onBack={() => onTabChange("overview")}
+            backAriaLabel="Back to Overview"
+            onMenuClick={() => setIsMobileMenuOpen(true)}
+            menuAriaLabel="Open navigation menu"
+            menuExpanded={isMobileMenuOpen}
+          />
+        ) : (
         <div className="px-4 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* Hamburger Menu Toggle Button */}
@@ -524,6 +543,7 @@ export default function DashboardShell({
             )}
           </div>
         </div>
+        )}
       </header>
 
       {/* =========================================================================
