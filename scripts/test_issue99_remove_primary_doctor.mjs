@@ -60,9 +60,9 @@ it("1.3 OverviewTab removes Primary Doctor fallback and only prefixes Dr. for is
   assert.ok(src.includes("if (!isStaffDoctor) return name;"));
 });
 
-it("1.4 EmailAuthForm labels admin portal as Clinic Administrator", () => {
+it("1.4 EmailAuthForm has no Practice Owner / Lead Doctor fallback", () => {
   const src = readRel("components/auth/EmailAuthForm.tsx");
-  assert.ok(src.includes("Clinic Administrator"));
+  assert.ok(src.includes("Clinic Owner Email"));
   assert.ok(!src.includes("Practice Owner / Lead Doctor"));
 });
 

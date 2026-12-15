@@ -410,6 +410,25 @@ await testCase("test_email_auth_form_links_to_terms_and_privacy", async () => {
       }
       throw new Error(`Unexpected import: ${id}`);
     });
+    const brandLogoMock = {
+      __esModule: true,
+      default: () => React.createElement("span", null, brandMod.BRAND_CONFIG.name),
+    };
+    const cardMod = loadComponent("components/ui/Card.tsx", {
+      "@/lib/utils": { cn: (...args) => args.filter(Boolean).join(" ") },
+    });
+    const statusBannerMod = loadComponent("components/ui/StatusBanner.tsx", {});
+    const staffResetMod = loadComponent("lib/staffReset.ts", {});
+    const pwdChecklistMod = loadComponent("components/auth/PasswordStrengthChecklist.tsx", {
+      "@/lib/staffReset": staffResetMod,
+    });
+    const authSplitShellMod = loadComponent("components/auth/AuthSplitShell.tsx", {
+      "next/link": nextLinkMock,
+      "@/components/brand/BrandLogo": brandLogoMock,
+      "@/components/ui/Card": cardMod,
+      "@/config/brand.config": brandMod,
+    });
+    const authInputMod = loadComponent("components/auth/AuthInput.tsx", {});
     const authMod = loadComponent("components/auth/EmailAuthForm.tsx", {
       "next/navigation": {
         useRouter: () => ({ replace: () => {}, push: () => {} }),
@@ -427,11 +446,12 @@ await testCase("test_email_auth_form_links_to_terms_and_privacy", async () => {
         resendVerificationEmail: async () => ({}),
       },
       "@/lib/logger": { logger: fakeLogger },
-      "@/components/brand/BrandLogo": {
-        __esModule: true,
-        default: () => React.createElement("span", null, brandMod.BRAND_CONFIG.name),
-      },
+      "@/components/brand/BrandLogo": brandLogoMock,
       "@/config/brand.config": brandMod,
+      "@/components/auth/AuthSplitShell": authSplitShellMod,
+      "@/components/auth/AuthInput": authInputMod,
+      "@/components/ui/StatusBanner": statusBannerMod,
+      "@/components/auth/PasswordStrengthChecklist": pwdChecklistMod,
     });
 
     for (const mode of ["login", "register"]) {

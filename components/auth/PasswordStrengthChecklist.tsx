@@ -11,31 +11,32 @@ export { evaluatePasswordStrength, type PasswordStrengthState };
 
 export function PasswordStrengthMeter({ password }: { password: string }) {
   if (!password.length) return null;
-  const { passedCount } = evaluatePasswordStrength(password);
+  const { hasMinLength, hasUpper, hasLower, hasNumber, hasSpecial } = evaluatePasswordStrength(password);
+
+  const rules = [
+    { key: "length", label: "At least 8 characters", met: hasMinLength },
+    { key: "case", label: "Uppercase & lowercase letters", met: hasUpper && hasLower },
+    { key: "number", label: "At least one number", met: hasNumber },
+    { key: "special", label: "At least one special character", met: hasSpecial },
+  ];
+
+  const metCount = rules.filter((r) => r.met).length;
 
   return (
-    <div className="flex gap-1 mt-1.5 h-1">
-      <div
-        className={`flex-1 rounded-full transition-all ${
-          passedCount >= 1
-            ? passedCount >= 5
-              ? "bg-emerald-500"
-              : passedCount >= 3
-              ? "bg-amber-400"
-              : "bg-rose-400"
-            : "bg-slate-200"
-        }`}
-      />
-      <div
-        className={`flex-1 rounded-full transition-all ${
-          passedCount >= 3 ? (passedCount >= 5 ? "bg-emerald-500" : "bg-amber-400") : "bg-slate-200"
-        }`}
-      />
-      <div
-        className={`flex-1 rounded-full transition-all ${
-          passedCount >= 5 ? "bg-emerald-500" : "bg-slate-200"
-        }`}
-      />
+    <div
+      className="grid grid-cols-4 gap-1.5 mt-1.5 h-1.5"
+      role="status"
+      aria-label={`Password strength: ${metCount} of 4 requirements met`}
+    >
+      {rules.map((rule) => (
+        <div
+          key={rule.key}
+          title={rule.label}
+          className={`rounded-full transition-colors duration-200 ${
+            rule.met ? "bg-green-500" : "bg-rose-500"
+          }`}
+        />
+      ))}
     </div>
   );
 }

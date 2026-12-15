@@ -271,7 +271,6 @@ check("SuspendedDashboardView and 7 subdomain App Router pages use BRAND_CONFIG 
   assert.ok(tenantNotFoundSrc.includes("Visit {BRAND_CONFIG.name}"));
   assert.ok(suspendedStaffSrc.includes("Clinic Owner? Manage account on {BRAND_CONFIG.name}"));
   assert.ok(!/(GoSmartClinic|GoSmart Clinic)/.test(emailAuthSrc), "EmailAuthForm must not hardcode GoSmartClinic");
-  assert.ok(emailAuthSrc.includes("${BRAND_CONFIG.name}"), "EmailAuthForm assurance copy must use BRAND_CONFIG.name");
   assert.ok(staffResetSrc.includes("var(--hospital-border)"), "StaffResetPasswordForm dot grid must use --hospital-border");
   assert.ok(!staffResetSrc.includes("#e2e8f0"), "StaffResetPasswordForm must not hardcode #e2e8f0");
   assert.ok(staffResetSrc.includes("text-brand-700 uppercase tracking-wider"), "StaffResetPasswordForm clinic label must use text-brand-700");

@@ -176,15 +176,14 @@ When a browser visits `/login` or `/register`:
 ```
 Browser → GET "/login" or "/register"
   └── Next.js App Router matches app/login/page.tsx or app/register/page.tsx
-        └── Renders components/auth/EmailAuthForm.tsx (or GoogleAuthForm.tsx)
-              ├── Displays email & password form fields (register or login mode)
-              ├── Shows Google Sign-In button (with demo accounts for instant local testing)
+        └── Renders components/auth/EmailAuthForm.tsx
+              ├── Wrapped in AuthSplitShell.tsx (curved brand welcome panel + form panel)
+              ├── Uses AuthInput.tsx, PasswordStrengthMeter, PasswordStrengthChecklist, & StatusBanner
+              ├── Supports email/password auth, 6-digit email verification, & Google Sign-In (GIS SDK)
               └── On authentication success:
                     ├── Receives platform JWT access token + doctor & tenant payload
-                    ├── Stores JWT in localStorage ("docspace_auth_token")
-                    └── Evaluates doctor.onboarding_completed:
-                          ├── If FALSE → router.push("/onboarding") (Force onboarding wizard)
-                          └── If TRUE  → router.push("/dashboard") (Direct to practice dashboard)
+                    ├── Stores JWT in localStorage (BRAND_CONFIG.storage.authTokenKey)
+                    └── Redirects to /portal (Owner Portal)
 ```
 
 When a browser visits `/onboarding`:
@@ -566,13 +565,13 @@ export default function Home() {
 **Purpose:** Doctor practice registration and onboarding route `/register`. Renders `EmailAuthForm` in registration mode.
 
 **Key content:**
-- Page metadata (`title: "Register Practice - DocSpace"`)
-- Renders `<EmailAuthForm mode="register" />` for email/password-based practice creation with workspace auto-provisioning
-- Auto-redirects to `/dashboard` upon registration
+- Page metadata via `BRAND_CONFIG.formatMetaTitle("Register Practice")`
+- Renders `<EmailAuthForm mode="register" />` inside `AuthSplitShell` (`panelSide="right"`) for email/password-based practice creation with workspace auto-provisioning and 6-digit email verification
+- Redirects to `/portal` upon registration/verification
 
 **Linkage:**
 - Wrapped by `app/layout.tsx`
-- Linked from: `Hero.tsx` (primary "Get Started" CTA), `Footer.tsx` ("Clinic Registration"), and `EmailAuthForm` mode switcher
+- Linked from: `Hero.tsx`, `Footer.tsx`, and `AuthSplitShell` mode switcher on `/login`
 
 ---
 
@@ -581,13 +580,13 @@ export default function Home() {
 **Purpose:** Doctor portal login route `/login`. Renders `EmailAuthForm` in login mode.
 
 **Key content:**
-- Page metadata (`title: "Doctor Login - DocSpace"`)
-- Renders `<EmailAuthForm mode="login" />` for email/password-based doctor authentication
-- Auto-redirects to `/dashboard` upon successful login
+- Page metadata via `BRAND_CONFIG.formatMetaTitle("Doctor Login")`
+- Renders `<EmailAuthForm mode="login" />` inside `AuthSplitShell` (`panelSide="left"`) for email/password or Google Identity Services authentication
+- Redirects to `/portal` upon successful login
 
 **Linkage:**
 - Wrapped by `app/layout.tsx`
-- Linked from: `Navbar.tsx` ("Signup / Login" button), `Footer.tsx` ("Clinic Login"), and `EmailAuthForm` mode switcher
+- Linked from: `Navbar.tsx` ("Signup / Login" button), `Footer.tsx`, and `AuthSplitShell` mode switcher on `/register`
 
 ---
 
@@ -698,24 +697,43 @@ export default function Home() {
 
 #### [`components/auth/EmailAuthForm.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/EmailAuthForm.tsx)
 
-**Purpose:** Email and password authentication & registration form with onboarding routing.
+**Purpose:** Email, password, and Google Identity Services authentication & registration flow with 6-digit email verification.
 
 **Key content:**
-- Supports `mode="login"` and `mode="register"`.
-- Clean email & password inputs with client validation and loading states.
-- Inactive Google Sign-In button placeholder (until Google OAuth credentials configured).
-- Automatic routing: evaluates `doctor.onboarding_completed` upon authentication, directing to `/onboarding` if false or `/dashboard` if true.
+- Supports `mode="login"` and `mode="register"` inside `AuthSplitShell` (swapping the curved brand welcome panel between left on login and right on register).
+- Uses `AuthInput`, `PasswordStrengthMeter`, `PasswordStrengthChecklist`, and `StatusBanner` for accessible validation and feedback.
+- Integrates Google Identity Services SDK (`https://accounts.google.com/gsi/client`) when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured, with retry/loading states.
+- Links to `/auth/forgot-password`, `/terms`, and `/privacy`, and redirects authenticated owners to `/portal`.
 
 ---
 
-#### [`components/auth/GoogleAuthForm.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/GoogleAuthForm.tsx)
+#### [`components/auth/AuthSplitShell.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/AuthSplitShell.tsx)
 
-**Purpose:** Interactive Google Sign-In and practice registration form component with demo account presets.
+**Purpose:** Reusable full-screen split-panel authentication layout (`12`-column grid on `md+`, stacked on mobile).
 
 **Key content:**
-- Supports official Google Identity Services SDK (`https://accounts.google.com/gsi/client`) when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
-- Provides 1-Click Quick Demo accounts ("Dr. Ahmed Khan", "Dr. Sarah Connor") for immediate local evaluation without requiring GCP console setup.
-- Evaluates `doctor.onboarding_completed` upon successful authentication, directing to `/onboarding` if setup is incomplete.
+- Desktop/tablet header with `BrandLogo` and optional `BRAND_CONFIG.backToHome` link.
+- Sweeping curved dark-brand welcome panel (`from-brand-700 to-brand-900`) configurable via `panelSide` (`"left" | "right"`) with mode-switch CTA (`switchHref` or `onSwitch`).
+- Desktop/tablet footer with `BRAND_CONFIG.copyright()` and `/privacy`, `/terms`, and support links.
+
+---
+
+#### [`components/auth/AuthInput.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/AuthInput.tsx)
+
+**Purpose:** Reusable soft-surface form input (`bg-hospital-surface`, `rounded-xl`, `h-10`) for auth screens.
+
+**Key content:**
+- Supports `"text" | "email" | "password"` with an accessible `sr-only` label, trailing icon slot, and built-in password visibility toggle (`Lock` / `EyeOff`).
+
+---
+
+#### [`components/auth/PasswordStrengthChecklist.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/auth/PasswordStrengthChecklist.tsx)
+
+**Purpose:** Real-time password strength indicators backed by `evaluatePasswordStrength` in `lib/staffReset.ts`.
+
+**Key content:**
+- `PasswordStrengthMeter`: 4-segment visual strength bar (`role="status"`).
+- `PasswordStrengthChecklist`: Live checklist for minimum 8 characters, uppercase & lowercase letters, and number & special character.
 
 ### Landing Page Components (`components/landing/`)
 

@@ -441,6 +441,8 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/auth/HandoffRedeemView.tsx",
   "components/auth/SuspendedDashboardView.tsx",
   "components/auth/EmailAuthForm.tsx",
+  "components/auth/AuthSplitShell.tsx",
+  "components/auth/AuthInput.tsx",
   "components/auth/StaffResetPasswordForm.tsx",
   "components/portal/OwnerPortal.tsx",
   "components/portal/PortalHeader.tsx",

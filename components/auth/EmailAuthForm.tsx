@@ -5,17 +5,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 import Link from "next/link";
 import {
-  AlertCircle,
   Loader2,
   ArrowLeft,
-  ShieldCheck,
   Mail,
-  Lock,
   User,
-  Eye,
-  EyeOff,
-  CheckCircle2,
-  Check,
 } from "lucide-react";
 import {
   loginWithEmail,
@@ -25,8 +18,10 @@ import {
   resendVerificationEmail,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import BrandLogo from "@/components/brand/BrandLogo";
-import { BRAND_CONFIG } from "@/config/brand.config";
+import AuthSplitShell from "@/components/auth/AuthSplitShell";
+import AuthInput from "@/components/auth/AuthInput";
+import StatusBanner from "@/components/ui/StatusBanner";
+import { PasswordStrengthChecklist, PasswordStrengthMeter } from "@/components/auth/PasswordStrengthChecklist";
 
 declare global {
   interface Window {
@@ -225,8 +220,6 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [verificationCode, setVerificationCode] = useState(initialToken);
   const [cooldown, setCooldown] = useState(0);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
@@ -317,7 +310,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
         theme: "outline",
         size: "large",
         width: buttonWidth,
-        text: mode === "register" ? "signup_with" : "signin_with",
+        text: "continue_with",
         shape: "rectangular",
       });
 
@@ -539,380 +532,289 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
     }
   };
 
+  const isRegister = mode === "register";
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 bg-[radial-gradient(ellipse_80%_60%_at_50%_-10%,rgba(16,185,129,0.12),rgba(248,250,252,0))] px-3 sm:px-4 py-8 sm:py-12">
-      <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200/90 shadow-sm shadow-emerald-950/5 p-5 sm:p-8 space-y-6 relative overflow-hidden">
-        {/* Subtle top clinical accent bar */}
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-brand-500 via-brand-600 to-emerald-700" />
-
-        {step === "verify" ? (
-          /* Email Verification Step */
-          <div className="space-y-6">
-            <div className="text-center space-y-3">
-              <BrandLogo size="md" />
-              <div className="w-12 h-12 bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center mx-auto border border-brand-100">
-                <Mail className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">Verify your email</h1>
-                <p className="text-slate-600 text-sm mt-1">
-                  We sent a 6-digit code to <span className="font-semibold text-slate-900">{email}</span>.
-                </p>
-              </div>
+    <AuthSplitShell
+      panelSide={isRegister ? "right" : "left"}
+      panelHeading={isRegister ? "Welcome Back!" : "Hello, Welcome!"}
+      panelSubtext={isRegister ? "Already have an account?" : "Don\u2019t have an account?"}
+      switchLabel={isRegister ? "Login" : "Register"}
+      switchHref={isRegister ? "/login" : "/register"}
+      showBackToHome={isRegister}
+    >
+      {step === "verify" ? (
+        /* Email Verification Step */
+        <div className="w-full space-y-5">
+          <div className="text-center space-y-2.5">
+            <div className="w-12 h-12 bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center mx-auto border border-brand-100">
+              <Mail className="w-6 h-6" aria-hidden="true" />
             </div>
-
-            {infoMessage && (
-              <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
-                <p className="leading-tight">{infoMessage}</p>
-              </div>
-            )}
-
-            {error && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                <p className="leading-tight">{error}</p>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="verification-code">
-                  6-Digit Verification Code
-                </label>
-                <input
-                  id="verification-code"
-                  type="text"
-                  inputMode="numeric"
-                  autoFocus
-                  required
-                  disabled={loading || verifiedRedirecting}
-                  value={verificationCode}
-                  onChange={(e) => {
-                    setVerificationCode(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="123456"
-                  className="w-full text-center text-2xl font-mono tracking-[0.25em] py-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading || verifiedRedirecting || !verificationCode.trim()}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-50 cursor-pointer"
-              >
-                {(loading || verifiedRedirecting) && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>
-                  {verifiedRedirecting
-                    ? "Verified! Redirecting..."
-                    : loading
-                      ? "Verifying..."
-                      : "Verify & Activate Practice"}
-                </span>
-              </button>
-            </form>
-
-            <div className="flex flex-col items-center gap-3 pt-2 border-t border-slate-100 text-sm text-slate-600">
-              <div className="flex items-center gap-2 text-xs">
-                <span>Didn&apos;t receive the code?</span>
-                <button
-                  type="button"
-                  disabled={cooldown > 0 || resending || verifiedRedirecting}
-                  onClick={handleResend}
-                  className="font-medium text-brand-600 hover:text-brand-700 hover:underline disabled:text-slate-400 disabled:no-underline flex items-center gap-1 cursor-pointer"
-                >
-                  {resending && <Loader2 className="w-3 h-3 animate-spin" />}
-                  <span>{cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-4 mt-1">
-                <button
-                  type="button"
-                  disabled={verifiedRedirecting}
-                  onClick={() => {
-                    setStep("auth");
-                    setError(null);
-                    setInfoMessage(null);
-                  }}
-                  className="text-xs text-slate-500 hover:text-slate-800 transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
-                >
-                  <ArrowLeft className="w-3 h-3" />
-                  <span>Change email address</span>
-                </button>
-
-                <Link
-                  href="/login"
-                  className="text-xs font-medium text-brand-600 hover:text-brand-700 hover:underline"
-                >
-                  Sign in instead
-                </Link>
-              </div>
+            <div>
+              <h1 className="text-2xl font-bold text-hospital-textMain">Verify your email</h1>
+              <p className="text-hospital-textMuted text-sm mt-1">
+                We sent a 6-digit code to{" "}
+                <span className="font-semibold text-hospital-textMain">{email}</span>.
+              </p>
             </div>
           </div>
-        ) : (
-          /* Authentication Form (Login or Register) */
-          <>
-            {/* Brand Header */}
-            <div className="text-center space-y-3">
-              <BrandLogo size="md" />
 
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">
-                  {mode === "register" ? "Create your Doctor Account" : "Sign In to Clinic"}
-                </h1>
-                <p className="text-slate-600 text-sm mt-1">
-                  {mode === "register"
-                    ? "Enter your details to set up your isolated practice workspace."
-                    : "Sign in with your Clinic Administrator email and password."}
-                </p>
-              </div>
+          {infoMessage && (
+            <StatusBanner
+              variant="success"
+              message={infoMessage}
+              onDismiss={() => setInfoMessage(null)}
+            />
+          )}
+
+          {error && (
+            <StatusBanner
+              variant="error"
+              message={error}
+              onDismiss={() => setError(null)}
+            />
+          )}
+
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            <div>
+              <label
+                className="block text-xs font-semibold text-hospital-textMuted mb-1.5"
+                htmlFor="verification-code"
+              >
+                6-Digit Verification Code
+              </label>
+              <input
+                id="verification-code"
+                type="text"
+                inputMode="numeric"
+                autoFocus
+                required
+                disabled={loading || verifiedRedirecting}
+                value={verificationCode}
+                onChange={(e) => {
+                  setVerificationCode(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="123456"
+                className="w-full text-center text-2xl font-mono tracking-[0.25em] py-3 bg-hospital-surface border border-hospital-border rounded-xl text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-1 focus:ring-brand-600 focus:border-brand-600 focus:bg-hospital-card transition-colors disabled:opacity-50"
+              />
             </div>
 
-            {mode === "login" && (
-              <Suspense fallback={null}>
-                <ResetQueryObserver
-                  onResetDetected={handleResetDetected}
-                  onGoogleTargetDetected={handleGoogleTargetDetected}
-                />
-              </Suspense>
-            )}
-
-            {resetSuccess && !error && (
-              <div
-                role="status"
-                className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-2.5"
-              >
-                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
-                <p className="leading-tight font-medium">
-                  Password set. Log in with your new password.
-                </p>
-              </div>
-            )}
-
-            {/* Error Alert */}
-            {error && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                <p className="leading-tight">{error}</p>
-              </div>
-            )}
-
-            {/* Identifier & Password Form */}
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              {mode === "register" && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="full-name">
-                    Full Name
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="full-name"
-                      type="text"
-                      required
-                      disabled={loading}
-                      value={fullName}
-                      onChange={(e) => {
-                        setFullName(e.target.value);
-                        if (error) setError(null);
-                      }}
-                      placeholder="Dr. Jane Doe"
-                      className="w-full h-11 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
-                    />
-                  </div>
-                </div>
+            <button
+              type="submit"
+              disabled={loading || verifiedRedirecting || !verificationCode.trim()}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {(loading || verifiedRedirecting) && (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               )}
+              <span>
+                {verifiedRedirecting
+                  ? "Verified! Redirecting..."
+                  : loading
+                    ? "Verifying..."
+                    : "Verify & Activate Practice"}
+              </span>
+            </button>
+          </form>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="email">
-                  {mode === "register" ? "Email Address" : "Clinic Owner Email"}
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    disabled={loading}
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="doctor@example.com"
-                    className="w-full h-11 pl-11 pr-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
-                  />
-                </div>
-                {mode === "login" && (
-                  <p className="mt-1.5 text-[11px] text-slate-500">
-                    Clinic staff? Sign in directly on your clinic&apos;s web address.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="password">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    required
-                    disabled={loading}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"}
-                    className="w-full h-11 pl-11 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
-                  />
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded focus:outline-none"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {mode === "login" && (
-                  <div className="flex items-center justify-end gap-2 pt-1.5">
-                    <Link
-                      href="/auth/forgot-password"
-                      className="text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
-                    >
-                      Forgot password?
-                    </Link>
-                  </div>
-                )}
-              </div>
-
-              {mode === "register" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5" htmlFor="confirm-password">
-                      Confirm Password
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="confirm-password"
-                        type={showConfirmPassword ? "text" : "password"}
-                        required
-                        disabled={loading}
-                        value={confirmPassword}
-                        onChange={(e) => {
-                          setConfirmPassword(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="Re-enter your password"
-                        className="w-full h-11 pl-11 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white transition-all disabled:opacity-50"
-                      />
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        onClick={() => setShowConfirmPassword((prev) => !prev)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 rounded focus:outline-none"
-                        aria-label={showConfirmPassword ? "Hide password" : "Show password"}
-                      >
-                        {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    {confirmPassword && password !== confirmPassword && (
-                      <p className="text-xs text-amber-600 mt-1">Passwords do not match yet.</p>
-                    )}
-                  </div>
-
-                  {/* Password Strength Checklist */}
-                  <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-2 text-xs">
-                    <p className="font-semibold text-slate-700">Password requirements:</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-600">
-                      <div className={`flex items-center gap-1.5 ${pwdValidation.hasMinLength ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
-                        {pwdValidation.hasMinLength ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
-                        )}
-                        <span>8+ characters</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${pwdValidation.hasUppercase ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
-                        {pwdValidation.hasUppercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
-                        )}
-                        <span>Uppercase letter (A-Z)</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${pwdValidation.hasLowercase ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
-                        {pwdValidation.hasLowercase ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
-                        )}
-                        <span>Lowercase letter (a-z)</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${pwdValidation.hasDigit ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
-                        {pwdValidation.hasDigit ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
-                        )}
-                        <span>At least one number (0-9)</span>
-                      </div>
-                      <div className={`flex items-center gap-1.5 ${pwdValidation.hasSpecial ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
-                        {pwdValidation.hasSpecial ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
-                        )}
-                        <span>Special symbol (!@#$...)</span>
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-
+          <div className="flex flex-col items-center gap-3 pt-3 border-t border-hospital-border text-sm text-hospital-textMuted">
+            <div className="flex items-center gap-2 text-xs">
+              <span>Didn&apos;t receive the code?</span>
               <button
-                type="submit"
-                disabled={loading}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm rounded-xl shadow-sm hover:shadow transition-all disabled:opacity-50 mt-2 cursor-pointer"
+                type="button"
+                disabled={cooldown > 0 || resending || verifiedRedirecting}
+                onClick={handleResend}
+                className="font-semibold text-brand-600 hover:text-brand-700 hover:underline disabled:text-hospital-textSubtle disabled:no-underline flex items-center gap-1 cursor-pointer"
               >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{mode === "register" ? "Create Account" : "Sign In"}</span>
+                {resending && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                <span>{cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}</span>
               </button>
-            </form>
+            </div>
 
-            {/* Google Sign-In Option */}
-            {googleClientId && (
-              <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div className="relative flex py-1 items-center justify-center">
-                  <span className="text-xs text-slate-400 uppercase tracking-wider bg-white px-2">or continue with</span>
-                </div>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                disabled={verifiedRedirecting}
+                onClick={() => {
+                  setStep("auth");
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className="text-xs text-hospital-textMuted hover:text-hospital-textMain transition-colors cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                <span>Change email address</span>
+              </button>
 
+              <Link
+                href="/login"
+                className="text-xs font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+              >
+                Sign in instead
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Authentication Form (Login or Register) */
+        <>
+          <div className="w-full text-center">
+            <h1 className="text-2xl font-bold tracking-tight text-hospital-textMain">
+              {isRegister ? "Registration" : "Login"}
+            </h1>
+          </div>
+
+          {mode === "login" && (
+            <Suspense fallback={null}>
+              <ResetQueryObserver
+                onResetDetected={handleResetDetected}
+                onGoogleTargetDetected={handleGoogleTargetDetected}
+              />
+            </Suspense>
+          )}
+
+          {resetSuccess && !error && (
+            <div className="w-full">
+              <StatusBanner
+                variant="success"
+                message="Password set. Log in with your new password."
+                onDismiss={() => setResetSuccess(false)}
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="w-full">
+              <StatusBanner
+                variant="error"
+                message={error}
+                onDismiss={() => setError(null)}
+              />
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} noValidate className="w-full flex flex-col gap-2.5">
+            {isRegister && (
+              <AuthInput
+                id="full-name"
+                name="fullName"
+                type="text"
+                label="Full Name"
+                autoComplete="name"
+                required
+                disabled={loading}
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Full Name (e.g. Dr. Priya Sharma)"
+                icon={<User className="w-4 h-4" />}
+              />
+            )}
+
+            <AuthInput
+              id="email"
+              name="email"
+              type="email"
+              label={isRegister ? "Email Address" : "Clinic Owner Email"}
+              autoComplete="email"
+              required
+              disabled={loading}
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder={isRegister ? "Email Address" : "Clinic Owner Email"}
+              icon={<Mail className="w-4 h-4" />}
+            />
+
+            <AuthInput
+              id="password"
+              name="password"
+              type="password"
+              label="Password"
+              autoComplete={isRegister ? "new-password" : "current-password"}
+              required
+              disabled={loading}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder={isRegister ? "Password (8+ chars, A-z, 0-9, !@#)" : "Password"}
+            />
+
+            <PasswordStrengthMeter password={password} />
+
+            {!isRegister && (
+              <div className="flex items-center justify-center">
+                <Link
+                  href="/auth/forgot-password"
+                  className="text-xs font-semibold text-hospital-textMuted hover:text-brand-600 transition-colors"
+                >
+                  Forgot Password?
+                </Link>
+              </div>
+            )}
+
+            {isRegister && (
+              <>
+                <AuthInput
+                  id="confirm-password"
+                  name="confirmPassword"
+                  type="password"
+                  label="Confirm Password"
+                  autoComplete="new-password"
+                  required
+                  disabled={loading}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="Confirm Password"
+                />
+                {confirmPassword && password !== confirmPassword && (
+                  <p className="text-xs text-amber-600">Passwords do not match yet.</p>
+                )}
+                {password.length > 0 && <PasswordStrengthChecklist password={password} />}
+              </>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm rounded-xl shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+              <span>{isRegister ? "Register" : "Login"}</span>
+            </button>
+          </form>
+
+          {/* Continue with Google Option */}
+          <div className="w-full space-y-2 pt-0.5">
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-hospital-border" />
+              <span className="shrink mx-3 text-[11px] font-medium text-hospital-textMuted uppercase tracking-wider">
+                Or
+              </span>
+              <div className="flex-grow border-t border-hospital-border" />
+            </div>
+
+            {googleClientId ? (
+              <>
                 {googleLoading && (
-                  <div className="w-full flex items-center justify-center gap-2 py-2.5 px-4 border border-slate-200 rounded-xl bg-slate-50 text-slate-600 text-sm">
-                    <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+                  <div className="w-full flex items-center justify-center gap-2 py-2.5 px-4 border border-hospital-border rounded-xl bg-hospital-surface text-hospital-textMuted text-sm">
+                    <Loader2 className="w-4 h-4 animate-spin text-brand-600" aria-hidden="true" />
                     <span>Authenticating with Google...</span>
                   </div>
                 )}
 
                 {!googleLoading && googleScriptError && (
-                  <div className="w-full flex items-center justify-between gap-2 py-2.5 px-3.5 border border-slate-200 rounded-xl bg-slate-50 text-slate-600 text-xs">
+                  <div className="w-full flex items-center justify-between gap-2 py-2.5 px-3.5 border border-hospital-border rounded-xl bg-hospital-surface text-hospital-textMuted text-xs">
                     <span>Google Sign-In couldn&apos;t load.</span>
                     <button
                       type="button"
@@ -925,8 +827,8 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 )}
 
                 {!googleLoading && !googleReady && !googleScriptError && (
-                  <div className="w-full h-[44px] flex items-center justify-center gap-2 border border-slate-200 rounded-xl bg-slate-50/70 text-slate-400 text-xs">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <div className="w-full h-[44px] flex items-center justify-center gap-2 border border-hospital-border rounded-xl bg-hospital-surface text-hospital-textSubtle text-xs">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                     <span>Loading Google Sign-In...</span>
                   </div>
                 )}
@@ -942,70 +844,62 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 >
                   <div ref={googleButtonRef} className="w-full flex justify-center" />
                 </div>
-              </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={loading || googleLoading}
+                onClick={() => {
+                  setError(
+                    "Google Sign-In is not configured for this environment. Please set NEXT_PUBLIC_GOOGLE_CLIENT_ID or continue with email and password."
+                  );
+                }}
+                className="w-full h-10 flex items-center justify-center gap-2.5 px-4 bg-hospital-card hover:bg-hospital-surface border border-hospital-border rounded-xl text-sm font-semibold text-hospital-textMain shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
             )}
+          </div>
 
-            {/* Security / Workspace Assurance */}
-            <div className="bg-brand-50/60 rounded-xl p-3 border border-brand-100 flex items-start gap-2.5 text-xs text-slate-700">
-              <ShieldCheck className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-              <span>
-                {mode === "register"
-                  ? "Each clinic owner automatically receives a dedicated clinic subdomain workspace."
-                  : `Clinic owners manage practice setup, analytics, and billing securely on ${BRAND_CONFIG.name}.`}
-              </span>
-            </div>
-
-            {/* Legal Consent Notice */}
-            <p className="text-center text-xs text-slate-600 leading-relaxed">
-              By continuing, you agree to our{" "}
-              <Link
-                href="/terms"
-                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
-              >
-                Terms of Service
-              </Link>{" "}
-              and{" "}
-              <Link
-                href="/privacy"
-                className="font-medium text-brand-600 hover:text-brand-700 hover:underline"
-              >
-                Privacy Policy
-              </Link>
-              .
-            </p>
-
-            {/* Mode Switch & Back to Home */}
-            <div className="space-y-3 pt-2 text-center text-sm">
-              {mode === "register" ? (
-                <p className="text-slate-600">
-                  Already registered?{" "}
-                  <Link href="/login" className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
-                    Sign in here
-                  </Link>
-                </p>
-              ) : (
-                <p className="text-slate-600">
-                  New doctor?{" "}
-                  <Link href="/register" className="text-brand-600 font-semibold hover:text-brand-700 hover:underline">
-                    Register practice
-                  </Link>
-                </p>
-              )}
-
-              <div>
-                <Link
-                  href="/"
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{BRAND_CONFIG.backToHome}</span>
-                </Link>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+          {/* Legal Consent Notice */}
+          <p className="text-center text-[11px] text-hospital-textMuted leading-relaxed">
+            By continuing, you agree to our{" "}
+            <Link
+              href="/terms"
+              className="font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+            >
+              Terms of Service
+            </Link>{" "}
+            and{" "}
+            <Link
+              href="/privacy"
+              className="font-semibold text-brand-600 hover:text-brand-700 hover:underline"
+            >
+              Privacy Policy
+            </Link>
+            .
+          </p>
+        </>
+      )}
+    </AuthSplitShell>
   );
 }
 
