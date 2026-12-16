@@ -391,7 +391,8 @@ def test_request_logs_emit_xff_hop_count_and_low_proxy_warning(client, monkeypat
             return orig_warning(event, **kwargs)
 
         monkeypatch.setattr(main_module.logger, "warning", capture_warning)
-        monkeypatch.setattr("app.core.db_roles.verify_runtime_rls_role", lambda *a, **kw: None)
+        # In CI, app.core.database.engine uses the superuser migration DB URL; isolate lifespan warning checks from RLS role enforcement.
+        monkeypatch.setattr("app.core.db_roles.verify_runtime_rls_role", lambda *args, **kwargs: None)
 
         low_proxy_prod_settings = Settings(
             _env_file=None,

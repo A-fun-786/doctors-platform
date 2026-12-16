@@ -63,7 +63,6 @@ from app.services import (
     staff_service,
     tenant_service,
 )
-from app.services.auth_service import AuthService
 
 RLS_PROTECTED_MODELS = (
     StaffMember,
@@ -722,7 +721,7 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
         app_engine.dispose()
 
 
-def test_maintenance_cleanup_under_postgres_app_user_rls(monkeypatch, postgres_rls_urls):
+def test_maintenance_cleanup_under_postgres_app_user_rls(postgres_rls_urls, monkeypatch):
     """
     Verify POST /api/v1/internal/maintenance/cleanup executes cleanly via app_user (NOBYPASSRLS)
     under PostgreSQL FORCE RLS: prunes expired redirect/hold TenantDomain rows and >365d
@@ -934,7 +933,7 @@ def test_postgres_rls_role_separation_e2e(postgres_rls_urls):
                 app_conn.execute(text("DELETE FROM public.alembic_version"))
             app_conn.rollback()
 
-        backend_dir = Path(__file__).resolve().parents[2]
+        backend_dir = Path(__file__).resolve().parents[1]
         repo_root = backend_dir.parent
 
         alembic_env = os.environ.copy()
@@ -1713,7 +1712,12 @@ def test_ci_workflow_runs_postgres_rls_suite_without_skip():
 
     assert "Provision Non-Owner PostgreSQL Role for RLS Verification" in steps_by_name
     provision_run = steps_by_name["Provision Non-Owner PostgreSQL Role for RLS Verification"]["run"]
-    assert "provision_rls_app_user.py" in provision_run
+    assert "scripts/provision_rls_app_user.py" in provision_run
+    assert "--role app_user" in provision_run
+    assert "--verify-only" in provision_run
+    provision_script = REPO_ROOT / "scripts" / "provision_rls_app_user.py"
+    assert provision_script.exists(), f"Missing provisioning script: {provision_script}"
+    assert "NOBYPASSRLS" in provision_script.read_text(encoding="utf-8")
 
     rls_step = steps_by_name.get("Run PostgreSQL RLS Lifecycle Suite (app_user)")
     assert rls_step is not None, "Missing dedicated PostgreSQL RLS CI step"
