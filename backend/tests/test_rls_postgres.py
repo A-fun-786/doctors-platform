@@ -63,7 +63,6 @@ from app.services import (
     staff_service,
     tenant_service,
 )
-from app.services.auth_service import AuthService
 
 RLS_PROTECTED_MODELS = (
     StaffMember,
@@ -722,14 +721,15 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
         app_engine.dispose()
 
 
-def test_maintenance_cleanup_under_postgres_app_user_rls(monkeypatch):
+def test_maintenance_cleanup_under_postgres_app_user_rls(postgres_rls_urls, monkeypatch):
     """
     Verify POST /api/v1/internal/maintenance/cleanup executes cleanly via app_user (NOBYPASSRLS)
     under PostgreSQL FORCE RLS: prunes expired redirect/hold TenantDomain rows and >365d
     AuditEvent rows across multiple tenants while preserving active holds/redirects and <365d audits.
     """
-    admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
-    app_engine = create_engine(RLS_APP_DATABASE_URL, pool_pre_ping=True)
+    admin_url, rls_url = postgres_rls_urls
+    admin_engine = create_engine(admin_url, pool_pre_ping=True)
+    app_engine = create_engine(rls_url, pool_pre_ping=True)
     AdminSession = sessionmaker(bind=admin_engine, autocommit=False, autoflush=False)
     AppSession = sessionmaker(bind=app_engine, autocommit=False, autoflush=False)
 
@@ -906,10 +906,11 @@ def test_maintenance_cleanup_under_postgres_app_user_rls(monkeypatch):
         app_engine.dispose()
 
 
-def test_postgres_rls_role_separation_e2e():
+def test_postgres_rls_role_separation_e2e(postgres_rls_urls):
     """Verify role separation end-to-end on PostgreSQL 16 (runtime guard, alembic_version, alembic check, verify-only)."""
-    admin_engine = create_engine(ADMIN_DATABASE_URL, pool_pre_ping=True)
-    app_engine = create_engine(RLS_APP_DATABASE_URL, pool_pre_ping=True)
+    admin_url, rls_url = postgres_rls_urls
+    admin_engine = create_engine(admin_url, pool_pre_ping=True)
+    app_engine = create_engine(rls_url, pool_pre_ping=True)
     try:
         app_role_info = verify_runtime_rls_role(app_engine, allow_bypass=False)
         assert app_role_info is not None
@@ -932,12 +933,12 @@ def test_postgres_rls_role_separation_e2e():
                 app_conn.execute(text("DELETE FROM public.alembic_version"))
             app_conn.rollback()
 
-        backend_dir = Path(__file__).resolve().parents[2]
+        backend_dir = Path(__file__).resolve().parents[1]
         repo_root = backend_dir.parent
 
         alembic_env = os.environ.copy()
-        alembic_env["DATABASE_URL"] = RLS_APP_DATABASE_URL
-        alembic_env["MIGRATION_DATABASE_URL"] = ADMIN_DATABASE_URL
+        alembic_env["DATABASE_URL"] = rls_url
+        alembic_env["MIGRATION_DATABASE_URL"] = admin_url
         alembic_res = subprocess.run(
             [sys.executable, "-m", "alembic", "check"],
             cwd=str(backend_dir),
@@ -956,9 +957,9 @@ def test_postgres_rls_role_separation_e2e():
                 "app_user",
                 "--verify-only",
                 "--migration-url",
-                ADMIN_DATABASE_URL,
+                admin_url,
                 "--app-url",
-                RLS_APP_DATABASE_URL,
+                rls_url,
             ],
             cwd=str(repo_root),
             capture_output=True,
@@ -1711,7 +1712,12 @@ def test_ci_workflow_runs_postgres_rls_suite_without_skip():
 
     assert "Provision Non-Owner PostgreSQL Role for RLS Verification" in steps_by_name
     provision_run = steps_by_name["Provision Non-Owner PostgreSQL Role for RLS Verification"]["run"]
-    assert "NOBYPASSRLS" in provision_run
+    assert "scripts/provision_rls_app_user.py" in provision_run
+    assert "--role app_user" in provision_run
+    assert "--verify-only" in provision_run
+    provision_script = REPO_ROOT / "scripts" / "provision_rls_app_user.py"
+    assert provision_script.exists(), f"Missing provisioning script: {provision_script}"
+    assert "NOBYPASSRLS" in provision_script.read_text(encoding="utf-8")
 
     rls_step = steps_by_name.get("Run PostgreSQL RLS Lifecycle Suite (app_user)")
     assert rls_step is not None, "Missing dedicated PostgreSQL RLS CI step"
