@@ -32,7 +32,7 @@ export default function PortalHeader({
 }: PortalHeaderProps) {
   return (
     <header className="bg-white/90 backdrop-blur-md border-b border-hospital-border sticky top-0 z-20">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <BrandLogo size="sm" />
           <div className="hidden sm:block h-5 w-px bg-slate-200" />
