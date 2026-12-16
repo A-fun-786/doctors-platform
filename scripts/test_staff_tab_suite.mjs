@@ -90,13 +90,17 @@ check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accord
   assert(portalCardSrc.includes("aria-expanded={isCodeSetupExpanded}"));
   assert(portalCardSrc.includes("h-10 pl-11 pr-3.5"));
   assert(portalCardSrc.includes('username.trim().startsWith("@")'));
-  assert.match(
-    staffTabSrc,
-    /onToggleCanLogin=\{\(next\)\s*=>\s*setStaffForm\(\(prev\)\s*=>/
+  const staffMemberFormSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
   );
   assert.match(
-    staffTabSrc,
-    /onUsernameChange=\{\(value\)\s*=>\s*\{[\s\S]*?setAddUsernameManual[\s\S]*?setStaffForm\(\(prev\)\s*=>/
+    staffMemberFormSrc,
+    /onToggleCanLogin=\{\(next\)\s*=>\s*setForm\(\(prev\)\s*=>/
+  );
+  assert.match(
+    staffMemberFormSrc,
+    /onUsernameChange=\{\(value\)\s*=>\s*\{[\s\S]*?onUsernameManualChange[\s\S]*?setForm\(\(prev\)\s*=>/
   );
   assert.match(
     staffTabSrc,
@@ -106,6 +110,27 @@ check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accord
     staffTabSrc,
     /onUsernameChange=\{\(value\)\s*=>\s*setEditingStaff\(\(prev\)\s*=>/
   );
+});
+
+check("StaffMemberForm: mobile-first design, shared UI contract & theme tokens", () => {
+  const formSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
+  );
+  // Shared UI component contract
+  assert(formSrc.includes('from "@/components/ui/Card"'));
+  assert(formSrc.includes('from "@/components/ui/Badge"'));
+  assert(formSrc.includes('from "@/components/ui/StatusBanner"'));
+  assert(formSrc.includes('from "@/components/ui/CountryPhoneInput"'));
+  assert(formSrc.includes('from "@/components/dashboard/PortalLoginAccessCard"'));
+
+  // Mobile-first header & 2-column bottom action bar
+  assert(formSrc.includes("hidden sm:flex items-center gap-2"));
+  assert(formSrc.includes("hidden sm:flex items-center gap-2.5"));
+  assert(formSrc.includes("grid grid-cols-2 gap-3 sm:flex sm:items-center sm:justify-end"));
+
+  // Theme SSOT: no off-theme palette classes
+  assert.doesNotMatch(formSrc, /\b(?:emerald|teal|cyan|sky|blue|indigo)-\d+/);
 });
 
 const nodeRequire = createRequire(import.meta.url);

@@ -80,10 +80,17 @@ check("CountryPhoneInput provides SVG flag (flag-icons), syncs external state, a
   }
 });
 
-check("StaffTab.tsx uses CountryPhoneInput and validateStaffPhoneValue", () => {
+check("StaffTab.tsx and StaffMemberForm.tsx use CountryPhoneInput and validateStaffPhoneValue", () => {
+  const staffMemberForm = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
+  );
   assert(staffTab.includes('from "@/components/ui/CountryPhoneInput"'));
+  assert(staffMemberForm.includes('from "@/components/ui/CountryPhoneInput"'));
   assert(staffTab.includes('from "@/lib/phone"'));
-  const occurrences = (staffTab.match(/<CountryPhoneInput/g) || []).length;
+  const occurrences =
+    (staffTab.match(/<CountryPhoneInput/g) || []).length +
+    (staffMemberForm.match(/<CountryPhoneInput/g) || []).length;
   assert.strictEqual(occurrences, 2, "Expected CountryPhoneInput in both Add and Edit staff forms");
 });
 

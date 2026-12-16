@@ -391,6 +391,7 @@ def test_request_logs_emit_xff_hop_count_and_low_proxy_warning(client, monkeypat
             return orig_warning(event, **kwargs)
 
         monkeypatch.setattr(main_module.logger, "warning", capture_warning)
+        monkeypatch.setattr("app.core.db_roles.verify_runtime_rls_role", lambda *a, **kw: None)
 
         low_proxy_prod_settings = Settings(
             _env_file=None,
@@ -406,6 +407,7 @@ def test_request_logs_emit_xff_hop_count_and_low_proxy_warning(client, monkeypat
             REDIS_URL="redis://localhost:6379/0",
             PROXY_SHARED_SECRET="proxy-secret-min-32-chars-prod-ok",
             TRUSTED_PROXY_COUNT=1,
+            ALLOW_BYPASSRLS_RUNTIME_ROLE=True,
             INTERNAL_MAINTENANCE_SECRET="",
             STORAGE_BACKEND="s3",
             S3_BUCKET_NAME="bucket",
@@ -436,6 +438,7 @@ def test_request_logs_emit_xff_hop_count_and_low_proxy_warning(client, monkeypat
             REDIS_URL="redis://localhost:6379/0",
             PROXY_SHARED_SECRET="proxy-secret-min-32-chars-staging-ok",
             TRUSTED_PROXY_COUNT=1,
+            ALLOW_BYPASSRLS_RUNTIME_ROLE=True,
             INTERNAL_MAINTENANCE_SECRET="",
         )
         monkeypatch.setattr(main_module, "get_settings", lambda: low_proxy_staging_settings)

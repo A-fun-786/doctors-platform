@@ -605,7 +605,10 @@ def test_concurrent_reset_requests():
     finally:
         import os
         if os.path.exists(temp_db_path):
-            os.remove(temp_db_path)
+            try:
+                os.remove(temp_db_path)
+            except PermissionError:
+                pass
 
 
 # Test 18: test_reset_password_email_delivery_failure_503 — SMTP error -> 503, no token committed
