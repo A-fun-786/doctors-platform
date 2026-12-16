@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Lock, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 
 export interface AuthInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "type"> {
@@ -45,7 +45,6 @@ export default function AuthInput({
         {isPassword ? (
           <button
             type="button"
-            tabIndex={-1}
             onClick={() => setShowPassword((prev) => !prev)}
             aria-label={showPassword ? "Hide password" : "Show password"}
             className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-lg text-hospital-textMuted hover:text-hospital-textMain transition-colors cursor-pointer focus:outline-none"
@@ -53,7 +52,7 @@ export default function AuthInput({
             {showPassword ? (
               <EyeOff className="w-4 h-4" aria-hidden="true" />
             ) : (
-              <Lock className="w-4 h-4" aria-hidden="true" />
+              <Eye className="w-4 h-4" aria-hidden="true" />
             )}
           </button>
         ) : (

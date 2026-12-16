@@ -21,7 +21,7 @@ import { logger } from "@/lib/logger";
 import AuthSplitShell from "@/components/auth/AuthSplitShell";
 import AuthInput from "@/components/auth/AuthInput";
 import StatusBanner from "@/components/ui/StatusBanner";
-import { PasswordStrengthChecklist, PasswordStrengthMeter } from "@/components/auth/PasswordStrengthChecklist";
+import { PasswordStrengthChecklist, PasswordStrengthMeter, evaluatePasswordStrength } from "@/components/auth/PasswordStrengthChecklist";
 
 declare global {
   interface Window {
@@ -168,17 +168,14 @@ export interface PasswordValidation {
 }
 
 export function validatePassword(password: string): PasswordValidation {
-  const hasMinLength = password.length >= 8;
-  const hasUppercase = /[A-Z]/.test(password);
-  const hasLowercase = /[a-z]/.test(password);
-  const hasDigit = /[0-9]/.test(password);
-  const hasSpecial = /[!@#$%^&*(),.?":{}|<>\-_+=\[\]\\\/~`]/.test(password);
-  const isValid = hasMinLength && hasUppercase && hasLowercase && hasDigit && hasSpecial;
+  const { hasMinLength, hasUpper, hasLower, hasNumber, hasSpecial } =
+    evaluatePasswordStrength(password);
+  const isValid = hasMinLength && hasUpper && hasLower && hasNumber && hasSpecial;
   return {
     hasMinLength,
-    hasUppercase,
-    hasLowercase,
-    hasDigit,
+    hasUppercase: hasUpper,
+    hasLowercase: hasLower,
+    hasDigit: hasNumber,
     hasSpecial,
     isValid,
   };
@@ -747,21 +744,23 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
               placeholder={isRegister ? "Password (8+ chars, A-z, 0-9, !@#)" : "Password"}
             />
 
-            <PasswordStrengthMeter password={password} />
-
             {!isRegister && (
-              <div className="flex items-center justify-center">
+              <div className="flex flex-col items-center gap-1.5">
                 <Link
                   href="/auth/forgot-password"
                   className="text-xs font-semibold text-hospital-textMuted hover:text-brand-600 transition-colors"
                 >
                   Forgot Password?
                 </Link>
+                <p className="text-[11px] text-hospital-textSubtle text-center">
+                  Clinic staff? Sign in directly on your clinic&apos;s web address.
+                </p>
               </div>
             )}
 
             {isRegister && (
               <>
+                <PasswordStrengthMeter password={password} />
                 <AuthInput
                   id="confirm-password"
                   name="confirmPassword"

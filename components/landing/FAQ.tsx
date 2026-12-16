@@ -36,7 +36,7 @@ const faqs: FAQItem[] = [
   },
   {
     id: 5,
-    question: "Can I change doctor timings, or services later?",
+    question: "Can I change doctor timings or services later?",
     answer:
       "Anytime. Schedule updates, leave days, and service additions go live on your clinic portal immediately.",
   },

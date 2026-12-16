@@ -33,7 +33,7 @@ export function PasswordStrengthMeter({ password }: { password: string }) {
           key={rule.key}
           title={rule.label}
           className={`rounded-full transition-colors duration-200 ${
-            rule.met ? "bg-green-500" : "bg-rose-500"
+            rule.met ? "bg-brand-600" : "bg-rose-500"
           }`}
         />
       ))}
@@ -45,17 +45,17 @@ export function PasswordStrengthChecklist({ password }: { password: string }) {
   const { hasMinLength, hasUpper, hasLower, hasNumber, hasSpecial } = evaluatePasswordStrength(password);
 
   return (
-    <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-[11px] text-slate-500">
-      <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-emerald-700 font-semibold" : ""}`}>
-        <Check className={`w-3 h-3 ${hasMinLength ? "text-emerald-600" : "text-slate-300"}`} />
+    <div className="p-2.5 rounded-xl bg-hospital-surface border border-hospital-border space-y-1 text-[11px] text-hospital-textMuted">
+      <div className={`flex items-center gap-1.5 ${hasMinLength ? "text-brand-700 font-semibold" : ""}`}>
+        <Check className={`w-3 h-3 ${hasMinLength ? "text-brand-600" : "text-hospital-textSubtle"}`} />
         <span>At least 8 characters</span>
       </div>
-      <div className={`flex items-center gap-1.5 ${hasUpper && hasLower ? "text-emerald-700 font-semibold" : ""}`}>
-        <Check className={`w-3 h-3 ${hasUpper && hasLower ? "text-emerald-600" : "text-slate-300"}`} />
+      <div className={`flex items-center gap-1.5 ${hasUpper && hasLower ? "text-brand-700 font-semibold" : ""}`}>
+        <Check className={`w-3 h-3 ${hasUpper && hasLower ? "text-brand-600" : "text-hospital-textSubtle"}`} />
         <span>Uppercase (A-Z) &amp; lowercase (a-z)</span>
       </div>
-      <div className={`flex items-center gap-1.5 ${hasNumber && hasSpecial ? "text-emerald-700 font-semibold" : ""}`}>
-        <Check className={`w-3 h-3 ${hasNumber && hasSpecial ? "text-emerald-600" : "text-slate-300"}`} />
+      <div className={`flex items-center gap-1.5 ${hasNumber && hasSpecial ? "text-brand-700 font-semibold" : ""}`}>
+        <Check className={`w-3 h-3 ${hasNumber && hasSpecial ? "text-brand-600" : "text-hospital-textSubtle"}`} />
         <span>Number (0-9) &amp; special character (!@#$)</span>
       </div>
     </div>

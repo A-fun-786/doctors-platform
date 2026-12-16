@@ -31,14 +31,14 @@ export function MobileTopBar({
         <button
           type="button"
           onClick={onBack}
-          className="p-1.5 -ml-1.5 text-hospital-textMain hover:text-brand-700 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
+          className="p-1.5 -ml-1.5 text-hospital-textMain hover:text-brand-700 hover:bg-hospital-surface rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
           aria-label={backAriaLabel}
         >
           <ArrowLeft className="w-5 h-5" aria-hidden="true" />
         </button>
-        <h1 className="font-bold tracking-tight text-hospital-textMain text-base truncate">
+        <span className="font-bold tracking-tight text-hospital-textMain text-base truncate">
           {title}
-        </h1>
+        </span>
       </div>
 
       {rightAction ??
@@ -46,7 +46,7 @@ export function MobileTopBar({
           <button
             type="button"
             onClick={onMenuClick}
-            className="p-1.5 -mr-1.5 text-hospital-textMain hover:text-brand-700 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
+            className="p-1.5 -mr-1.5 text-hospital-textMain hover:text-brand-700 hover:bg-hospital-surface rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
             aria-label={menuAriaLabel}
             aria-expanded={menuExpanded}
           >

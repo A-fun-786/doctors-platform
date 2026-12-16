@@ -5,19 +5,14 @@ import { useBackOverlay } from "@/hooks/useBackOverlay";
 import Badge from "@/components/ui/Badge";
 import StaffMemberForm from "@/components/dashboard/StaffMemberForm";
 import {
-  Users,
-  Plus,
-  Search,
   CheckCircle2,
   AlertCircle,
   Phone,
   Mail,
   Edit2,
   Trash2,
-  RefreshCw,
   X,
   Stethoscope,
-  ChevronRight,
   ChevronDown,
   UserCheck,
   Calendar,
