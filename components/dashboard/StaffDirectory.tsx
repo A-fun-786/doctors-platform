@@ -201,7 +201,7 @@ export default function StaffDirectory({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3 sm:gap-4 px-4 py-2 bg-hospital-surface/60 border-b border-hospital-border/60 text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+            <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3 sm:gap-4 px-4 py-2 bg-hospital-surface/60 border-b border-hospital-border/60 text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
               <span>Staff Member</span>
               <span>Role / Specialization</span>
               <span className="pr-6 text-right">Status</span>

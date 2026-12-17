@@ -132,7 +132,7 @@ export default function DayView({
         {/* Summary KPI Cards */}
         <div className="grid grid-cols-3 gap-2 sm:gap-4">
           <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2">
-            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <Calendar className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
             </div>
             <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
@@ -144,7 +144,7 @@ export default function DayView({
           </div>
 
           <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2">
-            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <Clock className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
             </div>
             <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
@@ -233,7 +233,7 @@ export default function DayView({
                                   <span className="text-slate-500 font-normal truncate">
                                     {" — "}{reason}
                                   </span>
-                                  <span className="ml-auto shrink-0 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full">
+                                  <span className="ml-auto shrink-0 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200/80 px-2 py-0.5 rounded-full">
                                     {docName}
                                   </span>
                                 </div>

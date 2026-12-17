@@ -666,7 +666,7 @@ Components in this directory are **server components by default**, except `Navba
 **Purpose:** Above-the-fold hero section showcasing 4 live product screens (`GALLERY_SLIDES`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) and reusable mobile horizontal snap-scroll carousel.
 
 **Key content:**
-- **Desktop & Tablet (`hidden md:block`):** Headline, value proposition, 4-slide horizontal scroll-snap gallery (`next/image` assets from `public/images/landing/*.jpg`) with browser chrome (`carewell.${BRAND_CONFIG.domain}`, `app.${BRAND_CONFIG.domain}/*`), prev/next chevron buttons, `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
+- **Desktop & Tablet (`hidden md:block`):** 4-slide horizontal scroll-snap product gallery (`next/image` assets from `public/images/landing/*.jpg`) with browser chrome (`carewell.${BRAND_CONFIG.domain}`, `app.${BRAND_CONFIG.domain}/*`), prev/next chevron buttons, `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
 - **Mobile (`md:hidden`):** Renders the same 4 `GALLERY_SLIDES` inside `<MobileCarousel>` followed by a 2-column **Get Started** + **Explore Features** CTA grid.
 - **`MobileCarousel.tsx`:** Reusable scroll-snap carousel with synchronized `role="group"` dot indicators and configurable `snapAlign?: "center" | "start"` (default `"center"` on landing sections; `"start"` used in dashboard `OverviewTab` KPI cards).
 
@@ -1165,13 +1165,13 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Brand & surface color tokens** | [`config/theme.config.ts`](../config/theme.config.ts) & [`tailwind.config.ts`](../tailwind.config.ts) | `HOSPITAL_THEME_COLORS.brand` & `.hospital` semantic tokens |
 | **Browser tab title / SEO description** | [`app/layout.tsx`](../app/layout.tsx) | `metadata` object (`BRAND_CONFIG.formatMetaTitle()`, `openGraph`, `twitter`) |
 | **Navbar links or logo** | [`Navbar.tsx`](../components/landing/Navbar.tsx) | `navLinks`, `BrandLogo`, and mobile drawer |
-| **Hero headline, gallery, or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx) & [`MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx) | `GALLERY_SLIDES` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
+| **Hero gallery or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx) & [`MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx) | `GALLERY_SLIDES` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
 | **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) & [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) | Workspace status, slug setup (`lib/slugUtils.ts`), service config, and subdomain launch |
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
 | **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand`, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, sidebar & mobile drawer |
 | **Dashboard Overview & KPI Snapshot** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) | Welcome banner, `Today's Snapshot` (`MobileCarousel` / 3-col grid), `Today's Appointments`, quick actions |
-| **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | `StaffDirectory`, `StaffMobileDirectory`, `StaffMemberForm`, `StaffResetCodeCard`, and `PortalLoginAccessCard` |
+| **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | `StaffDirectory` (`hidden sm:grid` desktop header), `StaffMobileDirectory`, `StaffMemberForm`, `StaffResetCodeCard`, and `PortalLoginAccessCard` |
 | **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
 | **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
@@ -1181,7 +1181,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Dashboard APK Builder UI** | [`AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) | Build trigger button, progress bar, terminal log console, APK download section |
 | **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and responsive working hours (`WorkingHoursSection`, `WorkingHoursForm` normalizing active shifts) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
-| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (mobile/desktop headers, search & status filter), `AgendaView`, `DayView`, `WeekView`, `MonthView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, `calendarUtils` (`formatCompact12Hour`) |
+| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (mobile/desktop headers, search & status filter), `AgendaView`, `DayView`, `WeekView`, `MonthView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, `calendarUtils` (`formatCompact12Hour`, SSOT `SHIFT_THEME_PALETTES`, `@/lib/logger`) |
 | **Buffered Image Upload & Picker** | [`ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database

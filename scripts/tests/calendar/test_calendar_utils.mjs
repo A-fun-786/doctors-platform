@@ -50,6 +50,7 @@ function test(name, fn) {
 const rawTs = fs.readFileSync(calendarUtilsPath, "utf-8");
 const cleanTs = rawTs
   .replace(/import\s*\{\s*CalendarEvent\s*\}\s*from\s*"@\/lib\/api";/, "")
+  .replace(/import\s*\{\s*logger\s*\}\s*from\s*"@\/lib\/logger";/, "const logger = { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} };")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/types";/, "")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/constants";/, "const DAY_NAMES = [\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\",\"Sun\"];\nconst BREAK_TIME_LABEL = \"Break Time\";");
 
@@ -404,13 +405,13 @@ describe("Dynamic Day Status (Open, Closed, Holiday) Verification", () => {
   test("Wednesday is NOT hardcoded as a holiday and shows Clinic Open by default", () => {
     const status = getDayStatus("2026-10-21");
     assert.strictEqual(status.text, "Clinic Open");
-    assert.strictEqual(status.color, "bg-emerald-50 text-emerald-700 border-emerald-200");
+    assert.strictEqual(status.color, "bg-brand-50 text-brand-700 border-brand-200");
   });
 
   test("Sunday is NOT closed by default and shows Clinic Open", () => {
     const status = getDayStatus("2026-10-18");
     assert.strictEqual(status.text, "Clinic Open");
-    assert.strictEqual(status.color, "bg-emerald-50 text-emerald-700 border-emerald-200");
+    assert.strictEqual(status.color, "bg-brand-50 text-brand-700 border-brand-200");
   });
 
   test("Sunday dynamically shows Closed when configured in closed_days [0]", () => {

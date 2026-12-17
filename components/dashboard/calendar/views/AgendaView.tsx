@@ -267,7 +267,7 @@ export default function AgendaView({
                   <tr
                     key={event.appointment_id || idx}
                     onClick={() => onEventClick(event, date)}
-                    className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
+                    className="hover:bg-brand-50/40 transition-colors cursor-pointer group"
                   >
                     {/* Time */}
                     <td className="py-3.5 px-3 sm:px-4 align-middle">
@@ -298,8 +298,8 @@ export default function AgendaView({
 
                     {/* Doctor (hidden on mobile, visible on md+) */}
                     <td className="py-3.5 px-3 sm:px-4 align-middle hidden md:table-cell min-w-0">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70 max-w-full truncate">
-                        <Stethoscope className="w-3 h-3 text-blue-600 shrink-0" />
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-brand-50 text-brand-700 border border-brand-200/70 max-w-full truncate">
+                        <Stethoscope className="w-3 h-3 text-brand-600 shrink-0" />
                         <span className="truncate">{docName}</span>
                       </span>
                     </td>
@@ -312,8 +312,8 @@ export default function AgendaView({
                           <span className="hidden xs:inline">Completed</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-brand-50 text-brand-700 border border-brand-200">
+                          <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
                           <span className="hidden xs:inline">Confirmed</span>
                         </span>
                       )}

@@ -476,9 +476,9 @@ export default function CalendarHeader({
           {/* Searchable Doctor Selector Dropdown */}
           <div className="relative" ref={doctorDropdownRef}>
             {isStaffDoctor ? (
-              <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
-                <Stethoscope className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="text-xs font-bold text-emerald-950 max-w-[150px] sm:max-w-[200px] truncate">
+              <div className="flex items-center gap-2 bg-brand-50 border border-brand-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
+                <Stethoscope className="w-4 h-4 text-brand-600 shrink-0" />
+                <span className="text-xs font-bold text-brand-950 max-w-[150px] sm:max-w-[200px] truncate">
                   My Bookings
                 </span>
               </div>

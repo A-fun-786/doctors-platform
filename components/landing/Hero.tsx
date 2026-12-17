@@ -127,15 +127,6 @@ export default function Hero() {
       {/* Desktop & Tablet Hero: Website Screen Show Gallery */}
       <section className="hidden md:block bg-hospital-card border-b border-hospital-border">
         <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-8 flex flex-col gap-4 lg:gap-5">
-          <div className="text-center max-w-3xl mx-auto flex flex-col gap-2">
-            <h1 className="text-3xl lg:text-4xl font-extrabold text-hospital-textMain tracking-tight text-balance">
-              Empower Your Clinic with a Branded{" "}
-              <span className="text-brand-700">Digital Operating System</span>
-            </h1>
-            <p className="text-sm lg:text-base text-hospital-textMuted text-pretty">
-              Manage doctor schedules, book patient appointments, handle bills, and share lab reports—all from one simple place.
-            </p>
-          </div>
           {/* Horizontal Scroll-Snap Gallery Track (Single Screen View) */}
           <div className="relative">
             <div

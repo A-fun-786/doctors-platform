@@ -439,12 +439,12 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       )}
 
       {successMsg && (
-        <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between">
+        <div role="status" aria-live="polite" className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-xs text-brand-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-brand-600" />
             <span>{successMsg}</span>
           </div>
-          <button type="button" onClick={() => setSuccessMsg(null)} aria-label="Dismiss notification" className="text-emerald-600 hover:text-emerald-900">
+          <button type="button" onClick={() => setSuccessMsg(null)} aria-label="Dismiss notification" className="text-brand-600 hover:text-brand-900">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -473,7 +473,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
            ========================================================================= */
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden animate-in fade-in duration-150">
           {/* Header Bar */}
-          <div className="p-4 sm:p-5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50/90 via-white to-emerald-50/30">
+          <div className="p-4 sm:p-5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50/90 via-white to-brand-50/30">
             <div className="flex items-center gap-3">
               <button
                 type="button"
@@ -511,7 +511,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 <div className="flex items-center gap-2 mt-0.5">
                   <h2 className="text-lg font-bold text-slate-900 tracking-tight">Edit Staff: {editingStaff.full_name}</h2>
                   {editingStaff.username && (
-                    <span className="text-[11px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                    <span className="text-[11px] font-mono text-brand-800 bg-brand-50 px-2 py-0.5 rounded border border-brand-200 font-semibold">
                       {editingStaff.username}
                     </span>
                   )}
@@ -733,7 +733,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             {/* Card 2: Employment & Roster Terms */}
             <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
               <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
-                <div className="w-7 h-7 rounded-lg bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center font-bold shrink-0">
+                <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold shrink-0">
                   <Briefcase className="w-4 h-4" />
                 </div>
                 <div>
@@ -897,7 +897,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
            ========================================================================= */
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden animate-in fade-in duration-150">
           {/* Header Bar */}
-          <div className="p-4 sm:p-6 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-slate-50/90 via-white to-emerald-50/30">
+          <div className="p-4 sm:p-6 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-slate-50/90 via-white to-brand-50/30">
             <div className="flex items-center gap-3.5">
               <button
                 type="button"
@@ -947,7 +947,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       {selectedStaff.full_name}
                     </h2>
                     {selectedStaff.username && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 font-semibold">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-brand-800 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200 font-semibold">
                         {selectedStaff.username}
                       </span>
                     )}
@@ -985,7 +985,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   {selectedStaff.employment_type.replace("_", " ")}
                 </span>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 border border-teal-100 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center shrink-0">
                 <Briefcase className="w-4 h-4" />
               </div>
             </div>
@@ -996,7 +996,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   {selectedStaff.base_salary_paise && selectedStaff.base_salary_paise > 0 ? formatINR(selectedStaff.base_salary_paise) : "—"}
                 </span>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center shrink-0">
                 <CreditCard className="w-4 h-4" />
               </div>
             </div>
@@ -1066,11 +1066,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <div className="flex items-center gap-1.5 mt-1">
                       <span className="relative flex h-2 w-2">
                         {selectedStaff.status === "active" && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-400 opacity-75" />
                         )}
                         <span
                           className={`relative inline-flex rounded-full h-2 w-2 ${selectedStaff.status === "active"
-                              ? "bg-emerald-500"
+                              ? "bg-brand-500"
                               : selectedStaff.status === "on_leave"
                                 ? "bg-amber-500"
                                 : "bg-slate-400"
@@ -1111,7 +1111,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             <div className="pt-5 border-t border-slate-200/80 space-y-4">
               <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center font-bold">
+                  <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold">
                     <Key className="w-4 h-4" />
                   </div>
                   <div>
@@ -1124,13 +1124,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
               {selectedStaff.can_login ? (
                 <div className="p-4 sm:p-5 rounded-xl bg-slate-50/60 border border-slate-200/80 space-y-4">
                   {/* User ID Banner with Copy */}
-                  <div className="p-4 bg-white rounded-xl border border-emerald-200 flex items-center justify-between shadow-2xs">
+                  <div className="p-4 bg-white rounded-xl border border-brand-200 flex items-center justify-between shadow-2xs">
                     <div>
-                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
+                      <span className="text-[10px] font-bold text-brand-800 uppercase tracking-wider block">
                         Staff User ID
                       </span>
                       <div className="flex items-center gap-2 mt-1">
-                        <span className="font-mono text-sm font-bold text-slate-900 bg-emerald-50/80 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+                        <span className="font-mono text-sm font-bold text-slate-900 bg-brand-50/80 px-2.5 py-0.5 rounded-lg border border-brand-200">
                           {selectedStaff.username}
                         </span>
                       </div>
@@ -1139,16 +1139,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <button
                       type="button"
                       onClick={() => copyToClipboard(selectedStaff.username || "", "fullscreen-profile-id")}
-                      className="h-10 inline-flex items-center gap-1.5 px-3.5 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-300 shadow-2xs transition-all cursor-pointer hover:shadow-xs"
+                      className="h-10 inline-flex items-center gap-1.5 px-3.5 bg-white hover:bg-brand-50 text-brand-800 text-xs font-semibold rounded-xl border border-brand-300 shadow-2xs transition-all cursor-pointer hover:shadow-xs"
                     >
                       {copiedStaffId === "fullscreen-profile-id" ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="font-bold text-emerald-700">Copied!</span>
+                          <Check className="w-3.5 h-3.5 text-brand-600" />
+                          <span className="font-bold text-brand-700">Copied!</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                          <Copy className="w-3.5 h-3.5 text-brand-600" />
                           <span>Copy ID</span>
                         </>
                       )}
@@ -1167,7 +1167,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200/80 space-y-1 text-slate-600">
                     <div className="font-bold text-slate-800 flex items-center gap-1.5 text-xs">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <ShieldCheck className="w-4 h-4 text-brand-600" />
                       <span>Portal Sign In Instructions</span>
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
@@ -1261,7 +1261,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center">
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <div>
@@ -1307,16 +1307,16 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       const uid = credentialsModal.staff.username || credentialsModal.staff.email || "";
                       copyToClipboard(uid, "modal-id");
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-white hover:bg-emerald-50 px-2 py-0.5 rounded border border-emerald-300 shadow-2xs transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-800 bg-white hover:bg-brand-50 px-2 py-0.5 rounded border border-brand-300 shadow-2xs transition-colors cursor-pointer"
                   >
                     {copiedStaffId === "modal-id" ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span className="text-emerald-700 font-bold">Copied!</span>
+                        <Check className="w-3 h-3 text-brand-600" />
+                        <span className="text-brand-700 font-bold">Copied!</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3 h-3 text-emerald-700" />
+                        <Copy className="w-3 h-3 text-brand-700" />
                         <span>Copy ID</span>
                       </>
                     )}
