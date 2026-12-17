@@ -34,10 +34,17 @@ InventoryUnit = Literal[
 InventoryTransactionType = Literal[
     "OPENING_STOCK",
     "STOCK_RECEIVED",
+    "STOCK_DISPATCHED",
     "STOCK_ADJUSTMENT",
     "DAMAGED_STOCK",
     "EXPIRED_STOCK",
     "STOCK_RETURN",
+]
+
+InventoryTransactionReversalStatus = Literal[
+    "ACTIVE",
+    "PARTIALLY_REVERSED",
+    "REVERSED",
 ]
 
 InventoryReceiveType = Literal["OPENING_STOCK", "STOCK_RECEIVED"]
@@ -377,9 +384,16 @@ class InventoryTransactionResponse(BaseModel):
     unit_price_paise: Optional[int] = None
     reason: Optional[str] = None
     reference_number: Optional[str] = None
+    dispatch_group_id: Optional[uuid.UUID] = None
+    parent_transaction_id: Optional[uuid.UUID] = None
     performed_by_type: str
     performed_by_id: uuid.UUID
     performed_by_name: str
+    performed_by_role: Optional[str] = None
+    reversed_quantity: Decimal = Decimal("0")
+    net_quantity_delta: Optional[Decimal] = None
+    reversal_status: Optional[InventoryTransactionReversalStatus] = None
+    child_reversal_ids: List[uuid.UUID] = Field(default_factory=list)
     created_at: datetime
 
 

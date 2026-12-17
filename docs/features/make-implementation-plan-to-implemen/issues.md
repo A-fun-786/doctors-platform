@@ -1,3 +1,3 @@
 # Feature Issues: make implementation plan to implement /Users/...
 
-_No open issues._
+- [DEFERRED] [LOW] `[feat:make-implementation-plan-to-implemen:06cc2cc4]` (Phase 1): _compare_inventory_metadata in backend/tests/test_migrations_populated.py duplicates the inv_tables and _only_inventory_objects filter defined inline in test_sqlite_head_matches_inventory_metadata_and_constraints.

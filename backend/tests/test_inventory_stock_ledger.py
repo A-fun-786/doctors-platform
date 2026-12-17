@@ -487,3 +487,200 @@ def test_transactions_query_filter_by_transaction_type(client, db_session):
     assert op_global.status_code == 200
     assert op_global.json()["total"] == 1
     assert op_global.json()["items"][0]["transaction_type"] == "OPENING_STOCK"
+
+
+def test_inventory_transaction_orm_constants_and_metadata():
+    """TC-1.1: Verify STOCK_DISPATCHED constant and Phase 1 ORM columns/constraints/indexes."""
+    import sqlalchemy as sa
+    from app.models.inventory import INVENTORY_TRANSACTION_TYPES, InventoryTransaction
+
+    expected_types = {
+        "OPENING_STOCK",
+        "STOCK_RECEIVED",
+        "STOCK_DISPATCHED",
+        "STOCK_ADJUSTMENT",
+        "DAMAGED_STOCK",
+        "EXPIRED_STOCK",
+        "STOCK_RETURN",
+    }
+    assert set(INVENTORY_TRANSACTION_TYPES) == expected_types
+    assert len(INVENTORY_TRANSACTION_TYPES) == 7
+
+    tbl = InventoryTransaction.__table__
+    for col_name in ("dispatch_group_id", "parent_transaction_id", "performed_by_role"):
+        assert col_name in tbl.c
+        assert tbl.c[col_name].nullable is True
+
+    assert isinstance(tbl.c.dispatch_group_id.type, sa.Uuid)
+    assert isinstance(tbl.c.parent_transaction_id.type, sa.Uuid)
+    assert isinstance(tbl.c.performed_by_role.type, sa.String)
+    assert tbl.c.performed_by_role.type.length == 50
+
+    parent_fks = [
+        fk
+        for fk in tbl.foreign_keys
+        if fk.parent.name == "parent_transaction_id"
+    ]
+    assert len(parent_fks) == 1
+    assert parent_fks[0].column.table.name == "inventory_transactions"
+    assert parent_fks[0].column.name == "id"
+    assert parent_fks[0].ondelete == "RESTRICT"
+    assert parent_fks[0].constraint.name == "fk_inventory_tx_parent_tx_id"
+
+    check_names = {
+        c.name
+        for c in tbl.constraints
+        if isinstance(c, sa.CheckConstraint)
+    }
+    assert "ck_inventory_tx_parent_not_self" in check_names
+
+    idx_map = {idx.name: [col.name for col in idx.columns] for idx in tbl.indexes}
+    assert idx_map["ix_inventory_tx_tenant_dispatch_group"] == ["tenant_id", "dispatch_group_id"]
+    assert idx_map["ix_inventory_tx_parent_tx_id"] == ["parent_transaction_id"]
+    assert idx_map["ix_inventory_tx_tenant_type_created"] == [
+        "tenant_id",
+        "transaction_type",
+        "created_at",
+    ]
+
+
+def test_inventory_transaction_response_defaults_and_null_orm_tolerance():
+    """TC-1.2: Verify backward-compatible defaults, STOCK_DISPATCHED, and NULL ORM fields."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from app.models.inventory import InventoryTransaction
+    from app.schemas.inventory import InventoryTransactionResponse
+
+    now = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+    tx_id = uuid.uuid4()
+    item_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    actor_id = uuid.uuid4()
+
+    legacy_payload = {
+        "id": tx_id,
+        "item_id": item_id,
+        "batch_id": batch_id,
+        "transaction_type": "STOCK_RECEIVED",
+        "quantity_delta": Decimal("10.000"),
+        "balance_after_batch": Decimal("10.000"),
+        "performed_by_type": "doctor",
+        "performed_by_id": actor_id,
+        "performed_by_name": "Dr. Owner",
+        "created_at": now,
+    }
+    resp_legacy = InventoryTransactionResponse.model_validate(legacy_payload)
+    assert resp_legacy.dispatch_group_id is None
+    assert resp_legacy.parent_transaction_id is None
+    assert resp_legacy.performed_by_role is None
+    assert resp_legacy.reversed_quantity == Decimal("0")
+    assert resp_legacy.net_quantity_delta is None
+    assert resp_legacy.reversal_status is None
+    assert resp_legacy.child_reversal_ids == []
+
+    orm_tx = InventoryTransaction(
+        id=uuid.uuid4(),
+        doctor_id=actor_id,
+        tenant_id=uuid.uuid4(),
+        item_id=item_id,
+        batch_id=batch_id,
+        transaction_type="STOCK_DISPATCHED",
+        quantity_delta=Decimal("-2.000"),
+        balance_after_batch=Decimal("8.000"),
+        dispatch_group_id=None,
+        parent_transaction_id=None,
+        performed_by_type="staff",
+        performed_by_id=actor_id,
+        performed_by_name="Pharmacist One",
+        performed_by_role=None,
+        created_at=now,
+    )
+    resp_orm = InventoryTransactionResponse.model_validate(orm_tx, from_attributes=True)
+    assert resp_orm.transaction_type == "STOCK_DISPATCHED"
+    assert resp_orm.dispatch_group_id is None
+    assert resp_orm.parent_transaction_id is None
+    assert resp_orm.performed_by_role is None
+    assert resp_orm.reversed_quantity == Decimal("0")
+    assert resp_orm.net_quantity_delta is None
+    assert resp_orm.reversal_status is None
+    assert resp_orm.child_reversal_ids == []
+    assert resp_orm.child_reversal_ids is not resp_legacy.child_reversal_ids
+
+    for status in ("ACTIVE", "PARTIALLY_REVERSED", "REVERSED"):
+        resp_status = InventoryTransactionResponse.model_validate(
+            {**legacy_payload, "transaction_type": "STOCK_DISPATCHED", "reversal_status": status}
+        )
+        assert resp_status.reversal_status == status
+
+
+def test_inventory_transaction_schema_rejects_invalid_literals():
+    """TC-1.3: Reject invalid transaction/reversal literals and disallow STOCK_DISPATCHED on receive/adjust."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    import pytest
+    from pydantic import ValidationError
+    from app.schemas.inventory import (
+        InventoryStockAdjustRequest,
+        InventoryStockReceiveRequest,
+        InventoryTransactionResponse,
+    )
+
+    now = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+    base_resp = {
+        "id": uuid.uuid4(),
+        "item_id": uuid.uuid4(),
+        "batch_id": uuid.uuid4(),
+        "transaction_type": "STOCK_RECEIVED",
+        "quantity_delta": Decimal("5.000"),
+        "balance_after_batch": Decimal("5.000"),
+        "performed_by_type": "doctor",
+        "performed_by_id": uuid.uuid4(),
+        "performed_by_name": "Dr. Owner",
+        "created_at": now,
+    }
+
+    with pytest.raises(ValidationError):
+        InventoryTransactionResponse.model_validate({**base_resp, "transaction_type": "UNKNOWN"})
+
+    with pytest.raises(ValidationError):
+        InventoryTransactionResponse.model_validate({**base_resp, "reversal_status": "CANCELLED"})
+
+    item_id = uuid.uuid4()
+    with pytest.raises(ValidationError):
+        InventoryStockReceiveRequest(
+            item_id=item_id,
+            transaction_type="STOCK_DISPATCHED",
+            quantity=Decimal("2"),
+            purchase_price_paise=100,
+        )
+
+    with pytest.raises(ValidationError):
+        InventoryStockAdjustRequest(
+            item_id=item_id,
+            transaction_type="STOCK_DISPATCHED",
+            quantity_delta=Decimal("-2"),
+            reason="Counter dispatch",
+        )
+
+    for rx_type in ("OPENING_STOCK", "STOCK_RECEIVED"):
+        req = InventoryStockReceiveRequest(
+            item_id=item_id,
+            transaction_type=rx_type,
+            quantity=Decimal("2"),
+            purchase_price_paise=100,
+        )
+        assert req.transaction_type == rx_type
+
+    for adj_type, delta in (
+        ("STOCK_ADJUSTMENT", Decimal("1")),
+        ("DAMAGED_STOCK", Decimal("-1")),
+        ("EXPIRED_STOCK", Decimal("-1")),
+        ("STOCK_RETURN", Decimal("-1")),
+    ):
+        req = InventoryStockAdjustRequest(
+            item_id=item_id,
+            transaction_type=adj_type,
+            quantity_delta=delta,
+            reason="Valid adjustment",
+        )
+        assert req.transaction_type == adj_type

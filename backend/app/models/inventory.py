@@ -53,6 +53,7 @@ INVENTORY_UNITS = (
 INVENTORY_TRANSACTION_TYPES = (
     "OPENING_STOCK",
     "STOCK_RECEIVED",
+    "STOCK_DISPATCHED",
     "STOCK_ADJUSTMENT",
     "DAMAGED_STOCK",
     "EXPIRED_STOCK",
@@ -415,6 +416,19 @@ class InventoryTransaction(Base):
         String(100),
         nullable=True,
     )
+    dispatch_group_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid,
+        nullable=True,
+    )
+    parent_transaction_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "inventory_transactions.id",
+            name="fk_inventory_tx_parent_tx_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=True,
+    )
     performed_by_type: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
@@ -426,6 +440,10 @@ class InventoryTransaction(Base):
     performed_by_name: Mapped[str] = mapped_column(
         String(120),
         nullable=False,
+    )
+    performed_by_role: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -449,6 +467,10 @@ class InventoryTransaction(Base):
             "unit_price_paise IS NULL OR unit_price_paise >= 0",
             name="ck_inventory_tx_unit_price_non_negative",
         ),
+        CheckConstraint(
+            "parent_transaction_id IS NULL OR parent_transaction_id != id",
+            name="ck_inventory_tx_parent_not_self",
+        ),
         Index(
             "ix_inventory_tx_tenant_item_created",
             "tenant_id",
@@ -458,6 +480,21 @@ class InventoryTransaction(Base):
         Index(
             "ix_inventory_tx_tenant_created",
             "tenant_id",
+            "created_at",
+        ),
+        Index(
+            "ix_inventory_tx_tenant_dispatch_group",
+            "tenant_id",
+            "dispatch_group_id",
+        ),
+        Index(
+            "ix_inventory_tx_parent_tx_id",
+            "parent_transaction_id",
+        ),
+        Index(
+            "ix_inventory_tx_tenant_type_created",
+            "tenant_id",
+            "transaction_type",
             "created_at",
         ),
     )
