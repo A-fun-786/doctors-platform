@@ -69,7 +69,6 @@ interface StaffTabProps {
 
 export default function StaffTab({ doctor }: StaffTabProps) {
   const isOwner = doctor.user_type !== "staff";
-  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -220,7 +219,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   // Load staff list
   const loadData = async () => {
-    setLoading(true);
     setErrorMsg(null);
     try {
       const data = await listStaff();
@@ -228,8 +226,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to load staff roster.");
       setStaffList([]);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -1245,8 +1241,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           onSearchChange={setSearchQuery}
           quickFilter={quickFilter}
           onQuickFilterChange={setQuickFilter}
-          loading={loading}
-          onRefresh={loadData}
           onSelectStaff={(staff) => {
             setAutoOpenCodeCardForStaffId(null);
             setSelectedStaff(staff);

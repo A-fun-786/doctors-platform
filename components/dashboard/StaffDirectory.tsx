@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Key,
   Plus,
-  RefreshCw,
   Stethoscope,
   UserCheck,
   UserPlus,
@@ -33,8 +32,6 @@ interface StaffDirectoryProps {
   onSearchChange: (value: string) => void;
   quickFilter: StaffQuickFilter;
   onQuickFilterChange: (filter: StaffQuickFilter) => void;
-  loading: boolean;
-  onRefresh: () => void;
   onSelectStaff: (staff: StaffMember) => void;
   onOpenAddStaff: () => void;
 }
@@ -48,8 +45,6 @@ export default function StaffDirectory({
   onSearchChange,
   quickFilter,
   onQuickFilterChange,
-  loading,
-  onRefresh,
   onSelectStaff,
   onOpenAddStaff,
 }: StaffDirectoryProps) {

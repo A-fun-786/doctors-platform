@@ -602,7 +602,7 @@ export default function Home() {
 **Key content:**
 - Supports `mode="login"` and `mode="register"` inside `AuthSplitShell` (swapping the curved brand welcome panel between left on login and right on register).
 - Uses `AuthInput`, `PasswordStrengthMeter`, `PasswordStrengthChecklist`, and `StatusBanner` for accessible validation and feedback.
-- Integrates Google Identity Services SDK (`https://accounts.google.com/gsi/client`) when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured, with retry/loading states.
+- Integrates Google Identity Services SDK (`https://accounts.google.com/gsi/client`), conditionally rendering the "Continue with Google" section (divider, button, loading, and retry states) only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
 - Links to `/auth/forgot-password`, `/terms`, and `/privacy`, and redirects authenticated owners to `/portal`.
 
 ---
@@ -721,7 +721,7 @@ Components in this directory are **server components by default**, except `Navba
 **Purpose:** Social proof section combining key platform metrics with verified clinic director testimonials.
 
 **Key content:**
-- `STATS` array rendered in a dark 4-stat summary row (`bg-slate-900`, `.animate-stat-row` on mobile and `lg:animate-stat-lr` on desktop defined in `app/globals.css`)
+- `STATS` array rendered in a dark 4-stat summary row (`bg-slate-900`, `overflow-x-auto no-scrollbar` with `.animate-stat-row` on mobile and `lg:animate-stat-lr` on desktop defined in `app/globals.css`)
 - `testimonials: TestimonialItem[]` rendered via `<MobileCarousel>` on mobile and a 3-column card grid on tablet/desktop with 5-star ratings, metric badges, highlight labels, dynamic `{BRAND_CONFIG.name}` quotes, and verified doctor footers
 
 **Linkage:**
@@ -1179,7 +1179,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Legacy Patient Route Redirects (`/[slug]`, `/dr/[slug]`)** | [`app/[slug]/page.tsx`](../app/%5Bslug%5D/page.tsx) & [`app/dr/[slug]/page.tsx`](../app/dr/%5Bslug%5D/page.tsx) | Permanent redirect to canonical clinic subdomain (`getTenantPublicUrl`) |
 | **Frontend API client & type interfaces** | [`lib/api.ts`](../lib/api.ts) | Types, timeout/retry `apiFetch`, URL builders (`buildClinicSubdomainUrl`, `buildApexDomainUrl`), API helpers |
 | **Dashboard APK Builder UI** | [`AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) | Build trigger button, progress bar, terminal log console, APK download section |
-| **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
+| **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and responsive working hours (`WorkingHoursSection`, `WorkingHoursForm` normalizing active shifts) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
 | **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (mobile/desktop headers, search & status filter), `AgendaView`, `DayView`, `WeekView`, `MonthView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, `calendarUtils` (`formatCompact12Hour`) |
 | **Buffered Image Upload & Picker** | [`ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |

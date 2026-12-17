@@ -45,8 +45,9 @@ export interface WorkingHoursFormProps {
 function getDefaultFallbackShifts(
   config: WorkingHoursConfig
 ): WorkingHoursShift[] {
-  if (config.shifts && config.shifts.length > 0) {
-    return config.shifts.map((s) => ({ ...s }));
+  const active = (config.shifts ?? []).filter((s) => s.enabled !== false);
+  if (active.length > 0) {
+    return active.map((s) => ({ ...s, enabled: true }));
   }
   return [
     {
@@ -67,9 +68,11 @@ function normalizeDaySchedules(
 
   for (let d = 0; d < 7; d++) {
     const key = String(d);
-    const existing = config.day_schedules?.[key];
-    if (Array.isArray(existing) && existing.length > 0) {
-      result[key] = existing.map((s) => ({ ...s }));
+    const existing = (config.day_schedules?.[key] ?? []).filter(
+      (s) => s.enabled !== false
+    );
+    if (existing.length > 0) {
+      result[key] = existing.map((s) => ({ ...s, enabled: true }));
     } else {
       result[key] = fallback.map((s) => ({ ...s }));
     }

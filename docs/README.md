@@ -31,7 +31,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 
 | Directory | Scope |
 | :--- | :--- |
-| [`docs/ui-progress/`](./ui-progress/) | Landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme plan, and responsive QA. |
+| [`docs/ui-progress/`](./ui-progress/) | Landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), responsive UI transformation (`RESPONSIVE_UI_TRANSFORMATION.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme plan, and responsive QA. |
 | [`docs/refactor/`](./refactor/) | Refactoring implementation plan and progress logs. |
 | [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`). |
 

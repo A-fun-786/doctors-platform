@@ -78,7 +78,7 @@ export default function Testimonials() {
 
         {/* Single-Row Animated Stat Strip on Mobile */}
         <div
-          className="md:hidden overflow-hidden py-1"
+          className="md:hidden overflow-x-auto no-scrollbar py-1"
           style={{ containerType: "inline-size" }}
         >
           <div className="flex flex-nowrap gap-2 w-max items-stretch animate-stat-row">

@@ -454,6 +454,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/OverviewTab.tsx",
   "components/dashboard/PortalLoginAccessCard.tsx",
   "components/dashboard/StaffTab.tsx",
+  "components/dashboard/StaffDirectory.tsx",
   "components/dashboard/StaffMemberForm.tsx",
   "components/dashboard/StaffResetCodeCard.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",

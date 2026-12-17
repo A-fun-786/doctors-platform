@@ -190,7 +190,7 @@ function ProfileDropdownMenu({
                 textSizeClass="text-sm"
                 className="border border-slate-200 group-hover:border-brand-300 shadow-2xs transition-colors"
               />
-              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
             </div>
             <div className="min-w-0 flex-1">
               <div
@@ -506,7 +506,7 @@ export default function DashboardShell({
                   textSizeClass="text-xs"
                   className="border-2 border-white ring-2 ring-slate-300 shadow-xs"
                 />
-                <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-brand-500 ring-2 ring-white" />
               </div>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
@@ -584,7 +584,7 @@ export default function DashboardShell({
                   textSizeClass="text-xs"
                   className="border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs transition-all"
                 />
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
               </div>
 
               {/* Personal Name & Designation Text */}

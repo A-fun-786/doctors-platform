@@ -483,3 +483,7 @@ export default function AnyNewFeatureScreen() {
   - Added `formatCompact12Hour()` in `calendarUtils.ts` (`9a`, `1p`, `9:30a`) for compact mobile shift legend pills on `< sm` while preserving `format12Hour()` on `sm+`.
 - **`MobileClinicStatusCapsule.tsx` & `MobileHorizonDayStrip.tsx`**:
   - Streamlined mobile capsule styling (`bg-brand-50/80`, circular white icon badge, `bg-brand-500` active indicator) and refined `Quick Week Jump` spacing.
+- **Settings, Auth, Shell & Landing Responsive Polish**:
+  - `SettingsTab.tsx` (`ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`) and calendar `WeekView.tsx` / `MonthView.tsx` received responsive layout and spacing refinements, verified by `npm run test:settings` (`scripts/test_settings_tab.mjs`) and `npm run test:calendar:all` (`scripts/tests/calendar/test_calendar_responsive_ui.mjs`).
+  - `WorkingHoursForm.tsx` filters out disabled shifts (`enabled !== false`) when normalizing fallback and per-day schedules.
+  - `DashboardShell.tsx` uses `bg-brand-500` for the profile avatar online indicator dot (SSOT palette compliance), `Testimonials.tsx` uses `overflow-x-auto no-scrollbar` on the mobile stat strip, and `EmailAuthForm.tsx` conditionally renders the Google Sign-In section only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
