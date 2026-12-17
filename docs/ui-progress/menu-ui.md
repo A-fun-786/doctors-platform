@@ -4,13 +4,14 @@
 This document summarizes the dashboard navigation menu and Settings tab UI structure.
 
 ## Navigation Menu (`components/dashboard/DashboardShell.tsx`)
-The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
+The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "inventory" | "staff" | "settings" | "profile" | "android"`):
 
 - **Desktop Sidebar & Mobile Bottom Bar (`desktopNavItems`):**
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
+  - `Inventory` (`inventory`) — shown when `hasInventoryAccess(doctor)` is true
   - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
-  - `Settings` (`settings`) — shown for clinic owners (`!isStaff`); `app/dashboard/page.tsx` also blocks staff from switching to or rendering `settings`
+  - `Clinic Settings` (`settings`) — shown for clinic owners (`!isStaff`); `app/dashboard/page.tsx` also blocks staff from switching to or rendering `settings`. Opens in full-screen mode (`isFullScreenTab`), hiding the outer desktop sidebar, mobile top bar, and mobile bottom bar.
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
@@ -24,16 +25,17 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - Shows **User ID** (`doctor.username`) instead of **Registered Email** for staff when `username` is present, and filters out legacy `@staff.clinic` fallback emails (showing `"Not specified"` when no real email is set).
 - Hides bio and clinical service edit actions for staff accounts.
 
-## Settings Tab (`components/dashboard/SettingsTab.tsx`)
+## Clinic Settings Tab (`components/dashboard/ClinicModuleTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"` and `doctor.user_type !== "staff"`.
-- Fetches clinic-centric settings via `GET /api/v1/doctor/clinic-settings` and saves owner updates via `POST /api/v1/doctor/clinic-logo` and `PUT /api/v1/doctor/clinic-settings` without mutating doctor personal bio, Android app icon, or onboarding status.
-- **Buffered Logo Upload (`hooks/useBufferedImageUpload.ts` & `components/ui/ImageUploader.tsx`):**
-  - Selecting a logo previews it locally via `URL.createObjectURL` (with automatic revocation on change/unmount) and defers the `POST /api/v1/doctor/clinic-logo` upload until the user clicks **Save Clinic Profile**; canceling discards the pending file without uploading.
-  - Enforces raster image MIME validation (`image/png`, `image/jpeg`, `image/webp`) and a 2MB size limit on both client (`ImageUploader`) and server (magic-byte signature verification in `upload_clinic_logo`).
-  - Replacing or resetting a logo triggers cleanup of the superseded `clinic_logos/` object in storage on `PUT /api/v1/doctor/clinic-settings`.
-- **Contact Override Semantics:**
-  - Sending `""` for `clinic_phone` or `clinic_email` explicitly clears the clinic override without falling back to the owner doctor's personal phone/email; `null` restores owner fallback behavior.
-- Renders:
-  - **Settings Header & Section Navigation (`SETTINGS_SECTIONS`):** Compact layout (`space-y-2.5` with `<hr>` dividers) featuring a `Clinic Workspace` badge and an extensible section registry containing **Clinic Profile** (`clinic`) and **Working Hours** (`working-hours`).
-  - **Clinic Profile (`components/dashboard/settings/ClinicViewCard.tsx` / `ClinicEditForm.tsx`):** Header with a `Building2` icon badge, subtle gradient background, and an icon-only Edit button (`Edit3` / `Loader2` spinner while loading) for clinic owners (`!isStaff`). Displays the clinic logo (with `/gosmartclinic-icon.png` fallback on missing or failed image loads), clinic name, a 3-column contact & location grid (**Location**, **Contact Phone**, **Clinic Email** with icon badges), and **About Clinic**.
-  - **Working Hours (`components/dashboard/settings/WorkingHoursSection.tsx` & `WorkingHoursForm.tsx`):** Compact card header with today's open/closed status badge, active shifts, and an icon-only Edit button (`Edit3`) for clinic owners (`!isStaff`). Fetches clinic working hours via `GET /api/v1/doctor/working-hours` (synced to local cache via `saveDoctorWorkingHours`) and lets clinic owners edit per-day schedules (`day_schedules` keyed `'0'`–`'6'`, 30-minute intervals, up to 4 non-overlapping shifts per day, closed-day toggles) persisted via `PUT /api/v1/doctor/working-hours`.
+- **Responsive Multi-Viewport Layout:**
+  - **Desktop (`>= 1024px`):** Fixed `208px` left sub-settings rail (`Clinic details`, `Schedules`, `Fees & billing`, `Modules`, `Notifications`) + independently scrollable 2-column card grid on the right.
+  - **Tablet (`768px–1023px`):** Fixed `176px` left rail + independently scrollable 1-column card stack.
+  - **Mobile (`< 768px`):** Opens a left slide-over menu drawer (`min(84%, 340px)`) over a dimmed backdrop; tapping any item opens a full-screen detail view with a fixed `← <Section>` header, scrollable cards, and a fixed bottom `Save changes` bar.
+  - Switching sub-settings automatically resets scroll position (`scrollTop = 0`) on both desktop and mobile containers.
+- **Modular Sub-Views (`components/dashboard/clinic-module/`):**
+  - `clinicModuleTypes.ts`: Section registry (`CLINIC_MODULE_SECTIONS`) and typed state interfaces.
+  - `EditableListCard.tsx`: Shared `EditableListCard` and `ToggleRowListCard` primitives.
+  - `ClinicSectionView.tsx`: **Clinic details** — clinic icon upload (buffered via `useBufferedImageUpload`, uploaded on save via `POST /api/v1/doctor/clinic-logo`), clinic name/address/phone/email (`GET`/`PUT /api/v1/doctor/clinic-settings`), working hours summary, holidays, and busy hours.
+  - `SchedulesSectionView.tsx`: **Schedules** — staff doctor selector (hydrated via `getClinicPractitioners()`), slot length, walk-ins, weekly sessions, breaks, and leave.
+  - `FeesSectionView.tsx`: **Fees & billing** (consultation fees, service price list, Cash/UPI/Card toggles, invoice settings).
+  - `ModulesAndNotificationsViews.tsx`: **Modules** (plan feature toggles) and **Notifications** (event triggers and message template).

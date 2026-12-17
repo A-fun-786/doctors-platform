@@ -82,7 +82,7 @@ export function buildDashboardNavItems(
   }
 
   if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+    desktopNavItems.push({ id: "settings", label: "Clinic Settings", icon: Settings });
   }
 
   // Mobile navigation: Preserves Android App if enabled
@@ -352,6 +352,7 @@ export default function DashboardShell({
   }, [isProfileMenuOpen]);
 
   const isStaff = doctor.user_type === "staff";
+  const isFullScreenTab = activeTab === "settings";
   const { desktopNavItems, navItems } = buildDashboardNavItems(doctor, enableAndroidBuild);
 
   const {
@@ -399,7 +400,8 @@ export default function DashboardShell({
           MOBILE TOP BAR (< md)
           Fixed full-width header with backdrop blur
           ========================================================================= */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
+      {!isFullScreenTab && (
+        <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
         <div className="px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {/* Hamburger Menu Toggle Button */}
@@ -475,7 +477,8 @@ export default function DashboardShell({
             )}
           </div>
         </div>
-      </header>
+        </header>
+      )}
 
       {/* =========================================================================
           DESKTOP TOP BAR (>= md)
@@ -706,16 +709,21 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
+      <div
+        className={`w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden ${
+          isFullScreenTab ? "px-0 md:px-6 lg:px-8" : "px-3 sm:px-6 lg:px-8"
+        }`}
+      >
         {/* =========================================================================
             DESKTOP / TABLET SIDEBAR (>= md)
             Persistent, collapsible (compact icon-rail or full width) navigation panel
             ========================================================================= */}
-        <aside
-          className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
-            isSidebarCollapsed ? "w-20" : "w-60"
-          }`}
-        >
+        {!isFullScreenTab && (
+          <aside
+            className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
+              isSidebarCollapsed ? "w-20" : "w-60"
+            }`}
+          >
           {/* Collapse Toggle Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-3.5 py-2.5 flex items-center justify-between shrink-0">
             {!isSidebarCollapsed && (
@@ -793,6 +801,7 @@ export default function DashboardShell({
             )}
           </nav>
         </aside>
+        )}
 
         {/* =========================================================================
             DYNAMIC CONTENT VIEWPORT
@@ -804,7 +813,11 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+          className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar ${
+            isFullScreenTab
+              ? "pt-0 md:pt-20 pb-0 md:pb-4 pr-0 md:pr-1 overflow-hidden flex flex-col"
+              : "pt-18 md:pt-20 pb-24 md:pb-8 pr-1 overflow-y-auto"
+          }`}
         >
           {children}
         </main>
@@ -814,10 +827,11 @@ export default function DashboardShell({
           MOBILE BOTTOM NAVIGATION BAR (< md)
           Fixed to bottom with safe-area padding for notch/home indicators
           ========================================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
-      >
+      {!isFullScreenTab && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
+        >
         <div className="flex items-center justify-around h-15 px-1.5">
           {desktopNavItems.map((item) => {
             const Icon = item.icon;
@@ -850,7 +864,8 @@ export default function DashboardShell({
             );
           })}
         </div>
-      </nav>
+        </nav>
+      )}
     </div>
   );
 }

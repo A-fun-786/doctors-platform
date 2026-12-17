@@ -36,7 +36,7 @@ const TabLoader = () => (
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
 const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
-const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
+const SettingsTab = dynamic(() => import("@/components/dashboard/ClinicModuleTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
 const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
 const MandatoryChangePasswordModal = dynamic(
@@ -476,6 +476,7 @@ export default function DashboardPage() {
             <SettingsTab
               doctor={doctor}
               profile={profile}
+              onNavigateTab={handleTabChange}
               onClinicSettingsUpdated={handleClinicSettingsUpdated}
             />
           )}
