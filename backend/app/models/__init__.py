@@ -9,6 +9,12 @@ from app.models.staff import StaffMember
 from app.models.idempotency import IdempotencyRecord
 from app.models.verification_token import EmailVerificationToken
 from app.models.refresh_token import RefreshToken
+from app.models.inventory import (
+    InventoryBatch,
+    InventoryCatalogueItem,
+    InventoryItem,
+    InventoryTransaction,
+)
 
 __all__ = [
     "Base",
@@ -23,4 +29,8 @@ __all__ = [
     "IdempotencyRecord",
     "EmailVerificationToken",
     "RefreshToken",
+    "InventoryCatalogueItem",
+    "InventoryItem",
+    "InventoryBatch",
+    "InventoryTransaction",
 ]

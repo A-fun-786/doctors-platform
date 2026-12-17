@@ -343,6 +343,43 @@ def is_staff_doctor(doctor: Doctor) -> bool:
     return staff.is_doctor
 
 
+def has_inventory_access(doctor: Doctor) -> bool:
+    """
+    Return True when the authenticated principal has clinic inventory access:
+    - Session must be tenant-scoped (`scope == "tenant"`, never `owner_portal`).
+    - Clinic owners (`user_type == "doctor"`) always have full inventory access.
+    - Staff members require `can_manage_inventory=True`, `can_login=True`, and `status == "active"`.
+    """
+    if getattr(doctor, "_token_scope", "tenant") != "tenant":
+        return False
+    if not getattr(doctor, "_is_staff", False):
+        return True
+    staff = getattr(doctor, "_current_staff", None)
+    if staff is None:
+        return False
+    return bool(
+        getattr(staff, "can_manage_inventory", False)
+        and getattr(staff, "can_login", False)
+        and getattr(staff, "status", None) == "active"
+    )
+
+
+def require_inventory_access(
+    current_doctor: Doctor = Depends(require_tenant_scope),
+) -> Doctor:
+    """
+    Guard `/api/v1/inventory/*` endpoints:
+    Stacked on `require_tenant_scope` so `owner_portal` sessions and inactive
+    workspaces fail closed with 403, and unauthorized staff receive 403.
+    """
+    if not has_inventory_access(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to manage clinic inventory.",
+        )
+    return current_doctor
+
+
 def get_active_tenant_by_slug(
     slug: str,
     db: Session = Depends(get_db),

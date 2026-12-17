@@ -1,9 +1,20 @@
 import os
 import uuid
 
-# Use fast bcrypt work factor and disable external Sentry network flushes in tests.
+# Use fast bcrypt work factor, isolate test defaults from local `.env*` overrides,
+# and disable external Sentry/email network calls during pytest runs.
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
 os.environ.setdefault("SENTRY_DSN", "")
+os.environ.setdefault("ENVIRONMENT", "test")
+os.environ.setdefault("EMAIL_BACKEND", "console")
+os.environ.setdefault("RESEND_API_KEY", "")
+os.environ.setdefault("STORAGE_BACKEND", "local")
+os.environ.setdefault("REQUIRE_EMAIL_VERIFICATION", "false")
+os.environ.setdefault("GOOGLE_CLIENT_ID", "")
+os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-characters-long")
+os.environ.setdefault("RATE_LIMIT_AUTH", "5/minute")
+os.environ.setdefault("RATE_LIMIT_AUTH_GOOGLE", "10/minute")
+os.environ.setdefault("RATE_LIMIT_GLOBAL", "100/minute")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -86,8 +97,11 @@ def client(db_session):
 
 @pytest.fixture(autouse=True)
 def _isolate_email_verification_setting(monkeypatch):
-    """Ensure local .env REQUIRE_EMAIL_VERIFICATION=true does not leak into tests."""
+    """Ensure local .env overrides do not leak into tests via cached settings."""
     monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "false")
+    monkeypatch.setenv("EMAIL_BACKEND", "console")
+    monkeypatch.setenv("RESEND_API_KEY", "")
+    monkeypatch.setenv("SENTRY_DSN", "")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

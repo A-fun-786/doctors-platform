@@ -53,7 +53,7 @@ export function AdaptiveModal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 w-full bg-white shadow-2xl transition-all 
+        className={`relative z-10 w-full bg-white shadow-2xl 
           /* Mobile styles: Bottom Sheet */
           rounded-t-3xl max-h-[90vh] flex flex-col pb-safe
           /* Desktop styles: Centered Dialog */

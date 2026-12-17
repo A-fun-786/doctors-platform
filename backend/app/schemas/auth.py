@@ -459,6 +459,7 @@ class DoctorMeResponse(BaseModel):
     user_type: Optional[str] = "doctor"  # "doctor" | "staff"
     staff_id: Optional[uuid.UUID] = None
     can_manage_staff: Optional[bool] = True
+    can_manage_inventory: bool = False
     must_change_password: Optional[bool] = False
     scope: Optional[str] = None
 

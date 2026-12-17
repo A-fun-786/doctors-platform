@@ -121,6 +121,7 @@ class StaffMemberCreate(BaseModel):
     # Authentication & Access Control
     username: Optional[str] = Field(None, min_length=3, max_length=150, description="Optional custom User ID (e.g. name@clinicname.gosmartclinic.com). If omitted, automatically generated from staff name and clinic.")
     can_login: bool = False
+    can_manage_inventory: bool = False
 
     @field_validator("full_name", "role", "department", mode="before")
     @classmethod
@@ -179,6 +180,7 @@ class StaffMemberUpdate(BaseModel):
     # Authentication & Access Control
     username: Optional[str] = Field(None, min_length=3, max_length=150)
     can_login: Optional[bool] = None
+    can_manage_inventory: Optional[bool] = None
 
     @field_validator("full_name", "role", "department", mode="before")
     @classmethod
@@ -240,6 +242,7 @@ class StaffMemberResponse(BaseModel):
     notes: Optional[str] = None
     avatar_url: Optional[str] = None
     can_login: bool = False
+    can_manage_inventory: bool = False
     has_password: bool = False
     must_change_password: bool = False
     last_login_at: Optional[datetime] = None

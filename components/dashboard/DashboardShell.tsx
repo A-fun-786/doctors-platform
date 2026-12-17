@@ -18,6 +18,7 @@ import {
   BarChart3,
   ExternalLink,
   Globe,
+  Package,
 } from "lucide-react";
 import { MobileTopBar } from "@/components/ui/MobileTopBar";
 import {
@@ -27,6 +28,7 @@ import {
   buildApexDomainUrl,
   buildClinicSubdomainUrl,
   createAuthHandoff,
+  hasInventoryAccess,
 } from "@/lib/api";
 import UserAvatar from "./UserAvatar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
@@ -35,6 +37,7 @@ import { resolveProfileIdentity } from "./profileIdentity";
 export type DashboardTabId =
   | "overview"
   | "appointment"
+  | "inventory"
   | "staff"
   | "settings"
   | "profile"
@@ -42,11 +45,70 @@ export type DashboardTabId =
 
 const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
   appointment: "Appointments",
+  inventory: "Inventory",
   staff: "Manage Staff",
   settings: "Settings",
   profile: "Profile",
   android: "Android App",
 };
+
+export function buildDashboardNavItems(
+  doctor: Pick<
+    DoctorMeResponse,
+    "user_type" | "can_manage_staff" | "can_manage_inventory" | "scope"
+  >,
+  enableAndroidBuild = false
+): {
+  desktopNavItems: {
+    id: DashboardTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[];
+  navItems: {
+    id: DashboardTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[];
+} {
+  const isStaff = doctor.user_type === "staff";
+  const canManageStaff = doctor.can_manage_staff !== false;
+  const canManageInventory = hasInventoryAccess(doctor);
+
+  // Desktop sidebar navigation: Android App is excluded
+  const desktopNavItems: {
+    id: DashboardTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "appointment", label: "Appointments", icon: Calendar },
+  ];
+
+  if (canManageInventory) {
+    desktopNavItems.push({ id: "inventory", label: "Inventory", icon: Package });
+  }
+
+  if (canManageStaff) {
+    desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
+  }
+
+  if (!isStaff) {
+    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+  }
+
+  // Mobile navigation: Preserves Android App if enabled
+  const navItems: {
+    id: DashboardTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [...desktopNavItems];
+
+  if (enableAndroidBuild && !isStaff) {
+    navItems.push({ id: "android", label: "Android App", icon: Smartphone });
+  }
+
+  return { desktopNavItems, navItems };
+}
 
 interface DashboardShellProps {
   doctor: DoctorMeResponse;
@@ -355,36 +417,7 @@ export default function DashboardShell({
   }, [isProfileMenuOpen]);
 
   const isStaff = doctor.user_type === "staff";
-  const canManageStaff = doctor.can_manage_staff !== false;
-
-  // Desktop sidebar navigation: Android App is excluded
-  const desktopNavItems: {
-    id: DashboardTabId;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }[] = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
-    { id: "appointment", label: "Appointments", icon: Calendar },
-  ];
-
-  if (canManageStaff) {
-    desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
-  }
-
-  if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
-  }
-
-  // Mobile navigation: Preserves Android App if enabled
-  const navItems: {
-    id: DashboardTabId;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }[] = [...desktopNavItems];
-
-  if (enableAndroidBuild && !isStaff) {
-    navItems.push({ id: "android", label: "Android App", icon: Smartphone });
-  }
+  const { desktopNavItems, navItems } = buildDashboardNavItems(doctor, enableAndroidBuild);
 
   const {
     clinicLogo,

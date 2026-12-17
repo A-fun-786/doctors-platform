@@ -77,6 +77,7 @@ export interface DoctorMeResponse {
   user_type?: "doctor" | "staff";
   staff_id?: string | null;
   can_manage_staff?: boolean;
+  can_manage_inventory?: boolean;
   must_change_password?: boolean;
   scope?: "tenant" | "owner_portal";
 }
@@ -1854,6 +1855,7 @@ export interface StaffMember {
   emergency_contact?: string | null;
   notes?: string | null;
   can_login?: boolean;
+  can_manage_inventory?: boolean;
   has_password?: boolean;
   must_change_password?: boolean;
   last_login_at?: string | null;
@@ -1877,6 +1879,7 @@ export interface StaffMemberCreatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
+  can_manage_inventory?: boolean;
 }
 
 export const DOCTOR_ROLE_KEYWORDS = [
@@ -1939,7 +1942,11 @@ export interface StaffMemberUpdatePayload {
   emergency_contact?: string;
   notes?: string;
   can_login?: boolean;
+  can_manage_inventory?: boolean;
 }
+
+export type StaffCreateInput = StaffMemberCreatePayload;
+export type StaffUpdateInput = StaffMemberUpdatePayload;
 
 export interface StaffResetCodeResponse {
   code: string;
@@ -2264,6 +2271,437 @@ export async function getTenantAuditEvents(
   const query = qs.toString();
   return apiFetch<AuditEventsListResponse>(
     `/api/v1/tenant/audit-events${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+// ==========================================
+// Clinic Inventory Management & Global Catalogue
+// ==========================================
+
+export type InventoryCategory =
+  | "Medicines"
+  | "Medical Consumables"
+  | "Procedure Supplies"
+  | "Lab Supplies"
+  | "General Supplies";
+
+export type InventoryUnit =
+  | "Piece"
+  | "Box"
+  | "Strip"
+  | "Bottle"
+  | "Pack"
+  | "Vial"
+  | "Tube"
+  | "ml"
+  | "Litre"
+  | "Pair"
+  | "Roll";
+
+export type InventoryTransactionType =
+  | "OPENING_STOCK"
+  | "STOCK_RECEIVED"
+  | "STOCK_ADJUSTMENT"
+  | "DAMAGED_STOCK"
+  | "EXPIRED_STOCK"
+  | "STOCK_RETURN";
+
+export type InventoryReceiveType = "OPENING_STOCK" | "STOCK_RECEIVED";
+
+export type InventoryAdjustType =
+  | "STOCK_ADJUSTMENT"
+  | "DAMAGED_STOCK"
+  | "EXPIRED_STOCK"
+  | "STOCK_RETURN";
+
+export type InventoryStockStatus = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+
+export interface InventoryCatalogueItem {
+  id: string;
+  catalogue_code: string;
+  name: string;
+  category: InventoryCategory;
+  default_unit: InventoryUnit;
+  brand?: string | null;
+  generic_name?: string | null;
+  composition?: string | null;
+  strength?: string | null;
+  formulation?: string | null;
+  synonyms?: string[] | null;
+  is_expiry_controlled: boolean;
+  description?: string | null;
+  already_added: boolean;
+  existing_item_id?: string | null;
+}
+
+export interface InventoryCatalogueListResponse {
+  items: InventoryCatalogueItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface InventoryBatch {
+  id: string;
+  item_id: string;
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  purchase_price_paise: number;
+  supplier?: string | null;
+  invoice_number?: string | null;
+  initial_quantity: string | number;
+  remaining_quantity: string | number;
+  received_at: string;
+  is_expired: boolean;
+  is_expiring_soon: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryBatchListResponse {
+  items: InventoryBatch[];
+  total: number;
+}
+
+export interface InventoryItem {
+  id: string;
+  doctor_id: string;
+  tenant_id: string;
+  catalogue_item_id?: string | null;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  brand?: string | null;
+  sku?: string | null;
+  min_stock_threshold: string | number;
+  is_expiry_controlled: boolean;
+  description?: string | null;
+  generic_name?: string | null;
+  composition?: string | null;
+  strength?: string | null;
+  formulation?: string | null;
+  is_active: boolean;
+  usable_quantity: string | number;
+  expired_quantity: string | number;
+  total_quantity: string | number;
+  expiring_soon_quantity: string | number;
+  stock_status: InventoryStockStatus;
+  nearest_expiry_date?: string | null;
+  batch_count: number;
+  transaction_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InventoryItemDetail extends InventoryItem {
+  batches: InventoryBatch[];
+}
+
+export interface InventoryItemListResponse {
+  items: InventoryItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface InventorySummaryResponse {
+  total_items: number;
+  inactive_items: number;
+  total_available_stock: string | number;
+  total_expired_stock: string | number;
+  in_stock_count: number;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  expiring_soon_count: number;
+}
+
+export interface InventoryItemCreatePayload {
+  catalogue_item_id?: string | null;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  brand?: string | null;
+  sku?: string | null;
+  min_stock_threshold?: string | number;
+  is_expiry_controlled?: boolean;
+  description?: string | null;
+  generic_name?: string | null;
+  composition?: string | null;
+  strength?: string | null;
+  formulation?: string | null;
+}
+
+export interface InventoryItemUpdatePayload {
+  name?: string;
+  category?: InventoryCategory;
+  unit?: InventoryUnit;
+  brand?: string | null;
+  sku?: string | null;
+  min_stock_threshold?: string | number;
+  is_expiry_controlled?: boolean;
+  description?: string | null;
+  generic_name?: string | null;
+  composition?: string | null;
+  strength?: string | null;
+  formulation?: string | null;
+  is_active?: boolean;
+}
+
+export interface InventoryStockReceivePayload {
+  item_id: string;
+  transaction_type?: InventoryReceiveType;
+  quantity: string | number;
+  purchase_price_paise?: number;
+  expiry_date?: string | null;
+  batch_number?: string | null;
+  supplier?: string | null;
+  invoice_number?: string | null;
+  reason?: string | null;
+  notes?: string | null;
+}
+
+export interface InventoryStockAdjustPayload {
+  item_id: string;
+  batch_id?: string | null;
+  transaction_type: InventoryAdjustType;
+  quantity_delta: string | number;
+  reason: string;
+  reference_number?: string | null;
+}
+
+export interface InventoryTransaction {
+  id: string;
+  item_id: string;
+  item_name?: string | null;
+  item_unit?: string | null;
+  batch_id: string;
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  transaction_type: InventoryTransactionType;
+  quantity_delta: string | number;
+  balance_after_batch: string | number;
+  unit_price_paise?: number | null;
+  reason?: string | null;
+  reference_number?: string | null;
+  performed_by_type: string;
+  performed_by_id: string;
+  performed_by_name: string;
+  created_at: string;
+}
+
+export interface InventoryTransactionListResponse {
+  items: InventoryTransaction[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface InventoryStockMutationResponse {
+  item: InventoryItem;
+  batch: InventoryBatch;
+  transaction: InventoryTransaction;
+}
+
+export function hasInventoryAccess(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "can_manage_inventory" | "scope"> | null
+): boolean {
+  if (!doctor) return false;
+  if (doctor.scope === "owner_portal") return false;
+  return doctor.user_type !== "staff" || Boolean(doctor.can_manage_inventory);
+}
+
+export async function getInventoryCatalogue(params?: {
+  q?: string;
+  category?: InventoryCategory;
+  page?: number;
+  page_size?: number;
+}): Promise<InventoryCatalogueListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.page_size) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<InventoryCatalogueListResponse>(
+    `/api/v1/inventory/catalogue${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function getInventorySummary(): Promise<InventorySummaryResponse> {
+  return apiFetch<InventorySummaryResponse>("/api/v1/inventory/summary", {
+    method: "GET",
+    requireAuth: true,
+  });
+}
+
+export async function getInventoryItems(params?: {
+  search?: string;
+  category?: InventoryCategory;
+  stock_status?: InventoryStockStatus;
+  include_inactive?: boolean;
+  page?: number;
+  page_size?: number;
+}): Promise<InventoryItemListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.search) qs.set("search", params.search);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.stock_status) qs.set("stock_status", params.stock_status);
+  if (params?.include_inactive !== undefined) {
+    qs.set("include_inactive", String(params.include_inactive));
+  }
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.page_size) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<InventoryItemListResponse>(
+    `/api/v1/inventory/items${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function createInventoryItem(
+  payload: InventoryItemCreatePayload
+): Promise<InventoryItem> {
+  return apiFetch<InventoryItem>("/api/v1/inventory/items", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function getInventoryItem(itemId: string): Promise<InventoryItemDetail> {
+  return apiFetch<InventoryItemDetail>(
+    `/api/v1/inventory/items/${encodeURIComponent(itemId)}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function updateInventoryItem(
+  itemId: string,
+  payload: InventoryItemUpdatePayload
+): Promise<InventoryItemDetail> {
+  return apiFetch<InventoryItemDetail>(
+    `/api/v1/inventory/items/${encodeURIComponent(itemId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      requireAuth: true,
+    }
+  );
+}
+
+export async function deleteInventoryItem(itemId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/inventory/items/${encodeURIComponent(itemId)}`, {
+    method: "DELETE",
+    requireAuth: true,
+  });
+}
+
+export async function receiveInventoryStock(
+  payload: InventoryStockReceivePayload,
+  idempotencyKey?: string
+): Promise<InventoryStockMutationResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (idempotencyKey) {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
+  return apiFetch<InventoryStockMutationResponse>("/api/v1/inventory/stock/receive", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function adjustInventoryStock(
+  payload: InventoryStockAdjustPayload,
+  idempotencyKey?: string
+): Promise<InventoryStockMutationResponse> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (idempotencyKey) {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
+  return apiFetch<InventoryStockMutationResponse>("/api/v1/inventory/stock/adjust", {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function getInventoryItemBatches(
+  itemId: string,
+  params?: { include_empty?: boolean }
+): Promise<InventoryBatchListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.include_empty !== undefined) {
+    qs.set("include_empty", String(params.include_empty));
+  }
+  const query = qs.toString();
+  return apiFetch<InventoryBatchListResponse>(
+    `/api/v1/inventory/items/${encodeURIComponent(itemId)}/batches${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function getInventoryItemTransactions(
+  itemId: string,
+  params?: {
+    transaction_type?: InventoryTransactionType;
+    page?: number;
+    page_size?: number;
+  }
+): Promise<InventoryTransactionListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.transaction_type) qs.set("transaction_type", params.transaction_type);
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.page_size) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<InventoryTransactionListResponse>(
+    `/api/v1/inventory/items/${encodeURIComponent(itemId)}/transactions${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function getInventoryTransactions(params?: {
+  item_id?: string;
+  transaction_type?: InventoryTransactionType;
+  page?: number;
+  page_size?: number;
+}): Promise<InventoryTransactionListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.item_id) qs.set("item_id", params.item_id);
+  if (params?.transaction_type) qs.set("transaction_type", params.transaction_type);
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.page_size) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<InventoryTransactionListResponse>(
+    `/api/v1/inventory/transactions${query ? `?${query}` : ""}`,
     {
       method: "GET",
       requireAuth: true,

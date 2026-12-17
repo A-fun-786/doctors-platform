@@ -28,6 +28,7 @@ export interface StaffMemberFormState {
   phone: string;
   email: string;
   can_login: boolean;
+  can_manage_inventory: boolean;
   username: string;
   employment_type: string;
   base_salary_rupees: string;
@@ -318,6 +319,10 @@ export default function StaffMemberForm({
           mode="add"
           canLogin={form.can_login}
           onToggleCanLogin={(next) => setForm((prev) => ({ ...prev, can_login: next }))}
+          canManageInventory={form.can_manage_inventory}
+          onToggleCanManageInventory={(next) =>
+            setForm((prev) => ({ ...prev, can_manage_inventory: next }))
+          }
           username={form.username}
           onUsernameChange={(value) => {
             onUsernameManualChange(value.trim().length > 0);

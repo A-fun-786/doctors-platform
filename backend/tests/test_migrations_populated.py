@@ -670,3 +670,276 @@ def test_postgres_offline_ddl_chain_024_to_head():
     assert "CREATE TABLE audit_events" in full_sql
     assert "FORCE ROW LEVEL SECURITY" in full_sql
     assert "CREATE POLICY tenant_isolation ON appointments" in full_sql
+    assert "CREATE TABLE inventory_catalogue_items" in full_sql
+    assert "CREATE TABLE inventory_items" in full_sql
+    assert "CREATE TABLE inventory_batches" in full_sql
+    assert "CREATE TABLE inventory_transactions" in full_sql
+    assert "CREATE POLICY tenant_isolation ON inventory_items" in full_sql
+    assert "CREATE POLICY tenant_isolation ON inventory_batches" in full_sql
+    assert "CREATE POLICY tenant_isolation ON inventory_transactions" in full_sql
+
+
+def test_postgres_offline_ddl_generation_032_and_downgrade():
+    """Verify migration 032 emits clean PostgreSQL DDL and RLS policies in offline SQL mode."""
+    cfg = _make_alembic_cfg("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+
+    upgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(upgrade_buf):
+        command.upgrade(cfg, "031_rls_cross_tenant_helpers:032_inventory_management", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+
+    assert "ADD COLUMN can_manage_inventory BOOLEAN DEFAULT false NOT NULL" in upgrade_sql
+    assert "CREATE TABLE inventory_catalogue_items" in upgrade_sql
+    assert "CREATE TABLE inventory_items" in upgrade_sql
+    assert "CREATE TABLE inventory_batches" in upgrade_sql
+    assert "CREATE TABLE inventory_transactions" in upgrade_sql
+    assert "uq_inventory_items_doctor_sku_lower" in upgrade_sql
+    for tbl in ("inventory_items", "inventory_batches", "inventory_transactions"):
+        assert f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY;" in upgrade_sql
+        assert f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY;" in upgrade_sql
+        assert f"CREATE POLICY tenant_isolation ON {tbl}" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(downgrade_buf):
+        command.downgrade(cfg, "032_inventory_management:031_rls_cross_tenant_helpers", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+
+    for tbl in ("inventory_transactions", "inventory_batches", "inventory_items"):
+        assert f"DROP POLICY IF EXISTS tenant_isolation ON {tbl};" in downgrade_sql
+        assert f"ALTER TABLE {tbl} NO FORCE ROW LEVEL SECURITY;" in downgrade_sql
+        assert f"ALTER TABLE {tbl} DISABLE ROW LEVEL SECURITY;" in downgrade_sql
+    assert "DROP TABLE inventory_transactions" in downgrade_sql
+    assert "DROP TABLE inventory_batches" in downgrade_sql
+    assert "DROP TABLE inventory_items" in downgrade_sql
+    assert "DROP TABLE inventory_catalogue_items" in downgrade_sql
+    assert "DROP COLUMN can_manage_inventory" in downgrade_sql
+
+
+def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
+    """Verify migration 032 matches SQLAlchemy metadata, seeds catalogue, and enforces SKU/CHECK constraints."""
+    from datetime import date
+    from decimal import Decimal
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+    from app.models.inventory import (
+        INVENTORY_CATEGORIES,
+        INVENTORY_UNITS,
+        InventoryBatch,
+        InventoryCatalogueItem,
+        InventoryItem,
+        InventoryTransaction,
+    )
+    from app.models.doctor import Doctor
+    from app.models.tenant import Tenant
+    from app.services.inventory_seed import seed_global_catalogue
+
+    db_file = tmp_path / "inventory_meta_check.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = _make_alembic_cfg(db_url)
+    command.upgrade(cfg, "head")
+
+    inv_tables = {
+        "inventory_catalogue_items",
+        "inventory_items",
+        "inventory_batches",
+        "inventory_transactions",
+    }
+
+    def _only_inventory_objects(obj, name, type_, _reflected, _compare_to):
+        if type_ == "table":
+            return name in inv_tables
+        if type_ == "column" and getattr(obj, "table", None) is not None:
+            if obj.table.name == "staff_members":
+                return name == "can_manage_inventory"
+            return obj.table.name in inv_tables
+        table = getattr(obj, "table", None)
+        if table is not None:
+            return table.name in inv_tables
+        return False
+
+    engine = create_engine(db_url)
+    try:
+        with engine.connect() as conn:
+            mc = MigrationContext.configure(
+                conn,
+                opts={"include_object": _only_inventory_objects},
+            )
+            diffs = compare_metadata(mc, InventoryItem.metadata)
+            assert diffs == []
+
+        # Verify seeded global catalogue + idempotency
+        with Session(engine) as session:
+            cat_rows = session.query(InventoryCatalogueItem).all()
+            assert 180 <= len(cat_rows) <= 220
+            assert all(row.category in INVENTORY_CATEGORIES for row in cat_rows)
+            assert all(row.default_unit in INVENTORY_UNITS for row in cat_rows)
+
+            second_run = seed_global_catalogue(session)
+            assert second_run["inserted"] == 0
+            assert second_run["total"] == len(cat_rows)
+
+            # Verify partial case-insensitive SKU uniqueness & CHECK constraints
+            doc = Doctor(email="inv-mig@clinic.com", full_name="Dr Mig", auth_provider="email", is_active=True)
+            session.add(doc)
+            session.flush()
+            tenant = Tenant(doctor_id=doc.id, slug="inv-mig", status="active")
+            session.add(tenant)
+            session.flush()
+
+            # Multiple NULL SKUs allowed per doctor
+            session.add_all([
+                InventoryItem(doctor_id=doc.id, tenant_id=tenant.id, name="Item Null 1", category="Medicines", unit="Strip", sku=None),
+                InventoryItem(doctor_id=doc.id, tenant_id=tenant.id, name="Item Null 2", category="Medicines", unit="Strip", sku=None),
+                InventoryItem(doctor_id=doc.id, tenant_id=tenant.id, name="Item SKU 1", category="Medicines", unit="Strip", sku="SKU-1"),
+            ])
+            session.commit()
+
+            # Case-insensitive duplicate SKU rejected
+            session.add(
+                InventoryItem(doctor_id=doc.id, tenant_id=tenant.id, name="Dup SKU", category="Medicines", unit="Strip", sku="sku-1")
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            # Negative min_stock_threshold rejected
+            session.add(
+                InventoryItem(
+                    doctor_id=doc.id,
+                    tenant_id=tenant.id,
+                    name="Neg Threshold",
+                    category="Medicines",
+                    unit="Strip",
+                    min_stock_threshold=Decimal("-1.000"),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            item = InventoryItem(doctor_id=doc.id, tenant_id=tenant.id, name="Valid Item", category="Medicines", unit="Strip")
+            session.add(item)
+            session.flush()
+
+            # Non-positive initial_quantity rejected
+            session.add(
+                InventoryBatch(
+                    doctor_id=doc.id,
+                    tenant_id=tenant.id,
+                    item_id=item.id,
+                    expiry_date=date(2027, 12, 31),
+                    purchase_price_paise=100,
+                    initial_quantity=Decimal("0.000"),
+                    remaining_quantity=Decimal("0.000"),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            # Negative purchase_price_paise rejected
+            session.add(
+                InventoryBatch(
+                    doctor_id=doc.id,
+                    tenant_id=tenant.id,
+                    item_id=item.id,
+                    expiry_date=date(2027, 12, 31),
+                    purchase_price_paise=-10,
+                    initial_quantity=Decimal("5.000"),
+                    remaining_quantity=Decimal("5.000"),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            batch = InventoryBatch(
+                doctor_id=doc.id,
+                tenant_id=tenant.id,
+                item_id=item.id,
+                expiry_date=date(2027, 12, 31),
+                purchase_price_paise=100,
+                initial_quantity=Decimal("5.000"),
+                remaining_quantity=Decimal("5.000"),
+            )
+            session.add(batch)
+            session.flush()
+
+            # Zero quantity_delta rejected on ledger
+            session.add(
+                InventoryTransaction(
+                    doctor_id=doc.id,
+                    tenant_id=tenant.id,
+                    item_id=item.id,
+                    batch_id=batch.id,
+                    transaction_type="STOCK_ADJUSTMENT",
+                    quantity_delta=Decimal("0.000"),
+                    balance_after_batch=Decimal("5.000"),
+                    performed_by_type="doctor",
+                    performed_by_id=doc.id,
+                    performed_by_name="Dr Mig",
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+        # Verify online downgrade 032 -> 031 and re-upgrade to head restores schema & seed
+        command.downgrade(cfg, "031_rls_cross_tenant_helpers")
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            assert "inventory_items" not in inspector.get_table_names()
+            staff_cols = {c["name"] for c in inspector.get_columns("staff_members")}
+            assert "can_manage_inventory" not in staff_cols
+
+        command.upgrade(cfg, "head")
+        with Session(engine) as session:
+            reseeded_count = session.query(InventoryCatalogueItem).count()
+            assert 180 <= reseeded_count <= 220
+    finally:
+        engine.dispose()
+
+
+def test_seed_global_catalogue_clamps_negative_rowcount(monkeypatch):
+    """Ensure driver rowcount == -1 is clamped to 0 in seed_global_catalogue."""
+    from types import SimpleNamespace
+    from sqlalchemy.orm import Session
+    from app.models.base import Base
+    from app.services import inventory_seed
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    try:
+        monkeypatch.setattr(
+            inventory_seed,
+            "load_catalogue_seed_entries",
+            lambda seed_path=None: [
+                {
+                    "catalogue_code": "TEST-CLAMP-001",
+                    "name": "Test Clamp Item",
+                    "generic_name": "Test Generic",
+                    "strength": "500mg",
+                    "formulation": "Tablet",
+                    "category": "Medicines",
+                    "default_unit": "Strip",
+                    "is_expiry_controlled": True,
+                    "brand": None,
+                    "search_text": "test clamp item",
+                }
+            ],
+        )
+        with Session(engine) as session:
+            orig_execute = session.execute
+
+            def _fake_execute(stmt, *args, **kwargs):
+                orig_execute(stmt, *args, **kwargs)
+                return SimpleNamespace(rowcount=-1)
+
+            monkeypatch.setattr(session, "execute", _fake_execute)
+            summary = inventory_seed.seed_global_catalogue(session, commit=False)
+            assert summary["inserted"] == 0
+            assert summary["total"] == 1
+    finally:
+        engine.dispose()

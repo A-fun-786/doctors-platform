@@ -1,0 +1,3582 @@
+[
+  {
+    "catalogue_code": "MED-001",
+    "name": "Paracetamol 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Paracetamol",
+    "composition": "Paracetamol IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Acetaminophen",
+      "PCM 500",
+      "Crocin",
+      "Calpol 500",
+      "Fever tablet"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-002",
+    "name": "Paracetamol 650mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Paracetamol",
+    "composition": "Paracetamol IP 650mg",
+    "strength": "650mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Dolo 650",
+      "Calpol 650",
+      "PCM 650",
+      "Acetaminophen"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-003",
+    "name": "Paracetamol 250mg/5ml Oral Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Paracetamol",
+    "composition": "Paracetamol IP 250mg/5ml",
+    "strength": "250mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Calpol Syrup",
+      "Crocin DS",
+      "Pediatric fever syrup"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-004",
+    "name": "Paracetamol 120mg/5ml Oral Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Paracetamol",
+    "composition": "Paracetamol IP 120mg/5ml",
+    "strength": "120mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Calpol 120",
+      "Crocin Baby",
+      "PCM Drops"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-005",
+    "name": "Paracetamol 150mg/ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Paracetamol",
+    "composition": "Paracetamol IP 150mg/ml",
+    "strength": "150mg/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Febrinil",
+      "PCM Injection",
+      "Neomol"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-006",
+    "name": "Ibuprofen 400mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ibuprofen",
+    "composition": "Ibuprofen IP 400mg",
+    "strength": "400mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Brufen 400",
+      "NSAID",
+      "Painkiller"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-007",
+    "name": "Ibuprofen 100mg + Paracetamol 162.5mg Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Ibuprofen + Paracetamol",
+    "composition": "Ibuprofen 100mg + Paracetamol 162.5mg/5ml",
+    "strength": "100mg+162.5mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Ibugesic Plus",
+      "Combiflam Syrup"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-008",
+    "name": "Ibuprofen 400mg + Paracetamol 325mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ibuprofen + Paracetamol",
+    "composition": "Ibuprofen 400mg + Paracetamol 325mg",
+    "strength": "400mg+325mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Combiflam",
+      "Ibugesic Plus"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-009",
+    "name": "Diclofenac Sodium 50mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Diclofenac Sodium",
+    "composition": "Diclofenac Sodium IP 50mg",
+    "strength": "50mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Voveran 50",
+      "Reactin 50"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-010",
+    "name": "Diclofenac Sodium 75mg/3ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Diclofenac Sodium",
+    "composition": "Diclofenac Sodium 25mg/ml",
+    "strength": "75mg/3ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Voveran Injection",
+      "Dynapar AQ"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-011",
+    "name": "Diclofenac Diethylamine 1.16% Topical Gel",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Diclofenac",
+    "composition": "Diclofenac Diethylamine 1.16% w/w",
+    "strength": "1.16%",
+    "formulation": "Gel",
+    "synonyms": [
+      "Volini",
+      "Voveran Emulgel",
+      "Omnigel"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-012",
+    "name": "Aceclofenac 100mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Aceclofenac",
+    "composition": "Aceclofenac IP 100mg",
+    "strength": "100mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Zerodol",
+      "Hifenac"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-013",
+    "name": "Aceclofenac 100mg + Paracetamol 325mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Aceclofenac + Paracetamol",
+    "composition": "Aceclofenac 100mg + Paracetamol 325mg",
+    "strength": "100mg+325mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Zerodol-P",
+      "Hifenac-P"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-014",
+    "name": "Mefenamic Acid 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Mefenamic Acid",
+    "composition": "Mefenamic Acid IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Meftal 500",
+      "Ponstan"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-015",
+    "name": "Mefenamic Acid + Dicyclomine Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Mefenamic Acid + Dicyclomine",
+    "composition": "Mefenamic Acid 250mg + Dicyclomine HCl 10mg",
+    "strength": "250mg+10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Meftal-Spas",
+      "Cyclopam-MF"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-016",
+    "name": "Naproxen 250mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Naproxen",
+    "composition": "Naproxen IP 250mg",
+    "strength": "250mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Naprosyn 250",
+      "Naxdom"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-017",
+    "name": "Aspirin 75mg Enteric Coated Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Acetylsalicylic Acid",
+    "composition": "Aspirin IP 75mg",
+    "strength": "75mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ecosprin 75",
+      "Disprin",
+      "Antiplatelet"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-018",
+    "name": "Aspirin 150mg Enteric Coated Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Acetylsalicylic Acid",
+    "composition": "Aspirin IP 150mg",
+    "strength": "150mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ecosprin 150"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-019",
+    "name": "Tramadol 50mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Tramadol",
+    "composition": "Tramadol Hydrochloride IP 50mg",
+    "strength": "50mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Ultracet",
+      "Contramal"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-020",
+    "name": "Ketorolac Tromethamine 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ketorolac",
+    "composition": "Ketorolac Tromethamine IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ketorol DT",
+      "Dental pain"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-021",
+    "name": "Amoxicillin 500mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Amoxicillin",
+    "composition": "Amoxicillin Trihydrate IP eq. to Amoxicillin 500mg",
+    "strength": "500mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Mox 500",
+      "Novamox 500",
+      "Amox"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-022",
+    "name": "Amoxicillin 250mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Amoxicillin",
+    "composition": "Amoxicillin Trihydrate IP 250mg",
+    "strength": "250mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Mox 250",
+      "Novamox 250"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-023",
+    "name": "Amoxicillin 500mg + Clavulanic Acid 125mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Amoxicillin + Clavulanic Acid",
+    "composition": "Amoxicillin 500mg + Clavulanate Potassium 125mg",
+    "strength": "625mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Augmentin 625",
+      "Moxikind-CV 625",
+      "Clavam 625",
+      "Amoxyclav"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-024",
+    "name": "Amoxicillin + Clavulanate 228.5mg/5ml Dry Syrup",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Amoxicillin + Clavulanic Acid",
+    "composition": "Amoxicillin 200mg + Clavulanic Acid 28.5mg/5ml",
+    "strength": "228.5mg/5ml",
+    "formulation": "Dry Syrup",
+    "synonyms": [
+      "Augmentin Duo",
+      "Clavam Dry Syrup",
+      "Moxikind-CV"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-025",
+    "name": "Azithromycin 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Azithromycin",
+    "composition": "Azithromycin IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Azithral 500",
+      "Azee 500",
+      "Zithromax"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-026",
+    "name": "Azithromycin 250mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Azithromycin",
+    "composition": "Azithromycin IP 250mg",
+    "strength": "250mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Azithral 250",
+      "Azee 250"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-027",
+    "name": "Azithromycin 200mg/5ml Oral Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Azithromycin",
+    "composition": "Azithromycin IP 200mg/5ml",
+    "strength": "200mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Azithral Liquid",
+      "Azee 200"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-028",
+    "name": "Ciprofloxacin 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ciprofloxacin",
+    "composition": "Ciprofloxacin Hydrochloride IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ciplox 500",
+      "Cifran 500"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-029",
+    "name": "Ofloxacin 200mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ofloxacin",
+    "composition": "Ofloxacin IP 200mg",
+    "strength": "200mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Zanocin 200",
+      "Oflox 200"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-030",
+    "name": "Ofloxacin 200mg + Ornidazole 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ofloxacin + Ornidazole",
+    "composition": "Ofloxacin 200mg + Ornidazole 500mg",
+    "strength": "200mg+500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "O2 Tablet",
+      "Ornof",
+      "Zanocin OZ"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-031",
+    "name": "Levofloxacin 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Levofloxacin",
+    "composition": "Levofloxacin IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Levomac 500",
+      "Glevo 500",
+      "Tavanic"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-032",
+    "name": "Cefixime 200mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cefixime",
+    "composition": "Cefixime IP 200mg",
+    "strength": "200mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Taxim-O 200",
+      "Zifi 200",
+      "Mahacef 200"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-033",
+    "name": "Cefixime 100mg/5ml Dry Syrup",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Cefixime",
+    "composition": "Cefixime IP 100mg/5ml",
+    "strength": "100mg/5ml",
+    "formulation": "Dry Syrup",
+    "synonyms": [
+      "Taxim-O Forte",
+      "Zifi 100"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-034",
+    "name": "Cefuroxime Axetil 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cefuroxime",
+    "composition": "Cefuroxime Axetil IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ceftum 500",
+      "Altacef 500"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-035",
+    "name": "Cefpodoxime Proxetil 200mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cefpodoxime",
+    "composition": "Cefpodoxime Proxetil IP 200mg",
+    "strength": "200mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Cepodem 200",
+      "Gudcef 200"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-036",
+    "name": "Ceftriaxone 1g Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Ceftriaxone",
+    "composition": "Ceftriaxone Sodium IP eq. to Ceftriaxone 1000mg",
+    "strength": "1g",
+    "formulation": "Injection",
+    "synonyms": [
+      "Monocef 1g",
+      "Oframax 1g"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-037",
+    "name": "Cephalexin 500mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cephalexin",
+    "composition": "Cephalexin IP 500mg",
+    "strength": "500mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Phexin 500",
+      "Sporidex 500"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-038",
+    "name": "Doxycycline 100mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Doxycycline",
+    "composition": "Doxycycline Hydrochloride IP 100mg",
+    "strength": "100mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Doxt-SL",
+      "Doxy-1"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-039",
+    "name": "Metronidazole 400mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Metronidazole",
+    "composition": "Metronidazole IP 400mg",
+    "strength": "400mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Flagyl 400",
+      "Metrogyl 400"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-040",
+    "name": "Metronidazole 200mg/5ml Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Metronidazole",
+    "composition": "Metronidazole Benzoate IP 200mg/5ml",
+    "strength": "200mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Metrogyl Suspension",
+      "Flagyl"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-041",
+    "name": "Tinidazole 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Tinidazole",
+    "composition": "Tinidazole IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Tiniba 500",
+      "Fasigyn"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-042",
+    "name": "Nitrofurantoin 100mg Sustained Release Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Nitrofurantoin",
+    "composition": "Nitrofurantoin IP 100mg",
+    "strength": "100mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Niftas",
+      "Martifur 100",
+      "UTI"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-043",
+    "name": "Cotrimoxazole DS (800mg/160mg) Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Sulfamethoxazole + Trimethoprim",
+    "composition": "Sulfamethoxazole 800mg + Trimethoprim 160mg",
+    "strength": "960mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Septran DS",
+      "Bactrim DS"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-044",
+    "name": "Clindamycin 300mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Clindamycin",
+    "composition": "Clindamycin HCl IP 300mg",
+    "strength": "300mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Dalacin C 300",
+      "Clincin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-045",
+    "name": "Gentamicin 80mg/2ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Gentamicin",
+    "composition": "Gentamicin Sulphate IP 40mg/ml",
+    "strength": "80mg/2ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Garamycin",
+      "Genticyn"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-046",
+    "name": "Linezolid 600mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Linezolid",
+    "composition": "Linezolid IP 600mg",
+    "strength": "600mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Lizolid 600",
+      "Linospan"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-047",
+    "name": "Acyclovir 400mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Acyclovir",
+    "composition": "Acyclovir IP 400mg",
+    "strength": "400mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Acivir 400",
+      "Zovirax"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-048",
+    "name": "Oseltamivir 75mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Oseltamivir",
+    "composition": "Oseltamivir Phosphate 75mg",
+    "strength": "75mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Tamiflu",
+      "Fluvir 75",
+      "Antiflu"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-049",
+    "name": "Fluconazole 150mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Fluconazole",
+    "composition": "Fluconazole IP 150mg",
+    "strength": "150mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Forcan 150",
+      "Zocon 150"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-050",
+    "name": "Itraconazole 100mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Itraconazole",
+    "composition": "Itraconazole BP 100mg",
+    "strength": "100mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Canditral 100",
+      "Sporanox"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-051",
+    "name": "Clotrimazole 1% Topical Cream",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Clotrimazole",
+    "composition": "Clotrimazole IP 1% w/w",
+    "strength": "1%",
+    "formulation": "Cream",
+    "synonyms": [
+      "Candid Cream",
+      "Canesten",
+      "Antifungal"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-052",
+    "name": "Terbinafine 250mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Terbinafine",
+    "composition": "Terbinafine HCl IP 250mg",
+    "strength": "250mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Tyza 250",
+      "Terbicip"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-053",
+    "name": "Albendazole 400mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Albendazole",
+    "composition": "Albendazole IP 400mg",
+    "strength": "400mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Zentel 400",
+      "Bandy 400",
+      "Deworming"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-054",
+    "name": "Albendazole 200mg/5ml Oral Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Albendazole",
+    "composition": "Albendazole IP 200mg/5ml",
+    "strength": "200mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Zentel Syrup",
+      "Bandy Syrup"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-055",
+    "name": "Ivermectin 12mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ivermectin",
+    "composition": "Ivermectin IP 12mg",
+    "strength": "12mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Ivecop 12",
+      "Vermact 12"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-056",
+    "name": "Chloroquine Phosphate 250mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Chloroquine",
+    "composition": "Chloroquine Phosphate IP 250mg",
+    "strength": "250mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Lariago 250",
+      "Resochin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-057",
+    "name": "Artemether 80mg + Lumefantrine 480mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Artemether + Lumefantrine",
+    "composition": "Artemether 80mg + Lumefantrine 480mg",
+    "strength": "80mg+480mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Lumerax",
+      "Coartem",
+      "Malaria"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-058",
+    "name": "Omeprazole 20mg Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Omeprazole",
+    "composition": "Omeprazole IP 20mg",
+    "strength": "20mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Omez 20",
+      "Ocid 20",
+      "PPI"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-059",
+    "name": "Pantoprazole 40mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Pantoprazole",
+    "composition": "Pantoprazole Sodium IP 40mg",
+    "strength": "40mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Pan 40",
+      "Pantocid 40",
+      "Pantodac"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-060",
+    "name": "Pantoprazole 40mg + Domperidone 30mg SR Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Pantoprazole + Domperidone",
+    "composition": "Pantoprazole 40mg + Domperidone 30mg SR",
+    "strength": "40mg+30mg",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Pan-D",
+      "Pantocid-D"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-061",
+    "name": "Pantoprazole 40mg IV Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Pantoprazole",
+    "composition": "Pantoprazole Sodium 40mg",
+    "strength": "40mg",
+    "formulation": "Injection",
+    "synonyms": [
+      "Pan IV",
+      "Pantop IV"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-062",
+    "name": "Rabeprazole 20mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Rabeprazole",
+    "composition": "Rabeprazole Sodium IP 20mg",
+    "strength": "20mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Rablet 20",
+      "Razo 20"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-063",
+    "name": "Famotidine 20mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Famotidine",
+    "composition": "Famotidine IP 20mg",
+    "strength": "20mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Famocid 20",
+      "Topcid"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-064",
+    "name": "Domperidone 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Domperidone",
+    "composition": "Domperidone IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Domstal 10",
+      "Vomistop"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-065",
+    "name": "Ondansetron 4mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ondansetron",
+    "composition": "Ondansetron HCl IP 4mg",
+    "strength": "4mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Emeset 4",
+      "Vomikind 4"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-066",
+    "name": "Ondansetron 4mg/2ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Ondansetron",
+    "composition": "Ondansetron HCl IP 2mg/ml",
+    "strength": "4mg/2ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Emeset Injection",
+      "Zofran"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-067",
+    "name": "Metoclopramide 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Metoclopramide",
+    "composition": "Metoclopramide HCl IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Perinorm",
+      "Reglan"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-068",
+    "name": "Oral Rehydration Salts (WHO ORS) 21g Sachet",
+    "category": "Medicines",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": "Oral Rehydration Salts",
+    "composition": "Sodium Chloride 2.6g + Potassium Chloride 1.5g + Sodium Citrate 2.9g + Dextrose 13.5g",
+    "strength": "21g",
+    "formulation": "Powder",
+    "synonyms": [
+      "Electral",
+      "ORS",
+      "Walyte"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-069",
+    "name": "Zinc Sulphate 20mg Dispersible Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Zinc Sulphate",
+    "composition": "Zinc Sulphate Monohydrate eq. to elemental Zinc 20mg",
+    "strength": "20mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Zinconia",
+      "Zincovit DT",
+      "Diarrhea"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-070",
+    "name": "Loperamide 2mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Loperamide",
+    "composition": "Loperamide HCl IP 2mg",
+    "strength": "2mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Eldoper",
+      "Imodium",
+      "Roko"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-071",
+    "name": "Lactulose 10g/15ml Oral Solution",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Lactulose",
+    "composition": "Lactulose Solution USP 10g/15ml",
+    "strength": "10g/15ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Duphalac",
+      "Looz",
+      "Laxative"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-072",
+    "name": "Ispaghula Husk 3.5g Powder Pack",
+    "category": "Medicines",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": "Ispaghula Husk",
+    "composition": "Psyllium Husk IP 3.5g",
+    "strength": "3.5g",
+    "formulation": "Powder",
+    "synonyms": [
+      "Sat Isabgol",
+      "Fybogel"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-073",
+    "name": "Dicyclomine 20mg + Paracetamol 325mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Dicyclomine + Paracetamol",
+    "composition": "Dicyclomine HCl 20mg + Paracetamol 325mg",
+    "strength": "20mg+325mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Cyclopam",
+      "Colimex",
+      "Antispasmodic"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-074",
+    "name": "Hyoscine Butylbromide 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Hyoscine Butylbromide",
+    "composition": "Hyoscine Butylbromide IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Buscopan",
+      "Hyocimax"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-075",
+    "name": "Magaldrate + Simethicone Oral Suspension",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Magaldrate + Simethicone",
+    "composition": "Magaldrate 400mg + Simethicone 20mg/5ml",
+    "strength": "400mg+20mg/5ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Digene",
+      "Mucaine Gel",
+      "Gelusil",
+      "Antacid"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-076",
+    "name": "Cetirizine 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cetirizine",
+    "composition": "Cetirizine Hydrochloride IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Cetzine",
+      "Okacet",
+      "Zyrtec",
+      "Antihistamine"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-077",
+    "name": "Levocetirizine 5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Levocetirizine",
+    "composition": "Levocetirizine Dihydrochloride IP 5mg",
+    "strength": "5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Levocet",
+      "Xyzal",
+      "1-AL"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-078",
+    "name": "Montelukast 10mg + Levocetirizine 5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Montelukast + Levocetirizine",
+    "composition": "Montelukast Sodium 10mg + Levocetirizine 5mg",
+    "strength": "10mg+5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Montair-LC",
+      "Montek-LC"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-079",
+    "name": "Fexofenadine 120mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Fexofenadine",
+    "composition": "Fexofenadine HCl IP 120mg",
+    "strength": "120mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Allegra 120",
+      "Fexova"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-080",
+    "name": "Loratadine 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Loratadine",
+    "composition": "Loratadine IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Lorfast",
+      "Claritin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-081",
+    "name": "Chlorpheniramine Maleate 4mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Chlorpheniramine",
+    "composition": "Chlorpheniramine Maleate IP 4mg",
+    "strength": "4mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "CPM",
+      "Piriton"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-082",
+    "name": "Salbutamol 100mcg Metered Dose Inhaler",
+    "category": "Medicines",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": "Salbutamol",
+    "composition": "Salbutamol Sulphate IP 100mcg/puff",
+    "strength": "100mcg",
+    "formulation": "Inhaler",
+    "synonyms": [
+      "Asthalin Inhaler",
+      "Ventolin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-083",
+    "name": "Salbutamol 2.5mg/2.5ml Nebuliser Respules",
+    "category": "Medicines",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": "Salbutamol",
+    "composition": "Salbutamol Sulphate 2.5mg/2.5ml",
+    "strength": "2.5mg/2.5ml",
+    "formulation": "Respules",
+    "synonyms": [
+      "Asthalin Respules",
+      "Nebuliser"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-084",
+    "name": "Budesonide 200mcg Metered Dose Inhaler",
+    "category": "Medicines",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": "Budesonide",
+    "composition": "Budesonide IP 200mcg/puff",
+    "strength": "200mcg",
+    "formulation": "Inhaler",
+    "synonyms": [
+      "Budecort 200",
+      "Pulmicort"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-085",
+    "name": "Budesonide 0.5mg/2ml Nebuliser Respules",
+    "category": "Medicines",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": "Budesonide",
+    "composition": "Budesonide IP 0.5mg/2ml",
+    "strength": "0.5mg/2ml",
+    "formulation": "Respules",
+    "synonyms": [
+      "Budecort Respules"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-086",
+    "name": "Ipratropium Bromide 500mcg/2ml Respules",
+    "category": "Medicines",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": "Ipratropium Bromide",
+    "composition": "Ipratropium Bromide 500mcg/2ml",
+    "strength": "500mcg/2ml",
+    "formulation": "Respules",
+    "synonyms": [
+      "Ipravent Respules",
+      "Duolin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-087",
+    "name": "Ambroxol + Terbutaline + Guaiphenesin Syrup",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Ambroxol + Terbutaline + Guaiphenesin",
+    "composition": "Ambroxol 15mg + Terbutaline 1.25mg + Guaiphenesin 50mg/5ml",
+    "strength": "100ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Ascoril LS",
+      "Grilinctus BM",
+      "Cough syrup"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-088",
+    "name": "Dextromethorphan + Chlorpheniramine Cough Syrup",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Dextromethorphan + CPM",
+    "composition": "Dextromethorphan HBr 10mg + Chlorpheniramine 2mg/5ml",
+    "strength": "100ml",
+    "formulation": "Syrup",
+    "synonyms": [
+      "Grilinctus",
+      "Benadryl DR",
+      "Dry cough"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-089",
+    "name": "Fluticasone Propionate 50mcg Nasal Spray",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Fluticasone",
+    "composition": "Fluticasone Propionate IP 50mcg/spray",
+    "strength": "50mcg",
+    "formulation": "Nasal Spray",
+    "synonyms": [
+      "Flixonase",
+      "Flomist"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-090",
+    "name": "Xylometazoline 0.1% Nasal Drops",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Xylometazoline",
+    "composition": "Xylometazoline HCl IP 0.1% w/v",
+    "strength": "0.1%",
+    "formulation": "Drops",
+    "synonyms": [
+      "Otrivin",
+      "Nasivion"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-091",
+    "name": "Metformin 500mg Sustained Release Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Metformin",
+    "composition": "Metformin Hydrochloride IP 500mg SR",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Glycomet 500 SR",
+      "Glucophage",
+      "Diabetes"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-092",
+    "name": "Metformin 1000mg Sustained Release Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Metformin",
+    "composition": "Metformin HCl IP 1000mg SR",
+    "strength": "1000mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Glycomet 1g SR"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-093",
+    "name": "Glimepiride 2mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Glimepiride",
+    "composition": "Glimepiride IP 2mg",
+    "strength": "2mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Amaryl 2",
+      "Glimer 2"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-094",
+    "name": "Gliclazide 80mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Gliclazide",
+    "composition": "Gliclazide IP 80mg",
+    "strength": "80mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Diamicron 80",
+      "Glizid 80"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-095",
+    "name": "Regular Human Insulin 40 IU/ml Vial",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Human Insulin",
+    "composition": "Soluble Insulin IP 40 IU/ml",
+    "strength": "40 IU/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Actrapid",
+      "Huminsulin R"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-096",
+    "name": "Insulin Glargine 100 IU/ml Cartridge/Vial",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Insulin Glargine",
+    "composition": "Insulin Glargine 100 IU/ml",
+    "strength": "100 IU/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Lantus",
+      "Basalog"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-097",
+    "name": "Amlodipine 5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Amlodipine",
+    "composition": "Amlodipine Besilate IP 5mg",
+    "strength": "5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Amlopres 5",
+      "Stamlo 5",
+      "BP tablet"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-098",
+    "name": "Telmisartan 40mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Telmisartan",
+    "composition": "Telmisartan IP 40mg",
+    "strength": "40mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Telma 40",
+      "Tazloc 40",
+      "Micardis"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-099",
+    "name": "Losartan Potassium 50mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Losartan",
+    "composition": "Losartan Potassium IP 50mg",
+    "strength": "50mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Losar 50",
+      "Repace 50"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-100",
+    "name": "Enalapril Maleate 5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Enalapril",
+    "composition": "Enalapril Maleate IP 5mg",
+    "strength": "5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Envas 5",
+      "Enam 5"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-101",
+    "name": "Atenolol 50mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Atenolol",
+    "composition": "Atenolol IP 50mg",
+    "strength": "50mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Aten 50",
+      "Tenormin 50"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-102",
+    "name": "Metoprolol Succinate 50mg Extended Release Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Metoprolol",
+    "composition": "Metoprolol Succinate IP 47.5mg eq. to Metoprolol Tartrate 50mg",
+    "strength": "50mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Betaloc 50",
+      "Metolar XR 50"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-103",
+    "name": "Hydrochlorothiazide 12.5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Hydrochlorothiazide",
+    "composition": "Hydrochlorothiazide IP 12.5mg",
+    "strength": "12.5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Aquazide 12.5",
+      "HCTZ"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-104",
+    "name": "Furosemide 40mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Furosemide",
+    "composition": "Furosemide IP 40mg",
+    "strength": "40mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Lasix 40",
+      "Diuretic"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-105",
+    "name": "Furosemide 20mg/2ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Furosemide",
+    "composition": "Furosemide IP 10mg/ml",
+    "strength": "20mg/2ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Lasix Injection"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-106",
+    "name": "Atorvastatin 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Atorvastatin",
+    "composition": "Atorvastatin Calcium IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Atorva 10",
+      "Tonact 10",
+      "Lipitor"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-107",
+    "name": "Atorvastatin 20mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Atorvastatin",
+    "composition": "Atorvastatin Calcium IP 20mg",
+    "strength": "20mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Atorva 20",
+      "Tonact 20"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-108",
+    "name": "Rosuvastatin 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Rosuvastatin",
+    "composition": "Rosuvastatin Calcium IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Rozavel 10",
+      "Rosuvas 10",
+      "Crestor"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-109",
+    "name": "Clopidogrel 75mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Clopidogrel",
+    "composition": "Clopidogrel Bisulphate IP 75mg",
+    "strength": "75mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Clopilet 75",
+      "Plavix",
+      "Deplatt 75"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-110",
+    "name": "Isosorbide Dinitrate 5mg Sublingual Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Isosorbide Dinitrate",
+    "composition": "Isosorbide Dinitrate IP 5mg",
+    "strength": "5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Sorbitrate 5",
+      "Angina"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-111",
+    "name": "Levothyroxine Sodium 50mcg Tablet",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Levothyroxine",
+    "composition": "Levothyroxine Sodium IP 50mcg",
+    "strength": "50mcg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Thyronorm 50",
+      "Eltroxin 50"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-112",
+    "name": "Levothyroxine Sodium 100mcg Tablet",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Levothyroxine",
+    "composition": "Levothyroxine Sodium IP 100mcg",
+    "strength": "100mcg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Thyronorm 100",
+      "Eltroxin 100"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-113",
+    "name": "Ciprofloxacin 0.3% Eye/Ear Drops",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Ciprofloxacin",
+    "composition": "Ciprofloxacin HCl IP 0.3% w/v",
+    "strength": "0.3%",
+    "formulation": "Drops",
+    "synonyms": [
+      "Ciplox Eye Drops"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-114",
+    "name": "Moxifloxacin 0.5% Eye Drops",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Moxifloxacin",
+    "composition": "Moxifloxacin HCl IP 0.5% w/v",
+    "strength": "0.5%",
+    "formulation": "Drops",
+    "synonyms": [
+      "Moxicip",
+      "Vigamox"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-115",
+    "name": "Carboxymethylcellulose 0.5% Lubricating Eye Drops",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Carboxymethylcellulose",
+    "composition": "Carboxymethylcellulose Sodium IP 0.5% w/v",
+    "strength": "0.5%",
+    "formulation": "Drops",
+    "synonyms": [
+      "Refresh Tears",
+      "Lubrex"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-116",
+    "name": "Betamethasone Valerate 0.1% Topical Cream",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Betamethasone",
+    "composition": "Betamethasone Valerate IP 0.1% w/w",
+    "strength": "0.1%",
+    "formulation": "Cream",
+    "synonyms": [
+      "Betnovate"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-117",
+    "name": "Hydrocortisone Acetate 1% Topical Cream",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Hydrocortisone",
+    "composition": "Hydrocortisone Acetate IP 1% w/w",
+    "strength": "1%",
+    "formulation": "Cream",
+    "synonyms": [
+      "Cort-S",
+      "Locoid"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-118",
+    "name": "Mupirocin 2% Topical Ointment",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Mupirocin",
+    "composition": "Mupirocin IP 2% w/w",
+    "strength": "2%",
+    "formulation": "Ointment",
+    "synonyms": [
+      "T-Bact",
+      "Bactroban"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-119",
+    "name": "Silver Sulfadiazine 1% Burn Cream",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Silver Sulfadiazine",
+    "composition": "Silver Sulfadiazine USP 1% w/w",
+    "strength": "1%",
+    "formulation": "Cream",
+    "synonyms": [
+      "Burnheal",
+      "Silvirin",
+      "Burn cream"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-120",
+    "name": "Permethrin 5% Topical Lotion",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Permethrin",
+    "composition": "Permethrin IP 5% w/v",
+    "strength": "5%",
+    "formulation": "Lotion",
+    "synonyms": [
+      "Scaboma",
+      "Permite",
+      "Scabies"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-121",
+    "name": "Calamine + Zinc Oxide Soothing Lotion",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Calamine",
+    "composition": "Calamine IP 8% + Light Liquid Paraffin 10%",
+    "strength": "100ml",
+    "formulation": "Lotion",
+    "synonyms": [
+      "Lacto Calamine",
+      "Calamine"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-122",
+    "name": "Povidone Iodine 5% Ointment",
+    "category": "Medicines",
+    "default_unit": "Tube",
+    "brand": null,
+    "generic_name": "Povidone Iodine",
+    "composition": "Povidone Iodine IP 5% w/w",
+    "strength": "5%",
+    "formulation": "Ointment",
+    "synonyms": [
+      "Betadine Ointment"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-123",
+    "name": "Vitamin B-Complex with B12 Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Vitamin B-Complex",
+    "composition": "Thiamine + Riboflavin + Pyridoxine + Cyanocobalamin",
+    "strength": "Standard",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Becosules",
+      "Neurobion Forte"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-124",
+    "name": "Folic Acid 5mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Folic Acid",
+    "composition": "Folic Acid IP 5mg",
+    "strength": "5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Folvite 5"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-125",
+    "name": "Ferrous Sulphate + Folic Acid Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Iron + Folic Acid",
+    "composition": "Ferrous Sulphate eq. to Elemental Iron 100mg + Folic Acid 0.5mg",
+    "strength": "100mg+0.5mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Autrin",
+      "Fefol",
+      "IFA"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-126",
+    "name": "Calcium Carbonate 500mg + Vitamin D3 250 IU Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Calcium + Vitamin D3",
+    "composition": "Elemental Calcium 500mg + Cholecalciferol 250 IU",
+    "strength": "500mg+250IU",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Shelcal 500",
+      "Calcimax"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-127",
+    "name": "Cholecalciferol (Vitamin D3) 60000 IU Capsule",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Cholecalciferol",
+    "composition": "Cholecalciferol IP 60000 IU",
+    "strength": "60000 IU",
+    "formulation": "Capsule",
+    "synonyms": [
+      "Uprise-D3 60K",
+      "D-Rise 60K"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-128",
+    "name": "Ascorbic Acid (Vitamin C) 500mg Chewable Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Ascorbic Acid",
+    "composition": "Vitamin C IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Limcee 500",
+      "Celin 500"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-129",
+    "name": "Hydrocortisone Sodium Succinate 100mg Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Hydrocortisone",
+    "composition": "Hydrocortisone Sodium Succinate IP 100mg",
+    "strength": "100mg",
+    "formulation": "Injection",
+    "synonyms": [
+      "Primacort 100",
+      "Solu-Cortef"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-130",
+    "name": "Dexamethasone 4mg/ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Dexamethasone",
+    "composition": "Dexamethasone Sodium Phosphate IP 4mg/ml",
+    "strength": "4mg/2ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Dexona",
+      "Decdan"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-131",
+    "name": "Adrenaline (Epinephrine) 1mg/ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Adrenaline",
+    "composition": "Adrenaline Bitartrate IP 1mg/ml",
+    "strength": "1mg/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Epinephrine",
+      "Anaphylaxis"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-132",
+    "name": "Atropine Sulphate 0.6mg/ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Atropine",
+    "composition": "Atropine Sulphate IP 0.6mg/ml",
+    "strength": "0.6mg/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Atropine Ampoule"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-133",
+    "name": "Pheniramine Maleate 22.75mg/ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Pheniramine",
+    "composition": "Pheniramine Maleate IP 22.75mg/ml",
+    "strength": "22.75mg/ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Avil Injection"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-134",
+    "name": "Tetanus Toxoid (TT) Adsorbed 0.5ml Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Tetanus Toxoid",
+    "composition": "Tetanus Toxoid IP >= 5 Lf/0.5ml",
+    "strength": "0.5ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "TT Vaccine",
+      "Tetvac"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-135",
+    "name": "Lignocaine 2% Local Anaesthetic Injection",
+    "category": "Medicines",
+    "default_unit": "Vial",
+    "brand": null,
+    "generic_name": "Lignocaine",
+    "composition": "Lignocaine HCl IP 2% w/v",
+    "strength": "30ml",
+    "formulation": "Injection",
+    "synonyms": [
+      "Xylocaine 2%",
+      "Lidocaine"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-136",
+    "name": "Normal Saline (0.9% NaCl) 500ml IV Infusion",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Sodium Chloride 0.9%",
+    "composition": "Sodium Chloride IP 0.9% w/v",
+    "strength": "500ml",
+    "formulation": "IV Fluid",
+    "synonyms": [
+      "NS 500",
+      "Normal Saline"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-137",
+    "name": "Dextrose 5% (D5) 500ml IV Infusion",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Dextrose 5%",
+    "composition": "Dextrose Anhydrous IP 5% w/v",
+    "strength": "500ml",
+    "formulation": "IV Fluid",
+    "synonyms": [
+      "D5 500ml"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-138",
+    "name": "Ringer Lactate (RL) 500ml IV Infusion",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Ringer Lactate",
+    "composition": "Compound Sodium Lactate IP",
+    "strength": "500ml",
+    "formulation": "IV Fluid",
+    "synonyms": [
+      "RL 500",
+      "Hartmann solution"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-139",
+    "name": "Phenytoin Sodium 100mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": "Phenytoin",
+    "composition": "Phenytoin Sodium IP 100mg",
+    "strength": "100mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Eptoin 100",
+      "Dilantin"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-140",
+    "name": "Levetiracetam 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Levetiracetam",
+    "composition": "Levetiracetam IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Levera 500",
+      "Keppra 500"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-141",
+    "name": "Escitalopram 10mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Escitalopram",
+    "composition": "Escitalopram Oxalate IP 10mg",
+    "strength": "10mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Nexito 10",
+      "Cipralex"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "MED-142",
+    "name": "Tranexamic Acid 500mg Tablet",
+    "category": "Medicines",
+    "default_unit": "Strip",
+    "brand": null,
+    "generic_name": "Tranexamic Acid",
+    "composition": "Tranexamic Acid IP 500mg",
+    "strength": "500mg",
+    "formulation": "Tablet",
+    "synonyms": [
+      "Pause 500",
+      "Texakind"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-001",
+    "name": "Disposable Syringe 2ml with 24G Needle",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "2ml syringe",
+      "Dispovan 2ml"
+    ],
+    "is_expiry_controlled": true,
+    "description": "Sterile single-use Luer slip syringe box (100 pcs)"
+  },
+  {
+    "catalogue_code": "CON-002",
+    "name": "Disposable Syringe 5ml with 24G Needle",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "5ml syringe",
+      "Dispovan 5ml"
+    ],
+    "is_expiry_controlled": true,
+    "description": "Sterile single-use syringe box (100 pcs)"
+  },
+  {
+    "catalogue_code": "CON-003",
+    "name": "Disposable Syringe 10ml with 21G Needle",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "10ml syringe",
+      "Dispovan 10ml"
+    ],
+    "is_expiry_controlled": true,
+    "description": "Sterile single-use 10ml syringe box"
+  },
+  {
+    "catalogue_code": "CON-004",
+    "name": "Insulin Syringe 40 IU U-40 (1ml) 30G",
+    "category": "Medical Consumables",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "U40 syringe",
+      "Dispovan insulin"
+    ],
+    "is_expiry_controlled": true,
+    "description": "Sterile 1ml U-40 insulin syringe pack"
+  },
+  {
+    "catalogue_code": "CON-005",
+    "name": "Hypodermic Needle 23G (1 inch)",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "23G needle",
+      "Dispovan needle"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-006",
+    "name": "Hypodermic Needle 24G (1 inch)",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "24G needle"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-007",
+    "name": "IV Cannula 18G (Green) with Injection Port",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Venflon 18G",
+      "Intracath 18G"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-008",
+    "name": "IV Cannula 20G (Pink) with Injection Port",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Venflon 20G",
+      "Intracath 20G"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-009",
+    "name": "IV Cannula 22G (Blue) with Injection Port",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Venflon 22G",
+      "Intracath 22G"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-010",
+    "name": "IV Cannula 24G (Yellow) Pediatric",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Venflon 24G",
+      "Pediatric cannula"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-011",
+    "name": "IV Infusion Set (Vented) with Micro-drip Option",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "IV drip set",
+      "Burette set"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-012",
+    "name": "Scalp Vein Set 23G (Butterfly Needle)",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Butterfly needle",
+      "Winged infusion"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-013",
+    "name": "Sterile Latex Surgical Gloves Size 6.5",
+    "category": "Medical Consumables",
+    "default_unit": "Pair",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Surgical gloves 6.5",
+      "OT gloves"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-014",
+    "name": "Sterile Latex Surgical Gloves Size 7.5",
+    "category": "Medical Consumables",
+    "default_unit": "Pair",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Surgical gloves 7.5",
+      "OT gloves"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-015",
+    "name": "Nitrile Examination Gloves Medium (Powder-Free)",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Exam gloves",
+      "Nitrile gloves M"
+    ],
+    "is_expiry_controlled": true,
+    "description": "Box of 100 powder-free examination gloves"
+  },
+  {
+    "catalogue_code": "CON-016",
+    "name": "3-Ply Surgical Face Mask with Earloop",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Face mask",
+      "3-ply mask"
+    ],
+    "is_expiry_controlled": false,
+    "description": "Box of 50 disposable 3-ply masks"
+  },
+  {
+    "catalogue_code": "CON-017",
+    "name": "N95 Particulate Respirator Mask",
+    "category": "Medical Consumables",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "N95 mask",
+      "FFP2"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-018",
+    "name": "Alcohol Prep Swabs (70% Isopropyl)",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Spirit swab",
+      "Alcohol pad"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-019",
+    "name": "Absorbent Surgical Cotton Wool Roll 500g",
+    "category": "Medical Consumables",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Cotton roll",
+      "Surgical cotton"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-020",
+    "name": "Sterile Gauze Swabs 10cm x 10cm (8-Ply)",
+    "category": "Medical Consumables",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Gauze pad",
+      "Dressing gauze"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-021",
+    "name": "Rolled Gauze Bandage 10cm x 4m",
+    "category": "Medical Consumables",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Roller bandage"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-022",
+    "name": "Elastic Crepe Bandage 10cm x 4m",
+    "category": "Medical Consumables",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Crepe bandage",
+      "Dynafix"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-023",
+    "name": "Micropore Surgical Paper Tape 1 inch",
+    "category": "Medical Consumables",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "3M Micropore",
+      "Paper tape"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-024",
+    "name": "Waterproof Adhesive Bandage Strips",
+    "category": "Medical Consumables",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Band-Aid",
+      "Medicated plaster"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-025",
+    "name": "Povidone Iodine 5% Antiseptic Solution 500ml",
+    "category": "Medical Consumables",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Betadine Solution",
+      "Antiseptic wash"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-026",
+    "name": "Surgical Spirit (Isopropyl Alcohol 70%) 500ml",
+    "category": "Medical Consumables",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Surgical spirit",
+      "IPA"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "CON-027",
+    "name": "Hydrogen Peroxide 6% Solution 400ml",
+    "category": "Medical Consumables",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "H2O2",
+      "Wound cleanser"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-001",
+    "name": "Absorbable Suture Vicryl 2-0 (Polyglactin 910)",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Vicryl 2-0",
+      "Ethicon suture"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-002",
+    "name": "Non-Absorbable Suture Nylon 3-0 (Ethilon)",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Ethilon 3-0",
+      "Nylon suture"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-003",
+    "name": "Braided Silk Suture 2-0 with Reverse Cutting Needle",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Mersilk 2-0",
+      "Silk suture"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-004",
+    "name": "Sterile Surgical Scalpel Blade #11",
+    "category": "Procedure Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "BP Blade 11",
+      "Surgical blade"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-005",
+    "name": "Sterile Surgical Scalpel Blade #15",
+    "category": "Procedure Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "BP Blade 15",
+      "Surgical blade"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-006",
+    "name": "Foley Balloon Urinary Catheter 16Fr (2-Way)",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Foley catheter",
+      "16Fr catheter"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-007",
+    "name": "Urine Collection Bag 2000ml with Non-Return Valve",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Urobag",
+      "Catheter bag"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-008",
+    "name": "Adult Nebuliser Face Mask with Tubing",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Nebulizer mask",
+      "Aerosol mask"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-009",
+    "name": "Pediatric Nebuliser Face Mask with Tubing",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Child nebulizer mask"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-010",
+    "name": "Adult Nasal Oxygen Cannula with 2m Tubing",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Oxygen prongs",
+      "Nasal cannula"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-011",
+    "name": "Disposable Wooden Tongue Depressor",
+    "category": "Procedure Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Tongue blade",
+      "ENT spatula"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-012",
+    "name": "Disposable Vaginal Speculum (Medium)",
+    "category": "Procedure Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Cusco speculum"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-013",
+    "name": "Disposable Ag/AgCl ECG Electrodes",
+    "category": "Procedure Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "ECG leads",
+      "Chest electrodes"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-014",
+    "name": "Ultrasound / ECG Conductive Gel 250ml",
+    "category": "Procedure Supplies",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "USG gel",
+      "Cardio gel"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "PRC-015",
+    "name": "IV Cannula Fixator Transparent Dressing",
+    "category": "Procedure Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Tegaderm",
+      "Cannula plaster"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-001",
+    "name": "EDTA K2 Vacutainer Blood Collection Tube 3ml (Purple)",
+    "category": "Lab Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "EDTA tube",
+      "CBC tube",
+      "Purple top"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-002",
+    "name": "Plain Clot Activator Vacutainer Tube 4ml (Red)",
+    "category": "Lab Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Red top tube",
+      "Serum tube"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-003",
+    "name": "Sodium Fluoride Glucose Tube 2ml (Grey)",
+    "category": "Lab Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Fluoride tube",
+      "Sugar tube",
+      "Grey top"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-004",
+    "name": "Blood Glucose Test Strips (50 Strips)",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Glucometer strips",
+      "Accu-Chek"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-005",
+    "name": "Sterile Blood Lancet Needles (100 pcs)",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Finger prick lancet"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-006",
+    "name": "Sterile Urine Specimen Container 50ml Screw-Cap",
+    "category": "Lab Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Urine cup",
+      "Sample bottle"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-007",
+    "name": "Stool Specimen Container with Scoop",
+    "category": "Lab Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Stool cup"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-008",
+    "name": "Glass Microscope Slides (75 x 25mm)",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Lab slides"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-009",
+    "name": "Urine Pregnancy Rapid Test Kit (hCG Card)",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "UPT kit",
+      "Prega News"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-010",
+    "name": "Dengue NS1 + IgG/IgM Combo Rapid Test Kit",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Dengue card test"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-011",
+    "name": "Malaria Pf/Pv Antigen Rapid Test Kit",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Malaria card test"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-012",
+    "name": "Typhoid IgG/IgM Rapid Test Kit",
+    "category": "Lab Supplies",
+    "default_unit": "Box",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Widal rapid",
+      "Typhidot"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-013",
+    "name": "Multi-Parameter Urine Reagent Dipstick (100 Strips)",
+    "category": "Lab Supplies",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Urine dipstick",
+      "Uristix"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-014",
+    "name": "Micropipette Disposable Tips 200ul (Yellow)",
+    "category": "Lab Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Pipette tips"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "LAB-015",
+    "name": "Tourniquet Elastic Quick-Release Strap",
+    "category": "Lab Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Phlebotomy tourniquet"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-001",
+    "name": "Alcohol Hand Rub Sanitizer 500ml Pump Bottle",
+    "category": "General Supplies",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Hand sanitizer",
+      "Sterillium"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-002",
+    "name": "Clinic Surface Disinfectant Concentrate 5 Litre",
+    "category": "General Supplies",
+    "default_unit": "Litre",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Bacillocid",
+      "Surface cleaner"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-003",
+    "name": "Sodium Hypochlorite 5% Disinfectant Solution 5L",
+    "category": "General Supplies",
+    "default_unit": "Litre",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Bleach solution",
+      "Biomedical disinfectant"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-004",
+    "name": "Biohazard Waste Bag Yellow (Medium)",
+    "category": "General Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Yellow BMW bag",
+      "Infectious waste"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-005",
+    "name": "Biohazard Waste Bag Red (Medium)",
+    "category": "General Supplies",
+    "default_unit": "Pack",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Red BMW bag",
+      "Plastic medical waste"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-006",
+    "name": "Puncture-Proof Sharps Disposal Container 2L",
+    "category": "General Supplies",
+    "default_unit": "Piece",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Sharps bin",
+      "Needle burner box"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-007",
+    "name": "Thermal ECG Recording Paper Roll (50mm x 20m)",
+    "category": "General Supplies",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "ECG paper",
+      "Graph roll"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-008",
+    "name": "Disposable Examination Couch Paper Roll",
+    "category": "General Supplies",
+    "default_unit": "Roll",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Bed roll",
+      "Exam table paper"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-009",
+    "name": "Antibacterial Liquid Handwash 500ml",
+    "category": "General Supplies",
+    "default_unit": "Bottle",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Hand soap",
+      "Dettol handwash"
+    ],
+    "is_expiry_controlled": true,
+    "description": null
+  },
+  {
+    "catalogue_code": "GEN-010",
+    "name": "Distilled Water 5 Litre Can",
+    "category": "General Supplies",
+    "default_unit": "Litre",
+    "brand": null,
+    "generic_name": null,
+    "composition": null,
+    "strength": null,
+    "formulation": null,
+    "synonyms": [
+      "Deionized water",
+      "Autoclave water"
+    ],
+    "is_expiry_controlled": false,
+    "description": null
+  }
+]

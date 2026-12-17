@@ -5,7 +5,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Re
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_doctor, require_doctor_owner, resolve_host_tenant
+from app.api.deps import (
+    get_current_doctor,
+    has_inventory_access,
+    require_doctor_owner,
+    resolve_host_tenant,
+)
 from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.config import get_settings
 from app.core.csrf import validate_cookie_csrf
@@ -440,6 +445,7 @@ def get_me(
             user_type="staff",
             staff_id=staff.id,
             can_manage_staff=False,
+            can_manage_inventory=has_inventory_access(current_doctor),
             must_change_password=staff.must_change_password,
             scope=getattr(current_doctor, "_token_scope", "tenant"),
         )
@@ -461,6 +467,7 @@ def get_me(
         user_type="doctor",
         staff_id=None,
         can_manage_staff=True,
+        can_manage_inventory=has_inventory_access(current_doctor),
         must_change_password=False,
         scope=getattr(current_doctor, "_token_scope", "tenant"),
     )
