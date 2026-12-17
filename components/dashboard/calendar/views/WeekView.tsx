@@ -6,6 +6,7 @@ import { CalendarEvent } from "@/lib/api";
 import { WeekDayItem } from "../types";
 import {
   format12Hour,
+  formatCompact12Hour,
   getTimeRowRange,
   doesEventOverlapSlot,
   getDayStatus,
@@ -67,23 +68,31 @@ export default function WeekView({
       <div className="w-full">
         {/* Calendar Legend Bar on Top with Dynamic Schedule/Shift indicators */}
         <div className="p-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            {((workingHoursConfig || DEFAULT_WORKING_HOURS).shifts.filter((s: WorkingHoursShift) => s.enabled)).map(
-              (shift: WorkingHoursShift, idx: number) => {
-                const theme = SHIFT_THEME_PALETTES[idx % SHIFT_THEME_PALETTES.length];
-                return (
-                  <div
-                    key={shift.id || idx}
-                    className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
-                  >
-                    <span className={`w-2 h-2 rounded-full ${theme.indicator} shrink-0`} />
-                    <span className="font-semibold text-[11px]">
-                      {shift.label || `Schedule ${idx + 1}`} ({format12Hour(shift.start)} – {format12Hour(shift.end)})
-                    </span>
-                  </div>
-                );
-              }
-            )}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
+            <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-3 w-full sm:w-auto overflow-x-auto no-scrollbar">
+              {((workingHoursConfig || DEFAULT_WORKING_HOURS).shifts.filter((s: WorkingHoursShift) => s.enabled)).map(
+                (shift: WorkingHoursShift, idx: number) => {
+                  const theme = SHIFT_THEME_PALETTES[idx % SHIFT_THEME_PALETTES.length];
+                  const label = shift.label || `Schedule ${idx + 1}`;
+                  return (
+                    <div
+                      key={shift.id || idx}
+                      className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full border shrink-0 sm:shrink ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
+                    >
+                      <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${theme.indicator} shrink-0`} />
+                      <span className="font-semibold text-[10px] sm:text-[11px] whitespace-nowrap">
+                        <span className="sm:hidden">
+                          {label} ({formatCompact12Hour(shift.start)}–{formatCompact12Hour(shift.end)})
+                        </span>
+                        <span className="hidden sm:inline">
+                          {label} ({format12Hour(shift.start)} – {format12Hour(shift.end)})
+                        </span>
+                      </span>
+                    </div>
+                  );
+                }
+              )}
+            </div>
 
             <div className="h-3 w-px bg-slate-200 mx-1 hidden sm:block" />
 

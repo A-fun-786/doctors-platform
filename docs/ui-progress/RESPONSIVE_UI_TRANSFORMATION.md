@@ -465,3 +465,21 @@ export default function AnyNewFeatureScreen() {
 | **Mobile Bottom Sheet** | Mobile (<768px) | Touch Emulation | Mini calendar and working hours open as swipeable bottom sheets with backdrop blur and `.pb-safe` bottom padding. | ✅ Verified & Tested |
 | **Appointments & Vitals** | Desktop & Mobile | Live E2E API | Patient appointments record full vitals and adhere to double-booking prevention and slot freeing on reschedule/cancellation. | ✅ Verified & Tested |
 | **WCAG 2.1 AA Compliance** | All Viewports | Automated QA | Semantic dialog roles, color-plus-text legends, focus indicators, and touch target minimums (>= 36/44px). | ✅ Verified & Tested |
+
+---
+
+## 📱 18. Mobile Calendar Header, Unified Search/Filter & Compact Shift Legend Redesign
+
+- **`CalendarTab.tsx`**:
+  - Enforces mobile view-mode normalization (`max-width: 767px`): `week` and `month` views automatically fall back to `agenda`.
+  - Lifts `agendaSearchQuery`, `agendaStatusFilter` (`"ALL" | "BOOKED" | "COMPLETED"`), and `agendaStatusCounts` into `CalendarTab` so `CalendarHeader` and `AgendaView` stay synchronized.
+  - Renders a mobile-only `FloatingActionButton` (`md:hidden`) for non-staff-doctors to trigger `openSlotActionModal` ("Slot Action").
+- **`CalendarHeader.tsx`**:
+  - Splits into a dedicated mobile header (`md:hidden`) and desktop header (`hidden md:block`).
+  - Mobile header includes the practitioner selector + compact `MMM d` date pill + Prev/Today/Next controls, a unified `Search patient or phone...` input with status filter dropdown (`All`, `Confirmed`, `Completed` with live counts), and a 2-option `Agenda | Day` segmented view switcher.
+- **`AgendaView.tsx`**:
+  - Accepts controlled `searchQuery`, `onSearchQueryChange`, `statusFilter`, and `onStatusFilterChange` props (with local state fallback) and hides duplicate mobile search/filter controls (`hidden md:flex`) now handled by `CalendarHeader`.
+- **`DayView.tsx`, `WeekView.tsx` & `calendarUtils.ts`**:
+  - Added `formatCompact12Hour()` in `calendarUtils.ts` (`9a`, `1p`, `9:30a`) for compact mobile shift legend pills on `< sm` while preserving `format12Hour()` on `sm+`.
+- **`MobileClinicStatusCapsule.tsx` & `MobileHorizonDayStrip.tsx`**:
+  - Streamlined mobile capsule styling (`bg-brand-50/80`, circular white icon badge, `bg-brand-500` active indicator) and refined `Quick Week Jump` spacing.

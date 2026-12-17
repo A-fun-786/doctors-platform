@@ -9,11 +9,23 @@ export function format12Hour(time24: string): string {
   if (!time24) return "";
   const [hStr, mStr] = time24.split(":");
   let h = parseInt(hStr, 10);
-  const m = mStr || "00";
+  if (Number.isNaN(h) || h < 0 || h > 23) return "";
+  const mNum = mStr !== undefined ? parseInt(mStr, 10) : 0;
+  if (Number.isNaN(mNum) || mNum < 0 || mNum > 59) return "";
+  const m = String(mNum).padStart(2, "0");
   const ampm = h >= 12 ? "PM" : "AM";
   h = h % 12;
   if (h === 0) h = 12;
   return `${h}:${m} ${ampm}`;
+}
+
+/**
+ * Format 24-hour time "HH:MM" to compact 12-hour "hAM/PM" or "h:MMAM/PM" for tight mobile badges.
+ */
+export function formatCompact12Hour(time24: string): string {
+  const full = format12Hour(time24);
+  if (!full) return "";
+  return full.replace(":00 ", " ").replace(/\s+(AM|PM)$/i, "$1");
 }
 
 /**

@@ -2,10 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Toast from "@/components/ui/Toast";
+import { FloatingActionButton } from "@/components/ui/FloatingActionButton";
 import { CalendarTabProps } from "./calendar/types";
 import { useCalendarData } from "./calendar/hooks/useCalendarData";
 import { useCalendarModals } from "./calendar/hooks/useCalendarModals";
-import CalendarHeader from "./calendar/views/CalendarHeader";
+import CalendarHeader, { AgendaStatusFilter } from "./calendar/views/CalendarHeader";
 import WeekView from "./calendar/views/WeekView";
 import DayView from "./calendar/views/DayView";
 import MonthView from "./calendar/views/MonthView";
@@ -59,6 +60,19 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       setPractitionerFilter(doctor.staff_id);
     }
   }, [isStaffDoctor, doctor.staff_id, setPractitionerFilter]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const enforceMobileViewMode = () => {
+      if (mq.matches && (viewMode === "week" || viewMode === "month")) {
+        setViewMode("agenda");
+      }
+    };
+    enforceMobileViewMode();
+    mq.addEventListener("change", enforceMobileViewMode);
+    return () => mq.removeEventListener("change", enforceMobileViewMode);
+  }, [viewMode, setViewMode]);
 
   const [practitioners, setPractitioners] = useState<Practitioner[]>([]);
 
@@ -146,6 +160,24 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   // Mobile bottom sheet toggles for MiniCalendar & WorkingHours
   const [showMobileMiniCal, setShowMobileMiniCal] = useState(false);
   const [showMobileWorkingHours, setShowMobileWorkingHours] = useState(false);
+
+  // Shared Agenda search & status filter state (used by mobile header & AgendaView)
+  const [agendaSearchQuery, setAgendaSearchQuery] = useState("");
+  const [agendaStatusFilter, setAgendaStatusFilter] = useState<AgendaStatusFilter>("ALL");
+
+  const agendaStatusCounts = useMemo(() => {
+    const activeDate = selectedDate || formatDateToYYYYMMDD(new Date());
+    const appointments = getEventsForDate(activeDate).filter(
+      (e) =>
+        e.type === "APPOINTMENT" &&
+        (!practitionerFilter || practitionerFilter === "ALL" || e.staff_id === practitionerFilter)
+    );
+    return {
+      total: appointments.length,
+      booked: appointments.filter((e) => (e.status || "BOOKED").toUpperCase() === "BOOKED").length,
+      completed: appointments.filter((e) => (e.status || "").toUpperCase() === "COMPLETED").length,
+    };
+  }, [selectedDate, getEventsForDate, practitionerFilter]);
 
   // Canonical staff ID for modals when an empty slot or new appointment is triggered
   const effectiveStaffId = useMemo(() => {
@@ -240,6 +272,11 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
           selectedPractitionerId={practitionerFilter}
           onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
           isStaffDoctor={isStaffDoctor}
+          searchQuery={agendaSearchQuery}
+          onSearchQueryChange={setAgendaSearchQuery}
+          statusFilter={agendaStatusFilter}
+          onStatusFilterChange={setAgendaStatusFilter}
+          statusCounts={agendaStatusCounts}
         />
       </div>
 
@@ -277,6 +314,10 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
               practitioners={practitioners}
               selectedPractitionerId={practitionerFilter}
               onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
+              searchQuery={agendaSearchQuery}
+              onSearchQueryChange={setAgendaSearchQuery}
+              statusFilter={agendaStatusFilter}
+              onStatusFilterChange={setAgendaStatusFilter}
             />
           )}
 
@@ -507,6 +548,15 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       <WorkingHoursCard config={workingHoursConfig} />
     </div>
   </MobileBottomSheet>
+
+  {!isStaffDoctor && (
+    <div className="md:hidden">
+      <FloatingActionButton
+        onClick={() => openSlotActionModal(selectedDate, "10:00", "10:30", "booking", effectiveStaffId)}
+        ariaLabel="Slot Action"
+      />
+    </div>
+  )}
     </div >
   );
 }

@@ -12,10 +12,13 @@ import {
   Check,
   X,
   Stethoscope,
+  SlidersHorizontal,
 } from "lucide-react";
 import { CalendarViewMode } from "../types";
 import { Practitioner } from "@/lib/api";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
+
+export type AgendaStatusFilter = "ALL" | "BOOKED" | "COMPLETED";
 
 interface CalendarHeaderProps {
   weekRangeTitle: string;
@@ -31,6 +34,11 @@ interface CalendarHeaderProps {
   selectedDate?: string;
   onSelectDate?: (dateStr: string) => void;
   isStaffDoctor?: boolean;
+  searchQuery?: string;
+  onSearchQueryChange?: (q: string) => void;
+  statusFilter?: AgendaStatusFilter;
+  onStatusFilterChange?: (filter: AgendaStatusFilter) => void;
+  statusCounts?: { total: number; booked: number; completed: number };
 }
 
 function formatDateToYYYYMMDD(d: Date): string {
@@ -61,11 +69,20 @@ export default function CalendarHeader({
   selectedDate = "",
   onSelectDate,
   isStaffDoctor = false,
+  searchQuery = "",
+  onSearchQueryChange,
+  statusFilter = "ALL",
+  onStatusFilterChange,
+  statusCounts = { total: 0, booked: 0, completed: 0 },
 }: CalendarHeaderProps) {
   // Searchable Doctor Selector Dropdown state
   const [isDoctorDropdownOpen, setIsDoctorDropdownOpen] = useState(false);
   const [doctorSearch, setDoctorSearch] = useState("");
   const doctorDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Mobile Status Filter Dropdown state
+  const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
+  const statusDropdownRef = useRef<HTMLDivElement>(null);
 
   // Date Picker Popover state
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
@@ -114,6 +131,12 @@ export default function CalendarHeader({
       ) {
         setIsDatePickerOpen(false);
       }
+      if (
+        statusDropdownRef.current &&
+        !statusDropdownRef.current.contains(target)
+      ) {
+        setIsStatusDropdownOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -125,6 +148,7 @@ export default function CalendarHeader({
       if (e.key === "Escape") {
         setIsDoctorDropdownOpen(false);
         setIsDatePickerOpen(false);
+        setIsStatusDropdownOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -263,8 +287,189 @@ export default function CalendarHeader({
     setPickerMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
   };
 
+  const activeStatusLabel = useMemo(() => {
+    if (statusFilter === "BOOKED") return `Confirmed (${statusCounts.booked})`;
+    if (statusFilter === "COMPLETED") return `Completed (${statusCounts.completed})`;
+    return `All (${statusCounts.total})`;
+  }, [statusFilter, statusCounts]);
+
+  const compactDateLabel = useMemo(() => {
+    const active = selectedDate || todayStr;
+    if (!active) return weekRangeTitle;
+    try {
+      const d = parseYYYYMMDD(active);
+      if (Number.isNaN(d.getTime())) return active;
+      return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    } catch {
+      return active;
+    }
+  }, [selectedDate, todayStr, weekRangeTitle]);
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3 select-none">
+    <>
+      {/* Mobile Header Controls (< md): Practitioner + Date Nav, Agenda Search/Filter, and View Switcher */}
+      <div className="md:hidden space-y-2.5 select-none">
+        {/* Compact Practitioner & Date Navigation Bar */}
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs px-2.5 py-2 flex items-center justify-between gap-2">
+          {isStaffDoctor ? (
+            <div className="flex items-center gap-1.5 bg-brand-50 border border-brand-200/80 rounded-xl px-2.5 py-1.5 min-w-0">
+              <Stethoscope className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+              <span className="text-xs font-bold text-brand-950 truncate">My Bookings</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 min-w-0 max-w-[46%]">
+              <Stethoscope className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+              <select
+                aria-label="Filter by practitioner"
+                value={selectedPractitionerId || "ALL"}
+                onChange={(e) => onPractitionerChange?.(e.target.value)}
+                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none truncate w-full cursor-pointer"
+              >
+                <option value="ALL">
+                  {practitioners.length > 0 ? `All Doctors (${practitioners.length})` : "All Doctors"}
+                </option>
+                {practitioners.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold whitespace-nowrap">
+              {compactDateLabel}
+            </span>
+            <button
+              type="button"
+              onClick={onPrevWeek}
+              aria-label="Previous day"
+              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onToday}
+              className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={onNextWeek}
+              aria-label="Next day"
+              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {viewMode === "agenda" && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs flex items-center h-11 px-3 gap-2">
+          <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange?.(e.target.value)}
+            placeholder="Search patient or phone..."
+            aria-label="Search patient or phone"
+            className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchQueryChange?.("")}
+              className="text-slate-400 hover:text-slate-600 p-0.5 shrink-0 cursor-pointer"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <div className="h-5 w-px bg-slate-200 shrink-0" />
+          <div className="relative shrink-0" ref={statusDropdownRef}>
+            <button
+              type="button"
+              onClick={() => setIsStatusDropdownOpen((prev) => !prev)}
+              aria-expanded={isStatusDropdownOpen}
+              aria-haspopup="listbox"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-800 pl-1 py-1 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+              <span>{activeStatusLabel}</span>
+            </button>
+            {isStatusDropdownOpen && (
+              <div
+                className="absolute right-0 top-full mt-2 w-44 bg-white rounded-xl border border-slate-200 shadow-xl z-50 py-1"
+                role="listbox"
+                aria-label="Filter appointments by status"
+              >
+                {(
+                  [
+                    { id: "ALL" as const, label: `All (${statusCounts.total})` },
+                    { id: "BOOKED" as const, label: `Confirmed (${statusCounts.booked})` },
+                    { id: "COMPLETED" as const, label: `Completed (${statusCounts.completed})` },
+                  ]
+                ).map((opt) => {
+                  const selected = statusFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        onStatusFilterChange?.(opt.id);
+                        setIsStatusDropdownOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                        selected
+                          ? "bg-brand-50 text-brand-700 font-bold"
+                          : "text-slate-700 hover:bg-slate-50 font-medium"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {selected && <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+        )}
+
+        <div
+          className="grid grid-cols-2 p-1 bg-slate-100 border border-slate-200/80 rounded-xl shadow-2xs"
+          role="group"
+          aria-label="Calendar view switcher"
+        >
+          {(["agenda", "day"] as const).map((mode) => {
+            const label = mode.charAt(0).toUpperCase() + mode.slice(1);
+            const active = viewMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onViewModeChange(mode)}
+                aria-pressed={active}
+                className={`py-1.5 text-xs rounded-lg transition-all text-center cursor-pointer ${
+                  active
+                    ? "bg-white text-brand-700 shadow-xs font-bold"
+                    : "text-slate-600 hover:text-slate-900 font-semibold"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Desktop Header Bar (md+) */}
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3 select-none">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
         {/* Left Section: Doctor Selector & Date Navigation (Fixed single line, no row break) */}
         <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap shrink-0">
@@ -653,6 +858,7 @@ export default function CalendarHeader({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

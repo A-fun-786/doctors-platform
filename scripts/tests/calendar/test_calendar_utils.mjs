@@ -59,6 +59,7 @@ const utils = await import(encodedUri);
 
 const {
   format12Hour,
+  formatCompact12Hour,
   timeToMinutes,
   minutesToTime24,
   addMinutesToTime,
@@ -89,6 +90,7 @@ describe("Dead Code Removal & Export Integrity", () => {
   test("All 8 active calendar utilities are exported as functions", () => {
     const expectedFns = [
       format12Hour,
+      formatCompact12Hour,
       timeToMinutes,
       minutesToTime24,
       addMinutesToTime,
@@ -499,6 +501,29 @@ describe("Dynamic Day Status (Open, Closed, Holiday) Verification", () => {
       true,
       "DayView must render non-clickable disabled slots on closed days"
     );
+  });
+});
+
+// ============================================================================
+// SUITE 9: format12Hour & formatCompact12Hour Robustness
+// ============================================================================
+describe("format12Hour & formatCompact12Hour Robustness", () => {
+  test("format12Hour rejects malformed or out-of-range inputs cleanly", () => {
+    assert.strictEqual(format12Hour(""), "");
+    assert.strictEqual(format12Hour("invalid"), "");
+    assert.strictEqual(format12Hour("25:00"), "");
+    assert.strictEqual(format12Hour("10:75"), "");
+    assert.strictEqual(format12Hour("09:05"), "9:05 AM");
+  });
+
+  test("formatCompact12Hour formats on-the-hour, half-hour, noon, midnight, and invalid inputs", () => {
+    assert.strictEqual(formatCompact12Hour("09:00"), "9AM");
+    assert.strictEqual(formatCompact12Hour("09:30"), "9:30AM");
+    assert.strictEqual(formatCompact12Hour("00:00"), "12AM");
+    assert.strictEqual(formatCompact12Hour("12:00"), "12PM");
+    assert.strictEqual(formatCompact12Hour("17:30"), "5:30PM");
+    assert.strictEqual(formatCompact12Hour(""), "");
+    assert.strictEqual(formatCompact12Hour("bad"), "");
   });
 });
 

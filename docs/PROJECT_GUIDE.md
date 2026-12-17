@@ -549,6 +549,7 @@ export default function Home() {
 - Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`MobileTopBar` on non-overview mobile tabs, `ClinicHeaderBrand` + `ProfileDropdownMenu` + collapsible sidebar + mobile slide-out drawer) and 6 tabs:
   - `overview`: `OverviewTab` (welcome banner, `Today's Snapshot` KPIs via `MobileCarousel` on mobile / 3-col grid on `md+`, `Today's Appointments`, quick actions)
   - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
+  - `CalendarTab` (`components/dashboard/CalendarTab.tsx`) coordinates `CalendarHeader` (dedicated mobile header with practitioner selector, `MMM d` date pill, unified patient/phone search + status filter dropdown, and `Agenda | Day` segmented switcher; full desktop header on `md+`), `AgendaView` (synced search/status filters, mobile duplicate controls hidden), `DayView` & `WeekView` (responsive compact shift legend pills via `formatCompact12Hour`), `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, mobile bottom sheets, and mobile-only `FloatingActionButton` for quick slot actions. On mobile (`max-width: 767px`), `week` and `month` views automatically normalize to `agenda`.
 - Enforces owner/staff RBAC boundaries (e.g., blocking non-owner staff from `settings` and `android` tabs).
 
 ---
@@ -1180,7 +1181,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Dashboard APK Builder UI** | [`AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) | Build trigger button, progress bar, terminal log console, APK download section |
 | **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and working hours (`WorkingHoursSection`, `WorkingHoursForm`) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
-| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `DayView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, and `calendarUtils` per-day shift helpers |
+| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (mobile/desktop headers, search & status filter), `AgendaView`, `DayView`, `WeekView`, `MonthView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, `calendarUtils` (`formatCompact12Hour`) |
 | **Buffered Image Upload & Picker** | [`ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database

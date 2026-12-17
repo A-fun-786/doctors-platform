@@ -19,7 +19,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 
 | Directory / Document | Scope |
 | :--- | :--- |
-| [`docs/feature/appointment/`](./feature/appointment/) | Appointment concurrency, slot capacity, schedule engine, calendar UI (`APPOINTMENT_SYSTEM.md`, `CALENDAR_UI_DOCUMENTATION.md`). |
+| [`docs/feature/appointment/`](./feature/appointment/) | Appointment concurrency, slot capacity, schedule engine, calendar UI (`APPOINTMENT_SYSTEM.md`, `appointment_system_calender_ui.md`). |
 | [`docs/feature/staff management/`](./feature/staff%20management/) | Staff roster architecture, domain-qualified User IDs, RBAC, and authentication (`STAFF_MANAGEMENT_ARCHITECTURE.md`). |
 | [`docs/feature/subdomain/`](./feature/subdomain/) | Multi-tenant clinic subdomain routing and workspace PRD (`PRD_CLINIC_SUBDOMAINS.md`, `clinic_subdomains_progress.md`). |
 | [`docs/feature/email/`](./feature/email/) | Email registration, verification tokens, and password reset flows. |

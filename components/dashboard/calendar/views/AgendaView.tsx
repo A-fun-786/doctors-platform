@@ -11,7 +11,7 @@ import {
   Plus,
 } from "lucide-react";
 import { CalendarEvent, Practitioner } from "@/lib/api";
-import { format12Hour } from "../calendarUtils";
+import { format12Hour, parseYYYYMMDD } from "../calendarUtils";
 import { WeekDayItem } from "../types";
 
 interface AgendaViewProps {
@@ -25,6 +25,10 @@ interface AgendaViewProps {
   selectedPractitionerId?: string | null;
   onPractitionerChange?: (staffId: string | null) => void;
   onCompleteAppointment?: (appointmentId: string) => Promise<void> | void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+  statusFilter?: "ALL" | "BOOKED" | "COMPLETED";
+  onStatusFilterChange?: (filter: "ALL" | "BOOKED" | "COMPLETED") => void;
 }
 
 type StatusFilter = "ALL" | "BOOKED" | "COMPLETED";
@@ -37,9 +41,18 @@ export default function AgendaView({
   onEventClick,
   onBookAppointment,
   selectedPractitionerId = null,
+  searchQuery: controlledSearchQuery,
+  onSearchQueryChange,
+  statusFilter: controlledStatusFilter,
+  onStatusFilterChange,
 }: AgendaViewProps) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [internalSearchQuery, setInternalSearchQuery] = useState("");
+  const [internalStatusFilter, setInternalStatusFilter] = useState<StatusFilter>("ALL");
+
+  const searchQuery = controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
+  const setSearchQuery = onSearchQueryChange ?? setInternalSearchQuery;
+  const statusFilter = controlledStatusFilter !== undefined ? controlledStatusFilter : internalStatusFilter;
+  const setStatusFilter = onStatusFilterChange ?? setInternalStatusFilter;
 
   const todayStr = useMemo(() => {
     const now = new Date();
@@ -55,17 +68,19 @@ export default function AgendaView({
     const evs = getEventsForDate(activeDate);
     const raw = evs.map((e) => ({ date: activeDate, event: e }));
 
-    // Filter to real appointments only (exclude LEAVE, HOLIDAY, BLOCKED from agenda list)
-    return raw.filter((item) => item.event.type === "APPOINTMENT");
-  }, [selectedDate, todayStr, getEventsForDate]);
+    // Filter to real appointments for the active practitioner (exclude LEAVE, HOLIDAY, BLOCKED)
+    return raw.filter((item) => {
+      if (item.event.type !== "APPOINTMENT") return false;
+      if (selectedPractitionerId && selectedPractitionerId !== "ALL") {
+        return item.event.staff_id === selectedPractitionerId;
+      }
+      return true;
+    });
+  }, [selectedDate, todayStr, getEventsForDate, selectedPractitionerId]);
 
-  // Apply filters (search, status, practitioner)
+  // Apply filters (search, status)
   const filteredEvents = useMemo(() => {
     return relevantEvents.filter(({ event }) => {
-      // Practitioner filter
-      if (selectedPractitionerId && selectedPractitionerId !== "ALL") {
-        if (event.staff_id !== selectedPractitionerId) return false;
-      }
 
       // Status filter
       if (statusFilter !== "ALL") {
@@ -87,7 +102,7 @@ export default function AgendaView({
 
       return true;
     });
-  }, [relevantEvents, selectedPractitionerId, statusFilter, searchQuery]);
+  }, [relevantEvents, statusFilter, searchQuery]);
 
   // Sort chronologically by start_time
   const sortedEvents = useMemo(() => {
@@ -105,10 +120,31 @@ export default function AgendaView({
     (i) => (i.event.status || "").toUpperCase() === "COMPLETED"
   ).length;
 
+  const formattedSelectedDate = useMemo(() => {
+    const active = selectedDate || todayStr;
+    try {
+      const d = parseYYYYMMDD(active);
+      if (Number.isNaN(d.getTime())) return active;
+      return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    } catch {
+      return active;
+    }
+  }, [selectedDate, todayStr]);
+
   return (
     <div className="w-full bg-white select-none">
-      {/* Streamlined Clinic Filter Toolbar (Second Row: Status tabs & Search) */}
-      <div className="p-3 sm:p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+      {/* Mobile Card Header (< md): APPOINTMENTS + results count */}
+      <div className="md:hidden flex items-center justify-between px-4 py-3 border-b border-slate-100">
+        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          Appointments
+        </span>
+        <span className="text-xs font-medium text-slate-500">
+          {sortedEvents.length} {sortedEvents.length === 1 ? "result" : "results"}
+        </span>
+      </div>
+
+      {/* Streamlined Clinic Filter Toolbar (Desktop md+: Status tabs & Search) */}
+      <div className="hidden md:flex p-3 sm:p-4 border-b border-slate-200 bg-slate-50/70 flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         {/* Left: Status Filter Tabs */}
         <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-xl shadow-2xs shrink-0">
           <button
@@ -127,7 +163,7 @@ export default function AgendaView({
             onClick={() => setStatusFilter("BOOKED")}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
               statusFilter === "BOOKED"
-                ? "bg-emerald-50 text-emerald-700 font-bold border border-emerald-200/80"
+                ? "bg-brand-50 text-brand-700 font-bold border border-brand-200/80"
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
             }`}
           >
@@ -176,27 +212,37 @@ export default function AgendaView({
 
       {/* Appointment Table (Strictly No Horizontal Scrolling) */}
       {sortedEvents.length === 0 ? (
-        <div className="py-16 px-4 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+        <div className="py-12 md:py-16 px-4 text-center space-y-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-600 mx-auto flex items-center justify-center">
             <CalendarCheck className="w-6 h-6" />
           </div>
           <div className="space-y-1">
-            <h4 className="text-sm font-bold text-slate-800">No appointments found</h4>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <h4 className="text-sm font-bold text-slate-900">No appointments found</h4>
+            <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
               {searchQuery
                 ? `No patients match "${searchQuery}". Try adjusting your search query.`
-                : "No patient visits scheduled for this date. Click below to book an appointment."}
+                : `No visits scheduled for ${formattedSelectedDate}. Tap + to book a patient slot.`}
             </p>
           </div>
           {onBookAppointment && (
-            <button
-              type="button"
-              onClick={onBookAppointment}
-              className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Book Appointment</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onBookAppointment}
+                className="md:hidden inline-flex items-center gap-1.5 px-5 py-2.5 bg-white hover:bg-brand-50 text-brand-700 border border-brand-500/60 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Book appointment</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBookAppointment}
+                className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Book Appointment</span>
+              </button>
+            </>
           )}
         </div>
       ) : (
