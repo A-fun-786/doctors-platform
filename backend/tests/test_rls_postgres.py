@@ -1,6 +1,7 @@
 """PostgreSQL 16 Row-Level Security (RLS) isolation and full API lifecycle verification suite."""
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 import os
 from pathlib import Path
 import subprocess
@@ -47,6 +48,12 @@ from app.models.audit_event import AuditEvent
 from app.models.base import Base
 from app.models.doctor import Doctor
 from app.models.idempotency import IdempotencyRecord
+from app.models.inventory import (
+    InventoryBatch,
+    InventoryCatalogueItem,
+    InventoryItem,
+    InventoryTransaction,
+)
 from app.models.refresh_token import RefreshToken
 from app.models.schedule import Schedule
 from app.models.staff import StaffMember
@@ -70,6 +77,9 @@ RLS_PROTECTED_MODELS = (
     Schedule,
     IdempotencyRecord,
     AuditEvent,
+    InventoryItem,
+    InventoryBatch,
+    InventoryTransaction,
 )
 RLS_PROTECTED_TABLES = {m.__tablename__: m.__name__ for m in RLS_PROTECTED_MODELS}
 
@@ -133,6 +143,15 @@ def _cleanup_seeded_tenants(
     """Remove seeded test rows in FK-safe order (appointments.staff_id is ON DELETE RESTRICT)."""
     cleanup_db = AdminSession()
     try:
+        cleanup_db.query(InventoryTransaction).filter(
+            InventoryTransaction.doctor_id.in_(doctor_ids)
+        ).delete(synchronize_session=False)
+        cleanup_db.query(InventoryBatch).filter(
+            InventoryBatch.doctor_id.in_(doctor_ids)
+        ).delete(synchronize_session=False)
+        cleanup_db.query(InventoryItem).filter(
+            InventoryItem.doctor_id.in_(doctor_ids)
+        ).delete(synchronize_session=False)
         cleanup_db.query(Appointment).filter(Appointment.doctor_id.in_(doctor_ids)).delete(
             synchronize_session=False
         )
@@ -506,6 +525,10 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
     ten_b_id = uuid.uuid4()
     staff_a_id = uuid.uuid4()
     staff_b_id = uuid.uuid4()
+    item_a_id = uuid.uuid4()
+    item_b_id = uuid.uuid4()
+    batch_a_id = uuid.uuid4()
+    batch_b_id = uuid.uuid4()
     now = datetime.now(timezone.utc)
 
     # Seed two tenants via owner/admin connection
@@ -554,6 +577,76 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
             IdempotencyRecord(doctor_id=doc_b_id, tenant_id=ten_b_id, endpoint="/book", idempotency_key=f"k-{ten_b_id.hex}", request_hash="b" * 64, status_code=201, response_body={}, expires_at=now + timedelta(hours=1)),
             AuditEvent(tenant_id=ten_a_id, actor_type="doctor", actor_id=doc_a_id, action="old_evt", created_at=now - timedelta(days=400)),
             AuditEvent(tenant_id=ten_b_id, actor_type="doctor", actor_id=doc_b_id, action="old_evt", created_at=now - timedelta(days=400)),
+            InventoryItem(
+                id=item_a_id,
+                doctor_id=doc_a_id,
+                tenant_id=ten_a_id,
+                name="Paracetamol 500mg",
+                category="Medicines",
+                unit="Strip",
+                min_stock_threshold=Decimal("5.000"),
+                is_expiry_controlled=True,
+                is_active=True,
+            ),
+            InventoryItem(
+                id=item_b_id,
+                doctor_id=doc_b_id,
+                tenant_id=ten_b_id,
+                name="Amoxicillin 500mg",
+                category="Medicines",
+                unit="Strip",
+                min_stock_threshold=Decimal("5.000"),
+                is_expiry_controlled=True,
+                is_active=True,
+            ),
+            InventoryBatch(
+                id=batch_a_id,
+                doctor_id=doc_a_id,
+                tenant_id=ten_a_id,
+                item_id=item_a_id,
+                batch_number="BATCH-A1",
+                expiry_date=date(2027, 12, 31),
+                purchase_price_paise=2500,
+                initial_quantity=Decimal("10.000"),
+                remaining_quantity=Decimal("10.000"),
+            ),
+            InventoryBatch(
+                id=batch_b_id,
+                doctor_id=doc_b_id,
+                tenant_id=ten_b_id,
+                item_id=item_b_id,
+                batch_number="BATCH-B1",
+                expiry_date=date(2027, 12, 31),
+                purchase_price_paise=3500,
+                initial_quantity=Decimal("10.000"),
+                remaining_quantity=Decimal("10.000"),
+            ),
+            InventoryTransaction(
+                doctor_id=doc_a_id,
+                tenant_id=ten_a_id,
+                item_id=item_a_id,
+                batch_id=batch_a_id,
+                transaction_type="OPENING_STOCK",
+                quantity_delta=Decimal("10.000"),
+                balance_after_batch=Decimal("10.000"),
+                unit_price_paise=2500,
+                performed_by_type="doctor",
+                performed_by_id=doc_a_id,
+                performed_by_name="Dr A",
+            ),
+            InventoryTransaction(
+                doctor_id=doc_b_id,
+                tenant_id=ten_b_id,
+                item_id=item_b_id,
+                batch_id=batch_b_id,
+                transaction_type="OPENING_STOCK",
+                quantity_delta=Decimal("10.000"),
+                balance_after_batch=Decimal("10.000"),
+                unit_price_paise=3500,
+                performed_by_type="doctor",
+                performed_by_id=doc_b_id,
+                performed_by_name="Dr B",
+            ),
             RefreshToken(user_id=doc_a_id, tenant_id=ten_a_id, scope="owner_portal", user_type="doctor", token_hash=uuid.uuid4().hex * 2, family_id=uuid.uuid4(), token_version=1, expires_at=now + timedelta(days=7)),
             EmailVerificationToken(doctor_id=doc_a_id, tenant_id=ten_a_id, token_hash=uuid.uuid4().hex * 2, purpose="email_verification", expires_at=now + timedelta(minutes=15)),
         ])
@@ -561,7 +654,16 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
     finally:
         admin_db.close()
 
-    rls_tables = ("staff_members", "appointments", "schedules", "idempotency_records", "audit_events")
+    rls_tables = (
+        "staff_members",
+        "appointments",
+        "schedules",
+        "idempotency_records",
+        "audit_events",
+        "inventory_items",
+        "inventory_batches",
+        "inventory_transactions",
+    )
     app_db = AppSession()
     try:
         # 1. Fail-closed: unset or empty string returns 0 rows without raising Postgres errors
@@ -592,6 +694,16 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
                     "VALUES (:id, :tid, 'system', 'cross_tenant_probe')"
                 ),
                 {"id": str(uuid.uuid4()), "tid": str(ten_b_id)},
+            )
+        app_db.rollback()
+        set_db_tenant_context(app_db, ten_a_id)
+        with pytest.raises(DBAPIError):
+            app_db.execute(
+                text(
+                    "INSERT INTO inventory_items (id, doctor_id, tenant_id, name, category, unit) "
+                    "VALUES (:id, :did, :tid, 'Cross Tenant Probe', 'Medicines', 'Strip')"
+                ),
+                {"id": str(uuid.uuid4()), "did": str(doc_b_id), "tid": str(ten_b_id)},
             )
         app_db.rollback()
 
@@ -1790,3 +1902,91 @@ def test_rls_api_lifecycle_local_simulated_rls_parity(tmp_path, monkeypatch):
             monkeypatch,
             simulate_lock_via_update_hook=True,
         )
+
+
+def test_inventory_models_enforced_in_simulated_rls_parity(tmp_path, monkeypatch):
+    """
+    Verify inventory_items, inventory_batches, and inventory_transactions fail closed
+    without active tenant context while global inventory_catalogue_items remains readable.
+    """
+    with _sqlite_rls_parity_testclient(tmp_path, monkeypatch) as (_client, SessionFactory):
+        doc_id = uuid.uuid4()
+        tenant_id = uuid.uuid4()
+        item_id = uuid.uuid4()
+        batch_id = uuid.uuid4()
+
+        seed_db = SessionFactory()
+        try:
+            seed_db.add(Doctor(id=doc_id, email="inv-rls@clinic.com", full_name="Dr Inv", auth_provider="email", is_active=True))
+            seed_db.flush()
+            seed_db.add(Tenant(id=tenant_id, doctor_id=doc_id, slug="inv-rls", status="active"))
+            seed_db.flush()
+            seed_db.add(
+                InventoryCatalogueItem(
+                    catalogue_code="SIM-001",
+                    name="Simulated Catalogue Med",
+                    category="Medicines",
+                    default_unit="Strip",
+                    search_text="simulated catalogue med",
+                )
+            )
+            seed_db.add(
+                InventoryItem(
+                    id=item_id,
+                    doctor_id=doc_id,
+                    tenant_id=tenant_id,
+                    name="Clinic Item",
+                    category="Medicines",
+                    unit="Strip",
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                InventoryBatch(
+                    id=batch_id,
+                    doctor_id=doc_id,
+                    tenant_id=tenant_id,
+                    item_id=item_id,
+                    initial_quantity=Decimal("5.000"),
+                    remaining_quantity=Decimal("5.000"),
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                InventoryTransaction(
+                    doctor_id=doc_id,
+                    tenant_id=tenant_id,
+                    item_id=item_id,
+                    batch_id=batch_id,
+                    transaction_type="OPENING_STOCK",
+                    quantity_delta=Decimal("5.000"),
+                    balance_after_batch=Decimal("5.000"),
+                    performed_by_type="doctor",
+                    performed_by_id=doc_id,
+                    performed_by_name="Dr Inv",
+                )
+            )
+            seed_db.commit()
+        finally:
+            seed_db.close()
+
+        guarded_db = SessionFactory()
+        guarded_db.info["_sim_rls_enabled"] = True
+        guarded_db.info["_sim_rls_tid"] = None
+        guarded_db.info["_sim_rls_in_refresh"] = False
+        try:
+            # Global catalogue table stays readable outside tenant RLS
+            assert len(guarded_db.query(InventoryCatalogueItem).all()) == 1
+
+            # Tenant-scoped inventory tables fail closed when _sim_rls_tid is None
+            for model in (InventoryItem, InventoryBatch, InventoryTransaction):
+                with pytest.raises(AssertionError, match="Simulated RLS violation"):
+                    guarded_db.query(model).all()
+
+            # Binding tenant context unlocks queries
+            db_mod.set_db_tenant_context(guarded_db, tenant_id)
+            assert len(guarded_db.query(InventoryItem).all()) == 1
+            assert len(guarded_db.query(InventoryBatch).all()) == 1
+            assert len(guarded_db.query(InventoryTransaction).all()) == 1
+        finally:
+            guarded_db.close()

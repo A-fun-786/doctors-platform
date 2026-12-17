@@ -37,6 +37,9 @@ RLS_TENANT_TABLES = (
     "schedules",
     "idempotency_records",
     "audit_events",
+    "inventory_items",
+    "inventory_batches",
+    "inventory_transactions",
 )
 
 RLS_HELPER_FUNCTIONS = (
@@ -279,7 +282,8 @@ def verify_rls_setup(conn: Any, *, role: str) -> list[str]:
         "FROM pg_class AS c "
         "JOIN pg_namespace AS n ON n.oid = c.relnamespace "
         "WHERE n.nspname = 'public' "
-        "AND c.relname IN ('staff_members', 'appointments', 'schedules', 'idempotency_records', 'audit_events')"
+        "AND c.relname = ANY(%s)",
+        (list(RLS_TENANT_TABLES),),
     ).fetchall()
     table_map = {str(r[0]): (bool(r[1]), bool(r[2])) for r in table_rows}
     for tbl in RLS_TENANT_TABLES:
@@ -293,7 +297,7 @@ def verify_rls_setup(conn: Any, *, role: str) -> list[str]:
             errors.append(
                 f"Table 'public.{tbl}' does not enforce FORCE ROW LEVEL SECURITY "
                 f"(relrowsecurity={rls_enabled}, relforcerowsecurity={rls_forced}; "
-                "apply migration 030_enable_postgres_rls)."
+                "apply migrations 030_enable_postgres_rls / 032_inventory_management)."
             )
 
     if role_exists:

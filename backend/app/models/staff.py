@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Uuid,
     and_,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -115,6 +116,12 @@ class StaffMember(Base, TimestampMixin):
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    can_manage_inventory: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
 
     # Doctor relationship
     doctor: Mapped["Doctor"] = relationship("Doctor")

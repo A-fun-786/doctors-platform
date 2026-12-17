@@ -1,3 +1,3 @@
 # Feature Issues: use this plan /Users/mdaffanahmed/.gemini/ant...
 
-_No open issues._
+- [DEFERRED] [LOW] `[feat:use-this-plan-users-mdaffanahmed-gem:73050826]` (Phase 1): seed_global_catalogue accumulates int(result.rowcount or 0) without clamping negative driver rowcount (-1) to 0, though psycopg and sqlite return >= 0 for INSERT.
