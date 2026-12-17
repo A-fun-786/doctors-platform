@@ -104,6 +104,10 @@ export const INVENTORY_TRANSACTION_LABELS: Record<
     label: "Stock Received",
     badgeClassName: "bg-brand-50 text-brand-700 border-brand-200",
   },
+  STOCK_DISPATCHED: {
+    label: "Dispatched",
+    badgeClassName: "bg-rose-50 text-rose-700 border-rose-200",
+  },
   STOCK_ADJUSTMENT: {
     label: "Stock Adjustment",
     badgeClassName: "bg-slate-100 text-slate-700 border-slate-200",

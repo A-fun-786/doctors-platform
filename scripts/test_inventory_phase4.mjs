@@ -114,6 +114,7 @@ function loadTsx(relPath, extraMocks = {}) {
 }
 
 const constantsMod = loadTsx("components/dashboard/inventory/inventoryConstants.ts");
+const dispatchUtilsMod = loadTsx("components/dashboard/inventory/inventoryDispatchUtils.ts");
 const summaryBarMod = loadTsx("components/dashboard/inventory/InventorySummaryBar.tsx");
 const itemsTableMod = loadTsx("components/dashboard/inventory/InventoryItemsTable.tsx");
 const addItemModalMod = loadTsx("components/dashboard/inventory/AddItemModal.tsx");
@@ -1047,6 +1048,7 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
 
   const inventoryFiles = [
     "components/dashboard/inventory/inventoryConstants.ts",
+    "components/dashboard/inventory/inventoryDispatchUtils.ts",
     "components/dashboard/inventory/InventorySummaryBar.tsx",
     "components/dashboard/inventory/InventoryItemsTable.tsx",
     "components/dashboard/inventory/AddItemModal.tsx",
@@ -1076,6 +1078,515 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
     assert.equal(brandRe.test(src), false, `${rel} contains hardcoded brand string`);
     assert.equal(/console\.(log|warn)/.test(src), false, `${rel} must use logger instead of console.log/warn`);
     assert.ok(ssotScript.includes(rel), `${rel} must be registered in scripts/test_subdomain_config_ssot.mjs`);
+  }
+});
+
+function loadApiModuleForMockTests() {
+  const apiSource = fs.readFileSync(path.join(root, "lib/api.ts"), "utf8");
+  const mod = { exports: {} };
+  const fakeBrand = {
+    BRAND_CONFIG: {
+      storage: { authTokenKey: "test_auth_token", legacyAuthTokenKey: "doctor_token" },
+      assets: { emblem: "/emblem.png", logo: "/logo.png" },
+    },
+  };
+  const sandboxRequire = (id) => {
+    if (id === "./logger") return { logger: fakeLogger };
+    if (id === "@/config/brand.config") return fakeBrand;
+    throw new Error(`Unexpected import in lib/api.ts sandbox: ${id}`);
+  };
+  const prevApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  process.env.NEXT_PUBLIC_API_URL = "";
+  try {
+    const fn = new Function("exports", "require", "module", transpileCjs(apiSource));
+    fn(mod.exports, sandboxRequire, mod);
+    return mod.exports;
+  } finally {
+    if (prevApiUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_URL = prevApiUrl;
+    }
+  }
+}
+
+await check("TC-5.1: inventoryConstants & inventoryDispatchUtils configs, line budgets, and SSOT compliance", () => {
+  const labels = constantsMod.INVENTORY_TRANSACTION_LABELS;
+  assert.deepEqual(labels.STOCK_DISPATCHED, {
+    label: "Dispatched",
+    badgeClassName: "bg-rose-50 text-rose-700 border-rose-200",
+  });
+  for (const priorKey of [
+    "OPENING_STOCK",
+    "STOCK_RECEIVED",
+    "STOCK_ADJUSTMENT",
+    "DAMAGED_STOCK",
+    "EXPIRED_STOCK",
+    "STOCK_RETURN",
+  ]) {
+    assert.ok(labels[priorKey]?.label, `Missing prior transaction label ${priorKey}`);
+  }
+
+  assert.deepEqual(
+    dispatchUtilsMod.INVENTORY_WORKSPACE_TABS.map((t) => ({ id: t.id, ownerOnly: t.ownerOnly })),
+    [
+      { id: "dispatch", ownerOnly: false },
+      { id: "intake", ownerOnly: true },
+      { id: "history", ownerOnly: false },
+    ]
+  );
+  assert.deepEqual([...dispatchUtilsMod.DISPATCH_QUICK_QUANTITIES], [1, 2, 5, 10]);
+  assert.deepEqual(
+    dispatchUtilsMod.HISTORY_DIRECTION_FILTERS.map((f) => f.value),
+    ["all", "dispatched", "added", "returns", "adjustments"]
+  );
+  for (const status of ["ACTIVE", "PARTIALLY_REVERSED", "REVERSED"]) {
+    assert.ok(dispatchUtilsMod.REVERSAL_STATUS_META[status]?.label);
+    assert.ok(dispatchUtilsMod.REVERSAL_STATUS_META[status]?.badgeClassName);
+  }
+
+  const constantsLines = fs
+    .readFileSync(path.join(root, "components/dashboard/inventory/inventoryConstants.ts"), "utf8")
+    .split("\n").length;
+  const dispatchUtilsLines = fs
+    .readFileSync(path.join(root, "components/dashboard/inventory/inventoryDispatchUtils.ts"), "utf8")
+    .split("\n").length;
+  assert.ok(constantsLines < 430, `inventoryConstants.ts too long (${constantsLines} lines)`);
+  assert.ok(dispatchUtilsLines < 450, `inventoryDispatchUtils.ts too long (${dispatchUtilsLines} lines)`);
+});
+
+await check("TC-5.2: computeFefoBatchSplits handles FEFO ordering, exclusions, milli-unit precision, and shortage", () => {
+  const mkBatch = (id, overrides) => ({
+    id,
+    item_id: "item-1",
+    batch_number: id.toUpperCase(),
+    expiry_date: null,
+    purchase_price_paise: 1000,
+    supplier: null,
+    invoice_number: null,
+    initial_quantity: "10",
+    remaining_quantity: "1",
+    received_at: "2026-05-01T00:00:00Z",
+    is_expired: false,
+    is_expiring_soon: false,
+    created_at: "2026-05-01T00:00:00Z",
+    updated_at: "2026-05-01T00:00:00Z",
+    ...overrides,
+  });
+
+  const batches = [
+    mkBatch("expired", { is_expired: true, expiry_date: "2026-01-01", remaining_quantity: "5" }),
+    mkBatch("empty", { expiry_date: "2027-01-05", remaining_quantity: "0" }),
+    mkBatch("batch-d", { expiry_date: null, remaining_quantity: "2" }),
+    mkBatch("batch-c", { expiry_date: "2027-02-01", received_at: "2026-05-05T00:00:00Z", remaining_quantity: "1.2" }),
+    mkBatch("batch-b", { expiry_date: "2027-02-01", received_at: "2026-05-02T00:00:00Z", remaining_quantity: "0.5" }),
+    mkBatch("batch-a", { expiry_date: "2027-01-10", remaining_quantity: "0.75" }),
+  ];
+
+  // (a) Single batch
+  const single = dispatchUtilsMod.computeFefoBatchSplits(batches, 0.5);
+  assert.equal(single.splits.length, 1);
+  assert.equal(single.splits[0].batchId, "batch-a");
+  assert.equal(single.splits[0].takeQuantity, 0.5);
+  assert.equal(single.totalAllocated, 0.5);
+  assert.equal(single.shortage, 0);
+  assert.equal(single.hasShortage, false);
+
+  // (b) Multi-batch fractional split without IEEE-754 float drift
+  const multi = dispatchUtilsMod.computeFefoBatchSplits(batches, 1.35);
+  assert.deepEqual(
+    multi.splits.map((s) => ({ id: s.batchId, take: s.takeQuantity })),
+    [
+      { id: "batch-a", take: 0.75 },
+      { id: "batch-b", take: 0.5 },
+      { id: "batch-c", take: 0.1 },
+    ]
+  );
+  assert.equal(multi.totalAllocated, 1.35);
+  assert.equal(multi.shortage, 0);
+  assert.equal(multi.hasShortage, false);
+
+  // (c) Shortage exceeding usable total 4.45
+  const short = dispatchUtilsMod.computeFefoBatchSplits(batches, 5);
+  assert.deepEqual(
+    short.splits.map((s) => ({ id: s.batchId, take: s.takeQuantity })),
+    [
+      { id: "batch-a", take: 0.75 },
+      { id: "batch-b", take: 0.5 },
+      { id: "batch-c", take: 1.2 },
+      { id: "batch-d", take: 2 },
+    ]
+  );
+  assert.equal(short.totalAvailable, 4.45);
+  assert.equal(short.totalAllocated, 4.45);
+  assert.equal(short.shortage, 0.55);
+  assert.equal(short.hasShortage, true);
+});
+
+await check("TC-5.3: computeFefoBatchSplits handles boundary and invalid quantities", () => {
+  const batches = [
+    {
+      id: "batch-a",
+      item_id: "item-1",
+      batch_number: "A",
+      expiry_date: "2027-01-10",
+      purchase_price_paise: 1000,
+      initial_quantity: "5",
+      remaining_quantity: "0.75",
+      received_at: "2026-05-01T00:00:00Z",
+      is_expired: false,
+      is_expiring_soon: false,
+      created_at: "2026-05-01T00:00:00Z",
+      updated_at: "2026-05-01T00:00:00Z",
+    },
+    {
+      id: "batch-b",
+      item_id: "item-1",
+      batch_number: "B",
+      expiry_date: null,
+      purchase_price_paise: 1000,
+      initial_quantity: "5",
+      remaining_quantity: "3.7",
+      received_at: "2026-05-02T00:00:00Z",
+      is_expired: false,
+      is_expiring_soon: false,
+      created_at: "2026-05-02T00:00:00Z",
+      updated_at: "2026-05-02T00:00:00Z",
+    },
+  ];
+
+  for (const invalidQty of [0, -2, Number.NaN]) {
+    const res = dispatchUtilsMod.computeFefoBatchSplits(batches, invalidQty);
+    assert.deepEqual(res.splits, []);
+    assert.equal(res.totalAllocated, 0);
+    assert.equal(res.shortage, 0);
+    assert.equal(res.hasShortage, false);
+  }
+
+  const minUnit = dispatchUtilsMod.computeFefoBatchSplits(batches, 0.001);
+  assert.equal(minUnit.splits.length, 1);
+  assert.equal(minUnit.splits[0].takeQuantity, 0.001);
+  assert.equal(minUnit.splits[0].remainingAfter, 0.749);
+  assert.equal(minUnit.shortage, 0);
+
+  const exact = dispatchUtilsMod.computeFefoBatchSplits(batches, "4.45");
+  assert.equal(exact.totalAllocated, 4.45);
+  assert.equal(exact.shortage, 0);
+  assert.equal(exact.hasShortage, false);
+
+  const emptyRes = dispatchUtilsMod.computeFefoBatchSplits(
+    [{ ...batches[0], is_expired: true }],
+    1
+  );
+  assert.deepEqual(emptyRes.splits, []);
+  assert.equal(emptyRes.totalAvailable, 0);
+  assert.equal(emptyRes.totalAllocated, 0);
+  assert.equal(emptyRes.shortage, 1);
+  assert.equal(emptyRes.hasShortage, true);
+});
+
+await check("TC-5.4: groupTransactionsByDispatch groups dispatch batches, summarizes reversals, and keeps legacy null rows standalone", () => {
+  const mkTx = (id, overrides) => ({
+    id,
+    item_id: "item-1",
+    item_name: "Paracetamol",
+    item_unit: "Strip",
+    batch_id: "batch-1",
+    batch_number: "B-1",
+    expiry_date: "2027-01-10",
+    transaction_type: "STOCK_DISPATCHED",
+    quantity_delta: "-1",
+    balance_after_batch: "0",
+    unit_price_paise: 1000,
+    reason: null,
+    reference_number: null,
+    dispatch_group_id: null,
+    parent_transaction_id: null,
+    performed_by_type: "staff",
+    performed_by_id: "staff-1",
+    performed_by_name: "Asha",
+    performed_by_role: "Pharmacist",
+    reversed_quantity: "0",
+    net_quantity_delta: "-1",
+    reversal_status: "ACTIVE",
+    child_reversal_ids: [],
+    created_at: "2026-05-10T10:00:00Z",
+    ...overrides,
+  });
+
+  const txs = [
+    mkTx("tx-g1-a", {
+      dispatch_group_id: "g1",
+      quantity_delta: "-10",
+      reversed_quantity: "4",
+      net_quantity_delta: "-6",
+      reversal_status: "PARTIALLY_REVERSED",
+      reference_number: "RX-101",
+      reason: "OPD Dispense",
+      created_at: "2026-05-10T12:00:00Z",
+    }),
+    mkTx("tx-g1-b", {
+      dispatch_group_id: "g1",
+      quantity_delta: "-5",
+      reversed_quantity: "5",
+      net_quantity_delta: "0",
+      reversal_status: "REVERSED",
+      reference_number: "RX-101",
+      reason: "OPD Dispense",
+      created_at: "2026-05-10T12:00:00Z",
+    }),
+    mkTx("tx-legacy-rec", {
+      transaction_type: "STOCK_RECEIVED",
+      quantity_delta: "20",
+      dispatch_group_id: null,
+      reversal_status: null,
+      net_quantity_delta: null,
+      created_at: "2026-05-10T11:00:00Z",
+    }),
+    mkTx("tx-legacy-adj", {
+      transaction_type: "STOCK_ADJUSTMENT",
+      quantity_delta: "-2",
+      dispatch_group_id: null,
+      reversal_status: null,
+      net_quantity_delta: null,
+      created_at: "2026-05-10T10:30:00Z",
+    }),
+    mkTx("tx-legacy-ret", {
+      transaction_type: "STOCK_RETURN",
+      quantity_delta: "4",
+      dispatch_group_id: null,
+      parent_transaction_id: "tx-g1-a",
+      reversal_status: null,
+      net_quantity_delta: null,
+      created_at: "2026-05-10T10:15:00Z",
+    }),
+    mkTx("tx-g2-a", {
+      dispatch_group_id: "g2",
+      quantity_delta: "-3",
+      reversed_quantity: "0",
+      net_quantity_delta: "-3",
+      reversal_status: "ACTIVE",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-05-10T09:00:00Z",
+    }),
+  ];
+
+  const grouped = dispatchUtilsMod.groupTransactionsByDispatch(txs);
+  assert.equal(grouped.length, 5);
+  assert.deepEqual(
+    grouped.map((e) => e.kind),
+    ["group", "standalone", "standalone", "standalone", "group"]
+  );
+
+  const g1 = grouped[0];
+  assert.equal(g1.dispatchGroupId, "g1");
+  assert.equal(g1.transactions.length, 2);
+  assert.equal(g1.totalDispatched, 15);
+  assert.equal(g1.totalReversed, 9);
+  assert.equal(g1.netDispatched, 6);
+  assert.equal(g1.reversalStatus, "PARTIALLY_REVERSED");
+  assert.equal(g1.referenceNumber, "RX-101");
+  assert.equal(g1.reason, "OPD Dispense");
+  assert.equal(g1.performedByName, "Asha");
+
+  assert.equal(grouped[1].transaction.id, "tx-legacy-rec");
+  assert.equal(grouped[2].transaction.id, "tx-legacy-adj");
+  assert.equal(grouped[3].transaction.id, "tx-legacy-ret");
+
+  const g2 = grouped[4];
+  assert.equal(g2.dispatchGroupId, "g2");
+  assert.equal(g2.totalDispatched, 3);
+  assert.equal(g2.totalReversed, 0);
+  assert.equal(g2.netDispatched, 3);
+  assert.equal(g2.reversalStatus, "ACTIVE");
+  assert.equal(g2.performedByRole, "Clinic Admin");
+});
+
+await check("TC-5.5: lib/api.ts mutation methods serialize endpoints, headers, Idempotency-Key, and received_date", async () => {
+  const api = loadApiModuleForMockTests();
+  const prevFetch = globalThis.fetch;
+  const calls = [];
+
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return new Response(
+      JSON.stringify({ ok: true, url }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  try {
+    const dispatchPayload = { items: [{ item_id: "item-1", quantity: "2.5" }], reference_number: "RX-9" };
+    await api.dispatchInventoryStock(dispatchPayload, "idem-disp-1");
+    await api.dispatchInventoryStock(dispatchPayload);
+    await api.reverseInventoryTransaction("tx/1", { return_quantity: "2.5", reason: "Damaged" }, "idem-rev-1");
+    await api.updateInventoryBatch("batch/1", { batch_number: "B-2", purchase_price_paise: 1500 });
+    await api.receiveInventoryStock(
+      { item_id: "item-1", quantity: "10", received_date: "2026-05-08" },
+      "idem-rec-1"
+    );
+    await api.receiveInventoryStock({ item_id: "item-1", quantity: "5" });
+
+    assert.equal(calls.length, 6);
+
+    assert.equal(calls[0].url, "/api/v1/inventory/dispatch");
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.credentials, "include");
+    assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+    assert.equal(calls[0].init.headers["Idempotency-Key"], "idem-disp-1");
+    assert.deepEqual(JSON.parse(calls[0].init.body), dispatchPayload);
+
+    assert.equal(calls[1].url, "/api/v1/inventory/dispatch");
+    assert.equal(calls[1].init.headers["Idempotency-Key"], undefined);
+
+    assert.equal(calls[2].url, "/api/v1/inventory/transactions/tx%2F1/reverse");
+    assert.equal(calls[2].init.method, "POST");
+    assert.equal(calls[2].init.credentials, "include");
+    assert.equal(calls[2].init.headers["Idempotency-Key"], "idem-rev-1");
+    assert.deepEqual(JSON.parse(calls[2].init.body), { return_quantity: "2.5", reason: "Damaged" });
+
+    assert.equal(calls[3].url, "/api/v1/inventory/batches/batch%2F1");
+    assert.equal(calls[3].init.method, "PATCH");
+    assert.equal(calls[3].init.credentials, "include");
+    assert.equal(calls[3].init.headers["Content-Type"], "application/json");
+    assert.deepEqual(JSON.parse(calls[3].init.body), { batch_number: "B-2", purchase_price_paise: 1500 });
+
+    assert.equal(calls[4].url, "/api/v1/inventory/stock/receive");
+    assert.equal(calls[4].init.headers["Idempotency-Key"], "idem-rec-1");
+    assert.equal(JSON.parse(calls[4].init.body).received_date, "2026-05-08");
+
+    assert.equal(calls[5].url, "/api/v1/inventory/stock/receive");
+    assert.equal(calls[5].init.headers["Idempotency-Key"], undefined);
+    assert.equal("received_date" in JSON.parse(calls[5].init.body), false);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+await check("TC-5.6: lib/api.ts filtered transaction history URL and query serialization", async () => {
+  const api = loadApiModuleForMockTests();
+  const prevFetch = globalThis.fetch;
+  const requestedUrls = [];
+
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(url);
+    return new Response(
+      JSON.stringify({ items: [], total: 0, page: 1, page_size: 25 }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  try {
+    await api.getInventoryTransactions();
+    await api.getInventoryItemTransactions("item/1");
+    await api.getInventoryTransactions({
+      item_id: "item-1",
+      transaction_type: "STOCK_DISPATCHED",
+      direction: "dispatched",
+      search: "50% B_1",
+      date_from: "2026-05-01",
+      date_to: "2026-05-10",
+      performed_by_id: "actor-1",
+      dispatch_group_id: "grp-1",
+      page: 2,
+      page_size: 25,
+    });
+    await api.getInventoryItemTransactions("item/1", {
+      direction: "returns",
+      search: "",
+      date_from: undefined,
+      page: 1,
+    });
+
+    assert.equal(requestedUrls[0], "/api/v1/inventory/transactions");
+    assert.equal(requestedUrls[1], "/api/v1/inventory/items/item%2F1/transactions");
+
+    const parsedFull = new URL(requestedUrls[2], "http://localhost");
+    assert.equal(parsedFull.pathname, "/api/v1/inventory/transactions");
+    assert.equal(parsedFull.searchParams.get("item_id"), "item-1");
+    assert.equal(parsedFull.searchParams.get("transaction_type"), "STOCK_DISPATCHED");
+    assert.equal(parsedFull.searchParams.get("direction"), "dispatched");
+    assert.equal(parsedFull.searchParams.get("search"), "50% B_1");
+    assert.equal(parsedFull.searchParams.get("date_from"), "2026-05-01");
+    assert.equal(parsedFull.searchParams.get("date_to"), "2026-05-10");
+    assert.equal(parsedFull.searchParams.get("performed_by_id"), "actor-1");
+    assert.equal(parsedFull.searchParams.get("dispatch_group_id"), "grp-1");
+    assert.equal(parsedFull.searchParams.get("page"), "2");
+    assert.equal(parsedFull.searchParams.get("page_size"), "25");
+
+    const parsedItem = new URL(requestedUrls[3], "http://localhost");
+    assert.equal(parsedItem.pathname, "/api/v1/inventory/items/item%2F1/transactions");
+    assert.equal(parsedItem.searchParams.get("direction"), "returns");
+    assert.equal(parsedItem.searchParams.has("search"), false);
+    assert.equal(parsedItem.searchParams.has("date_from"), false);
+    assert.equal(parsedItem.searchParams.get("page"), "1");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+await check("TC-5.7: lib/api.ts handles 401 refresh retry, zero 503 retries on mutations, and 409/422/403 errors", async () => {
+  const api = loadApiModuleForMockTests();
+  const prevFetch = globalThis.fetch;
+
+  try {
+    // (a) 401 -> refresh -> single retry succeeds
+    let callLog = [];
+    globalThis.fetch = async (url) => {
+      callLog.push(url);
+      if (url === "/api/v1/inventory/dispatch" && callLog.filter((u) => u === "/api/v1/inventory/dispatch").length === 1) {
+        return new Response(JSON.stringify({ detail: "Expired" }), { status: 401 });
+      }
+      if (url === "/api/v1/auth/refresh") {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ dispatch_group_id: "grp-99", items: [], transactions: [] }),
+        { status: 201 }
+      );
+    };
+    const refreshedResp = await api.dispatchInventoryStock({ items: [{ item_id: "i1", quantity: "1" }] }, "k1");
+    assert.equal(refreshedResp.dispatch_group_id, "grp-99");
+    assert.deepEqual(callLog, [
+      "/api/v1/inventory/dispatch",
+      "/api/v1/auth/refresh",
+      "/api/v1/inventory/dispatch",
+    ]);
+
+    // (b) Zero automatic 503 retries on POST / PATCH mutations
+    for (const invoke of [
+      () => api.dispatchInventoryStock({ items: [{ item_id: "i1", quantity: "1" }] }, "k2"),
+      () => api.reverseInventoryTransaction("tx-1", { reason: "Err" }, "k3"),
+      () => api.updateInventoryBatch("b-1", { batch_number: "B2" }),
+    ]) {
+      let count = 0;
+      globalThis.fetch = async () => {
+        count++;
+        return new Response(JSON.stringify({ detail: "Unavailable" }), { status: 503 });
+      };
+      await assert.rejects(invoke, (err) => err.status === 503);
+      assert.equal(count, 1, "POST/PATCH mutations must never auto-retry on 503");
+    }
+
+    // (c) 409 / 422 / 403 exact status & detail propagation
+    for (const [statusCode, detail] of [
+      [409, "Insufficient usable stock"],
+      [422, "Validation failed"],
+      [403, "Owner only"],
+    ]) {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ detail }), {
+          status: statusCode,
+          headers: { "Content-Type": "application/json" },
+        });
+      await assert.rejects(
+        () => api.dispatchInventoryStock({ items: [{ item_id: "i1", quantity: "1" }] }),
+        (err) => err.status === statusCode && err.message === detail
+      );
+    }
+  } finally {
+    globalThis.fetch = prevFetch;
   }
 });
 
