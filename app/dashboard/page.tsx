@@ -35,7 +35,7 @@ const TabLoader = () => (
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
 const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
-const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
+const StaffTab = dynamic(() => import("@/components/dashboard/StaffRedesignTab"), { loading: TabLoader });
 const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
 const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
@@ -469,7 +469,7 @@ export default function DashboardPage() {
           )}
 
           {activeTab === "staff" && (
-            <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
+            <StaffTab doctor={doctor} />
           )}
 
           {activeTab === "settings" && doctor.user_type !== "staff" && (

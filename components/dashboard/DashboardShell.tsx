@@ -352,6 +352,7 @@ export default function DashboardShell({
   }, [isProfileMenuOpen]);
 
   const isStaff = doctor.user_type === "staff";
+  const isMobileCustomHeaderTab = activeTab === "staff";
   const { desktopNavItems, navItems } = buildDashboardNavItems(doctor, enableAndroidBuild);
 
   const {
@@ -401,18 +402,36 @@ export default function DashboardShell({
           ========================================================================= */}
       <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
         <div className="px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {/* Hamburger Menu Toggle Button */}
-            <button
-              type="button"
-              onClick={() => setIsMobileMenuOpen(true)}
-              className="p-1.5 -ml-1.5 text-slate-700 hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-              aria-label="Open navigation menu"
-              aria-expanded={isMobileMenuOpen}
-            >
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            </button>
-            <BrandLogo size="sm" />
+          <div className="flex items-center gap-2 min-w-0">
+            {isMobileCustomHeaderTab ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onTabChange("overview")}
+                  className="p-1.5 -ml-1.5 text-slate-700 hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors"
+                  aria-label="Back to overview"
+                >
+                  <ChevronRight className="w-5 h-5 rotate-180" aria-hidden="true" />
+                </button>
+                <h1 className="text-lg font-bold text-slate-900 truncate">
+                  Manage Staff
+                </h1>
+              </>
+            ) : (
+              <>
+                {/* Hamburger Menu Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(true)}
+                  className="p-1.5 -ml-1.5 text-slate-700 hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  aria-label="Open navigation menu"
+                  aria-expanded={isMobileMenuOpen}
+                >
+                  <Menu className="w-5 h-5" aria-hidden="true" />
+                </button>
+                <BrandLogo size="sm" />
+              </>
+            )}
           </div>
 
           {/* Mobile Profile Avatar Trigger & Dropdown */}
@@ -804,7 +823,11 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+          className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
+            isMobileCustomHeaderTab
+              ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
+              : "overflow-y-auto pt-[72px] md:pt-20 pb-24 md:pb-8"
+          }`}
         >
           {children}
         </main>
@@ -814,10 +837,11 @@ export default function DashboardShell({
           MOBILE BOTTOM NAVIGATION BAR (< md)
           Fixed to bottom with safe-area padding for notch/home indicators
           ========================================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
-      >
+      {!isMobileCustomHeaderTab && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
+        >
         <div className="flex items-center justify-around h-15 px-1.5">
           {desktopNavItems.map((item) => {
             const Icon = item.icon;
@@ -850,7 +874,8 @@ export default function DashboardShell({
             );
           })}
         </div>
-      </nav>
+        </nav>
+      )}
     </div>
   );
 }

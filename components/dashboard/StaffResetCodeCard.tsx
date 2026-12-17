@@ -22,6 +22,7 @@ interface StaffResetCodeCardProps {
   staff: StaffMember;
   clinicSlug?: string | null;
   defaultOpen?: boolean;
+  compact?: boolean;
 }
 
 export function formatCountdown(seconds: number): string {
@@ -40,6 +41,7 @@ export default function StaffResetCodeCard({
   staff,
   clinicSlug,
   defaultOpen = false,
+  compact = false,
 }: StaffResetCodeCardProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [loading, setLoading] = useState(false);
@@ -180,7 +182,11 @@ export default function StaffResetCodeCard({
       data-testid="staff-reset-code-card"
       className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-2xs space-y-3"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div
+        className={`flex flex-col gap-3 ${
+          compact ? "" : "sm:flex-row sm:items-center sm:justify-between"
+        }`}
+      >
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center shrink-0">
             <ShieldCheck className="w-4 h-4" />
@@ -248,7 +254,11 @@ export default function StaffResetCodeCard({
             </div>
           ) : codeData ? (
             <>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div
+                className={`p-4 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col gap-3 ${
+                  compact ? "" : "sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                }`}
+              >
                 <div className="flex items-center gap-4">
                   {/* Countdown Ring */}
                   <div
@@ -317,10 +327,14 @@ export default function StaffResetCodeCard({
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-brand-50/50 border border-brand-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-[11px] text-slate-700">
-                <p className="leading-relaxed">
+              <div
+                className={`p-3 rounded-xl bg-brand-50/50 border border-brand-100 flex flex-col gap-2.5 text-[11px] text-slate-700 ${
+                  compact ? "" : "sm:flex-row sm:items-center sm:justify-between"
+                }`}
+              >
+                <p className="leading-relaxed min-w-0">
                   Go to <strong>Staff Login → Forgot / set up password</strong>, enter User ID{" "}
-                  <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono font-bold text-slate-900">
+                  <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono font-bold text-slate-900 break-all">
                     {usernameDisplay}
                   </code>{" "}
                   and code{" "}
@@ -332,7 +346,9 @@ export default function StaffResetCodeCard({
                 <button
                   type="button"
                   onClick={() => handleCopy(shareText, "instructions")}
-                  className="h-10 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-brand-50 text-brand-700 text-xs font-semibold rounded-xl border border-brand-200 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+                  className={`h-10 px-3 inline-flex items-center justify-center gap-1.5 bg-white hover:bg-brand-50 text-brand-700 text-xs font-semibold rounded-xl border border-brand-200 transition-colors cursor-pointer shrink-0 ${
+                    compact ? "w-full" : "self-start sm:self-auto"
+                  }`}
                 >
                   {copiedKey === "instructions" ? (
                     <>
