@@ -16,6 +16,8 @@ from app.core.database import get_db
 from app.models.doctor import Doctor
 from app.schemas.inventory import (
     InventoryBatchListResponse,
+    InventoryBatchMutationResponse,
+    InventoryBatchUpdateRequest,
     InventoryCatalogueListResponse,
     InventoryCategory,
     InventoryDispatchRequest,
@@ -265,6 +267,28 @@ def reverse_inventory_dispatch_transaction(
         tx_id=tx_id,
         payload=payload,
         idempotency_key=idempotency_key,
+        request=request,
+    )
+
+
+@router.patch(
+    "/batches/{batch_id}",
+    response_model=InventoryBatchMutationResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update Batch Metadata (Owner Only)",
+)
+def update_inventory_batch(
+    request: Request,
+    batch_id: uuid.UUID,
+    payload: InventoryBatchUpdateRequest,
+    current_doctor: Doctor = Depends(require_inventory_owner),
+    db: Session = Depends(get_db),
+):
+    return inventory_service.update_batch_metadata(
+        db=db,
+        current_doctor=current_doctor,
+        batch_id=batch_id,
+        payload=payload,
         request=request,
     )
 

@@ -26,7 +26,9 @@ from app.models.inventory import (
 from app.models.tenant import Tenant
 from app.schemas.inventory import (
     InventoryBatchListResponse,
+    InventoryBatchMutationResponse,
     InventoryBatchResponse,
+    InventoryBatchUpdateRequest,
     InventoryCatalogueItemResponse,
     InventoryCatalogueListResponse,
     InventoryDispatchRequest,
@@ -1283,8 +1285,20 @@ def receive_stock(
 ) -> InventoryStockMutationResponse:
     tenant_id = _resolve_tenant_id(db, current_doctor)
     actor_type, actor_id, actor_name, actor_role = _resolve_actor(current_doctor)
-    clinic_today = clinic_time.get_clinic_now(now).date()
-    utc_now = _utc_now(now)
+    clinic_now = clinic_time.get_clinic_now(now)
+    if clinic_now.tzinfo is None:
+        clinic_now = clinic_now.replace(tzinfo=clinic_time.get_clinic_timezone())
+    clinic_today = clinic_now.date()
+    utc_now = _utc_now(now) if now is not None else clinic_now.astimezone(timezone.utc)
+
+    if payload.received_date is not None and payload.received_date != clinic_today:
+        received_at = datetime.combine(
+            payload.received_date,
+            datetime_time(12, 0),
+            tzinfo=clinic_time.get_clinic_timezone(),
+        ).astimezone(timezone.utc)
+    else:
+        received_at = utc_now
 
     normalized_key, request_hash, idem_record, replay_response = (
         _reserve_idempotency_record(
@@ -1339,7 +1353,7 @@ def receive_stock(
             invoice_number=payload.invoice_number,
             initial_quantity=payload.quantity,
             remaining_quantity=payload.quantity,
-            received_at=utc_now,
+            received_at=received_at,
         )
         db.add(batch)
         db.flush()
@@ -1424,6 +1438,131 @@ def receive_stock(
 
     _purge_idempotency_best_effort(db, tenant_id, now=now)
     return response_data
+
+
+def _serialize_audit_diff_value(value: Any) -> Any:
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def update_batch_metadata(
+    db: Session,
+    current_doctor: Doctor,
+    batch_id: uuid.UUID,
+    payload: InventoryBatchUpdateRequest,
+    request: Optional[Request] = None,
+    now: Optional[datetime] = None,
+) -> InventoryBatchMutationResponse:
+    """Update editable metadata on an inventory batch without mutating stock quantities."""
+    if not payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="At least one batch metadata field must be provided.",
+        )
+    if "purchase_price_paise" in payload.model_fields_set and payload.purchase_price_paise is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="purchase_price_paise cannot be null.",
+        )
+
+    tenant_id = _resolve_tenant_id(db, current_doctor)
+    actor_type, actor_id, _, _ = _resolve_actor(current_doctor)
+    clinic_now = clinic_time.get_clinic_now(now)
+    clinic_today = clinic_now.date()
+
+    try:
+        lock_doctor_for_scheduling(db, current_doctor.id)
+
+        bind = db.get_bind()
+        use_for_update = bind is not None and bind.dialect.name == "postgresql"
+        batch_query = db.query(InventoryBatch).filter(
+            InventoryBatch.doctor_id == current_doctor.id,
+            InventoryBatch.id == batch_id,
+        )
+        if use_for_update:
+            batch_query = batch_query.with_for_update()
+        batch = batch_query.first()
+        if batch is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inventory batch not found.",
+            )
+
+        item = (
+            db.query(InventoryItem)
+            .filter(
+                InventoryItem.doctor_id == current_doctor.id,
+                InventoryItem.id == batch.item_id,
+            )
+            .first()
+        )
+        if item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inventory item not found.",
+            )
+
+        if (
+            "expiry_date" in payload.model_fields_set
+            and payload.expiry_date is None
+            and item.is_expiry_controlled
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Expiry date is required for expiry-controlled items.",
+            )
+
+        changes: Dict[str, Dict[str, Any]] = {}
+        editable_fields = (
+            "batch_number",
+            "expiry_date",
+            "purchase_price_paise",
+            "supplier",
+            "invoice_number",
+        )
+        for field_name in editable_fields:
+            if field_name not in payload.model_fields_set:
+                continue
+            old_val = getattr(batch, field_name)
+            new_val = getattr(payload, field_name)
+            if old_val != new_val:
+                changes[field_name] = {
+                    "before": _serialize_audit_diff_value(old_val),
+                    "after": _serialize_audit_diff_value(new_val),
+                }
+            setattr(batch, field_name, new_val)
+
+        record_audit_event(
+            db,
+            tenant_id=tenant_id,
+            actor_type=actor_type,
+            actor_id=actor_id,
+            action="INVENTORY_BATCH_UPDATED",
+            request=request,
+            metadata={
+                "item_id": str(item.id),
+                "batch_id": str(batch.id),
+                "changes": changes,
+            },
+        )
+        db.flush()
+        db.refresh(batch)
+
+        agg_row = _fetch_aggregated_item_row(
+            db, current_doctor.id, item.id, clinic_today
+        )
+        response_data = InventoryBatchMutationResponse(
+            item=_serialize_aggregated_item(agg_row),
+            batch=_serialize_batch(batch, clinic_today),
+        )
+        db.commit()
+        set_db_tenant_context(db, tenant_id)
+        return response_data
+    except HTTPException:
+        db.rollback()
+        set_db_tenant_context(db, tenant_id)
+        raise
 
 
 def _select_target_batch(

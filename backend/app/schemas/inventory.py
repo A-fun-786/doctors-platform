@@ -311,6 +311,7 @@ class InventoryStockReceiveRequest(BaseModel):
     quantity: Decimal = Field(..., gt=Decimal("0"))
     purchase_price_paise: int = Field(0, ge=0, le=MAX_PAISE_INT)
     expiry_date: Optional[date] = None
+    received_date: Optional[date] = None
     batch_number: Optional[str] = Field(None, max_length=100)
     supplier: Optional[str] = Field(None, max_length=200)
     invoice_number: Optional[str] = Field(None, max_length=100)
@@ -482,3 +483,31 @@ class InventoryTransactionReverseResponse(BaseModel):
     batch: InventoryBatchResponse
     reversal_transaction: InventoryTransactionResponse
     original_transaction: InventoryTransactionResponse
+
+
+class InventoryBatchUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    batch_number: Optional[str] = Field(None, max_length=100)
+    expiry_date: Optional[date] = None
+    purchase_price_paise: Optional[int] = Field(None, ge=0, le=MAX_PAISE_INT)
+    supplier: Optional[str] = Field(None, max_length=200)
+    invoice_number: Optional[str] = Field(None, max_length=100)
+
+    @field_validator("batch_number", "supplier", "invoice_number", mode="before")
+    @classmethod
+    def check_optional_texts(cls, v: Optional[str]) -> Optional[str]:
+        return _normalize_optional_text(v)
+
+    @model_validator(mode="after")
+    def check_patch_fields(self) -> "InventoryBatchUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("At least one batch metadata field must be provided.")
+        if "purchase_price_paise" in self.model_fields_set and self.purchase_price_paise is None:
+            raise ValueError("purchase_price_paise cannot be null.")
+        return self
+
+
+class InventoryBatchMutationResponse(BaseModel):
+    item: InventoryItemResponse
+    batch: InventoryBatchResponse

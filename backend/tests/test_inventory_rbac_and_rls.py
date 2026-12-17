@@ -1219,3 +1219,157 @@ def test_cross_tenant_isolation_on_dispatch_reversal_and_history(client, db_sess
 
     item_b_detail = client.get(f"/api/v1/inventory/items/{item_b['id']}", headers=hdrs_b).json()
     assert float(item_b_detail["usable_quantity"]) == 8.0
+
+
+def test_batch_metadata_patch_and_received_date_rbac_and_cross_tenant_isolation(
+    client, db_session
+):
+    """TC-4.6: Owner-only RBAC and cross-tenant isolation on PATCH /batches/{batch_id} and received_date stock intake."""
+    from app.models.audit_event import AuditEvent
+
+    doc_a, ten_a, hdrs_a = _create_clinic(
+        db_session, email="batch.rbac.a@example.com", slug="batch-rbac-a"
+    )
+    _doc_b, _ten_b, hdrs_b = _create_clinic(
+        db_session, email="batch.rbac.b@example.com", slug="batch-rbac-b"
+    )
+
+    pharm_a = _create_staff_member(
+        db_session,
+        owner=doc_a,
+        tenant=ten_a,
+        role="Pharmacist",
+        full_name="Batch Pharm A",
+        can_manage_inventory=True,
+    )
+    recep_a = _create_staff_member(
+        db_session,
+        owner=doc_a,
+        tenant=ten_a,
+        role="Receptionist",
+        full_name="Batch Recep A",
+        can_manage_inventory=True,
+    )
+    disabled_a = _create_staff_member(
+        db_session,
+        owner=doc_a,
+        tenant=ten_a,
+        role="Pharmacist",
+        full_name="Disabled Pharm A",
+        can_manage_inventory=True,
+        can_login=False,
+    )
+    inactive_a = _create_staff_member(
+        db_session,
+        owner=doc_a,
+        tenant=ten_a,
+        role="Pharmacist",
+        full_name="Inactive Pharm A",
+        can_manage_inventory=True,
+        status="inactive",
+    )
+
+    owner_portal_token = create_access_token(
+        subject=str(doc_a.id),
+        token_version=doc_a.token_version,
+        tenant_id=str(ten_a.id),
+        scope="owner_portal",
+    )
+    owner_portal_hdrs = {"Authorization": f"Bearer {owner_portal_token}"}
+
+    item_a = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Metformin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=hdrs_a,
+    ).json()
+    batch_a = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_a["id"],
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "12",
+            "purchase_price_paise": 600,
+            "batch_number": "MET-1",
+            "supplier": "AlphaSupply",
+        },
+        headers=hdrs_a,
+    ).json()["batch"]
+
+    for forbidden_hdrs in (
+        _staff_headers(pharm_a, ten_a),
+        _staff_headers(recep_a, ten_a),
+        owner_portal_hdrs,
+    ):
+        r_patch = client.patch(
+            f"/api/v1/inventory/batches/{batch_a['id']}",
+            json={"supplier": "BlockedVendor"},
+            headers=forbidden_hdrs,
+        )
+        assert r_patch.status_code == 403
+
+        r_recv = client.post(
+            "/api/v1/inventory/stock/receive",
+            json={
+                "item_id": item_a["id"],
+                "transaction_type": "STOCK_RECEIVED",
+                "quantity": "2",
+                "purchase_price_paise": 600,
+                "received_date": "2026-05-01",
+            },
+            headers=forbidden_hdrs,
+        )
+        assert r_recv.status_code == 403
+
+    for unauth_staff in (disabled_a, inactive_a):
+        unauth_hdrs = _staff_headers(unauth_staff, ten_a)
+        assert (
+            client.patch(
+                f"/api/v1/inventory/batches/{batch_a['id']}",
+                json={"supplier": "BlockedVendor"},
+                headers=unauth_hdrs,
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/v1/inventory/stock/receive",
+                json={
+                    "item_id": item_a["id"],
+                    "transaction_type": "STOCK_RECEIVED",
+                    "quantity": "2",
+                    "purchase_price_paise": 600,
+                    "received_date": "2026-05-01",
+                },
+                headers=unauth_hdrs,
+            ).status_code
+            == 401
+        )
+
+    # Cross-tenant clinic B owner receives 404 on Clinic A's batch
+    r_cross = client.patch(
+        f"/api/v1/inventory/batches/{batch_a['id']}",
+        json={"supplier": "CrossClinic"},
+        headers=hdrs_b,
+    )
+    assert r_cross.status_code == 404
+
+    db_batch_a = db_session.get(InventoryBatch, uuid.UUID(batch_a["id"]))
+    assert db_batch_a is not None
+    assert db_batch_a.supplier == "AlphaSupply"
+    assert db_batch_a.batch_number == "MET-1"
+    assert db_batch_a.purchase_price_paise == 600
+    assert float(db_batch_a.remaining_quantity) == 12.0
+    assert (
+        db_session.query(AuditEvent)
+        .filter(
+            AuditEvent.tenant_id == ten_a.id,
+            AuditEvent.action == "INVENTORY_BATCH_UPDATED",
+        )
+        .count()
+        == 0
+    )
