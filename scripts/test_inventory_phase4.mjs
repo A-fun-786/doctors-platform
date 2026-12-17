@@ -57,6 +57,9 @@ const apiMock = {
   deleteInventoryItem: async () => undefined,
   receiveInventoryStock: async () => null,
   adjustInventoryStock: async () => null,
+  dispatchInventoryStock: async () => ({ dispatch_group_id: "grp-1", items: [], transactions: [] }),
+  reverseInventoryTransaction: async () => null,
+  updateInventoryBatch: async () => null,
   getInventoryItemBatches: async () => ({ items: [], total: 0 }),
   getInventoryItemTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
   getInventoryTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
@@ -115,6 +118,9 @@ function loadTsx(relPath, extraMocks = {}) {
 
 const constantsMod = loadTsx("components/dashboard/inventory/inventoryConstants.ts");
 const dispatchUtilsMod = loadTsx("components/dashboard/inventory/inventoryDispatchUtils.ts");
+const dispatchItemsTableMod = loadTsx("components/dashboard/inventory/DispatchItemsTable.tsx");
+const dispatchSelectionBarMod = loadTsx("components/dashboard/inventory/DispatchSelectionBar.tsx");
+const dispatchConfirmModalMod = loadTsx("components/dashboard/inventory/DispatchConfirmModal.tsx");
 const summaryBarMod = loadTsx("components/dashboard/inventory/InventorySummaryBar.tsx");
 const itemsTableMod = loadTsx("components/dashboard/inventory/InventoryItemsTable.tsx");
 const addItemModalMod = loadTsx("components/dashboard/inventory/AddItemModal.tsx");
@@ -1588,6 +1594,742 @@ await check("TC-5.7: lib/api.ts handles 401 refresh retry, zero 503 retries on m
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+// =========================================================================
+// Phase 6: Tab 1 (Dispatch) 2-Step Deduction Workspace UI
+// =========================================================================
+
+function collectTreeNodes(node, predicate, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (Array.isArray(node)) {
+    for (const child of node) collectTreeNodes(child, predicate, out);
+    return out;
+  }
+  if (predicate(node)) out.push(node);
+  if (node.props?.children) collectTreeNodes(node.props.children, predicate, out);
+  return out;
+}
+
+function extractTreeText(node) {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractTreeText).join("");
+  if (typeof node === "object" && node.props?.children !== undefined) {
+    return extractTreeText(node.props.children);
+  }
+  return "";
+}
+
+async function flushMicrotasks(ticks = 10) {
+  for (let i = 0; i < ticks; i++) {
+    await Promise.resolve();
+  }
+}
+
+function createStatefulModalHarness(apiOverrides = {}, extraMocks = {}) {
+  const hooks = [];
+  let hookIdx = 0;
+  let pendingEffects = [];
+  let stateChanged = false;
+  const timers = [];
+  const depsChanged = (prev, next) =>
+    !prev || !next || prev.length !== next.length || next.some((d, i) => !Object.is(d, prev[i]));
+  const statefulReact = {
+    ...React,
+    useState(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooks)) {
+        hooks[idx] = { value: typeof init === "function" ? init() : init };
+      }
+      const setter = (next) => {
+        const cur = hooks[idx].value;
+        const resolved = typeof next === "function" ? next(cur) : next;
+        if (!Object.is(cur, resolved)) {
+          hooks[idx].value = resolved;
+          stateChanged = true;
+        }
+      };
+      return [hooks[idx].value, setter];
+    },
+    useMemo(factory, deps) {
+      const idx = hookIdx++;
+      if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) {
+        hooks[idx] = { value: factory(), deps };
+      }
+      return hooks[idx].value;
+    },
+    useRef(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooks)) {
+        hooks[idx] = { current: init };
+      }
+      return hooks[idx];
+    },
+    useEffect(effect, deps) {
+      const idx = hookIdx++;
+      const prev = hooks[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        pendingEffects.push({ idx, effect, deps, cleanup: prev?.cleanup });
+      }
+    },
+  };
+  const modalMod = loadTsx("components/dashboard/inventory/DispatchConfirmModal.tsx", {
+    react: statefulReact,
+    "@/lib/api": { ...apiMock, ...apiOverrides },
+    ...extraMocks,
+  });
+
+  const renderTree = (props) => {
+    let tree;
+    for (let pass = 0; pass < 6; pass++) {
+      hookIdx = 0;
+      pendingEffects = [];
+      stateChanged = false;
+      tree = modalMod.default(props);
+      for (const item of pendingEffects) {
+        if (typeof item.cleanup === "function") item.cleanup();
+        const cleanup = item.effect();
+        hooks[item.idx] = { deps: item.deps, cleanup };
+      }
+      if (!stateChanged) break;
+    }
+    return tree;
+  };
+
+  return { modalMod, renderTree, timers };
+}
+
+await check("TC-6.1: Phase 6 components obey line budgets, SSOT registration, and palette/brand hygiene", () => {
+  const specs = [
+    { rel: "components/dashboard/inventory/DispatchItemsTable.tsx", maxLines: 450 },
+    { rel: "components/dashboard/inventory/DispatchSelectionBar.tsx", maxLines: 150 },
+    { rel: "components/dashboard/inventory/DispatchConfirmModal.tsx", maxLines: 450 },
+  ];
+  const ssotSrc = fs.readFileSync(
+    path.join(root, "scripts/test_subdomain_config_ssot.mjs"),
+    "utf8"
+  );
+  const brandSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_BRAND_SCOPED_FILES"),
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES")
+  );
+  const paletteSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES"),
+    ssotSrc.indexOf("const HARDCODED_PALETTE_RE")
+  );
+
+  for (const { rel, maxLines } of specs) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    const lineCount = src.split("\n").length;
+    assert.ok(lineCount < maxLines, `${rel} has ${lineCount} lines (expected < ${maxLines})`);
+    assert.ok(brandSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_BRAND_SCOPED_FILES`);
+    assert.ok(paletteSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_PALETTE_STRICT_FILES`);
+    assert.equal(src.match(/(emerald-|teal-|cyan-|sky-|blue-|indigo-)/), null, `${rel} uses disallowed palette`);
+    assert.equal(src.match(/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/), null, `${rel} uses raw hex`);
+    assert.equal(src.match(/(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i), null, `${rel} hardcodes brand`);
+    assert.equal(/\bconsole\.(log|warn)\s*\(/.test(src), false, `${rel} calls console.log/warn`);
+  }
+});
+
+await check("TC-6.2: DispatchItemsTable renders table-fixed geometry, mobile cards, and loading/empty/filtered states", () => {
+  const longItem = {
+    ...sampleItem,
+    id: "item-long",
+    name: "Amoxicillin + Clavulanic Acid 625mg Film-Coated Tablet Pack of 10 Strips Extended Label",
+    usable_quantity: "25.5",
+    unit: "Strip",
+    expiring_soon_quantity: "5",
+    expired_quantity: "0",
+    nearest_expiry_date: "2027-01-15",
+    stock_status: "IN_STOCK",
+    is_expiry_controlled: true,
+    brand: "Augmentin",
+    strength: "625mg",
+    sku: "AUG-625",
+  };
+
+  const html = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [longItem],
+      loading: false,
+      hasActiveFilters: false,
+      showInactive: false,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(html.includes("overflow-x-hidden"));
+  assert.ok(html.includes("table-fixed w-full"));
+  for (const colWidth of ["w-[6%]", "w-[46%]", "w-[20%]", "w-[14%]"]) {
+    assert.ok(html.includes(colWidth), `Missing column width ${colWidth}`);
+  }
+  assert.ok(html.includes("line-clamp-2"));
+  assert.ok(html.includes("Expiry controlled"));
+  assert.ok(html.includes("truncate"));
+  assert.ok(html.includes("Medicines · Augmentin • 625mg • SKU: AUG-625"));
+  assert.ok(html.includes("tabular-nums"));
+  assert.ok(html.includes("25.5 Strip"));
+  assert.ok(html.includes("5 expiring soon"));
+  assert.ok(html.includes("15 Jan 2027"));
+  assert.ok(html.includes("In Stock"));
+  assert.ok(html.includes("md:hidden"));
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [],
+      loading: true,
+      hasActiveFilters: false,
+      showInactive: false,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(loadingHtml.includes("animate-pulse"));
+  assert.equal(loadingHtml.includes("<table"), false);
+
+  const filteredEmptyHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [],
+      loading: false,
+      hasActiveFilters: true,
+      showInactive: false,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(filteredEmptyHtml.includes("No matching inventory items"));
+  assert.ok(filteredEmptyHtml.includes("Clear Filters"));
+
+  const unfilteredEmptyHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [],
+      loading: false,
+      hasActiveFilters: false,
+      showInactive: false,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(unfilteredEmptyHtml.includes("No clinic inventory items yet"));
+  assert.equal(unfilteredEmptyHtml.includes("Clear Filters"), false);
+});
+
+await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and canDispatch=false isolation", () => {
+  const activeStocked = { ...sampleItem, id: "item-active", name: "Active Stocked Med", usable_quantity: "10", is_active: true };
+  const zeroStock = { ...sampleItem, id: "item-zero", name: "Zero Stock Med", usable_quantity: "0", stock_status: "OUT_OF_STOCK", is_active: true };
+  const inactiveItem = { ...sampleItem, id: "item-inactive", name: "Inactive Med", usable_quantity: "5", is_active: false };
+
+  const activeOnlyHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [activeStocked],
+      hasActiveFilters: false,
+      showInactive: false,
+      canDispatch: true,
+      selectedItemIds: ["item-active"],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(activeOnlyHtml.includes('type="checkbox"'));
+  assert.ok(activeOnlyHtml.includes("✓ Selected"));
+  assert.ok(activeOnlyHtml.includes("Quick Deduct"));
+
+  const zeroInactiveHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [zeroStock, inactiveItem],
+      hasActiveFilters: false,
+      showInactive: true,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(zeroInactiveHtml.includes('type="checkbox"'));
+  assert.ok(zeroInactiveHtml.includes('disabled=""'));
+  assert.equal(zeroInactiveHtml.includes("Quick Deduct"), false);
+  assert.ok(zeroInactiveHtml.includes("Zero Stock Med"));
+  assert.ok(zeroInactiveHtml.includes("Inactive Med"));
+
+  const readOnlyHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [activeStocked, zeroStock, inactiveItem],
+      hasActiveFilters: false,
+      showInactive: true,
+      canDispatch: false,
+      selectedItemIds: ["item-active"],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.equal(readOnlyHtml.includes('type="checkbox"'), false);
+  assert.equal(readOnlyHtml.includes("Quick Deduct"), false);
+  assert.equal(readOnlyHtml.includes("✓ Selected"), false);
+  assert.equal(/>Select</.test(readOnlyHtml), false);
+  assert.ok(readOnlyHtml.includes("Active Stocked Med"));
+});
+
+await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection counts, and triggers callbacks", () => {
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(dispatchSelectionBarMod.default, {
+      canDispatch: true,
+      selectedItems: [],
+      onClear: () => {},
+      onProceed: () => {},
+    })
+  );
+  assert.equal(emptyHtml, "");
+
+  const nonDispatcherHtml = renderToStaticMarkup(
+    React.createElement(dispatchSelectionBarMod.default, {
+      canDispatch: false,
+      selectedItems: [sampleItem],
+      onClear: () => {},
+      onProceed: () => {},
+    })
+  );
+  assert.equal(nonDispatcherHtml, "");
+
+  const oneHtml = renderToStaticMarkup(
+    React.createElement(dispatchSelectionBarMod.default, {
+      canDispatch: true,
+      selectedItems: [sampleItem],
+      onClear: () => {},
+      onProceed: () => {},
+    })
+  );
+  assert.ok(oneHtml.includes("1 item selected"));
+
+  let cleared = 0;
+  let proceeded = 0;
+  const threeItems = [
+    sampleItem,
+    { ...sampleItem, id: "item-2", name: "Gloves" },
+    { ...sampleItem, id: "item-3", name: "Syringe" },
+  ];
+  const threeTree = dispatchSelectionBarMod.default({
+    canDispatch: true,
+    selectedItems: threeItems,
+    onClear: () => { cleared++; },
+    onProceed: () => { proceeded++; },
+  });
+  const threeHtml = renderToStaticMarkup(threeTree);
+  assert.ok(threeHtml.includes("3 items selected"));
+  assert.ok(threeHtml.includes("bg-brand-600 text-white"));
+
+  const buttons = collectTreeNodes(threeTree, (n) => n.type === "button");
+  const clearBtn = buttons.find((b) => extractTreeText(b).includes("Clear"));
+  const proceedBtn = buttons.find((b) => extractTreeText(b).includes("Enter Quantities"));
+  assert.ok(clearBtn && proceedBtn);
+  clearBtn.props.onClick();
+  proceedBtn.props.onClick();
+  assert.equal(cleared, 1);
+  assert.equal(proceeded, 1);
+});
+
+await check("TC-6.5: Single-item Quick Deduct preserves existing multi-select queue without mutation", () => {
+  const itemA = { ...sampleItem, id: "item-a", name: "Item A", usable_quantity: "10" };
+  const itemB = { ...sampleItem, id: "item-b", name: "Item B", usable_quantity: "8" };
+  const itemC = { ...sampleItem, id: "item-c", name: "Item C", usable_quantity: "6" };
+
+  let selectedItemIds = ["item-a", "item-b"];
+  let modalItems = [];
+  let modalOpen = false;
+
+  const tableTree = dispatchItemsTableMod.default({
+    items: [itemA, itemB, itemC],
+    hasActiveFilters: false,
+    showInactive: false,
+    canDispatch: true,
+    selectedItemIds,
+    onToggleSelect: (item) => {
+      selectedItemIds = selectedItemIds.includes(item.id)
+        ? selectedItemIds.filter((id) => id !== item.id)
+        : [...selectedItemIds, item.id];
+    },
+    onQuickDeduct: (item) => {
+      modalItems = [item];
+      modalOpen = true;
+    },
+    onViewItem: () => {},
+    onClearFilters: () => {},
+  });
+
+  // Render desktop table subtree and invoke Quick Deduct on item-c
+  const adaptiveEl = tableTree;
+  const desktopTableTree = adaptiveEl.props.renderDesktopTable();
+  const rows = collectTreeNodes(desktopTableTree, (n) => n.type === "tr" && n.key === "item-c");
+  assert.equal(rows.length, 1);
+  const quickDeductBtn = collectTreeNodes(
+    rows[0],
+    (n) => n.type === "button" && extractTreeText(n).includes("Quick Deduct")
+  )[0];
+  assert.ok(quickDeductBtn);
+  quickDeductBtn.props.onClick();
+
+  assert.equal(modalOpen, true);
+  assert.deepEqual(modalItems.map((i) => i.id), ["item-c"]);
+  assert.deepEqual(selectedItemIds, ["item-a", "item-b"]);
+
+  // Simulate closing/cancelling modal
+  modalOpen = false;
+  modalItems = [];
+  assert.deepEqual(selectedItemIds, ["item-a", "item-b"]);
+});
+
+await check("TC-6.6: DispatchConfirmModal fetches batches, auto-focuses, clamps defaults, steps/quick-selects, and previews FEFO splits", async () => {
+  const item1 = { ...sampleItem, id: "item-1", name: "Paracetamol", usable_quantity: "8", unit: "Strip" };
+  const item2 = { ...sampleItem, id: "item-2", name: "Syrup", usable_quantity: "0.5", unit: "Bottle" };
+  const batchCalls = [];
+  const batchesByItem = {
+    "item-1": [
+      { id: "b1", item_id: "item-1", batch_number: "B1", expiry_date: "2027-01-10", purchase_price_paise: 1000, initial_quantity: "3", remaining_quantity: "3", received_at: "2026-01-01T00:00:00Z", is_expired: false, is_expiring_soon: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+      { id: "b2", item_id: "item-1", batch_number: "B2", expiry_date: "2027-02-01", purchase_price_paise: 1000, initial_quantity: "5", remaining_quantity: "5", received_at: "2026-01-02T00:00:00Z", is_expired: false, is_expiring_soon: false, created_at: "2026-01-02T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" },
+    ],
+    "item-2": [
+      { id: "b3", item_id: "item-2", batch_number: "B3", expiry_date: "2027-03-01", purchase_price_paise: 2000, initial_quantity: "0.5", remaining_quantity: "0.5", received_at: "2026-01-03T00:00:00Z", is_expired: false, is_expiring_soon: false, created_at: "2026-01-03T00:00:00Z", updated_at: "2026-01-03T00:00:00Z" },
+    ],
+  };
+
+  let focusedFirstInput = false;
+  const scheduledCallbacks = [];
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    setTimeout: (cb) => {
+      scheduledCallbacks.push(cb);
+      return scheduledCallbacks.length;
+    },
+    clearTimeout: () => {},
+  };
+
+  try {
+    const { renderTree } = createStatefulModalHarness({
+      getInventoryItemBatches: async (id, params) => {
+        batchCalls.push({ id, params });
+        return { items: batchesByItem[id] ?? [], total: (batchesByItem[id] ?? []).length };
+      },
+    });
+
+    const props = { isOpen: true, onClose: () => {}, items: [item1, item2], onSuccess: () => {} };
+    let tree = renderTree(props);
+    await flushMicrotasks();
+    tree = renderTree(props);
+
+    const qtyInputs = collectTreeNodes(
+      tree,
+      (n) => n.type === "input" && String(n.props?.["aria-label"] ?? "").startsWith("Quantity for")
+    );
+    assert.equal(qtyInputs.length, 2);
+    assert.equal(qtyInputs[0].props.value, "1");
+    assert.equal(qtyInputs[1].props.value, "0.5");
+
+    // Simulate ref attachment & auto-focus callback
+    if (qtyInputs[0].ref) {
+      qtyInputs[0].ref.current = { focus: () => { focusedFirstInput = true; } };
+    }
+    for (const cb of scheduledCallbacks) cb();
+    assert.equal(focusedFirstInput, true);
+
+    assert.deepEqual(batchCalls, [
+      { id: "item-1", params: { include_empty: false } },
+      { id: "item-2", params: { include_empty: false } },
+    ]);
+
+    const chip10 = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).trim() === "10"
+    )[0];
+    assert.equal(chip10.props.disabled, true);
+
+    const incBtn1 = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && n.props?.["aria-label"] === "Increase quantity for Paracetamol"
+    )[0];
+    incBtn1.props.onClick();
+    tree = renderTree(props);
+    assert.equal(
+      collectTreeNodes(tree, (n) => n.type === "input" && n.props?.["aria-label"] === "Quantity for Paracetamol")[0].props.value,
+      "2"
+    );
+
+    const chip5 = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).trim() === "5"
+    )[0];
+    chip5.props.onClick();
+    tree = renderTree(props);
+
+    const html = renderToStaticMarkup(tree);
+    assert.ok(html.includes("B1"));
+    assert.ok(html.includes("−3 Strip"));
+    assert.ok(html.includes("B2"));
+    assert.ok(html.includes("−2 Strip"));
+    assert.equal(html.includes("Insufficient usable stock"), false);
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+await check("TC-6.7: DispatchConfirmModal validates boundary and invalid quantities", () => {
+  const item = { ...sampleItem, id: "item-val", name: "Paracetamol", usable_quantity: "4.5", unit: "Strip" };
+  const batches = [
+    { id: "b1", item_id: "item-val", batch_number: "B1", expiry_date: "2027-01-10", purchase_price_paise: 1000, initial_quantity: "4.5", remaining_quantity: "4.5", received_at: "2026-01-01T00:00:00Z", is_expired: false, is_expiring_soon: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+  ];
+
+  for (const invalidRaw of ["0", "-1", "", "NaN", "1.2345", "5"]) {
+    const res = dispatchConfirmModalMod.validateDispatchDraft({
+      items: [item],
+      quantities: { "item-val": invalidRaw },
+      batchesByItem: { "item-val": batches },
+      referenceNumber: "",
+      notes: "",
+    });
+    assert.equal(res.hasErrors, true, `Expected ${invalidRaw} to fail validation`);
+    assert.equal(res.payload, null);
+    if (invalidRaw === "5") {
+      assert.ok(res.lines[0].splitsResult.hasShortage);
+      assert.equal(res.lines[0].splitsResult.shortage, 0.5);
+    }
+  }
+
+  for (const validRaw of ["0.001", "4.5"]) {
+    const res = dispatchConfirmModalMod.validateDispatchDraft({
+      items: [item],
+      quantities: { "item-val": validRaw },
+      batchesByItem: { "item-val": batches },
+      referenceNumber: "",
+      notes: "",
+    });
+    assert.equal(res.hasErrors, false, `Expected ${validRaw} to pass validation`);
+    assert.equal(res.lines[0].splitsResult.hasShortage, false);
+    assert.equal(res.payload.items[0].quantity, validRaw);
+  }
+});
+
+await check("TC-6.8: DispatchConfirmModal submits dispatchInventoryStock with Idempotency-Key, guards double-submit, and invokes onSuccess", async () => {
+  const item1 = { ...sampleItem, id: "item-1", name: "Paracetamol", usable_quantity: "8", unit: "Strip" };
+  const item2 = { ...sampleItem, id: "item-2", name: "Syrup", usable_quantity: "0.5", unit: "Bottle" };
+  const dispatchCalls = [];
+  let resolveDispatch;
+  const dispatchPromise = new Promise((resolve) => {
+    resolveDispatch = resolve;
+  });
+  let successPayload = null;
+
+  const { renderTree } = createStatefulModalHarness(
+    {
+      getInventoryItemBatches: async (id) => ({
+        items: [
+          {
+            id: `b-${id}`,
+            item_id: id,
+            batch_number: "B1",
+            expiry_date: "2027-01-10",
+            purchase_price_paise: 1000,
+            initial_quantity: "10",
+            remaining_quantity: id === "item-1" ? "8" : "0.5",
+            received_at: "2026-01-01T00:00:00Z",
+            is_expired: false,
+            is_expiring_soon: false,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+        total: 1,
+      }),
+      dispatchInventoryStock: (payload, key) => {
+        dispatchCalls.push({ payload, key });
+        return dispatchPromise;
+      },
+    },
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        generateIdempotencyKey: () => "idem-phase6-1",
+      },
+    }
+  );
+
+  const props = {
+    isOpen: true,
+    onClose: () => {},
+    items: [item1, item2],
+    onSuccess: (res) => { successPayload = res; },
+  };
+  let tree = renderTree(props);
+  await flushMicrotasks();
+  tree = renderTree(props);
+
+  const qty1 = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.["aria-label"] === "Quantity for Paracetamol")[0];
+  qty1.props.onChange({ target: { value: "5" } });
+  const refInput = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-reference-number")[0];
+  refInput.props.onChange({ target: { value: "RX-1042" } });
+  const notesInput = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-notes")[0];
+  notesInput.props.onChange({ target: { value: "OPD counter" } });
+  tree = renderTree(props);
+
+  const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  const pendingSubmit1 = form.props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+
+  const submitBtnPending = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0];
+  assert.equal(submitBtnPending.props.disabled, true);
+
+  // Second click while in-flight must be ignored
+  const formPending = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  const pendingSubmit2 = formPending.props.onSubmit({ preventDefault: () => {} });
+
+  const mockResponse = { dispatch_group_id: "grp-123", items: [item1, item2], transactions: [] };
+  resolveDispatch(mockResponse);
+  await Promise.all([pendingSubmit1, pendingSubmit2]);
+
+  assert.equal(dispatchCalls.length, 1);
+  assert.equal(dispatchCalls[0].key, "idem-phase6-1");
+  assert.deepEqual(dispatchCalls[0].payload, {
+    items: [
+      { item_id: "item-1", quantity: "5" },
+      { item_id: "item-2", quantity: "0.5" },
+    ],
+    reference_number: "RX-1042",
+    notes: "OPD counter",
+  });
+  assert.deepEqual(successPayload, mockResponse);
+});
+
+await check("TC-6.9: DispatchConfirmModal handles 409 Conflict with StatusBanner, preserves inputs, and supports Refresh Availability", async () => {
+  const item1 = { ...sampleItem, id: "item-1", name: "Paracetamol", usable_quantity: "8", unit: "Strip" };
+  let batchFetchCount = 0;
+  let currentBatchQty = "8";
+  let closed = false;
+
+  const { renderTree } = createStatefulModalHarness({
+    getInventoryItemBatches: async (id, params) => {
+      batchFetchCount++;
+      assert.equal(id, "item-1");
+      assert.deepEqual(params, { include_empty: false });
+      return {
+        items: [
+          {
+            id: "b1",
+            item_id: "item-1",
+            batch_number: "B1",
+            expiry_date: "2027-01-10",
+            purchase_price_paise: 1000,
+            initial_quantity: "8",
+            remaining_quantity: currentBatchQty,
+            received_at: "2026-01-01T00:00:00Z",
+            is_expired: false,
+            is_expiring_soon: false,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+        total: 1,
+      };
+    },
+    dispatchInventoryStock: async () => {
+      const err = new Error("Insufficient usable stock for Paracetamol");
+      err.status = 409;
+      throw err;
+    },
+  });
+
+  const props = {
+    isOpen: true,
+    onClose: () => { closed = true; },
+    items: [item1],
+    onSuccess: () => {},
+  };
+  let tree = renderTree(props);
+  await flushMicrotasks();
+  tree = renderTree(props);
+
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.["aria-label"] === "Quantity for Paracetamol")[0]
+    .props.onChange({ target: { value: "6" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-reference-number")[0]
+    .props.onChange({ target: { value: "RX-99" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-notes")[0]
+    .props.onChange({ target: { value: "Urgent" } });
+  tree = renderTree(props);
+
+  const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  await form.props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+
+  assert.equal(closed, false);
+  const banner = collectTreeNodes(
+    tree,
+    (n) => n.props?.variant === "error" && typeof n.props?.message === "string"
+  )[0];
+  assert.ok(banner);
+  assert.equal(banner.props.message, "Insufficient usable stock for Paracetamol");
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.["aria-label"] === "Quantity for Paracetamol")[0].props.value,
+    "6"
+  );
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-reference-number")[0].props.value,
+    "RX-99"
+  );
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-notes")[0].props.value,
+    "Urgent"
+  );
+
+  // Now stock was concurrently depleted to 4; user clicks Refresh Availability
+  currentBatchQty = "4";
+  const refreshBtn = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Refresh Availability")
+  )[0];
+  assert.ok(refreshBtn);
+  await refreshBtn.props.onClick();
+  tree = renderTree(props);
+
+  assert.equal(batchFetchCount, 2);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.["aria-label"] === "Quantity for Paracetamol")[0].props.value,
+    "6"
+  );
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-reference-number")[0].props.value,
+    "RX-99"
+  );
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-notes")[0].props.value,
+    "Urgent"
+  );
+
+  const htmlAfterRefresh = renderToStaticMarkup(tree);
+  assert.ok(htmlAfterRefresh.includes("short by 2 Strip"));
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
+    true
+  );
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);
