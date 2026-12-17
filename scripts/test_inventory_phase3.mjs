@@ -103,6 +103,7 @@ function loadDashboardShell(apiMod) {
     if (id === "@/lib/api") return apiMod;
     if (id === "lucide-react") return lucideReact;
     if (id === "@/components/brand/BrandLogo") return { __esModule: true, default: StubComp };
+    if (id === "@/components/ui/MobileTopBar") return { MobileTopBar: StubComp };
     if (id === "./UserAvatar") return { __esModule: true, default: StubComp };
     if (id === "@/hooks/useBackOverlay") return { useBackOverlay: () => {} };
     if (id === "./profileIdentity") {
