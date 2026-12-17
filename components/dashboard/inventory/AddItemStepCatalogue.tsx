@@ -53,8 +53,14 @@ export default function AddItemStepCatalogue({
           onChange={(e) => onSearchTermChange(e.target.value)}
           placeholder="Search medicines, consumables, brand, generic, or strength..."
           aria-label="Search global inventory catalogue"
-          className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+          className="w-full h-10 pl-10 pr-10 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
         />
+        {catalogueLoading && (
+          <Loader2
+            className="w-4 h-4 animate-spin text-brand-600 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+        )}
       </div>
 
       <div
@@ -98,14 +104,17 @@ export default function AddItemStepCatalogue({
       )}
 
       <div className="rounded-2xl border border-hospital-border bg-hospital-surface/60 overflow-hidden">
-        <div className="max-h-72 overflow-y-auto divide-y divide-hospital-border">
-          {catalogueLoading ? (
-            <div className="p-6 text-center text-xs text-hospital-textSubtle flex items-center justify-center gap-2">
+        <div
+          className="h-72 overflow-y-auto divide-y divide-hospital-border"
+          aria-busy={catalogueLoading}
+        >
+          {catalogueLoading && catalogueItems.length === 0 ? (
+            <div className="h-full p-6 text-center text-xs text-hospital-textSubtle flex items-center justify-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-brand-600" aria-hidden="true" />
               <span>Searching clinic catalogue...</span>
             </div>
           ) : catalogueItems.length === 0 ? (
-            <div className="p-6 text-center space-y-2">
+            <div className="h-full p-6 text-center flex flex-col items-center justify-center space-y-2">
               <p className="text-sm font-semibold text-hospital-textMain">
                 No catalogue matches found
               </p>

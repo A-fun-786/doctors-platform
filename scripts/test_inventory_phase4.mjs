@@ -390,6 +390,65 @@ await check("AddItemModal supports 3-step catalogue-first pre-population, Alread
   );
   assert.ok(catalogueStepHtml.includes("Already Added"));
   assert.ok(catalogueStepHtml.includes("Open Item"));
+  assert.ok(catalogueStepHtml.includes("h-72 overflow-y-auto"));
+
+  const catalogueLoadingWithItemsHtml = renderToStaticMarkup(
+    React.createElement(addItemStepCatalogueMod.default, {
+      searchInputRef: { current: null },
+      searchTerm: "Amox",
+      onSearchTermChange: () => {},
+      categoryFilter: "ALL",
+      onCategoryFilterChange: () => {},
+      catalogueItems: [
+        {
+          id: "cat-1",
+          catalogue_code: "MED-001",
+          name: "Amoxicillin 500mg Capsule",
+          category: "Medicines",
+          default_unit: "Strip",
+          brand: "Mox",
+          generic_name: "Amoxicillin",
+          composition: "Amoxicillin 500mg",
+          strength: "500mg",
+          formulation: "Capsule",
+          synonyms: null,
+          is_expiry_controlled: true,
+          description: "Antibiotic",
+          already_added: false,
+          existing_item_id: null,
+        },
+      ],
+      catalogueLoading: true,
+      catalogueError: null,
+      onDismissCatalogueError: () => {},
+      onSelectCatalogueItem: () => {},
+      onCreateCustomItem: () => {},
+      onViewExistingItem: () => {},
+      onClose: () => {},
+    })
+  );
+  assert.ok(catalogueLoadingWithItemsHtml.includes("Amoxicillin 500mg Capsule"));
+  assert.ok(catalogueLoadingWithItemsHtml.includes('aria-busy="true"'));
+  assert.ok(!catalogueLoadingWithItemsHtml.includes("Searching clinic catalogue..."));
+
+  const catalogueInitialLoadingHtml = renderToStaticMarkup(
+    React.createElement(addItemStepCatalogueMod.default, {
+      searchInputRef: { current: null },
+      searchTerm: "",
+      onSearchTermChange: () => {},
+      categoryFilter: "ALL",
+      onCategoryFilterChange: () => {},
+      catalogueItems: [],
+      catalogueLoading: true,
+      catalogueError: null,
+      onDismissCatalogueError: () => {},
+      onSelectCatalogueItem: () => {},
+      onCreateCustomItem: () => {},
+      onViewExistingItem: () => {},
+      onClose: () => {},
+    })
+  );
+  assert.ok(catalogueInitialLoadingHtml.includes("Searching clinic catalogue..."));
 
   const doneStepHtml = renderToStaticMarkup(
     React.createElement(addItemStepReviewMod.AddItemStepDone, {
