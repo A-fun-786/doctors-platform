@@ -32,7 +32,7 @@ import InventoryItemDrawer from "./InventoryItemDrawer";
 import InventoryItemsTable from "./InventoryItemsTable";
 import InventorySummaryBar from "./InventorySummaryBar";
 import StockAdjustmentModal from "./StockAdjustmentModal";
-import { INVENTORY_CATEGORIES } from "./inventoryConstants";
+import { formatQuantity, INVENTORY_CATEGORIES } from "./inventoryConstants";
 
 export interface InventoryTabProps {
   doctor?: DoctorMeResponse;
@@ -43,6 +43,7 @@ const DEFAULT_PAGE_SIZE = 50;
 export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
   const [summary, setSummary] = useState<InventorySummaryResponse | null>(null);
   const [items, setItems] = useState<InventoryItem[]>([]);
+  const [stockSelectorItems, setStockSelectorItems] = useState<InventoryItem[]>([]);
   const [totalItems, setTotalItems] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(true);
@@ -113,7 +114,14 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
     setErrorMsg(null);
 
     try {
-      const [summaryRes, itemsRes] = await Promise.all([
+      const filtersApplied =
+        Boolean(debouncedSearch) ||
+        categoryFilter !== "ALL" ||
+        stockStatusFilter !== "ALL" ||
+        showInactive ||
+        page > 1;
+
+      const [summaryRes, itemsRes, selectorRes] = await Promise.all([
         getInventorySummary(),
         getInventoryItems({
           search: debouncedSearch || undefined,
@@ -123,12 +131,32 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
           page,
           page_size: DEFAULT_PAGE_SIZE,
         }),
+        filtersApplied
+          ? getInventoryItems({
+              include_inactive: false,
+              page: 1,
+              page_size: 100,
+            })
+          : Promise.resolve(null),
       ]);
 
       if (seq !== fetchSeqRef.current) return;
       setSummary(summaryRes);
       setItems(itemsRes.items);
       setTotalItems(itemsRes.total);
+      if (selectorRes) {
+        setStockSelectorItems(selectorRes.items.filter((item) => item.is_active));
+      } else if (itemsRes.total > DEFAULT_PAGE_SIZE) {
+        const fullActiveRes = await getInventoryItems({
+          include_inactive: false,
+          page: 1,
+          page_size: 100,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setStockSelectorItems(fullActiveRes.items.filter((item) => item.is_active));
+      } else {
+        setStockSelectorItems(itemsRes.items.filter((item) => item.is_active));
+      }
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       logger.error("Failed to fetch clinic inventory", err);
@@ -183,7 +211,7 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
 
   const handleStockMutationSuccess = (res: InventoryStockMutationResponse) => {
     showToast(
-      `Stock updated for ${res.item.name} (${res.item.usable_quantity} ${res.item.unit} available).`,
+      `Stock updated for ${res.item.name} (${formatQuantity(res.item.usable_quantity)} ${res.item.unit} available).`,
       "success"
     );
     void loadInventoryData();
@@ -205,10 +233,7 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
     void loadInventoryData();
   };
 
-  const activeItemsForStockReceipt = useMemo(
-    () => items.filter((item) => item.is_active),
-    [items]
-  );
+  const activeItemsForStockReceipt = stockSelectorItems;
 
   const totalPages = Math.max(1, Math.ceil(totalItems / DEFAULT_PAGE_SIZE));
 
@@ -408,7 +433,7 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
       <AddStockModal
         isOpen={Boolean(addStockState)}
         onClose={() => setAddStockState(null)}
-        items={items}
+        items={activeItemsForStockReceipt}
         preselectedItem={addStockState?.item ?? null}
         defaultTransactionType={addStockState?.defaultType ?? "STOCK_RECEIVED"}
         onSuccess={handleStockMutationSuccess}

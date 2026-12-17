@@ -275,6 +275,7 @@ await check("Inventory API client helpers call expected endpoints, forward Idemp
       "idem-adjust-1"
     );
     await api.getInventoryItemBatches("item-1", { include_empty: true });
+    await api.getInventoryItemTransactions("item-1", { transaction_type: "STOCK_RECEIVED", page: 2, page_size: 25 });
     await api.getInventoryTransactions({ item_id: "item-1", transaction_type: "STOCK_RECEIVED" });
 
     assert.equal(calls[0].method, "GET");
@@ -287,7 +288,9 @@ await check("Inventory API client helpers call expected endpoints, forward Idemp
     assert.equal(calls[7].headers["Idempotency-Key"], "idem-receive-1");
     assert.equal(calls[8].headers["Idempotency-Key"], "idem-adjust-1");
     assert.ok(calls[9].url.includes("/api/v1/inventory/items/item-1/batches?include_empty=true"));
-    assert.ok(calls[10].url.includes("/api/v1/inventory/transactions?"));
+    assert.ok(calls[10].url.includes("/api/v1/inventory/items/item-1/transactions?"));
+    assert.ok(calls[10].url.includes("page=2"));
+    assert.ok(calls[11].url.includes("/api/v1/inventory/transactions?"));
 
     // Confirm mutation never auto-retries on 500
     let receive500Calls = 0;

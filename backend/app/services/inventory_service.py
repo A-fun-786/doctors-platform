@@ -982,6 +982,113 @@ def _purge_idempotency_best_effort(
         logger.warning("Best-effort idempotency purge failed", exc_info=True)
 
 
+def _reserve_idempotency_record(
+    db: Session,
+    *,
+    doctor_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    idempotency_key: Optional[str],
+    payload: Any,
+    status_code: int,
+    now: Optional[datetime] = None,
+) -> Tuple[Optional[str], Optional[str], Any, Optional[InventoryStockMutationResponse]]:
+    """Lookup or reserve an Idempotency-Key record before a stock mutation."""
+    normalized_key = idempotency_service.normalize_idempotency_key(idempotency_key)
+    if normalized_key is None:
+        return None, None, None, None
+
+    request_hash = idempotency_service.compute_request_hash(payload)
+    existing = idempotency_service.lookup_idempotency_record(
+        db=db,
+        doctor_id=doctor_id,
+        endpoint=endpoint,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        now=now,
+    )
+    if existing is not None:
+        return (
+            normalized_key,
+            request_hash,
+            None,
+            InventoryStockMutationResponse.model_validate(existing.response_body),
+        )
+
+    idem_record = idempotency_service.build_idempotency_record(
+        doctor_id=doctor_id,
+        tenant_id=tenant_id,
+        endpoint=endpoint,
+        idempotency_key=normalized_key,
+        request_hash=request_hash,
+        status_code=status_code,
+        now=now,
+    )
+    db.add(idem_record)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        set_db_tenant_context(db, tenant_id)
+        existing = idempotency_service.lookup_idempotency_record(
+            db=db,
+            doctor_id=doctor_id,
+            endpoint=endpoint,
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+        )
+        if existing is not None:
+            return (
+                normalized_key,
+                request_hash,
+                None,
+                InventoryStockMutationResponse.model_validate(existing.response_body),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Concurrent request conflict for Idempotency-Key; please retry.",
+        )
+
+    return normalized_key, request_hash, idem_record, None
+
+
+def _recover_idempotency_or_raise_conflict(
+    db: Session,
+    *,
+    doctor_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    normalized_key: Optional[str],
+    request_hash: Optional[str],
+    now: Optional[datetime],
+    exc: IntegrityError,
+    action_label: str,
+    conflict_detail: str,
+) -> InventoryStockMutationResponse:
+    """Replay a concurrent idempotent response on IntegrityError or raise HTTP 409."""
+    db.rollback()
+    set_db_tenant_context(db, tenant_id)
+    if normalized_key is not None and request_hash is not None:
+        existing = idempotency_service.lookup_idempotency_record(
+            db=db,
+            doctor_id=doctor_id,
+            endpoint=endpoint,
+            idempotency_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+        )
+        if existing is not None:
+            return InventoryStockMutationResponse.model_validate(
+                existing.response_body
+            )
+    logger.warning("IntegrityError in %s: %s", action_label, exc)
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=conflict_detail,
+    )
+
+
 def receive_stock(
     db: Session,
     current_doctor: Doctor,
@@ -995,54 +1102,20 @@ def receive_stock(
     clinic_today = clinic_time.get_clinic_now(now).date()
     utc_now = _utc_now(now)
 
-    normalized_key = idempotency_service.normalize_idempotency_key(idempotency_key)
-    idem_record = None
-    request_hash = None
-
-    if normalized_key is not None:
-        request_hash = idempotency_service.compute_request_hash(payload)
-        existing = idempotency_service.lookup_idempotency_record(
-            db=db,
-            doctor_id=current_doctor.id,
-            endpoint=ENDPOINT_RECEIVE,
-            idempotency_key=normalized_key,
-            request_hash=request_hash,
-            now=now,
-        )
-        if existing is not None:
-            return InventoryStockMutationResponse.model_validate(existing.response_body)
-
-        idem_record = idempotency_service.build_idempotency_record(
+    normalized_key, request_hash, idem_record, replay_response = (
+        _reserve_idempotency_record(
+            db,
             doctor_id=current_doctor.id,
             tenant_id=tenant_id,
             endpoint=ENDPOINT_RECEIVE,
-            idempotency_key=normalized_key,
-            request_hash=request_hash,
+            idempotency_key=idempotency_key,
+            payload=payload,
             status_code=status.HTTP_201_CREATED,
             now=now,
         )
-        db.add(idem_record)
-        try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
-            set_db_tenant_context(db, tenant_id)
-            existing = idempotency_service.lookup_idempotency_record(
-                db=db,
-                doctor_id=current_doctor.id,
-                endpoint=ENDPOINT_RECEIVE,
-                idempotency_key=normalized_key,
-                request_hash=request_hash,
-                now=now,
-            )
-            if existing is not None:
-                return InventoryStockMutationResponse.model_validate(
-                    existing.response_body
-                )
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Concurrent request conflict for Idempotency-Key; please retry.",
-            )
+    )
+    if replay_response is not None:
+        return replay_response
 
     try:
         lock_doctor_for_scheduling(db, current_doctor.id)
@@ -1151,25 +1224,17 @@ def receive_stock(
         set_db_tenant_context(db, tenant_id)
         raise
     except IntegrityError as exc:
-        db.rollback()
-        set_db_tenant_context(db, tenant_id)
-        if normalized_key is not None and request_hash is not None:
-            existing = idempotency_service.lookup_idempotency_record(
-                db=db,
-                doctor_id=current_doctor.id,
-                endpoint=ENDPOINT_RECEIVE,
-                idempotency_key=normalized_key,
-                request_hash=request_hash,
-                now=now,
-            )
-            if existing is not None:
-                return InventoryStockMutationResponse.model_validate(
-                    existing.response_body
-                )
-        logger.warning("IntegrityError in receive_stock: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Could not complete stock receipt due to a concurrent update or constraint conflict.",
+        return _recover_idempotency_or_raise_conflict(
+            db,
+            doctor_id=current_doctor.id,
+            tenant_id=tenant_id,
+            endpoint=ENDPOINT_RECEIVE,
+            normalized_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+            exc=exc,
+            action_label="receive_stock",
+            conflict_detail="Could not complete stock receipt due to a concurrent update or constraint conflict.",
         )
 
     _purge_idempotency_best_effort(db, tenant_id, now=now)
@@ -1220,7 +1285,12 @@ def _select_target_batch(
             InventoryBatch.received_at.asc(),
         )
     else:
-        query = query.order_by(
+        query = query.filter(
+            or_(
+                InventoryBatch.expiry_date.is_(None),
+                InventoryBatch.expiry_date >= clinic_today,
+            ),
+        ).order_by(
             InventoryBatch.expiry_date.asc().nulls_last(),
             InventoryBatch.received_at.desc(),
         )
@@ -1249,54 +1319,20 @@ def adjust_stock(
     clinic_today = clinic_time.get_clinic_now(now).date()
     utc_now = _utc_now(now)
 
-    normalized_key = idempotency_service.normalize_idempotency_key(idempotency_key)
-    idem_record = None
-    request_hash = None
-
-    if normalized_key is not None:
-        request_hash = idempotency_service.compute_request_hash(payload)
-        existing = idempotency_service.lookup_idempotency_record(
-            db=db,
-            doctor_id=current_doctor.id,
-            endpoint=ENDPOINT_ADJUST,
-            idempotency_key=normalized_key,
-            request_hash=request_hash,
-            now=now,
-        )
-        if existing is not None:
-            return InventoryStockMutationResponse.model_validate(existing.response_body)
-
-        idem_record = idempotency_service.build_idempotency_record(
+    normalized_key, request_hash, idem_record, replay_response = (
+        _reserve_idempotency_record(
+            db,
             doctor_id=current_doctor.id,
             tenant_id=tenant_id,
             endpoint=ENDPOINT_ADJUST,
-            idempotency_key=normalized_key,
-            request_hash=request_hash,
+            idempotency_key=idempotency_key,
+            payload=payload,
             status_code=status.HTTP_200_OK,
             now=now,
         )
-        db.add(idem_record)
-        try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
-            set_db_tenant_context(db, tenant_id)
-            existing = idempotency_service.lookup_idempotency_record(
-                db=db,
-                doctor_id=current_doctor.id,
-                endpoint=ENDPOINT_ADJUST,
-                idempotency_key=normalized_key,
-                request_hash=request_hash,
-                now=now,
-            )
-            if existing is not None:
-                return InventoryStockMutationResponse.model_validate(
-                    existing.response_body
-                )
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Concurrent request conflict for Idempotency-Key; please retry.",
-            )
+    )
+    if replay_response is not None:
+        return replay_response
 
     try:
         lock_doctor_for_scheduling(db, current_doctor.id)
@@ -1438,25 +1474,17 @@ def adjust_stock(
         set_db_tenant_context(db, tenant_id)
         raise
     except IntegrityError as exc:
-        db.rollback()
-        set_db_tenant_context(db, tenant_id)
-        if normalized_key is not None and request_hash is not None:
-            existing = idempotency_service.lookup_idempotency_record(
-                db=db,
-                doctor_id=current_doctor.id,
-                endpoint=ENDPOINT_ADJUST,
-                idempotency_key=normalized_key,
-                request_hash=request_hash,
-                now=now,
-            )
-            if existing is not None:
-                return InventoryStockMutationResponse.model_validate(
-                    existing.response_body
-                )
-        logger.warning("IntegrityError in adjust_stock: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Could not complete stock adjustment due to a concurrent update or constraint conflict.",
+        return _recover_idempotency_or_raise_conflict(
+            db,
+            doctor_id=current_doctor.id,
+            tenant_id=tenant_id,
+            endpoint=ENDPOINT_ADJUST,
+            normalized_key=normalized_key,
+            request_hash=request_hash,
+            now=now,
+            exc=exc,
+            action_label="adjust_stock",
+            conflict_detail="Could not complete stock adjustment due to a concurrent update or constraint conflict.",
         )
 
     _purge_idempotency_best_effort(db, tenant_id, now=now)

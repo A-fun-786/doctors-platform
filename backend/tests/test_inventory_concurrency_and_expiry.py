@@ -1,7 +1,7 @@
 """Integration and concurrency tests for clinic timezone expiry boundaries, idempotency, and race protection."""
 
 import concurrent.futures
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import uuid
 
@@ -397,3 +397,83 @@ def test_atomic_sql_guard_blocks_midflight_overdeduction(db_session, monkeypatch
         assert False, "Expected HTTPException 400 when concurrent deduction left insufficient stock"
     except HTTPException as exc:
         assert exc.status_code == 400
+
+
+def test_positive_stock_adjustment_autoselect_skips_expired_batches(client, db_session):
+    _doctor, _tenant, headers = _setup_owner(
+        db_session, email="pos.adj@example.com", slug="pos-adj-clinic"
+    )
+    today = clinic_time.get_clinic_now().date()
+    item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Cough Syrup 100ml",
+            "category": "Medicines",
+            "unit": "Bottle",
+            "is_expiry_controlled": True,
+        },
+        headers=headers,
+    ).json()
+
+    # Receive an already-expired batch (earlier expiry_date)
+    expired_lot = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "2",
+            "purchase_price_paise": 5000,
+            "expiry_date": (today - timedelta(days=10)).isoformat(),
+            "batch_number": "LOT-OLD-EXPIRED",
+        },
+        headers=headers,
+    )
+    assert expired_lot.status_code == 201
+    expired_batch_id = expired_lot.json()["batch"]["id"]
+
+    # When only expired batches exist, positive STOCK_ADJUSTMENT with batch_id=None must fail (400)
+    only_expired_res = client.post(
+        "/api/v1/inventory/stock/adjust",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "STOCK_ADJUSTMENT",
+            "quantity_delta": "3",
+            "reason": "Count correction",
+        },
+        headers=headers,
+    )
+    assert only_expired_res.status_code == 400
+
+    # Receive a non-expired batch (later expiry_date)
+    valid_lot = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "STOCK_RECEIVED",
+            "quantity": "4",
+            "purchase_price_paise": 5200,
+            "expiry_date": (today + timedelta(days=90)).isoformat(),
+            "batch_number": "LOT-VALID",
+        },
+        headers=headers,
+    )
+    assert valid_lot.status_code == 201
+    valid_batch_id = valid_lot.json()["batch"]["id"]
+
+    # Positive STOCK_ADJUSTMENT without batch_id must skip the expired batch and credit the valid lot
+    pos_adj = client.post(
+        "/api/v1/inventory/stock/adjust",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "STOCK_ADJUSTMENT",
+            "quantity_delta": "3",
+            "reason": "Found 3 extra valid bottles",
+        },
+        headers=headers,
+    )
+    assert pos_adj.status_code == 200
+    body = pos_adj.json()
+    assert body["batch"]["id"] == valid_batch_id
+    assert body["batch"]["id"] != expired_batch_id
+    assert float(body["item"]["usable_quantity"]) == 7.0
+    assert float(body["item"]["expired_quantity"]) == 2.0

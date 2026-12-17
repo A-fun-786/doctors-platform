@@ -426,3 +426,64 @@ def test_o1_sql_aggregation_query_count_for_list_and_summary(client, db_session)
     assert sum_res_large.json()["total_items"] == 12
     assert q_list_large == q_list_small
     assert q_sum_large == q_sum_small
+
+
+def test_transactions_query_filter_by_transaction_type(client, db_session):
+    _doctor, _tenant, headers = _setup_owner(
+        db_session, email="ledger.filter@example.com", slug="ledger-filter-clinic"
+    )
+    item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Gauze Roll",
+            "category": "Medical Consumables",
+            "unit": "Piece",
+            "is_expiry_controlled": False,
+        },
+        headers=headers,
+    ).json()
+
+    assert (
+        client.post(
+            "/api/v1/inventory/stock/receive",
+            json={
+                "item_id": item["id"],
+                "transaction_type": "OPENING_STOCK",
+                "quantity": "20",
+                "purchase_price_paise": 1500,
+            },
+            headers=headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/inventory/stock/adjust",
+            json={
+                "item_id": item["id"],
+                "transaction_type": "DAMAGED_STOCK",
+                "quantity_delta": "-3",
+                "reason": "Water damage",
+            },
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+    dmg_global = client.get(
+        "/api/v1/inventory/transactions",
+        params={"transaction_type": "DAMAGED_STOCK"},
+        headers=headers,
+    )
+    assert dmg_global.status_code == 200
+    assert dmg_global.json()["total"] == 1
+    assert dmg_global.json()["items"][0]["transaction_type"] == "DAMAGED_STOCK"
+
+    op_global = client.get(
+        "/api/v1/inventory/transactions",
+        params={"transaction_type": "OPENING_STOCK"},
+        headers=headers,
+    )
+    assert op_global.status_code == 200
+    assert op_global.json()["total"] == 1
+    assert op_global.json()["items"][0]["transaction_type"] == "OPENING_STOCK"

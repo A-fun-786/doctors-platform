@@ -117,8 +117,13 @@ const constantsMod = loadTsx("components/dashboard/inventory/inventoryConstants.
 const summaryBarMod = loadTsx("components/dashboard/inventory/InventorySummaryBar.tsx");
 const itemsTableMod = loadTsx("components/dashboard/inventory/InventoryItemsTable.tsx");
 const addItemModalMod = loadTsx("components/dashboard/inventory/AddItemModal.tsx");
+const addItemStepCatalogueMod = loadTsx("components/dashboard/inventory/AddItemStepCatalogue.tsx");
+const addItemStepReviewMod = loadTsx("components/dashboard/inventory/AddItemStepReview.tsx");
 const addStockModalMod = loadTsx("components/dashboard/inventory/AddStockModal.tsx");
 const drawerMod = loadTsx("components/dashboard/inventory/InventoryItemDrawer.tsx");
+const drawerBatchesMod = loadTsx("components/dashboard/inventory/DrawerBatchesTab.tsx");
+const drawerTxMod = loadTsx("components/dashboard/inventory/DrawerTransactionsTab.tsx");
+const drawerOverviewMod = loadTsx("components/dashboard/inventory/DrawerOverviewTab.tsx");
 const adjustModalMod = loadTsx("components/dashboard/inventory/StockAdjustmentModal.tsx");
 const inventoryTabMod = loadTsx("components/dashboard/inventory/InventoryTab.tsx");
 
@@ -348,13 +353,65 @@ await check("AddItemModal supports 3-step catalogue-first pre-population, Alread
   assert.ok(modalHtml.includes("Create Custom Item"));
   assert.ok(modalHtml.includes("All Categories"));
 
-  const addItemSrc = fs.readFileSync(
-    path.join(root, "components/dashboard/inventory/AddItemModal.tsx"),
+  const catalogueStepHtml = renderToStaticMarkup(
+    React.createElement(addItemStepCatalogueMod.default, {
+      searchInputRef: { current: null },
+      searchTerm: "",
+      onSearchTermChange: () => {},
+      categoryFilter: "ALL",
+      onCategoryFilterChange: () => {},
+      catalogueItems: [
+        {
+          id: "cat-1",
+          catalogue_code: "MED-001",
+          name: "Amoxicillin 500mg Capsule",
+          category: "Medicines",
+          default_unit: "Strip",
+          brand: "Mox",
+          generic_name: "Amoxicillin",
+          composition: "Amoxicillin 500mg",
+          strength: "500mg",
+          formulation: "Capsule",
+          synonyms: null,
+          is_expiry_controlled: true,
+          description: "Antibiotic",
+          already_added: true,
+          existing_item_id: "item-1",
+        },
+      ],
+      catalogueLoading: false,
+      catalogueError: null,
+      onDismissCatalogueError: () => {},
+      onSelectCatalogueItem: () => {},
+      onCreateCustomItem: () => {},
+      onViewExistingItem: () => {},
+      onClose: () => {},
+    })
+  );
+  assert.ok(catalogueStepHtml.includes("Already Added"));
+  assert.ok(catalogueStepHtml.includes("Open Item"));
+
+  const doneStepHtml = renderToStaticMarkup(
+    React.createElement(addItemStepReviewMod.AddItemStepDone, {
+      createdItem: sampleItem,
+      onAddInitialStock: () => {},
+      onClose: () => {},
+    })
+  );
+  assert.ok(doneStepHtml.includes("Add Initial Stock"));
+  assert.ok(doneStepHtml.includes("Done"));
+
+  const addItemCatalogueSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/inventory/AddItemStepCatalogue.tsx"),
     "utf8"
   );
-  assert.ok(addItemSrc.includes("Already Added"));
-  assert.ok(addItemSrc.includes("Add Initial Stock"));
-  assert.ok(addItemSrc.includes("autoFocus"));
+  const addItemReviewSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/inventory/AddItemStepReview.tsx"),
+    "utf8"
+  );
+  assert.ok(addItemCatalogueSrc.includes("Already Added"));
+  assert.ok(addItemReviewSrc.includes("Add Initial Stock"));
+  assert.ok(addItemCatalogueSrc.includes("autoFocus"));
 });
 
 await check("AddStockModal validates expiry-controlled dates, converts INR to paise cleanly, and renders More Details", () => {
@@ -645,16 +702,120 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   assert.equal(drawerMod.canDeleteInventoryItem({ transaction_count: 1, batch_count: 0 }), false);
   assert.equal(drawerMod.canDeleteInventoryItem({ transaction_count: 0, batch_count: 1 }), false);
 
-  const drawerSrc = fs.readFileSync(
-    path.join(root, "components/dashboard/inventory/InventoryItemDrawer.tsx"),
-    "utf8"
+  const detailSample = {
+    ...sampleItem,
+    batches: [
+      ...sampleBatches,
+      {
+        ...sampleBatches[0],
+        id: "batch-empty",
+        batch_number: "B-EMPTY",
+        remaining_quantity: "0",
+      },
+    ],
+  };
+
+  const batchesHtmlActiveOnly = renderToStaticMarkup(
+    React.createElement(drawerBatchesMod.default, {
+      detail: detailSample,
+      showEmptyBatches: false,
+      onToggleShowEmpty: () => {},
+      onAdjustBatch: () => {},
+    })
   );
-  assert.ok(drawerSrc.includes("Batches"));
-  assert.ok(drawerSrc.includes("Transactions"));
-  assert.ok(drawerSrc.includes("Overview &amp; Edit"));
-  assert.ok(drawerSrc.includes("Record Adjustment / Write-Off"));
-  assert.ok(drawerSrc.includes("Deactivate Item"));
-  assert.ok(drawerSrc.includes("Delete Item"));
+  assert.ok(batchesHtmlActiveOnly.includes("Show empty (1)"));
+  assert.ok(batchesHtmlActiveOnly.includes("Record Adjustment / Write-Off"));
+  assert.equal(batchesHtmlActiveOnly.includes("B-EMPTY"), false);
+
+  const batchesHtmlEmptyOnly = renderToStaticMarkup(
+    React.createElement(drawerBatchesMod.default, {
+      detail: {
+        ...sampleItem,
+        batches: [
+          {
+            ...sampleBatches[0],
+            id: "batch-empty",
+            batch_number: "B-EMPTY",
+            remaining_quantity: "0",
+          },
+        ],
+      },
+      showEmptyBatches: true,
+      onToggleShowEmpty: () => {},
+      onAdjustBatch: () => {},
+    })
+  );
+  assert.ok(batchesHtmlEmptyOnly.includes("B-EMPTY"));
+  assert.equal(
+    batchesHtmlEmptyOnly.includes("Record Adjustment / Write-Off"),
+    false,
+    "Zero-remaining batches must not show Record Adjustment / Write-Off"
+  );
+
+  const txHtml = renderToStaticMarkup(
+    React.createElement(drawerTxMod.default, {
+      detail: detailSample,
+      transactions: [
+        {
+          id: "tx-1",
+          item_id: sampleItem.id,
+          batch_id: "batch-soon",
+          transaction_type: "STOCK_RECEIVED",
+          quantity_delta: "10",
+          balance_after_batch: "10",
+          unit_price_paise: 2500,
+          reason: "Initial stock",
+          reference_number: "INV-1",
+          performed_by_type: "doctor",
+          performed_by_name: "Dr. Test",
+          created_at: "2026-06-01T10:00:00Z",
+          batch_number: "B-SOON",
+        },
+      ],
+      txLoading: false,
+      txTypeFilter: "ALL",
+      page: 1,
+      pageSize: 25,
+      total: 40,
+      onChangeTypeFilter: () => {},
+      onPageChange: () => {},
+    })
+  );
+  assert.ok(txHtml.includes("Stock Received"));
+  assert.ok(txHtml.includes("Page 1 of 2 (40 entries)"));
+  assert.ok(txHtml.includes("Next"));
+
+  const overviewHtml = renderToStaticMarkup(
+    React.createElement(drawerOverviewMod.default, {
+      detail: detailSample,
+      editState: {
+        name: detailSample.name,
+        category: detailSample.category,
+        unit: detailSample.unit,
+        brand: "",
+        sku: "",
+        minThreshold: "5",
+        expiryControlled: true,
+        genericName: "",
+        strength: "",
+        formulation: "",
+        description: "",
+      },
+      onChangeEdit: () => {},
+      savingEdit: false,
+      togglingActive: false,
+      deletable: false,
+      confirmDelete: false,
+      deleting: false,
+      onSaveEdit: () => {},
+      onToggleActive: () => {},
+      onRequestDelete: () => {},
+      onCancelDelete: () => {},
+      onConfirmDelete: () => {},
+    })
+  );
+  assert.ok(overviewHtml.includes("Deactivate Item"));
+  assert.ok(overviewHtml.includes("Delete Item"));
 });
 
 await check("InventoryTab orchestrator renders full workspace and adheres to logger & SSOT constraints", () => {
@@ -680,8 +841,14 @@ await check("InventoryTab orchestrator renders full workspace and adheres to log
     "components/dashboard/inventory/InventorySummaryBar.tsx",
     "components/dashboard/inventory/InventoryItemsTable.tsx",
     "components/dashboard/inventory/AddItemModal.tsx",
+    "components/dashboard/inventory/AddItemStepCatalogue.tsx",
+    "components/dashboard/inventory/AddItemStepReview.tsx",
     "components/dashboard/inventory/AddStockModal.tsx",
+    "components/dashboard/inventory/AddStockMoreDetails.tsx",
     "components/dashboard/inventory/InventoryItemDrawer.tsx",
+    "components/dashboard/inventory/DrawerBatchesTab.tsx",
+    "components/dashboard/inventory/DrawerTransactionsTab.tsx",
+    "components/dashboard/inventory/DrawerOverviewTab.tsx",
     "components/dashboard/inventory/StockAdjustmentModal.tsx",
     "components/dashboard/inventory/InventoryTab.tsx",
   ];

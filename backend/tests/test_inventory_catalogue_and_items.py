@@ -350,3 +350,111 @@ def test_update_soft_deactivate_reactivate_and_hard_delete_rules(client, db_sess
     del_blocked = client.delete(f"/api/v1/inventory/items/{item2['id']}", headers=headers)
     assert del_blocked.status_code == 400
     assert "transaction history" in del_blocked.json()["detail"].lower()
+
+
+def test_items_query_filters_search_category_and_stock_status(client, db_session):
+    _doctor, _tenant, headers = _create_clinic_owner(
+        db_session, email="inv.filters@example.com", slug="inv-filters-clinic"
+    )
+
+    med_in = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Azithromycin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "brand": "Azithral",
+            "sku": "MED-AZI-500",
+            "min_stock_threshold": "5",
+            "is_expiry_controlled": False,
+        },
+        headers=headers,
+    ).json()
+    med_low = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Cefixime 200mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "sku": "MED-CEF-200",
+            "min_stock_threshold": "10",
+            "is_expiry_controlled": False,
+        },
+        headers=headers,
+    ).json()
+    consumable_out = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Nitrile Examination Gloves",
+            "category": "Medical Consumables",
+            "unit": "Box",
+            "sku": "CON-GLV-01",
+            "min_stock_threshold": "2",
+            "is_expiry_controlled": False,
+        },
+        headers=headers,
+    ).json()
+
+    assert (
+        client.post(
+            "/api/v1/inventory/stock/receive",
+            json={
+                "item_id": med_in["id"],
+                "transaction_type": "OPENING_STOCK",
+                "quantity": "15",
+                "purchase_price_paise": 8000,
+            },
+            headers=headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/v1/inventory/stock/receive",
+            json={
+                "item_id": med_low["id"],
+                "transaction_type": "OPENING_STOCK",
+                "quantity": "4",
+                "purchase_price_paise": 6500,
+            },
+            headers=headers,
+        ).status_code
+        == 201
+    )
+
+    # Search by name/SKU
+    by_sku = client.get(
+        "/api/v1/inventory/items", params={"search": "AZI-500"}, headers=headers
+    )
+    assert by_sku.status_code == 200
+    assert [i["id"] for i in by_sku.json()["items"]] == [med_in["id"]]
+
+    # Category filter
+    by_cat = client.get(
+        "/api/v1/inventory/items",
+        params={"category": "Medical Consumables"},
+        headers=headers,
+    )
+    assert by_cat.status_code == 200
+    assert [i["id"] for i in by_cat.json()["items"]] == [consumable_out["id"]]
+
+    # Stock status filter
+    by_low = client.get(
+        "/api/v1/inventory/items", params={"stock_status": "LOW_STOCK"}, headers=headers
+    )
+    assert by_low.status_code == 200
+    assert [i["id"] for i in by_low.json()["items"]] == [med_low["id"]]
+
+    by_out = client.get(
+        "/api/v1/inventory/items",
+        params={"stock_status": "OUT_OF_STOCK"},
+        headers=headers,
+    )
+    assert by_out.status_code == 200
+    assert [i["id"] for i in by_out.json()["items"]] == [consumable_out["id"]]
+
+    by_in = client.get(
+        "/api/v1/inventory/items", params={"stock_status": "IN_STOCK"}, headers=headers
+    )
+    assert by_in.status_code == 200
+    assert [i["id"] for i in by_in.json()["items"]] == [med_in["id"]]

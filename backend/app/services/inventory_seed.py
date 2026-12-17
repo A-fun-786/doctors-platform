@@ -146,7 +146,7 @@ def seed_global_catalogue(
                     .on_conflict_do_nothing(index_elements=["catalogue_code"])
                 )
                 result = db.execute(stmt)
-                inserted += int(result.rowcount or 0)
+                inserted += max(0, int(result.rowcount or 0))
             elif dialect_name == "sqlite":
                 stmt = (
                     sqlite_insert(InventoryCatalogueItem)
@@ -154,7 +154,7 @@ def seed_global_catalogue(
                     .on_conflict_do_nothing(index_elements=["catalogue_code"])
                 )
                 result = db.execute(stmt)
-                inserted += int(result.rowcount or 0)
+                inserted += max(0, int(result.rowcount or 0))
             else:
                 db.add_all([InventoryCatalogueItem(**row) for row in chunk])
                 inserted += len(chunk)
