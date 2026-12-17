@@ -283,6 +283,7 @@ class StaffService:
             emergency_contact=data.emergency_contact.strip() if data.emergency_contact else None,
             notes=data.notes.strip() if data.notes else None,
             can_login=data.can_login,
+            can_manage_inventory=bool(data.can_manage_inventory),
             hashed_password=None,
             must_change_password=False,
             token_version=1,
@@ -303,6 +304,7 @@ class StaffService:
                     "role": member.role,
                     "username": member.username,
                     "can_login": member.can_login,
+                    "can_manage_inventory": member.can_manage_inventory,
                 },
             )
 
@@ -366,6 +368,7 @@ class StaffService:
         tenant_slug = tenant.slug if tenant is not None else "clinic"
         expected_domain = resolve_staff_domain(tenant_slug=tenant_slug)
         previous_role = staff.role
+        previous_can_manage_inventory = bool(staff.can_manage_inventory)
 
         # Handle username update (strictly locked to @{tenant.slug}.{TENANT_BASE_DOMAIN})
         if "username" in update_dict:
@@ -440,6 +443,8 @@ class StaffService:
                     )
 
         for field, value in update_dict.items():
+            if field in ("can_login", "can_manage_inventory") and value is None:
+                continue
             if field == "email":
                 norm_email = value.strip().lower() if (value and isinstance(value, str) and value.strip()) else None
                 setattr(staff, "email", norm_email)
@@ -478,6 +483,18 @@ class StaffService:
                         "staff_id": str(staff.id),
                         "status": staff.status,
                         "can_login": bool(staff.can_login),
+                    },
+                )
+            if bool(staff.can_manage_inventory) != previous_can_manage_inventory:
+                record_audit_event(
+                    self.db,
+                    tenant_id=tenant.id,
+                    actor_type="doctor",
+                    actor_id=doctor_id,
+                    action="staff_inventory_access_changed",
+                    metadata={
+                        "staff_id": str(staff.id),
+                        "can_manage_inventory": bool(staff.can_manage_inventory),
                     },
                 )
 

@@ -1,3 +1,6 @@
 # Feature Issues: use this plan /Users/mdaffanahmed/.gemini/ant...
 
 - [DEFERRED] [LOW] `[feat:use-this-plan-users-mdaffanahmed-gem:73050826]` (Phase 1): seed_global_catalogue accumulates int(result.rowcount or 0) without clamping negative driver rowcount (-1) to 0, though psycopg and sqlite return >= 0 for INSERT.
+- [DEFERRED] [MEDIUM] `[feat:use-this-plan-users-mdaffanahmed-gem:bd6d5748]` (Phase 2): _select_target_batch orders positive STOCK_ADJUSTMENT auto-selection (batch_id=None) by expiry_date.asc().nulls_last() without filtering out expired batches, so if an expired batch exists it is selected first and positive adjustments increase expired_quantity instead of usable_quantity.
+- [DEFERRED] [MEDIUM] `[feat:use-this-plan-users-mdaffanahmed-gem:e9b48ae2]` (Phase 2): Query filters on GET /api/v1/inventory/items (search, category, stock_status) and GET /api/v1/inventory/transactions (transaction_type) are implemented in inventory_service.py but lack direct assertions in the Phase 2 test suite.
+- [DEFERRED] [LOW] `[feat:use-this-plan-users-mdaffanahmed-gem:190b1679]` (Phase 2): Idempotency-Key reservation and IntegrityError race-recovery logic is duplicated between receive_stock and adjust_stock.

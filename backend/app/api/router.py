@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from app.api.deps import require_tenant_scope
+from app.api.deps import require_inventory_access, require_tenant_scope
 from app.api.routes import (
     health,
     auth,
@@ -13,6 +13,7 @@ from app.api.routes import (
     internal,
     owner,
     tenant,
+    inventory,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -29,3 +30,7 @@ api_router.include_router(doctor.router, dependencies=[Depends(require_tenant_sc
 api_router.include_router(appointment.router, dependencies=[Depends(require_tenant_scope)])
 api_router.include_router(calendar.router, dependencies=[Depends(require_tenant_scope)])
 api_router.include_router(staff.router, dependencies=[Depends(require_tenant_scope)])
+api_router.include_router(
+    inventory.router,
+    dependencies=[Depends(require_tenant_scope), Depends(require_inventory_access)],
+)
