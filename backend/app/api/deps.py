@@ -13,7 +13,7 @@ from app.core.database import get_db, set_db_tenant_context
 from app.core.host_context import HostContext, build_host_context
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
-from app.models.staff import StaffMember
+from app.models.staff import StaffMember, is_pharmacist_role
 from app.models.tenant import Tenant
 from app.models.tenant_domain import TenantDomain
 
@@ -376,6 +376,57 @@ def require_inventory_access(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have permission to manage clinic inventory.",
+        )
+    return current_doctor
+
+
+def is_clinic_owner(doctor: Doctor) -> bool:
+    """Return True when the authenticated principal is the clinic owner (non-staff Doctor)."""
+    return not getattr(doctor, "_is_staff", False)
+
+
+def has_inventory_dispatch_access(doctor: Doctor) -> bool:
+    """
+    Return True when the authenticated principal can dispatch or reverse inventory stock:
+    - Must satisfy `has_inventory_access` (tenant-scoped, active login, `can_manage_inventory=True` for staff).
+    - Must be either the clinic owner or an active permitted Pharmacist staff member.
+    """
+    if not has_inventory_access(doctor):
+        return False
+    if is_clinic_owner(doctor):
+        return True
+    staff = getattr(doctor, "_current_staff", None)
+    if staff is None:
+        return False
+    return is_pharmacist_role(getattr(staff, "role", None))
+
+
+def require_inventory_owner(
+    current_doctor: Doctor = Depends(require_inventory_access),
+) -> Doctor:
+    """
+    Guard owner-only inventory mutations (catalog edits, stock intake, adjustments, batch edits).
+    Stacked on `require_inventory_access` so `owner_portal` and unauthorized staff fail closed.
+    """
+    if not has_inventory_access(current_doctor) or not is_clinic_owner(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the clinic owner can perform this inventory action.",
+        )
+    return current_doctor
+
+
+def require_inventory_dispatcher(
+    current_doctor: Doctor = Depends(require_inventory_access),
+) -> Doctor:
+    """
+    Guard inventory dispatch and reversal endpoints:
+    Stacked on `require_inventory_access`; permits clinic owner and active permitted Pharmacists only.
+    """
+    if not has_inventory_dispatch_access(current_doctor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the clinic owner or a permitted pharmacist can dispatch or reverse stock.",
         )
     return current_doctor
 

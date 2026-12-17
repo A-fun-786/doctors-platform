@@ -93,12 +93,22 @@ def _resolve_tenant_id(db: Session, current_doctor: Doctor) -> uuid.UUID:
     return tenant_id
 
 
-def _resolve_actor(current_doctor: Doctor) -> Tuple[str, uuid.UUID, str]:
+def _resolve_actor(current_doctor: Doctor) -> Tuple[str, uuid.UUID, str, str]:
     if getattr(current_doctor, "_is_staff", False):
         staff = getattr(current_doctor, "_current_staff", None)
         if staff is not None:
-            return ("staff", staff.id, (staff.full_name or "Staff")[:120])
-    return ("doctor", current_doctor.id, (current_doctor.full_name or "Clinic Admin")[:120])
+            return (
+                "staff",
+                staff.id,
+                (staff.full_name or "Staff")[:120],
+                (staff.role or "Staff")[:50],
+            )
+    return (
+        "doctor",
+        current_doctor.id,
+        (current_doctor.full_name or "Clinic Admin")[:120],
+        "Clinic Admin",
+    )
 
 
 def compute_stock_status(
@@ -615,7 +625,7 @@ def create_item(
     now: Optional[datetime] = None,
 ) -> InventoryItemResponse:
     tenant_id = _resolve_tenant_id(db, current_doctor)
-    actor_type, actor_id, _ = _resolve_actor(current_doctor)
+    actor_type, actor_id, _, _ = _resolve_actor(current_doctor)
     clinic_today = clinic_time.get_clinic_now(now).date()
 
     if payload.catalogue_item_id is not None:
@@ -741,7 +751,7 @@ def update_item(
     now: Optional[datetime] = None,
 ) -> InventoryItemDetailResponse:
     tenant_id = _resolve_tenant_id(db, current_doctor)
-    actor_type, actor_id, _ = _resolve_actor(current_doctor)
+    actor_type, actor_id, _, _ = _resolve_actor(current_doctor)
 
     item = (
         db.query(InventoryItem)
@@ -1098,7 +1108,7 @@ def receive_stock(
     now: Optional[datetime] = None,
 ) -> InventoryStockMutationResponse:
     tenant_id = _resolve_tenant_id(db, current_doctor)
-    actor_type, actor_id, actor_name = _resolve_actor(current_doctor)
+    actor_type, actor_id, actor_name, actor_role = _resolve_actor(current_doctor)
     clinic_today = clinic_time.get_clinic_now(now).date()
     utc_now = _utc_now(now)
 
@@ -1174,6 +1184,7 @@ def receive_stock(
             "performed_by_type": actor_type,
             "performed_by_id": actor_id,
             "performed_by_name": actor_name,
+            "performed_by_role": actor_role,
         }
         if now is not None:
             tx_kwargs["created_at"] = utc_now
@@ -1315,7 +1326,7 @@ def adjust_stock(
     now: Optional[datetime] = None,
 ) -> InventoryStockMutationResponse:
     tenant_id = _resolve_tenant_id(db, current_doctor)
-    actor_type, actor_id, actor_name = _resolve_actor(current_doctor)
+    actor_type, actor_id, actor_name, actor_role = _resolve_actor(current_doctor)
     clinic_today = clinic_time.get_clinic_now(now).date()
     utc_now = _utc_now(now)
 
@@ -1424,6 +1435,7 @@ def adjust_stock(
             "performed_by_type": actor_type,
             "performed_by_id": actor_id,
             "performed_by_name": actor_name,
+            "performed_by_role": actor_role,
         }
         if now is not None:
             tx_kwargs["created_at"] = utc_now

@@ -1,12 +1,24 @@
 """RBAC, /me & /staff flag persistence, and cross-tenant isolation tests for inventory."""
 
+from types import SimpleNamespace
 import uuid
 
-from app.api.deps import has_inventory_access
+from fastapi import HTTPException
+import pytest
+
+from app.api.deps import (
+    has_inventory_access,
+    has_inventory_dispatch_access,
+    is_clinic_owner,
+    require_inventory_dispatcher,
+    require_inventory_owner,
+)
 from app.core.security import create_access_token, hash_password
 from app.models.doctor import Doctor
-from app.models.staff import StaffMember
+from app.models.inventory import InventoryBatch, InventoryItem, InventoryTransaction
+from app.models.staff import StaffMember, is_doctor_role, is_pharmacist_role
 from app.models.tenant import Tenant
+from app.services.inventory_service import _resolve_actor
 
 
 def _create_clinic(db_session, *, email: str, slug: str, service_medicine_inventory: bool = False):
@@ -90,7 +102,10 @@ def test_staff_can_manage_inventory_flag_persistence_and_me_surface(client, db_s
     assert staff_me.status_code == 200
     assert staff_me.json()["can_manage_inventory"] is True
 
-    # Permitted staff can create items and view summary (even when service_medicine_inventory=False)
+    # Permitted staff can view summary & items (even when service_medicine_inventory=False),
+    # but owner-only mutations (POST /items) return 403 Forbidden.
+    assert client.get("/api/v1/inventory/summary", headers=staff_hdrs).status_code == 200
+    assert client.get("/api/v1/inventory/items", headers=staff_hdrs).status_code == 200
     create_item = client.post(
         "/api/v1/inventory/items",
         json={
@@ -101,7 +116,7 @@ def test_staff_can_manage_inventory_flag_persistence_and_me_surface(client, db_s
         },
         headers=staff_hdrs,
     )
-    assert create_item.status_code == 201
+    assert create_item.status_code == 403
 
     # Revoke inventory permission via PUT /api/v1/staff/{id}
     upd_res = client.put(
@@ -320,3 +335,577 @@ def test_cross_tenant_isolation_across_clinics(client, db_session):
     assert sum_b["total_items"] == 1
     assert float(sum_b["total_available_stock"]) == 0.0
     assert client.get("/api/v1/inventory/transactions", headers=hdrs_b).json()["total"] == 0
+
+
+def _create_staff_member(
+    db_session,
+    *,
+    owner: Doctor,
+    tenant: Tenant,
+    role: str,
+    full_name: str,
+    can_manage_inventory: bool = True,
+    can_login: bool = True,
+    status: str = "active",
+    must_change_password: bool = False,
+) -> StaffMember:
+    staff = StaffMember(
+        id=uuid.uuid4(),
+        doctor_id=owner.id,
+        tenant_id=tenant.id,
+        full_name=full_name,
+        username=f"staff.{uuid.uuid4().hex[:8]}@{tenant.slug}.gosmartclinic.com",
+        role=role,
+        department="Pharmacy" if is_pharmacist_role(role) else "Front Desk",
+        can_login=can_login,
+        can_manage_inventory=can_manage_inventory,
+        must_change_password=must_change_password,
+        hashed_password=hash_password("StrongPass@123"),
+        status=status,
+        token_version=1,
+    )
+    db_session.add(staff)
+    db_session.commit()
+    return staff
+
+
+def _make_principal(
+    *,
+    is_staff: bool,
+    token_scope: str = "tenant",
+    role: str | None = None,
+    can_manage_inventory: bool = True,
+    can_login: bool = True,
+    status_value: str = "active",
+):
+    principal = SimpleNamespace(
+        id=uuid.uuid4(),
+        full_name="Clinic Principal",
+        _is_staff=is_staff,
+        _token_scope=token_scope,
+    )
+    if is_staff:
+        principal._current_staff = SimpleNamespace(
+            id=uuid.uuid4(),
+            full_name="Staff Principal",
+            role=role,
+            can_manage_inventory=can_manage_inventory,
+            can_login=can_login,
+            status=status_value,
+        )
+    else:
+        principal._current_staff = None
+    return principal
+
+
+def test_pharmacist_role_classification_and_doctor_separation():
+    """TC-2.1: Pharmacist role classifier matches pharmacist variants and stays disjoint from doctor roles."""
+    pharmacist_variants = [
+        "Pharmacist",
+        "Senior Pharmacist",
+        "pharmacist",
+        "  Chief Pharmacist  ",
+    ]
+    non_pharmacist_inputs = [
+        "Receptionist",
+        "Nurse",
+        "Lab Technician",
+        "Doctor",
+        "",
+        "   ",
+        None,
+    ]
+
+    for role in pharmacist_variants:
+        assert is_pharmacist_role(role) is True
+        assert is_doctor_role(role) is False
+        member = StaffMember(role=role)
+        assert member.is_pharmacist is True
+        assert member.is_doctor is False
+
+    for role in non_pharmacist_inputs:
+        assert is_pharmacist_role(role) is False
+        member = StaffMember(role=role or "")
+        assert member.is_pharmacist is False
+
+
+def test_inventory_owner_and_dispatcher_guards():
+    """TC-2.2: Owner, dispatcher, and fail-closed dependency guards enforce strict RBAC."""
+    owner = _make_principal(is_staff=False, token_scope="tenant")
+    assert is_clinic_owner(owner) is True
+    assert has_inventory_dispatch_access(owner) is True
+    assert require_inventory_owner(owner) is owner
+    assert require_inventory_dispatcher(owner) is owner
+
+    for role in ("Pharmacist", "Senior Pharmacist"):
+        pharm = _make_principal(is_staff=True, token_scope="tenant", role=role)
+        assert is_clinic_owner(pharm) is False
+        assert has_inventory_dispatch_access(pharm) is True
+        assert require_inventory_dispatcher(pharm) is pharm
+        with pytest.raises(HTTPException) as exc:
+            require_inventory_owner(pharm)
+        assert exc.value.status_code == 403
+
+    for role in ("Receptionist", "Nurse", "Doctor"):
+        non_pharm = _make_principal(is_staff=True, token_scope="tenant", role=role)
+        assert is_clinic_owner(non_pharm) is False
+        assert has_inventory_dispatch_access(non_pharm) is False
+        for guard in (require_inventory_owner, require_inventory_dispatcher):
+            with pytest.raises(HTTPException) as exc:
+                guard(non_pharm)
+            assert exc.value.status_code == 403
+
+    fail_closed_pharmacists = [
+        _make_principal(
+            is_staff=True, token_scope="tenant", role="Pharmacist", can_manage_inventory=False
+        ),
+        _make_principal(
+            is_staff=True, token_scope="tenant", role="Pharmacist", can_login=False
+        ),
+        _make_principal(
+            is_staff=True, token_scope="tenant", role="Pharmacist", status_value="inactive"
+        ),
+        _make_principal(
+            is_staff=True, token_scope="tenant", role="Pharmacist", status_value="on_leave"
+        ),
+    ]
+    for blocked in fail_closed_pharmacists:
+        assert has_inventory_dispatch_access(blocked) is False
+        for guard in (require_inventory_owner, require_inventory_dispatcher):
+            with pytest.raises(HTTPException) as exc:
+                guard(blocked)
+            assert exc.value.status_code == 403
+
+    portal_owner = _make_principal(is_staff=False, token_scope="owner_portal")
+    portal_staff = _make_principal(is_staff=True, token_scope="owner_portal", role="Pharmacist")
+    for portal_principal in (portal_owner, portal_staff):
+        assert has_inventory_dispatch_access(portal_principal) is False
+        for guard in (require_inventory_owner, require_inventory_dispatcher):
+            with pytest.raises(HTTPException) as exc:
+                guard(portal_principal)
+            assert exc.value.status_code == 403
+
+
+def test_resolve_actor_and_performed_by_role_persistence(client, db_session):
+    """TC-2.3: _resolve_actor returns 4-tuple roles and stock mutations persist performed_by_role."""
+    owner, _tenant, owner_headers = _create_clinic(
+        db_session, email="actor.owner@example.com", slug="actor-clinic"
+    )
+    assert _resolve_actor(owner) == (
+        "doctor",
+        owner.id,
+        (owner.full_name or "Clinic Admin")[:120],
+        "Clinic Admin",
+    )
+
+    for raw_role, expected_role in (
+        ("Pharmacist", "Pharmacist"),
+        ("A" * 60, "A" * 50),
+        ("", "Staff"),
+    ):
+        staff_id = uuid.uuid4()
+        principal = SimpleNamespace(
+            id=owner.id,
+            _is_staff=True,
+            _current_staff=SimpleNamespace(
+                id=staff_id,
+                full_name="Staff Actor",
+                role=raw_role,
+            ),
+        )
+        assert _resolve_actor(principal) == ("staff", staff_id, "Staff Actor", expected_role)
+
+    create_res = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Amoxicillin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    )
+    assert create_res.status_code == 201
+    item_id = create_res.json()["id"]
+
+    patch_res = client.patch(
+        f"/api/v1/inventory/items/{item_id}",
+        json={"min_stock_threshold": "5"},
+        headers=owner_headers,
+    )
+    assert patch_res.status_code == 200
+
+    receive_res = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_id,
+            "transaction_type": "STOCK_RECEIVED",
+            "quantity": "20",
+            "purchase_price_paise": 1200,
+        },
+        headers=owner_headers,
+    )
+    assert receive_res.status_code == 201
+    receive_tx_id = uuid.UUID(receive_res.json()["transaction"]["id"])
+    batch_id = receive_res.json()["batch"]["id"]
+
+    adjust_res = client.post(
+        "/api/v1/inventory/stock/adjust",
+        json={
+            "item_id": item_id,
+            "batch_id": batch_id,
+            "transaction_type": "STOCK_ADJUSTMENT",
+            "quantity_delta": "-2",
+            "reason": "Count verification",
+        },
+        headers=owner_headers,
+    )
+    assert adjust_res.status_code == 200
+    adjust_tx_id = uuid.UUID(adjust_res.json()["transaction"]["id"])
+
+    receive_tx = db_session.query(InventoryTransaction).filter(InventoryTransaction.id == receive_tx_id).one()
+    adjust_tx = db_session.query(InventoryTransaction).filter(InventoryTransaction.id == adjust_tx_id).one()
+    assert receive_tx.performed_by_role == "Clinic Admin"
+    assert adjust_tx.performed_by_role == "Clinic Admin"
+
+
+def test_clinic_owner_full_inventory_read_and_mutation_access(client, db_session):
+    """TC-2.4: Clinic Owner retains full read, create/update/delete, receive, and adjust access."""
+    _owner, _tenant, owner_headers = _create_clinic(
+        db_session, email="owner.full@example.com", slug="owner-full-clinic"
+    )
+
+    create_res = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Paracetamol 650mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    )
+    assert create_res.status_code == 201
+    item_id = create_res.json()["id"]
+
+    unused_res = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Disposable Gloves",
+            "category": "Procedure Supplies",
+            "unit": "Pair",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    )
+    assert unused_res.status_code == 201
+    unused_id = unused_res.json()["id"]
+
+    assert client.get("/api/v1/inventory/items", headers=owner_headers).status_code == 200
+    assert client.get(f"/api/v1/inventory/items/{item_id}", headers=owner_headers).status_code == 200
+    assert (
+        client.patch(
+            f"/api/v1/inventory/items/{item_id}",
+            json={"description": "Updated by owner"},
+            headers=owner_headers,
+        ).status_code
+        == 200
+    )
+
+    receive_res = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_id,
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "30",
+            "purchase_price_paise": 2500,
+        },
+        headers=owner_headers,
+    )
+    assert receive_res.status_code == 201
+    batch_id = receive_res.json()["batch"]["id"]
+
+    adjust_res = client.post(
+        "/api/v1/inventory/stock/adjust",
+        json={
+            "item_id": item_id,
+            "batch_id": batch_id,
+            "transaction_type": "STOCK_ADJUSTMENT",
+            "quantity_delta": "-3",
+            "reason": "Sample audit",
+        },
+        headers=owner_headers,
+    )
+    assert adjust_res.status_code == 200
+
+    assert client.get(f"/api/v1/inventory/items/{item_id}/batches", headers=owner_headers).status_code == 200
+    assert (
+        client.get(f"/api/v1/inventory/items/{item_id}/transactions", headers=owner_headers).status_code
+        == 200
+    )
+    assert client.get("/api/v1/inventory/transactions", headers=owner_headers).status_code == 200
+    assert client.get("/api/v1/inventory/summary", headers=owner_headers).status_code == 200
+    assert client.get("/api/v1/inventory/catalogue", headers=owner_headers).status_code == 200
+    assert client.delete(f"/api/v1/inventory/items/{unused_id}", headers=owner_headers).status_code == 204
+
+
+def test_permitted_pharmacist_and_non_pharmacist_staff_read_only_on_owner_routes(client, db_session):
+    """TC-2.5 & TC-2.6: Permitted Pharmacist, Receptionist, and Nurse retain GETs and receive 403 on owner mutations."""
+    owner, tenant, owner_headers = _create_clinic(
+        db_session, email="staff.ro@example.com", slug="staff-ro-clinic"
+    )
+
+    seeded_item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Azithromycin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    ).json()
+    item_id = seeded_item["id"]
+
+    seeded_receive = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_id,
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "15",
+            "purchase_price_paise": 4500,
+        },
+        headers=owner_headers,
+    ).json()
+    batch_id = seeded_receive["batch"]["id"]
+
+    unused_item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Cotton Swabs",
+            "category": "General Supplies",
+            "unit": "Pack",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    ).json()
+    unused_id = unused_item["id"]
+
+    roles = [
+        ("Pharmacist", "Priya Pharmacist"),
+        ("Receptionist", "Rhea Receptionist"),
+        ("Nurse", "Neha Nurse"),
+    ]
+    for role, name in roles:
+        staff = _create_staff_member(
+            db_session,
+            owner=owner,
+            tenant=tenant,
+            role=role,
+            full_name=name,
+            can_manage_inventory=True,
+        )
+        hdrs = _staff_headers(staff, tenant)
+
+        for read_path in (
+            "/api/v1/inventory/summary",
+            "/api/v1/inventory/catalogue",
+            "/api/v1/inventory/items",
+            f"/api/v1/inventory/items/{item_id}",
+            f"/api/v1/inventory/items/{item_id}/batches",
+            f"/api/v1/inventory/items/{item_id}/transactions",
+            "/api/v1/inventory/transactions",
+        ):
+            assert client.get(read_path, headers=hdrs).status_code == 200
+
+        item_count_before = db_session.query(InventoryItem).count()
+        batch_count_before = db_session.query(InventoryBatch).count()
+        tx_count_before = db_session.query(InventoryTransaction).count()
+
+        assert (
+            client.post(
+                "/api/v1/inventory/items",
+                json={"name": f"Blocked {role}", "category": "Medicines", "unit": "Strip"},
+                headers=hdrs,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.patch(
+                f"/api/v1/inventory/items/{item_id}",
+                json={"name": "Mutated Name"},
+                headers=hdrs,
+            ).status_code
+            == 403
+        )
+        assert client.delete(f"/api/v1/inventory/items/{unused_id}", headers=hdrs).status_code == 403
+        assert (
+            client.post(
+                "/api/v1/inventory/stock/receive",
+                json={
+                    "item_id": item_id,
+                    "transaction_type": "STOCK_RECEIVED",
+                    "quantity": "10",
+                    "purchase_price_paise": 1000,
+                },
+                headers=hdrs,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/v1/inventory/stock/adjust",
+                json={
+                    "item_id": item_id,
+                    "batch_id": batch_id,
+                    "transaction_type": "STOCK_ADJUSTMENT",
+                    "quantity_delta": "-1",
+                    "reason": "Blocked staff adjust",
+                },
+                headers=hdrs,
+            ).status_code
+            == 403
+        )
+
+        assert db_session.query(InventoryItem).count() == item_count_before
+        assert db_session.query(InventoryBatch).count() == batch_count_before
+        assert db_session.query(InventoryTransaction).count() == tx_count_before
+        unchanged = db_session.query(InventoryItem).filter(InventoryItem.id == uuid.UUID(item_id)).one()
+        assert unchanged.name == "Azithromycin 500mg"
+
+
+def test_fail_closed_pharmacist_and_owner_portal_inventory_guards(client, db_session):
+    """TC-2.7: owner_portal scope, revoked flag, pending password change, disabled login, and inactive status fail closed."""
+    owner, tenant, owner_headers = _create_clinic(
+        db_session, email="failclosed.owner@example.com", slug="failclosed-clinic"
+    )
+    item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Metformin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    ).json()
+    item_id = item["id"]
+    batch_id = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_id,
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "10",
+            "purchase_price_paise": 1500,
+        },
+        headers=owner_headers,
+    ).json()["batch"]["id"]
+
+    def _assert_endpoints_status(hdrs: dict[str, str], expected_status: int):
+        assert client.get("/api/v1/inventory/summary", headers=hdrs).status_code == expected_status
+        assert client.get("/api/v1/inventory/items", headers=hdrs).status_code == expected_status
+        assert (
+            client.post(
+                "/api/v1/inventory/items",
+                json={"name": "Probe", "category": "Medicines", "unit": "Strip"},
+                headers=hdrs,
+            ).status_code
+            == expected_status
+        )
+        assert (
+            client.post(
+                "/api/v1/inventory/stock/receive",
+                json={
+                    "item_id": item_id,
+                    "transaction_type": "STOCK_RECEIVED",
+                    "quantity": "2",
+                    "purchase_price_paise": 500,
+                },
+                headers=hdrs,
+            ).status_code
+            == expected_status
+        )
+        assert (
+            client.post(
+                "/api/v1/inventory/stock/adjust",
+                json={
+                    "item_id": item_id,
+                    "batch_id": batch_id,
+                    "transaction_type": "STOCK_ADJUSTMENT",
+                    "quantity_delta": "-1",
+                    "reason": "Probe",
+                },
+                headers=hdrs,
+            ).status_code
+            == expected_status
+        )
+
+    # (a) Owner owner_portal token -> 403 on all inventory routes, /me reports False
+    portal_token = create_access_token(
+        subject=str(owner.id),
+        token_version=owner.token_version,
+        tenant_id=str(tenant.id),
+        scope="owner_portal",
+    )
+    portal_hdrs = {"Authorization": f"Bearer {portal_token}"}
+    assert client.get("/api/v1/auth/me", headers=portal_hdrs).json()["can_manage_inventory"] is False
+    _assert_endpoints_status(portal_hdrs, 403)
+
+    # (b) Pharmacist whose can_manage_inventory is toggled True -> False via PUT /api/v1/staff/{id}
+    pharm = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Revoked Pharmacist",
+        can_manage_inventory=True,
+    )
+    pharm_hdrs = _staff_headers(pharm, tenant)
+    assert client.get("/api/v1/inventory/summary", headers=pharm_hdrs).status_code == 200
+    revoke_res = client.put(
+        f"/api/v1/staff/{pharm.id}",
+        json={"can_manage_inventory": False},
+        headers=owner_headers,
+    )
+    assert revoke_res.status_code == 200
+    me_after_revoke = client.get("/api/v1/auth/me", headers=pharm_hdrs)
+    assert me_after_revoke.status_code == 200
+    assert me_after_revoke.json()["can_manage_inventory"] is False
+    _assert_endpoints_status(pharm_hdrs, 403)
+
+    # (c) Pharmacist with can_manage_inventory=True and must_change_password=True -> 403
+    pharm_pw = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Pending Pw Pharmacist",
+        can_manage_inventory=True,
+        must_change_password=True,
+    )
+    _assert_endpoints_status(_staff_headers(pharm_pw, tenant), 403)
+
+    # (d1) Pharmacist with can_manage_inventory=True and can_login=False -> 401
+    pharm_no_login = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Disabled Login Pharmacist",
+        can_manage_inventory=True,
+        can_login=False,
+    )
+    _assert_endpoints_status(_staff_headers(pharm_no_login, tenant), 401)
+
+    # (d2) Pharmacist with can_manage_inventory=True and status="inactive" -> 401
+    pharm_inactive = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Inactive Pharmacist",
+        can_manage_inventory=True,
+        can_login=True,
+        status="inactive",
+    )
+    _assert_endpoints_status(_staff_headers(pharm_inactive, tenant), 401)

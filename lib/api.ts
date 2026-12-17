@@ -2514,6 +2514,33 @@ export function hasInventoryAccess(
   return doctor.user_type !== "staff" || Boolean(doctor.can_manage_inventory);
 }
 
+/** Return true when the role string represents a pharmacist. */
+export function isPharmacistRole(role?: string | null): boolean {
+  if (!role) return false;
+  return role.trim().toLowerCase().includes("pharmacist");
+}
+
+/** Return true only for a tenant-scoped clinic owner (not staff or owner_portal). */
+export function isInventoryOwner(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope"> | null
+): boolean {
+  if (!doctor) return false;
+  if (doctor.scope === "owner_portal") return false;
+  return doctor.user_type === "doctor";
+}
+
+/** Return true for a tenant-scoped clinic owner or an active permitted Pharmacist staff member. */
+export function canDispatchInventory(
+  doctor?: Pick<
+    DoctorMeResponse,
+    "user_type" | "can_manage_inventory" | "scope" | "role"
+  > | null
+): boolean {
+  if (!hasInventoryAccess(doctor)) return false;
+  if (isInventoryOwner(doctor)) return true;
+  return isPharmacistRole(doctor?.role);
+}
+
 export async function getInventoryCatalogue(params?: {
   q?: string;
   category?: InventoryCategory;

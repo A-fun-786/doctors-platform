@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_inventory_access
+from app.api.deps import require_inventory_access, require_inventory_owner
 from app.core.database import get_db
 from app.models.doctor import Doctor
 from app.schemas.inventory import (
@@ -102,7 +102,7 @@ def list_inventory_items(
 def create_inventory_item(
     request: Request,
     payload: InventoryItemCreate,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.create_item(
@@ -139,7 +139,7 @@ def update_inventory_item(
     request: Request,
     item_id: uuid.UUID,
     payload: InventoryItemUpdate,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.update_item(
@@ -158,7 +158,7 @@ def update_inventory_item(
 )
 def delete_inventory_item(
     item_id: uuid.UUID,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     inventory_service.delete_item(
@@ -179,7 +179,7 @@ def receive_inventory_stock(
     request: Request,
     payload: InventoryStockReceiveRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.receive_stock(
@@ -201,7 +201,7 @@ def adjust_inventory_stock(
     request: Request,
     payload: InventoryStockAdjustRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.adjust_stock(

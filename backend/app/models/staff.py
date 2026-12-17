@@ -68,6 +68,11 @@ def is_doctor_role(role: Optional[str]) -> bool:
     return any(kw in r for kw in DOCTOR_ROLE_KEYWORDS)
 
 
+def is_pharmacist_role(role: Optional[str]) -> bool:
+    """Return True if the role string represents a pharmacist."""
+    return bool(role and "pharmacist" in role.strip().lower())
+
+
 class StaffMember(Base, TimestampMixin):
     """
     Staff member record under a clinic/doctor.
@@ -130,6 +135,11 @@ class StaffMember(Base, TimestampMixin):
     def is_doctor(self) -> bool:
         """Returns True if this staff member is a qualified medical practitioner."""
         return is_doctor_role(self.role)
+
+    @property
+    def is_pharmacist(self) -> bool:
+        """Returns True if this staff member holds a pharmacist role."""
+        return is_pharmacist_role(self.role)
 
     @property
     def has_password(self) -> bool:

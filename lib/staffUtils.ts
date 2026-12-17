@@ -2,6 +2,7 @@ import type { StaffMember } from "./api";
 
 export const STAFF_ROLE_OPTIONS = [
   "Doctor",
+  "Pharmacist",
   "Nurse",
   "Receptionist",
   "Other",
