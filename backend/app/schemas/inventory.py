@@ -55,6 +55,13 @@ InventoryAdjustType = Literal[
     "STOCK_RETURN",
 ]
 InventoryStockStatus = Literal["IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK"]
+InventoryTransactionDirectionFilter = Literal[
+    "all",
+    "dispatched",
+    "added",
+    "returns",
+    "adjustments",
+]
 
 MAX_NUMERIC_12_3 = Decimal("999999999.999")
 MAX_PAISE_INT = 2_000_000_000
@@ -408,3 +415,70 @@ class InventoryStockMutationResponse(BaseModel):
     item: InventoryItemResponse
     batch: InventoryBatchResponse
     transaction: InventoryTransactionResponse
+
+
+class InventoryDispatchLineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: uuid.UUID
+    quantity: Decimal = Field(..., gt=Decimal("0"))
+
+    @field_validator("quantity")
+    @classmethod
+    def check_quantity(cls, v: Decimal) -> Decimal:
+        return _validate_decimal_12_3(v, "quantity")
+
+
+class InventoryDispatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: List[InventoryDispatchLineRequest] = Field(..., min_length=1, max_length=100)
+    reference_number: Optional[str] = Field(None, max_length=100)
+    reason: Optional[str] = Field(None, max_length=255)
+    notes: Optional[str] = Field(None, max_length=255)
+
+    @field_validator("reference_number", "reason", "notes", mode="before")
+    @classmethod
+    def check_optional_texts(cls, v: Optional[str]) -> Optional[str]:
+        return _normalize_optional_text(v)
+
+    @model_validator(mode="after")
+    def check_unique_item_ids(self) -> "InventoryDispatchRequest":
+        seen: set[uuid.UUID] = set()
+        for line in self.items:
+            if line.item_id in seen:
+                raise ValueError("Duplicate item_id entries are not allowed in a dispatch request.")
+            seen.add(line.item_id)
+        return self
+
+
+class InventoryDispatchResponse(BaseModel):
+    dispatch_group_id: uuid.UUID
+    items: List[InventoryItemResponse]
+    transactions: List[InventoryTransactionResponse]
+
+
+class InventoryTransactionReverseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    return_quantity: Optional[Decimal] = Field(None, gt=Decimal("0"))
+    reason: str = Field(..., min_length=1, max_length=255)
+
+    @field_validator("return_quantity")
+    @classmethod
+    def check_return_quantity(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        if v is None:
+            return None
+        return _validate_decimal_12_3(v, "return_quantity")
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def check_reason(cls, v: str) -> str:
+        return _normalize_required_text(v, "reason")
+
+
+class InventoryTransactionReverseResponse(BaseModel):
+    item: InventoryItemResponse
+    batch: InventoryBatchResponse
+    reversal_transaction: InventoryTransactionResponse
+    original_transaction: InventoryTransactionResponse

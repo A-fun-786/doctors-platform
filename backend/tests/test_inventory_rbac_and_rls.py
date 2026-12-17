@@ -909,3 +909,313 @@ def test_fail_closed_pharmacist_and_owner_portal_inventory_guards(client, db_ses
         status="inactive",
     )
     _assert_endpoints_status(_staff_headers(pharm_inactive, tenant), 401)
+
+
+def test_dispatch_and_reversal_rbac_boundaries(client, db_session):
+    """TC-3.10: Owner & permitted Pharmacists can dispatch/reverse; non-pharmacists/portal/revoked get 403; disabled get 401."""
+    owner, tenant, owner_headers = _create_clinic(
+        db_session,
+        email="disp.rbac.owner@example.com",
+        slug="disp-rbac-clinic",
+    )
+    item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "RBAC Dispatch Tab",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=owner_headers,
+    ).json()
+    recv = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "30",
+            "purchase_price_paise": 1000,
+        },
+        headers=owner_headers,
+    ).json()
+    batch_id = uuid.UUID(recv["batch"]["id"])
+
+    # (a) Clinic Owner succeeds on dispatch & reverse
+    owner_disp = client.post(
+        "/api/v1/inventory/dispatch",
+        json={"items": [{"item_id": item["id"], "quantity": "3"}]},
+        headers=owner_headers,
+    )
+    assert owner_disp.status_code == 201
+    assert owner_disp.json()["transactions"][0]["performed_by_role"] == "Clinic Admin"
+    owner_tx_id = owner_disp.json()["transactions"][0]["id"]
+    owner_rev = client.post(
+        f"/api/v1/inventory/transactions/{owner_tx_id}/reverse",
+        json={"return_quantity": "1", "reason": "Owner correction"},
+        headers=owner_headers,
+    )
+    assert owner_rev.status_code == 200
+    assert owner_rev.json()["reversal_transaction"]["performed_by_role"] == "Clinic Admin"
+
+    # (b) Active permitted Pharmacist & Senior Pharmacist succeed with matching performed_by_role
+    active_tx_id = owner_tx_id
+    for role in ("Pharmacist", "Senior Pharmacist"):
+        pharm = _create_staff_member(
+            db_session,
+            owner=owner,
+            tenant=tenant,
+            role=role,
+            full_name=f"Staff {role}",
+            can_manage_inventory=True,
+        )
+        hdrs = _staff_headers(pharm, tenant)
+        d_res = client.post(
+            "/api/v1/inventory/dispatch",
+            json={"items": [{"item_id": item["id"], "quantity": "4"}]},
+            headers=hdrs,
+        )
+        assert d_res.status_code == 201
+        assert d_res.json()["transactions"][0]["performed_by_role"] == role
+        active_tx_id = d_res.json()["transactions"][0]["id"]
+
+        rv_res = client.post(
+            f"/api/v1/inventory/transactions/{active_tx_id}/reverse",
+            json={"return_quantity": "1", "reason": f"{role} correction"},
+            headers=hdrs,
+        )
+        assert rv_res.status_code == 200
+        assert rv_res.json()["reversal_transaction"]["performed_by_role"] == role
+
+    remaining_before_rejects = db_session.query(InventoryBatch).filter(InventoryBatch.id == batch_id).one().remaining_quantity
+    tx_count_before_rejects = db_session.query(InventoryTransaction).filter(InventoryTransaction.tenant_id == tenant.id).count()
+
+    def _assert_rejected(hdrs, expected_status: int):
+        d = client.post(
+            "/api/v1/inventory/dispatch",
+            json={"items": [{"item_id": item["id"], "quantity": "2"}]},
+            headers=hdrs,
+        )
+        assert d.status_code == expected_status
+        rv = client.post(
+            f"/api/v1/inventory/transactions/{active_tx_id}/reverse",
+            json={"return_quantity": "1", "reason": "Blocked"},
+            headers=hdrs,
+        )
+        assert rv.status_code == expected_status
+
+    # (c) Permitted Receptionist / Nurse / Doctor -> 403
+    for role in ("Receptionist", "Nurse", "Doctor"):
+        non_pharm = _create_staff_member(
+            db_session,
+            owner=owner,
+            tenant=tenant,
+            role=role,
+            full_name=f"Staff {role}",
+            can_manage_inventory=True,
+        )
+        _assert_rejected(_staff_headers(non_pharm, tenant), 403)
+
+    # (d) Pharmacist with can_manage_inventory=False or must_change_password=True -> 403
+    pharm_no_perm = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Unpermitted Pharm",
+        can_manage_inventory=False,
+    )
+    _assert_rejected(_staff_headers(pharm_no_perm, tenant), 403)
+
+    pharm_pw = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Pending Pw Pharm",
+        can_manage_inventory=True,
+        must_change_password=True,
+    )
+    _assert_rejected(_staff_headers(pharm_pw, tenant), 403)
+
+    # (e) Owner with scope="owner_portal" -> 403; Pharmacist with scope="owner_portal" -> 401 (staff tokens require tenant scope)
+    owner_portal_token = create_access_token(
+        subject=str(owner.id),
+        token_version=owner.token_version,
+        tenant_id=str(tenant.id),
+        scope="owner_portal",
+    )
+    _assert_rejected({"Authorization": f"Bearer {owner_portal_token}"}, 403)
+
+    pharm_ok = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Portal Pharm",
+        can_manage_inventory=True,
+    )
+    pharm_portal_token = create_access_token(
+        subject=str(pharm_ok.id),
+        token_version=pharm_ok.token_version,
+        tenant_id=str(tenant.id),
+        scope="owner_portal",
+        claims={"user_type": "staff", "doctor_id": str(owner.id)},
+    )
+    _assert_rejected({"Authorization": f"Bearer {pharm_portal_token}"}, 401)
+
+    # (f) Pharmacist with can_login=False or status="inactive" -> 401
+    pharm_disabled = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Disabled Pharm",
+        can_manage_inventory=True,
+        can_login=False,
+    )
+    _assert_rejected(_staff_headers(pharm_disabled, tenant), 401)
+
+    pharm_inactive = _create_staff_member(
+        db_session,
+        owner=owner,
+        tenant=tenant,
+        role="Pharmacist",
+        full_name="Inactive Pharm",
+        can_manage_inventory=True,
+        status="inactive",
+    )
+    _assert_rejected(_staff_headers(pharm_inactive, tenant), 401)
+
+    # Zero stock or ledger mutations from rejected calls
+    db_session.expire_all()
+    assert db_session.query(InventoryBatch).filter(InventoryBatch.id == batch_id).one().remaining_quantity == remaining_before_rejects
+    assert db_session.query(InventoryTransaction).filter(InventoryTransaction.tenant_id == tenant.id).count() == tx_count_before_rejects
+
+
+def test_cross_tenant_isolation_on_dispatch_reversal_and_history(client, db_session):
+    """TC-3.11: Clinic B owner & pharmacist cannot dispatch, reverse, or query Clinic A inventory."""
+    doc_a, _ten_a, hdrs_a = _create_clinic(
+        db_session, email="iso.a@example.com", slug="iso-clinic-a"
+    )
+    doc_b, ten_b, hdrs_b = _create_clinic(
+        db_session, email="iso.b@example.com", slug="iso-clinic-b"
+    )
+    pharm_b = _create_staff_member(
+        db_session,
+        owner=doc_b,
+        tenant=ten_b,
+        role="Pharmacist",
+        full_name="Clinic B Pharm",
+        can_manage_inventory=True,
+    )
+    pharm_b_hdrs = _staff_headers(pharm_b, ten_b)
+
+    item_a = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Clinic A Item",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=hdrs_a,
+    ).json()
+    client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_a["id"],
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "10",
+            "purchase_price_paise": 1000,
+        },
+        headers=hdrs_a,
+    )
+    disp_a = client.post(
+        "/api/v1/inventory/dispatch",
+        json={"items": [{"item_id": item_a["id"], "quantity": "4"}]},
+        headers=hdrs_a,
+    ).json()
+    tx_a_id = disp_a["transactions"][0]["id"]
+    group_a_id = disp_a["dispatch_group_id"]
+
+    item_b = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Clinic B Item",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": False,
+        },
+        headers=hdrs_b,
+    ).json()
+    client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item_b["id"],
+            "transaction_type": "OPENING_STOCK",
+            "quantity": "8",
+            "purchase_price_paise": 1000,
+        },
+        headers=hdrs_b,
+    )
+
+    for caller_hdrs in (hdrs_b, pharm_b_hdrs):
+        # Dispatch with Clinic A's item alone -> 404
+        assert (
+            client.post(
+                "/api/v1/inventory/dispatch",
+                json={"items": [{"item_id": item_a["id"], "quantity": "1"}]},
+                headers=caller_hdrs,
+            ).status_code
+            == 404
+        )
+        # Dispatch pairing Clinic B's item + Clinic A's item -> 404, leaving Clinic B's stock untouched
+        assert (
+            client.post(
+                "/api/v1/inventory/dispatch",
+                json={
+                    "items": [
+                        {"item_id": item_b["id"], "quantity": "2"},
+                        {"item_id": item_a["id"], "quantity": "1"},
+                    ]
+                },
+                headers=caller_hdrs,
+            ).status_code
+            == 404
+        )
+        # Reverse Clinic A's tx -> 404
+        assert (
+            client.post(
+                f"/api/v1/inventory/transactions/{tx_a_id}/reverse",
+                json={"reason": "Cross tenant probe"},
+                headers=caller_hdrs,
+            ).status_code
+            == 404
+        )
+        # Item-scoped history for Clinic A's item -> 404
+        assert (
+            client.get(
+                f"/api/v1/inventory/items/{item_a['id']}/transactions",
+                headers=caller_hdrs,
+            ).status_code
+            == 404
+        )
+        # Global history filtered by Clinic A's dispatch_group_id or actor -> empty total=0
+        grp_probe = client.get(
+            "/api/v1/inventory/transactions",
+            params={"dispatch_group_id": group_a_id},
+            headers=caller_hdrs,
+        )
+        assert grp_probe.status_code == 200
+        assert grp_probe.json()["total"] == 0
+
+        actor_probe = client.get(
+            "/api/v1/inventory/transactions",
+            params={"performed_by_id": str(doc_a.id)},
+            headers=caller_hdrs,
+        )
+        assert actor_probe.status_code == 200
+        assert actor_probe.json()["total"] == 0
+
+    item_b_detail = client.get(f"/api/v1/inventory/items/{item_b['id']}", headers=hdrs_b).json()
+    assert float(item_b_detail["usable_quantity"]) == 8.0
