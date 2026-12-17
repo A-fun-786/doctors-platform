@@ -45,9 +45,8 @@ export interface WorkingHoursFormProps {
 function getDefaultFallbackShifts(
   config: WorkingHoursConfig
 ): WorkingHoursShift[] {
-  const active = (config.shifts ?? []).filter((s) => s.enabled !== false);
-  if (active.length > 0) {
-    return active.map((s) => ({ ...s, enabled: true }));
+  if (config.shifts && config.shifts.length > 0) {
+    return config.shifts.map((s) => ({ ...s, enabled: s.enabled !== false }));
   }
   return [
     {
@@ -68,11 +67,9 @@ function normalizeDaySchedules(
 
   for (let d = 0; d < 7; d++) {
     const key = String(d);
-    const existing = (config.day_schedules?.[key] ?? []).filter(
-      (s) => s.enabled !== false
-    );
-    if (existing.length > 0) {
-      result[key] = existing.map((s) => ({ ...s, enabled: true }));
+    const existing = config.day_schedules?.[key];
+    if (Array.isArray(existing) && existing.length > 0) {
+      result[key] = existing.map((s) => ({ ...s, enabled: s.enabled !== false }));
     } else {
       result[key] = fallback.map((s) => ({ ...s }));
     }
@@ -159,6 +156,21 @@ export default function WorkingHoursForm({
   const handleOpenAllDays = () => {
     setClosedDays([]);
     setError(null);
+  };
+
+  const handleToggleShift = (shiftId: string) => {
+    updateCurrentDayShifts((prev) =>
+      prev.map((s) =>
+        s.id === shiftId ? { ...s, enabled: s.enabled === false } : s
+      )
+    );
+    setError(null);
+  };
+
+  const handleLabelChange = (shiftId: string, value: string) => {
+    updateCurrentDayShifts((prev) =>
+      prev.map((s) => (s.id === shiftId ? { ...s, label: value } : s))
+    );
   };
 
   const handleTimeChange = (
@@ -278,7 +290,7 @@ export default function WorkingHoursForm({
 
       if (!isSelectedDayClosed) {
         for (const shift of currentDayShifts) {
-          if (shift.enabled) {
+          if (shift.enabled !== false) {
             const count = calculateShiftSlotCount(shift.start, shift.end);
             const diff = Math.max(0, timeToMinutes(shift.end) - timeToMinutes(shift.start));
             counts[shift.id] = count;
@@ -295,7 +307,7 @@ export default function WorkingHoursForm({
         if (closedDays.includes(dayMeta.index)) continue;
         const shiftsForDay = daySchedules[String(dayMeta.index)] ?? [];
         for (const shift of shiftsForDay) {
-          if (!shift.enabled) continue;
+          if (shift.enabled === false) continue;
           const startM = timeToMinutes(shift.start);
           const endM = timeToMinutes(shift.end);
           if (endM <= startM) {
@@ -305,7 +317,7 @@ export default function WorkingHoursForm({
         }
         if (err) break;
 
-        const enabledShifts = shiftsForDay.filter((s) => s.enabled);
+        const enabledShifts = shiftsForDay.filter((s) => s.enabled !== false);
         if (enabledShifts.length > 1) {
           for (let i = 0; i < enabledShifts.length; i++) {
             for (let j = i + 1; j < enabledShifts.length; j++) {
@@ -613,18 +625,58 @@ export default function WorkingHoursForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {currentDayShifts.map((shift, idx) => {
               const slots = shiftSlotCounts[shift.id] ?? 0;
+              const isEnabled = shift.enabled !== false;
               return (
                 <article
                   key={shift.id}
-                  className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2.5"
+                  className={`p-3.5 rounded-xl border flex flex-col gap-2.5 transition-colors ${
+                    isEnabled
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-slate-50/50 border-slate-200/70 opacity-75"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
-                      {idx + 1}. {shift.label || `Shift ${idx + 1}`}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isEnabled}
+                        aria-label={`Toggle ${shift.label || `Shift ${idx + 1}`}`}
+                        disabled={isSaving}
+                        onClick={() => handleToggleShift(shift.id)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          isEnabled ? "bg-brand-600" : "bg-slate-300"
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            isEnabled ? "translate-x-4" : "translate-x-1"
+                          }`}
+                        />
+                      </button>
+                      <input
+                        type="text"
+                        aria-label={`Shift ${idx + 1} label`}
+                        value={shift.label}
+                        disabled={isSaving}
+                        placeholder={`Shift ${idx + 1}`}
+                        onChange={(e) =>
+                          handleLabelChange(shift.id, e.target.value)
+                        }
+                        className="min-w-0 flex-1 rounded-md border border-transparent hover:border-slate-200 focus:border-brand-600 bg-transparent focus:bg-white px-1.5 py-0.5 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 truncate"
+                      />
+                    </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-100 text-brand-800">
-                        {slots} {slots === 1 ? "slot" : "slots"}
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                          isEnabled
+                            ? "bg-brand-100 text-brand-800"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {isEnabled
+                          ? `${slots} ${slots === 1 ? "slot" : "slots"}`
+                          : "Disabled"}
                       </span>
                       <button
                         type="button"
@@ -642,11 +694,11 @@ export default function WorkingHoursForm({
                     <select
                       aria-label={`Shift ${idx + 1} start time`}
                       value={shift.start}
-                      disabled={isSaving}
+                      disabled={isSaving || !isEnabled}
                       onChange={(e) =>
                         handleTimeChange(shift.id, "start", e.target.value)
                       }
-                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-100 disabled:text-slate-400"
                     >
                       {TIME_OPTIONS_30M.map((t) => (
                         <option key={t.value} value={t.value}>
@@ -658,11 +710,11 @@ export default function WorkingHoursForm({
                     <select
                       aria-label={`Shift ${idx + 1} end time`}
                       value={shift.end}
-                      disabled={isSaving}
+                      disabled={isSaving || !isEnabled}
                       onChange={(e) =>
                         handleTimeChange(shift.id, "end", e.target.value)
                       }
-                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-100 disabled:text-slate-400"
                     >
                       {TIME_OPTIONS_30M.map((t) => (
                         <option key={t.value} value={t.value}>

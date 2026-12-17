@@ -124,6 +124,10 @@ export default function Hero() {
 
   return (
     <>
+      <h1 className="sr-only">
+        {BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System
+      </h1>
+
       {/* Desktop & Tablet Hero: Website Screen Show Gallery */}
       <section className="hidden md:block bg-hospital-card border-b border-hospital-border">
         <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-8 flex flex-col gap-4 lg:gap-5">

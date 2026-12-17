@@ -50,6 +50,7 @@
 
 1. **Navbar (`Navbar.tsx`, client):** Sticky navigation bar with desktop inline links and collapsible mobile menu.
 2. **Hero (`Hero.tsx`, client):**
+   - **Accessible Page Heading:** Renders a single `<h1 className="sr-only">` (`{BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System`) above the responsive sections to preserve SEO and screen-reader heading hierarchy without altering the gallery-first layout.
    - **Desktop & Tablet (`hidden md:block`):** Interactive horizontal scroll-snap product gallery (`GALLERY_SLIDES`) showcasing 4 clinic screens (`01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) rendered via `next/image` from `public/images/landing/` (`portal-preview.jpg`, `schedules-preview.jpg`, `billing-preview.jpg`, `reports-preview.jpg`), complete with browser chrome, previous/next chevron buttons, centered `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
    - **Mobile (`md:hidden`):** Renders the same 4-screen `GALLERY_SLIDES` inside `<MobileCarousel>` with browser chrome, `next/image` previews, captions, and dot indicators, followed by a 2-column **Get Started** (`/register`) + **Explore Features** (`#features`) CTA grid.
 3. **Features (`Features.tsx`, `#features`):** 5 core operational modules (Billing & Accounts, Appointments & Live Queue, Doctor and Staff Management, Medicine Inventory Management, Prescriptions & Lab Reports).

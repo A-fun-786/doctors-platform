@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, List, Optional, Tuple
+from typing import Any, Optional, Tuple
 import uuid
 
 from fastapi import HTTPException, Request, status
