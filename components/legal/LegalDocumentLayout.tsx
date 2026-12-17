@@ -85,7 +85,7 @@ export default function LegalDocumentLayout({
 
       {/* Document Header */}
       <header className="bg-hospital-surface border-b border-hospital-border">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
             <Link
               href="/"
@@ -143,7 +143,7 @@ export default function LegalDocumentLayout({
 
       {/* Main Content + Sticky Table of Contents */}
       <main className="flex-1 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
             {/* Sticky Desktop Table of Contents */}
             <aside className="lg:col-span-4 lg:sticky lg:top-24 min-w-0">
