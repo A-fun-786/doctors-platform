@@ -234,6 +234,7 @@ export function isStaffMemberDirty(
   if ((editing.emergency_contact || "").trim() !== (original.emergency_contact || "").trim()) return true;
   if ((editing.notes || "").trim() !== (original.notes || "").trim()) return true;
   if (Boolean(editing.can_login) !== Boolean(original.can_login)) return true;
+  if (Boolean(editing.can_manage_inventory) !== Boolean(original.can_manage_inventory)) return true;
   if ((editing.username || "").trim() !== (original.username || "").trim()) return true;
 
   return false;

@@ -10,6 +10,7 @@ import {
   clearLegacyAuthStorage,
   getCurrentDoctor,
   getDoctorProfile,
+  hasInventoryAccess,
   logoutSession,
   subscribeToAuthSessionChanges,
   subscribeToForbiddenResponses,
@@ -33,6 +34,7 @@ const TabLoader = () => (
 );
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
+const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
 const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
@@ -47,6 +49,7 @@ const ENABLE_ANDROID_BUILD = process.env.NEXT_PUBLIC_ENABLE_ANDROID_BUILD === "t
 const ALLOWED_DASHBOARD_TABS = new Set<DashboardTabId>([
   "overview",
   "appointment",
+  "inventory",
   "staff",
   "settings",
   "profile",
@@ -246,14 +249,21 @@ export default function DashboardPage() {
       (activeTab === "settings" || activeTab === "android")
     ) {
       setActiveTab("overview");
+      return;
     }
-  }, [doctor?.user_type, activeTab, setActiveTab]);
+    if (doctor && activeTab === "inventory" && !hasInventoryAccess(doctor)) {
+      setActiveTab("overview");
+    }
+  }, [doctor, activeTab, setActiveTab]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
     if (newTab === "settings" && doctor?.user_type === "staff") {
       return;
     }
     if (newTab === "android" && doctor?.user_type === "staff") {
+      return;
+    }
+    if (newTab === "inventory" && !hasInventoryAccess(doctor)) {
       return;
     }
     if (newTab !== activeTab) {
@@ -452,6 +462,10 @@ export default function DashboardPage() {
 
           {activeTab === "appointment" && (
             <CalendarTab doctor={doctor} onNavigateTab={handleTabChange} />
+          )}
+
+          {activeTab === "inventory" && hasInventoryAccess(doctor) && (
+            <InventoryTab doctor={doctor} />
           )}
 
           {activeTab === "staff" && (

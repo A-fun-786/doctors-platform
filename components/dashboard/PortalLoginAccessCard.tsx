@@ -11,6 +11,7 @@ import {
   IdCard,
   Info,
   Lock,
+  Package,
   Users,
 } from "lucide-react";
 import { buildClinicSubdomainUrl, getClientTenantBaseDomain } from "@/lib/api";
@@ -20,6 +21,8 @@ export interface PortalLoginAccessCardProps {
   mode: "add" | "edit";
   canLogin: boolean;
   onToggleCanLogin: (next: boolean) => void;
+  canManageInventory?: boolean;
+  onToggleCanManageInventory?: (next: boolean) => void;
   username: string;
   onUsernameChange: (value: string) => void;
   fullName?: string;
@@ -36,6 +39,8 @@ export default function PortalLoginAccessCard({
   mode,
   canLogin,
   onToggleCanLogin,
+  canManageInventory = false,
+  onToggleCanManageInventory,
   username,
   onUsernameChange,
   fullName = "",
@@ -153,6 +158,86 @@ export default function PortalLoginAccessCard({
             {canLogin ? "Enabled" : "Disabled"}
           </span>
         </div>
+      </div>
+
+      {/* Inventory Management Access Toggle Row */}
+      <div
+        data-testid="inventory-management-access-row"
+        className={`p-4 rounded-xl border space-y-3 transition-colors ${
+          canManageInventory
+            ? "bg-brand-50/55 border-brand-200/80"
+            : "bg-slate-50/80 border-slate-200/80"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                canManageInventory
+                  ? "bg-brand-100 text-brand-700"
+                  : "bg-slate-200/75 text-slate-500"
+              }`}
+            >
+              <Package className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="font-bold text-slate-900 text-xs sm:text-sm block">
+                Inventory Management Access
+              </span>
+              <span className="text-[11px] sm:text-xs text-slate-500 block mt-0.5">
+                Allow staff member to view clinic stock, receive batches, and record adjustments
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={canManageInventory}
+              aria-label="Inventory Management Access"
+              onClick={() => onToggleCanManageInventory?.(!canManageInventory)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                canManageInventory ? "bg-brand-700" : "bg-slate-300"
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                  canManageInventory ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+            <span
+              className={`text-xs font-bold min-w-[52px] ${
+                canManageInventory ? "text-brand-700" : "text-slate-500"
+              }`}
+            >
+              {canManageInventory ? "Enabled" : "Disabled"}
+            </span>
+          </div>
+        </div>
+
+        {!canLogin && (
+          <div
+            data-testid="inventory-login-required-note"
+            className={`px-3 py-2 rounded-lg border flex items-start gap-2 text-[11px] leading-relaxed ${
+              canManageInventory
+                ? "bg-amber-50 border-amber-200 text-amber-900"
+                : "bg-white/80 border-slate-200 text-slate-600"
+            }`}
+          >
+            {canManageInventory ? (
+              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            ) : (
+              <Info className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+            )}
+            <span>
+              {canManageInventory
+                ? "Portal Login Access is currently disabled. Enable Portal Login Access above so this staff member can sign in and access Inventory."
+                : "Requires Portal Login Access above so this staff member can sign in and open the Inventory tab."}
+            </span>
+          </div>
+        )}
       </div>
 
       {canLogin && (

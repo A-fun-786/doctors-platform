@@ -32,6 +32,7 @@ import {
   CreditCard,
   FileText,
   UserPlus,
+  Package,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -179,6 +180,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     emergency_contact: "",
     notes: "",
     can_login: false,
+    can_manage_inventory: false,
   });
 
   const requestSuggestedAddUsername = async (fullName: string, forceOverwrite = false) => {
@@ -294,6 +296,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: staffForm.emergency_contact || undefined,
         notes: staffForm.notes || undefined,
         can_login: staffForm.can_login,
+        can_manage_inventory: staffForm.can_manage_inventory,
       });
 
       setStaffList((prev) => [created, ...prev]);
@@ -322,6 +325,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: "",
         notes: "",
         can_login: false,
+        can_manage_inventory: false,
       });
       setStaffFormTouched({});
       loadData();
@@ -393,6 +397,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         emergency_contact: editingStaff.emergency_contact || undefined,
         notes: editingStaff.notes || undefined,
         can_login: editingStaff.can_login,
+        can_manage_inventory: Boolean(editingStaff.can_manage_inventory),
       });
       setStaffList((prev) => prev.map((s) => (s.id === editingStaff.id ? updated : s)));
       setSelectedStaff(updated);
@@ -720,6 +725,10 @@ export default function StaffTab({ doctor }: StaffTabProps) {
               canLogin={staffForm.can_login}
               onToggleCanLogin={(next) =>
                 setStaffForm((prev) => ({ ...prev, can_login: next }))
+              }
+              canManageInventory={staffForm.can_manage_inventory}
+              onToggleCanManageInventory={(next) =>
+                setStaffForm((prev) => ({ ...prev, can_manage_inventory: next }))
               }
               username={staffForm.username}
               onUsernameChange={(value) => {
@@ -1144,6 +1153,12 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   prev ? { ...prev, can_login: next } : prev
                 )
               }
+              canManageInventory={Boolean(editingStaff.can_manage_inventory)}
+              onToggleCanManageInventory={(next) =>
+                setEditingStaff((prev) =>
+                  prev ? { ...prev, can_manage_inventory: next } : prev
+                )
+              }
               username={editingStaff.username || ""}
               onUsernameChange={(value) =>
                 setEditingStaff((prev) =>
@@ -1232,6 +1247,15 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     {selectedStaff.username && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 font-semibold">
                         {selectedStaff.username}
+                      </span>
+                    )}
+                    {selectedStaff.can_manage_inventory && (
+                      <span
+                        data-testid="staff-inventory-access-badge"
+                        className="inline-flex items-center gap-1 text-[11px] text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200 font-semibold"
+                      >
+                        <Package className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Inventory Access</span>
                       </span>
                     )}
                   </div>
@@ -1467,6 +1491,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                     <div>
                       <p className="text-xs font-bold text-slate-800">No Portal Login Access</p>
                       <p className="text-[11px] text-slate-500">This staff member cannot log in to the clinic dashboard.</p>
+                      {selectedStaff.can_manage_inventory && (
+                        <p className="text-[11px] text-amber-700 font-medium mt-1">
+                          Inventory Access is enabled, but Portal Login Access must be turned on before this staff member can sign in.
+                        </p>
+                      )}
                     </div>
                   </div>
                   <button
