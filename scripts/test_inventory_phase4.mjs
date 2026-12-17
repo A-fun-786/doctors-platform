@@ -785,6 +785,35 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   assert.ok(txHtml.includes("Page 1 of 2 (40 entries)"));
   assert.ok(txHtml.includes("Next"));
 
+  const closedDrawerHtml = renderToStaticMarkup(
+    React.createElement(drawerMod.default, {
+      isOpen: false,
+      itemId: null,
+      onClose: () => {},
+      onAddStock: () => {},
+      onAdjustBatch: () => {},
+      onItemUpdated: () => {},
+      onItemDeleted: () => {},
+    })
+  );
+  assert.equal(closedDrawerHtml, "");
+
+  const openDrawerHtml = renderToStaticMarkup(
+    React.createElement(drawerMod.default, {
+      isOpen: true,
+      itemId: sampleItem.id,
+      onClose: () => {},
+      onAddStock: () => {},
+      onAdjustBatch: () => {},
+      onItemUpdated: () => {},
+      onItemDeleted: () => {},
+    })
+  );
+  assert.ok(openDrawerHtml.includes('role="dialog"'));
+  assert.ok(openDrawerHtml.includes("Batches (0)"));
+  assert.ok(openDrawerHtml.includes("Transactions (0)"));
+  assert.ok(openDrawerHtml.includes("Overview &amp; Edit"));
+
   const overviewHtml = renderToStaticMarkup(
     React.createElement(drawerOverviewMod.default, {
       detail: detailSample,
@@ -818,7 +847,7 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   assert.ok(overviewHtml.includes("Delete Item"));
 });
 
-await check("InventoryTab orchestrator renders full workspace and adheres to logger & SSOT constraints", () => {
+await check("InventoryTab orchestrator renders full workspace, paginates >100 active items for AddStockModal, and adheres to logger & SSOT constraints", async () => {
   const html = renderToStaticMarkup(
     React.createElement(inventoryTabMod.default, {
       doctor: {
@@ -835,6 +864,127 @@ await check("InventoryTab orchestrator renders full workspace and adheres to log
   assert.ok(html.includes("Add Stock"));
   assert.ok(html.includes("Show Inactive"));
   assert.ok(html.includes("Total Inventory Items"));
+
+  // Verify stockSelectorItems paginates beyond 100 active items (P5-LOW-2 & P4-MED-3)
+  {
+    const all105 = Array.from({ length: 105 }, (_, idx) => ({
+      ...sampleItem,
+      id: `active-${idx + 1}`,
+      name: `Item ${idx + 1}`,
+      is_active: true,
+    }));
+    const itemApiCalls = [];
+    let capturedAddStockItems = [];
+    const hooks = [];
+    let hookIdx = 0;
+    let pendingEffects = [];
+    let stateChanged = false;
+    const depsChanged = (prev, next) =>
+      !prev || !next || prev.length !== next.length || next.some((d, i) => !Object.is(d, prev[i]));
+    const statefulReact = {
+      ...React,
+      useState(init) {
+        const idx = hookIdx++;
+        if (!(idx in hooks)) hooks[idx] = { value: typeof init === "function" ? init() : init };
+        const setter = (next) => {
+          const cur = hooks[idx].value;
+          const resolved = typeof next === "function" ? next(cur) : next;
+          if (!Object.is(cur, resolved)) {
+            hooks[idx].value = resolved;
+            stateChanged = true;
+          }
+        };
+        return [hooks[idx].value, setter];
+      },
+      useCallback(fn, deps) {
+        const idx = hookIdx++;
+        if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) hooks[idx] = { value: fn, deps };
+        return hooks[idx].value;
+      },
+      useMemo(factory, deps) {
+        const idx = hookIdx++;
+        if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) hooks[idx] = { value: factory(), deps };
+        return hooks[idx].value;
+      },
+      useRef(init) {
+        const idx = hookIdx++;
+        if (!(idx in hooks)) hooks[idx] = { current: init };
+        return hooks[idx];
+      },
+      useEffect(effect, deps) {
+        const idx = hookIdx++;
+        const prev = hooks[idx];
+        if (!prev || depsChanged(prev.deps, deps)) {
+          pendingEffects.push({ idx, effect, deps, cleanup: prev?.cleanup });
+        }
+      },
+    };
+    const prevWindow = globalThis.window;
+    globalThis.window = { setTimeout: () => 1, clearTimeout: () => {} };
+    try {
+      const paginatedTabMod = loadTsx("components/dashboard/inventory/InventoryTab.tsx", {
+        react: statefulReact,
+        "@/lib/api": {
+          ...apiMock,
+          getInventorySummary: async () => ({
+            total_items: 105,
+            inactive_items: 0,
+            total_available_stock: 1050,
+            total_expired_stock: 0,
+            in_stock_count: 105,
+            low_stock_count: 0,
+            out_of_stock_count: 0,
+            expiring_soon_count: 0,
+          }),
+          getInventoryItems: async (params = {}) => {
+            itemApiCalls.push(params);
+            const page = params.page || 1;
+            const pageSize = params.page_size || 50;
+            const start = (page - 1) * pageSize;
+            return {
+              items: all105.slice(start, start + pageSize),
+              total: all105.length,
+              page,
+              page_size: pageSize,
+            };
+          },
+        },
+        "./AddStockModal": {
+          __esModule: true,
+          default: (props) => {
+            capturedAddStockItems = props.items;
+            return null;
+          },
+        },
+      });
+      let lastTree = null;
+      const flushPass = async () => {
+        for (let pass = 0; pass < 6; pass++) {
+          hookIdx = 0;
+          pendingEffects = [];
+          stateChanged = false;
+          lastTree = paginatedTabMod.default({
+            doctor: { id: "doc-1", full_name: "Dr. Test", onboarding_completed: true, auth_provider: "email", user_type: "doctor" },
+          });
+          for (const item of pendingEffects) {
+            if (typeof item.cleanup === "function") item.cleanup();
+            const cleanup = item.effect();
+            hooks[item.idx] = { deps: item.deps, cleanup };
+          }
+          for (let t = 0; t < 8; t++) await Promise.resolve();
+          if (!stateChanged) break;
+        }
+      };
+      await flushPass();
+      await flushPass();
+      renderToStaticMarkup(lastTree);
+      assert.equal(capturedAddStockItems.length, 105, "AddStockModal must receive all 105 active items across pages");
+      assert.equal(capturedAddStockItems[104].id, "active-105");
+      assert.ok(itemApiCalls.some((c) => c.page === 2 && c.page_size === 100));
+    } finally {
+      globalThis.window = prevWindow;
+    }
+  }
 
   const inventoryFiles = [
     "components/dashboard/inventory/inventoryConstants.ts",

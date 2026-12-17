@@ -227,27 +227,192 @@ await check("DashboardShell nav visibility & rendered markup match inventory per
   assert.equal(unpermittedHtml.includes(">Inventory<"), false);
 });
 
-await check("app/dashboard/page.tsx dynamically imports InventoryTab and redirects unauthorized ?tab=inventory", () => {
+await check("app/dashboard/page.tsx dynamically imports InventoryTab and redirects unauthorized ?tab=inventory", async () => {
   assert.ok(
     dashboardPageSource.includes('import("@/components/dashboard/inventory/InventoryTab")'),
     "DashboardPage must dynamically import InventoryTab"
   );
-  assert.match(
-    dashboardPageSource,
-    /ALLOWED_DASHBOARD_TABS\s*=\s*new Set<DashboardTabId>\(\[[\s\S]*?"inventory"[\s\S]*?\]\)/
-  );
-  assert.match(
-    dashboardPageSource,
-    /if\s*\(\s*doctor\s*&&\s*activeTab\s*===\s*"inventory"\s*&&\s*!hasInventoryAccess\(doctor\)\s*\)\s*\{\s*setActiveTab\("overview"\);/
-  );
-  assert.match(
-    dashboardPageSource,
-    /if\s*\(\s*newTab\s*===\s*"inventory"\s*&&\s*!hasInventoryAccess\(doctor\)\s*\)\s*\{\s*return;/
-  );
-  assert.match(
-    dashboardPageSource,
-    /activeTab\s*===\s*"inventory"\s*&&\s*hasInventoryAccess\(doctor\)\s*&&\s*\(\s*<InventoryTab/
-  );
+
+  const runDashboardHarness = async (doctorPayload, initialTab = "inventory") => {
+    const hooks = [];
+    let hookIdx = 0;
+    let pendingEffects = [];
+    let stateChanged = false;
+    let activeTabState = initialTab;
+    const setTabCalls = [];
+    const depsChanged = (prev, next) =>
+      !prev || !next || prev.length !== next.length || next.some((d, i) => !Object.is(d, prev[i]));
+
+    const statefulReact = {
+      ...React,
+      useState(init) {
+        const idx = hookIdx++;
+        if (!(idx in hooks)) {
+          hooks[idx] = { value: typeof init === "function" ? init() : init };
+        }
+        const setter = (next) => {
+          const cur = hooks[idx].value;
+          const resolved = typeof next === "function" ? next(cur) : next;
+          if (!Object.is(cur, resolved)) {
+            hooks[idx].value = resolved;
+            stateChanged = true;
+          }
+        };
+        return [hooks[idx].value, setter];
+      },
+      useRef(init) {
+        const idx = hookIdx++;
+        if (!(idx in hooks)) hooks[idx] = { current: init };
+        return hooks[idx];
+      },
+      useCallback(fn, deps) {
+        const idx = hookIdx++;
+        if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) {
+          hooks[idx] = { value: fn, deps };
+        }
+        return hooks[idx].value;
+      },
+      useMemo(factory, deps) {
+        const idx = hookIdx++;
+        if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) {
+          hooks[idx] = { value: factory(), deps };
+        }
+        return hooks[idx].value;
+      },
+      useEffect(effect, deps) {
+        const idx = hookIdx++;
+        const prev = hooks[idx];
+        if (!prev || depsChanged(prev.deps, deps)) {
+          pendingEffects.push({ idx, effect, deps, cleanup: prev?.cleanup });
+        }
+      },
+    };
+
+    const mod = { exports: {} };
+    const InventoryStub = () => React.createElement("div", { "data-testid": "mounted-inventory-tab" });
+    const OverviewStub = () => React.createElement("div", { "data-testid": "mounted-overview-tab" });
+    const sandboxRequire = (id) => {
+      if (id === "react") return statefulReact;
+      if (id === "lucide-react") return lucideReact;
+      if (id === "next/navigation") return { useRouter: () => ({ replace: () => {}, push: () => {} }) };
+      if (id === "next/dynamic") {
+        return (loader) => (loader.toString().includes("InventoryTab") ? InventoryStub : () => null);
+      }
+      if (id === "@/lib/api") {
+        return {
+          ...api,
+          ApiError: class ApiError extends Error {
+            constructor(msg, status) {
+              super(msg);
+              this.status = status;
+            }
+          },
+          buildApexDomainUrl: (p) => p,
+          clearLegacyAuthStorage: () => {},
+          getCurrentDoctor: async () => doctorPayload,
+          getDoctorProfile: async () => null,
+          logoutSession: async () => {},
+          subscribeToAuthSessionChanges: () => () => {},
+          subscribeToForbiddenResponses: () => () => {},
+        };
+      }
+      if (id === "@/lib/logger") {
+        return {
+          logger: { setUserContext: () => {}, info: () => {}, warn: () => {}, debug: () => {}, action: () => {}, error: () => {} },
+        };
+      }
+      if (id === "@/lib/historyStack") return { resetOverlayStack: () => {} };
+      if (id === "@/hooks/useUrlTabState") {
+        return {
+          useUrlTabState: () => [
+            activeTabState,
+            (next) => { activeTabState = next; },
+            (next) => {
+              if (activeTabState !== next) {
+                activeTabState = next;
+                setTabCalls.push(next);
+                stateChanged = true;
+              }
+            },
+          ],
+        };
+      }
+      if (id === "@/components/dashboard/DashboardShell") {
+        return {
+          __esModule: true,
+          default: ({ children }) => React.createElement("div", { "data-testid": "mounted-shell" }, children),
+        };
+      }
+      if (id === "@/components/dashboard/OverviewTab") return { __esModule: true, default: OverviewStub };
+      if (id === "@/components/ui/ErrorBoundary") return { __esModule: true, default: ({ children }) => children };
+      if (id === "@/components/ui/Toast") return { __esModule: true, default: () => null };
+      return nodeRequire(id);
+    };
+
+    const prevDocument = globalThis.document;
+    globalThis.document = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      visibilityState: "visible",
+    };
+    try {
+      const fn = new Function("exports", "require", "module", transpileCjs(dashboardPageSource));
+      fn(mod.exports, sandboxRequire, mod);
+      const DashboardPage = mod.exports.default;
+
+      let tree;
+      const runPass = async () => {
+        for (let pass = 0; pass < 6; pass++) {
+          hookIdx = 0;
+          pendingEffects = [];
+          stateChanged = false;
+          tree = DashboardPage();
+          for (const item of pendingEffects) {
+            if (typeof item.cleanup === "function") item.cleanup();
+            const cleanup = item.effect();
+            hooks[item.idx] = { deps: item.deps, cleanup };
+          }
+          await Promise.resolve();
+          await Promise.resolve();
+          if (!stateChanged) break;
+        }
+      };
+
+      await runPass();
+      await runPass();
+      const html = renderToStaticMarkup(tree);
+      return { html, activeTab: activeTabState, setTabCalls };
+    } finally {
+      globalThis.document = prevDocument;
+    }
+  };
+
+  // Unpermitted staff visiting ?tab=inventory must redirect to overview and never render InventoryTab
+  const denied = await runDashboardHarness({
+    id: "s-denied",
+    full_name: "Staff Denied",
+    onboarding_completed: true,
+    auth_provider: "staff",
+    user_type: "staff",
+    can_manage_inventory: false,
+  });
+  assert.equal(denied.activeTab, "overview");
+  assert.ok(denied.setTabCalls.includes("overview"));
+  assert.equal(denied.html.includes("mounted-inventory-tab"), false);
+  assert.equal(denied.html.includes("mounted-overview-tab"), true);
+
+  // Permitted staff visiting ?tab=inventory stays on inventory and renders InventoryTab
+  const allowed = await runDashboardHarness({
+    id: "s-allowed",
+    full_name: "Staff Allowed",
+    onboarding_completed: true,
+    auth_provider: "staff",
+    user_type: "staff",
+    can_manage_inventory: true,
+  });
+  assert.equal(allowed.activeTab, "inventory");
+  assert.equal(allowed.setTabCalls.length, 0);
+  assert.equal(allowed.html.includes("mounted-inventory-tab"), true);
 });
 
 await check("Inventory API client helpers call expected endpoints, forward Idempotency-Key, and never retry mutations", async () => {

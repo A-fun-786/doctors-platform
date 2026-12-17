@@ -7,22 +7,24 @@ import {
   type InventoryItem,
   type InventoryReceiveType,
   type InventoryStockMutationResponse,
-  type InventoryStockReceivePayload,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { AdaptiveModal } from "@/components/layout";
 import Badge from "@/components/ui/Badge";
 import StatusBanner from "@/components/ui/StatusBanner";
-import AddStockMoreDetails from "./AddStockMoreDetails";
+import AddStockMoreDetails, {
+  validateAndBuildReceivePayload,
+  type AddStockValidationInput,
+} from "./AddStockMoreDetails";
 import {
   computeLineTotalPaise,
   formatInrFromPaise,
   formatQuantity,
   generateIdempotencyKey,
   isDateExpired,
-  parsePositiveQuantity,
-  rupeesToPaise,
 } from "./inventoryConstants";
+
+export { validateAndBuildReceivePayload, type AddStockValidationInput };
 
 export interface AddStockModalProps {
   isOpen: boolean;
@@ -31,65 +33,6 @@ export interface AddStockModalProps {
   preselectedItem?: InventoryItem | null;
   defaultTransactionType?: InventoryReceiveType;
   onSuccess: (response: InventoryStockMutationResponse) => void;
-}
-
-export interface AddStockValidationInput {
-  item: InventoryItem | null | undefined;
-  quantityRaw: string;
-  unitPriceRupeesRaw: string;
-  expiryDate: string;
-  transactionType: InventoryReceiveType;
-  batchNumber: string;
-  supplier: string;
-  invoiceNumber: string;
-  notes: string;
-}
-
-export function validateAndBuildReceivePayload(
-  input: AddStockValidationInput
-): { payload?: InventoryStockReceivePayload; error?: string } {
-  const { item } = input;
-  if (!item) {
-    return { error: "Please select an inventory item." };
-  }
-  if (!item.is_active) {
-    return { error: "Cannot receive stock for an inactive inventory item." };
-  }
-
-  const parsedQty = parsePositiveQuantity(input.quantityRaw);
-  if (parsedQty === null) {
-    return {
-      error: "Quantity received must be greater than 0 (up to 3 decimal places).",
-    };
-  }
-
-  const pricePaise = rupeesToPaise(input.unitPriceRupeesRaw);
-  if (pricePaise === null) {
-    return {
-      error: "Purchase price must be a valid non-negative INR amount (up to 2 decimals).",
-    };
-  }
-
-  const trimmedExpiry = input.expiryDate.trim();
-  if (item.is_expiry_controlled && !trimmedExpiry) {
-    return {
-      error: "Expiry date is required for expiry-controlled items.",
-    };
-  }
-
-  return {
-    payload: {
-      item_id: item.id,
-      transaction_type: input.transactionType,
-      quantity: parsedQty,
-      purchase_price_paise: pricePaise,
-      expiry_date: trimmedExpiry || null,
-      batch_number: input.batchNumber.trim() || null,
-      supplier: input.supplier.trim() || null,
-      invoice_number: input.invoiceNumber.trim() || null,
-      notes: input.notes.trim() || null,
-    },
-  };
 }
 
 export default function AddStockModal({

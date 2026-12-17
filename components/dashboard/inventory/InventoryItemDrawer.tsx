@@ -10,7 +10,6 @@ import {
   type InventoryBatch,
   type InventoryItem,
   type InventoryItemDetail,
-  type InventoryItemUpdatePayload,
   type InventoryTransaction,
   type InventoryTransactionType,
 } from "@/lib/api";
@@ -19,12 +18,16 @@ import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 import Badge from "@/components/ui/Badge";
 import StatusBanner from "@/components/ui/StatusBanner";
 import DrawerBatchesTab from "./DrawerBatchesTab";
-import DrawerOverviewTab, { type DrawerEditState } from "./DrawerOverviewTab";
+import DrawerOverviewTab, {
+  buildInventoryUpdatePayload,
+  INITIAL_DRAWER_EDIT_STATE,
+  itemDetailToEditState,
+  type DrawerEditState,
+} from "./DrawerOverviewTab";
 import DrawerTransactionsTab from "./DrawerTransactionsTab";
 import {
   formatQuantity,
   getStockStatusMeta,
-  parseNonNegativeQuantity,
   toNumericQuantity,
 } from "./inventoryConstants";
 
@@ -42,20 +45,6 @@ export interface InventoryItemDrawerProps {
 type DrawerTabId = "batches" | "transactions" | "overview";
 
 const TX_PAGE_SIZE = 25;
-
-const INITIAL_EDIT_STATE: DrawerEditState = {
-  name: "",
-  category: "Medicines",
-  unit: "Piece",
-  brand: "",
-  sku: "",
-  minThreshold: "0",
-  expiryControlled: true,
-  genericName: "",
-  strength: "",
-  formulation: "",
-  description: "",
-};
 
 export function canDeleteInventoryItem(
   item?: Pick<InventoryItem, "transaction_count" | "batch_count"> | null
@@ -91,7 +80,7 @@ export default function InventoryItemDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [editState, setEditState] = useState<DrawerEditState>(INITIAL_EDIT_STATE);
+  const [editState, setEditState] = useState<DrawerEditState>(INITIAL_DRAWER_EDIT_STATE);
   const [savingEdit, setSavingEdit] = useState(false);
   const [togglingActive, setTogglingActive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -101,19 +90,7 @@ export default function InventoryItemDrawer({
   const txSeqRef = useRef(0);
 
   const syncEditForm = useCallback((item: InventoryItemDetail) => {
-    setEditState({
-      name: item.name,
-      category: item.category,
-      unit: item.unit,
-      brand: item.brand ?? "",
-      sku: item.sku ?? "",
-      minThreshold: String(item.min_stock_threshold ?? "0"),
-      expiryControlled: Boolean(item.is_expiry_controlled),
-      genericName: item.generic_name ?? "",
-      strength: item.strength ?? "",
-      formulation: item.formulation ?? "",
-      description: item.description ?? "",
-    });
+    setEditState(itemDetailToEditState(item));
   }, []);
 
   const loadItemDetail = useCallback(async () => {
@@ -195,33 +172,11 @@ export default function InventoryItemDrawer({
     e.preventDefault();
     if (!detail || savingEdit) return;
 
-    const trimmedName = editState.name.trim();
-    if (!trimmedName) {
-      setErrorMsg("Item name cannot be blank.");
+    const { payload, error } = buildInventoryUpdatePayload(editState);
+    if (error || !payload) {
+      setErrorMsg(error ?? "Invalid item details.");
       return;
     }
-
-    const parsedThreshold = parseNonNegativeQuantity(editState.minThreshold);
-    if (parsedThreshold === null) {
-      setErrorMsg(
-        "Minimum stock threshold must be 0 or greater (up to 3 decimal places)."
-      );
-      return;
-    }
-
-    const payload: InventoryItemUpdatePayload = {
-      name: trimmedName,
-      category: editState.category,
-      unit: editState.unit,
-      brand: editState.brand.trim() || null,
-      sku: editState.sku.trim() || null,
-      min_stock_threshold: parsedThreshold,
-      is_expiry_controlled: editState.expiryControlled,
-      generic_name: editState.genericName.trim() || null,
-      strength: editState.strength.trim() || null,
-      formulation: editState.formulation.trim() || null,
-      description: editState.description.trim() || null,
-    };
 
     setSavingEdit(true);
     setErrorMsg(null);
@@ -293,6 +248,20 @@ export default function InventoryItemDrawer({
   const statusMeta = detail ? getStockStatusMeta(detail.stock_status) : null;
   const deletable = canDeleteInventoryItem(detail);
 
+  const drawerTabs: ReadonlyArray<{
+    id: DrawerTabId;
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: "batches", label: `Batches (${detail?.batches.length ?? 0})`, Icon: Layers },
+    {
+      id: "transactions",
+      label: `Transactions (${detail?.transaction_count ?? transactions.length})`,
+      Icon: History,
+    },
+    { id: "overview", label: "Overview & Edit", Icon: SlidersHorizontal },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <div
@@ -317,22 +286,13 @@ export default function InventoryItemDrawer({
                     {detail.name}
                   </h2>
                   {statusMeta && (
-                    <Badge
-                      variant="outline"
-                      className={`gap-1.5 ${statusMeta.badgeClassName}`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClassName}`}
-                        aria-hidden="true"
-                      />
+                    <Badge variant="outline" className={`gap-1.5 ${statusMeta.badgeClassName}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClassName}`} aria-hidden="true" />
                       {statusMeta.label}
                     </Badge>
                   )}
                   {!detail.is_active && (
-                    <Badge
-                      variant="outline"
-                      className="bg-slate-100 text-slate-600 border-slate-300"
-                    >
+                    <Badge variant="outline" className="bg-slate-100 text-slate-600 border-slate-300">
                       Inactive
                     </Badge>
                   )}
@@ -385,66 +345,29 @@ export default function InventoryItemDrawer({
           aria-label="Item detail sections"
           className="px-5 pt-2 border-b border-hospital-border bg-hospital-surface flex items-center gap-1 overflow-x-auto"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "batches"}
-            onClick={() => setActiveTab("batches")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === "batches"
-                ? "border-brand-600 text-brand-700"
-                : "border-transparent text-hospital-textMuted hover:text-hospital-textMain"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Batches ({detail?.batches.length ?? 0})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "transactions"}
-            onClick={() => setActiveTab("transactions")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === "transactions"
-                ? "border-brand-600 text-brand-700"
-                : "border-transparent text-hospital-textMuted hover:text-hospital-textMain"
-            }`}
-          >
-            <History className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Transactions ({detail?.transaction_count ?? transactions.length})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "overview"}
-            onClick={() => setActiveTab("overview")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === "overview"
-                ? "border-brand-600 text-brand-700"
-                : "border-transparent text-hospital-textMuted hover:text-hospital-textMain"
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Overview &amp; Edit</span>
-          </button>
+          {drawerTabs.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              onClick={() => setActiveTab(id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === id
+                  ? "border-brand-600 text-brand-700"
+                  : "border-transparent text-hospital-textMuted hover:text-hospital-textMain"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
-          {errorMsg && (
-            <StatusBanner
-              variant="error"
-              message={errorMsg}
-              onDismiss={() => setErrorMsg(null)}
-            />
-          )}
-          {successMsg && (
-            <StatusBanner
-              variant="success"
-              message={successMsg}
-              onDismiss={() => setSuccessMsg(null)}
-            />
-          )}
+          {errorMsg && <StatusBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
+          {successMsg && <StatusBanner variant="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />}
 
           {loading && !detail ? (
             <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-hospital-textSubtle">

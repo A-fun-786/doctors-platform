@@ -5,9 +5,14 @@ import { AlertTriangle, Archive, Loader2, RotateCcw, Save, Trash2 } from "lucide
 import type {
   InventoryCategory,
   InventoryItemDetail,
+  InventoryItemUpdatePayload,
   InventoryUnit,
 } from "@/lib/api";
-import { INVENTORY_CATEGORIES, INVENTORY_UNITS } from "./inventoryConstants";
+import {
+  INVENTORY_CATEGORIES,
+  INVENTORY_UNITS,
+  parseNonNegativeQuantity,
+} from "./inventoryConstants";
 
 export interface DrawerEditState {
   name: string;
@@ -21,6 +26,66 @@ export interface DrawerEditState {
   strength: string;
   formulation: string;
   description: string;
+}
+
+export const INITIAL_DRAWER_EDIT_STATE: DrawerEditState = {
+  name: "",
+  category: "Medicines",
+  unit: "Piece",
+  brand: "",
+  sku: "",
+  minThreshold: "0",
+  expiryControlled: true,
+  genericName: "",
+  strength: "",
+  formulation: "",
+  description: "",
+};
+
+export function itemDetailToEditState(item: InventoryItemDetail): DrawerEditState {
+  return {
+    name: item.name,
+    category: item.category,
+    unit: item.unit,
+    brand: item.brand ?? "",
+    sku: item.sku ?? "",
+    minThreshold: String(item.min_stock_threshold ?? "0"),
+    expiryControlled: Boolean(item.is_expiry_controlled),
+    genericName: item.generic_name ?? "",
+    strength: item.strength ?? "",
+    formulation: item.formulation ?? "",
+    description: item.description ?? "",
+  };
+}
+
+export function buildInventoryUpdatePayload(
+  editState: DrawerEditState
+): { payload?: InventoryItemUpdatePayload; error?: string } {
+  const trimmedName = editState.name.trim();
+  if (!trimmedName) {
+    return { error: "Item name cannot be blank." };
+  }
+  const parsedThreshold = parseNonNegativeQuantity(editState.minThreshold);
+  if (parsedThreshold === null) {
+    return {
+      error: "Minimum stock threshold must be 0 or greater (up to 3 decimal places).",
+    };
+  }
+  return {
+    payload: {
+      name: trimmedName,
+      category: editState.category,
+      unit: editState.unit,
+      brand: editState.brand.trim() || null,
+      sku: editState.sku.trim() || null,
+      min_stock_threshold: parsedThreshold,
+      is_expiry_controlled: editState.expiryControlled,
+      generic_name: editState.genericName.trim() || null,
+      strength: editState.strength.trim() || null,
+      formulation: editState.formulation.trim() || null,
+      description: editState.description.trim() || null,
+    },
+  };
 }
 
 export interface DrawerOverviewTabProps {

@@ -39,6 +39,35 @@ export interface InventoryTabProps {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+const SELECTOR_PAGE_SIZE = 100;
+
+async function fetchAllActiveInventoryItems(): Promise<InventoryItem[]> {
+  const firstPage = await getInventoryItems({
+    include_inactive: false,
+    page: 1,
+    page_size: SELECTOR_PAGE_SIZE,
+  });
+  const totalPages = Math.max(1, Math.ceil(firstPage.total / SELECTOR_PAGE_SIZE));
+  if (totalPages === 1) {
+    return firstPage.items.filter((item) => item.is_active);
+  }
+  const restPages = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_, idx) =>
+      getInventoryItems({ include_inactive: false, page: idx + 2, page_size: SELECTOR_PAGE_SIZE })
+    )
+  );
+  const seen = new Set<string>();
+  const combined: InventoryItem[] = [];
+  for (const res of [firstPage, ...restPages]) {
+    for (const item of res.items) {
+      if (item.is_active && !seen.has(item.id)) {
+        seen.add(item.id);
+        combined.push(item);
+      }
+    }
+  }
+  return combined;
+}
 
 export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
   const [summary, setSummary] = useState<InventorySummaryResponse | null>(null);
@@ -121,7 +150,7 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
         showInactive ||
         page > 1;
 
-      const [summaryRes, itemsRes, selectorRes] = await Promise.all([
+      const [summaryRes, itemsRes, selectorItems] = await Promise.all([
         getInventorySummary(),
         getInventoryItems({
           search: debouncedSearch || undefined,
@@ -131,29 +160,19 @@ export default function InventoryTab({ doctor: _doctor }: InventoryTabProps) {
           page,
           page_size: DEFAULT_PAGE_SIZE,
         }),
-        filtersApplied
-          ? getInventoryItems({
-              include_inactive: false,
-              page: 1,
-              page_size: 100,
-            })
-          : Promise.resolve(null),
+        filtersApplied ? fetchAllActiveInventoryItems() : Promise.resolve(null),
       ]);
 
       if (seq !== fetchSeqRef.current) return;
       setSummary(summaryRes);
       setItems(itemsRes.items);
       setTotalItems(itemsRes.total);
-      if (selectorRes) {
-        setStockSelectorItems(selectorRes.items.filter((item) => item.is_active));
+      if (selectorItems) {
+        setStockSelectorItems(selectorItems);
       } else if (itemsRes.total > DEFAULT_PAGE_SIZE) {
-        const fullActiveRes = await getInventoryItems({
-          include_inactive: false,
-          page: 1,
-          page_size: 100,
-        });
+        const allActive = await fetchAllActiveInventoryItems();
         if (seq !== fetchSeqRef.current) return;
-        setStockSelectorItems(fullActiveRes.items.filter((item) => item.is_active));
+        setStockSelectorItems(allActive);
       } else {
         setStockSelectorItems(itemsRes.items.filter((item) => item.is_active));
       }

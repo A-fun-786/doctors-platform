@@ -900,3 +900,46 @@ def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
             assert 180 <= reseeded_count <= 220
     finally:
         engine.dispose()
+
+
+def test_seed_global_catalogue_clamps_negative_rowcount(monkeypatch):
+    """Ensure driver rowcount == -1 is clamped to 0 in seed_global_catalogue."""
+    from types import SimpleNamespace
+    from sqlalchemy.orm import Session
+    from app.models.base import Base
+    from app.services import inventory_seed
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    try:
+        monkeypatch.setattr(
+            inventory_seed,
+            "load_catalogue_seed_entries",
+            lambda seed_path=None: [
+                {
+                    "catalogue_code": "TEST-CLAMP-001",
+                    "name": "Test Clamp Item",
+                    "generic_name": "Test Generic",
+                    "strength": "500mg",
+                    "formulation": "Tablet",
+                    "category": "Medicines",
+                    "default_unit": "Strip",
+                    "is_expiry_controlled": True,
+                    "brand": None,
+                    "search_text": "test clamp item",
+                }
+            ],
+        )
+        with Session(engine) as session:
+            orig_execute = session.execute
+
+            def _fake_execute(stmt, *args, **kwargs):
+                orig_execute(stmt, *args, **kwargs)
+                return SimpleNamespace(rowcount=-1)
+
+            monkeypatch.setattr(session, "execute", _fake_execute)
+            summary = inventory_seed.seed_global_catalogue(session, commit=False)
+            assert summary["inserted"] == 0
+            assert summary["total"] == 1
+    finally:
+        engine.dispose()
