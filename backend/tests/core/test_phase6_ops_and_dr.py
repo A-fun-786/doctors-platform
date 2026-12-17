@@ -493,6 +493,16 @@ echo "031_rls_cross_tenant_helpers (head)"
     assert "DB=postgresql+psycopg://postgres:secret@localhost:5432/dr_verify_" in logged
 
 
+def _node_esm_flags(node_bin: str) -> list[str]:
+    """Return `--experimental-default-type=module` only on Node versions that support it (removed in Node 24+)."""
+    probe = subprocess.run(
+        [node_bin, "--experimental-default-type=module", "-e", ""],
+        capture_output=True,
+        text=True,
+    )
+    return ["--experimental-default-type=module"] if probe.returncode == 0 else []
+
+
 def test_k6_multi_scenario_smoke_run(tmp_path):
     """
     E2E test for scripts/load-test.js:
@@ -507,9 +517,10 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
     node_bin = shutil.which("node")
     assert node_bin is not None, "node is required to validate scripts/load-test.js"
     assert LOAD_TEST_JS.exists()
+    esm_flags = _node_esm_flags(node_bin)
 
     syntax_res = subprocess.run(
-        [node_bin, "--check", "--experimental-default-type=module", str(LOAD_TEST_JS)],
+        [node_bin, "--check", *esm_flags, str(LOAD_TEST_JS)],
         capture_output=True,
         text=True,
     )
@@ -856,7 +867,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
         res = subprocess.run(
             [
                 node_bin,
-                "--experimental-default-type=module",
+                *esm_flags,
                 "--import",
                 (k6_shim_dir / "register.mjs").as_uri(),
                 str(runner_script),
@@ -904,7 +915,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
         res_load = subprocess.run(
             [
                 node_bin,
-                "--experimental-default-type=module",
+                *esm_flags,
                 "--import",
                 (k6_shim_dir / "register.mjs").as_uri(),
                 str(load_mode_file),
@@ -985,7 +996,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
             res_429 = subprocess.run(
                 [
                     node_bin,
-                    "--experimental-default-type=module",
+                    *esm_flags,
                     "--import",
                     (k6_shim_dir / "register.mjs").as_uri(),
                     str(rate_limit_file),

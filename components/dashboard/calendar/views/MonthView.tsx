@@ -27,14 +27,16 @@ export default function MonthView({
           ))}
           {miniCalDays.map((cell, idx) => {
             const evs = getEventsForDate(cell.dateStr);
-            const appts = evs.filter((e) => e.type === "APPOINTMENT").length;
-            const leaves = evs.filter(
-              (e) => e.type === "LEAVE" || e.type === "HOLIDAY" || e.type === "BLOCKED"
-            ).length;
+            let appts = 0;
+            let leaves = 0;
+            for (const e of evs) {
+              if (e.type === "APPOINTMENT") appts++;
+              else if (e.type === "LEAVE" || e.type === "HOLIDAY" || e.type === "BLOCKED") leaves++;
+            }
 
             return (
               <div
-                key={idx}
+                key={cell.dateStr || idx}
                 role="button"
                 tabIndex={0}
                 onClick={() => onSelectDate(cell.dateStr)}

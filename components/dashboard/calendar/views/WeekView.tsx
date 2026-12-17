@@ -53,9 +53,18 @@ export default function WeekView({
     return `${y}-${m}-${d}`;
   }, []);
 
-  // Collect all events across visible week days
-  const allWeekEvents = useMemo(() => {
-    return currentWeekDays.flatMap((day) => getEventsForDate(day.dateStr));
+  // Pre-index events and day-of-week per visible day so slot rendering is O(1) per cell
+  const { allWeekEvents, eventsByDate, dayOfWeekByDate } = useMemo(() => {
+    const byDate = new Map<string, CalendarEvent[]>();
+    const dowByDate = new Map<string, number>();
+    const all: CalendarEvent[] = [];
+    for (const day of currentWeekDays) {
+      const evs = getEventsForDate(day.dateStr);
+      byDate.set(day.dateStr, evs);
+      dowByDate.set(day.dateStr, new Date(`${day.dateStr}T12:00:00`).getDay());
+      all.push(...evs);
+    }
+    return { allWeekEvents: all, eventsByDate: byDate, dayOfWeekByDate: dowByDate };
   }, [currentWeekDays, getEventsForDate]);
 
   // Only show working hours slots (active shifts) or slots that contain scheduled events
@@ -198,7 +207,7 @@ export default function WeekView({
                 </span>
               </div>
               {currentWeekDays.map((day) => {
-                const dayEvents = getEventsForDate(day.dateStr);
+                const dayEvents = eventsByDate.get(day.dateStr) || [];
                 const status = getDayStatus(day.dateStr, workingHoursConfig, dayEvents);
                 return (
                   <div
@@ -232,7 +241,7 @@ export default function WeekView({
                     slotStart,
                     workingHoursConfig,
                     firstMatchingDay
-                      ? new Date(`${firstMatchingDay.dateStr}T12:00:00`).getDay()
+                      ? dayOfWeekByDate.get(firstMatchingDay.dateStr)
                       : undefined
                   );
 
@@ -273,7 +282,7 @@ export default function WeekView({
 
                       {/* 7 Day Columns - All Grid Slots Visible Without Scroll */}
                       {currentWeekDays.map((day) => {
-                        const dayEvents = getEventsForDate(day.dateStr);
+                        const dayEvents = eventsByDate.get(day.dateStr) || [];
 
                         // Find events overlapping this 30-minute window
                         const cellEvents = dayEvents.filter((ev) =>
@@ -291,7 +300,7 @@ export default function WeekView({
                         const dayPrefStyles = getSlotShiftTheme(
                           slotStart,
                           workingHoursConfig,
-                          new Date(`${day.dateStr}T12:00:00`).getDay()
+                          dayOfWeekByDate.get(day.dateStr)
                         );
 
                         return (
@@ -306,7 +315,15 @@ export default function WeekView({
                                 {apptEvents.map((evt, idx) => (
                                   <div
                                     key={evt.appointment_id || evt.id || `${day.dateStr}-${timeRow}-${evt.staff_id || evt.doctor_id || idx}`}
+                                    role="button"
+                                    tabIndex={0}
                                     onClick={() => onEventClick(evt, day.dateStr)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        onEventClick(evt, day.dateStr);
+                                      }
+                                    }}
                                     className={`w-full min-h-[38px] px-2 py-1 rounded-md border text-slate-900 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center group/appt ${dayPrefStyles.apptBorder}`}
                                     title={`Appointment: ${evt.patient_name || apptEvent?.patient_name || "Patient"} (${format12Hour(evt.start)} - ${format12Hour(evt.end)})${evt.reason ? ` • ${evt.reason}` : ""}`}
                                   >
@@ -319,7 +336,15 @@ export default function WeekView({
                             ) : leaveEvent ? (
                               /* DOCTOR LEAVE / CLINIC HOLIDAY */
                               <div
+                                role="button"
+                                tabIndex={0}
                                 onClick={() => onEventClick(leaveEvent, day.dateStr)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    onEventClick(leaveEvent, day.dateStr);
+                                  }
+                                }}
                                 className="w-full h-full min-h-[38px] px-2 py-1 rounded-md bg-amber-50/95 border border-amber-300 border-l-[3px] border-l-amber-500 text-amber-950 hover:border-amber-400 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center"
                                 title={`${leaveEvent.type === "LEAVE" ? "Doctor Leave" : "Clinic Holiday"}: ${format12Hour(leaveEvent.start)} - ${format12Hour(leaveEvent.end)}${leaveEvent.reason ? ` (${leaveEvent.reason})` : ""}`}
                               >
@@ -330,9 +355,17 @@ export default function WeekView({
                             ) : blockedEvent ? (
                               /* BLOCKED PERIOD */
                               <div
+                                role="button"
+                                tabIndex={0}
                                 onClick={() => onEventClick(blockedEvent, day.dateStr)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    onEventClick(blockedEvent, day.dateStr);
+                                  }
+                                }}
                                 className="w-full h-full min-h-[38px] px-2 py-1 rounded-md bg-purple-50/90 border border-purple-200 border-l-[3px] border-l-purple-600 text-purple-950 hover:border-purple-400 hover:shadow-xs transition-all cursor-pointer select-none flex items-center justify-center text-center"
-                                title={`Blocked: ${format12Hour(blockedEvent.start)} - ${format12Hour(blockedEvent.end)})${blockedEvent.reason ? ` (${blockedEvent.reason})` : ""}`}
+                                title={`Blocked: ${format12Hour(blockedEvent.start)} - ${format12Hour(blockedEvent.end)}${blockedEvent.reason ? ` (${blockedEvent.reason})` : ""}`}
                               >
                                 <span className="text-[11px] font-bold text-purple-950 truncate w-full">
                                   {blockedEvent.reason || "Blocked Period"}
@@ -384,6 +417,14 @@ export default function WeekView({
                 });
 
                 // Break banner removed
+
+                if (rows.length === 0) {
+                  return (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No active working hours or scheduled events for this week.
+                    </div>
+                  );
+                }
 
                 return rows;
               })()}

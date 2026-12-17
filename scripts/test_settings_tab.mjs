@@ -382,6 +382,38 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
   });
 });
 
+describe("WorkingHoursSection & WorkingHoursForm Edge Cases", () => {
+  test("WorkingHoursSection sorts unsorted shifts before computing today summary range", () => {
+    const sectionSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursSection.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(a.start) - timeToMinutes(b.start)"),
+      "WorkingHoursSection must sort shifts chronologically before extracting firstStart"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(s.end) > timeToMinutes(latest.end)"),
+      "WorkingHoursSection must compute latest end time across all shifts"
+    );
+  });
+
+  test("WorkingHoursForm generates collision-free shift IDs and cleans up copy feedback timer", () => {
+    const formSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursForm.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      formSource.includes("shiftCounterRef") && formSource.includes("++shiftCounterRef.current"),
+      "WorkingHoursForm must append a monotonic counter to shift IDs to prevent same-millisecond collisions"
+    );
+    assert.ok(
+      formSource.includes("clearTimeout(copiedTimerRef.current)"),
+      "WorkingHoursForm must clear copiedTimerRef on unmount and re-trigger"
+    );
+  });
+});
+
 console.log(`\n============================================================`);
 console.log(`🏁 SETTINGS TAB & CLINIC UI SCORECARD`);
 console.log(`============================================================`);

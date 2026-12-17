@@ -116,6 +116,10 @@ const WeekView = loadTsModule(
   "components/dashboard/calendar/views/WeekView.tsx",
   commonMocks
 ).default;
+const MonthView = loadTsModule(
+  "components/dashboard/calendar/views/MonthView.tsx",
+  commonMocks
+).default;
 const MobileClinicStatusCapsule = loadTsModule(
   "components/dashboard/calendar/mobile/MobileClinicStatusCapsule.tsx",
   commonMocks
@@ -454,7 +458,87 @@ describe("DayView & WeekView Shift Legend Formatting", () => {
         workingHoursConfig: { closed_days: [0], shifts: [] },
       })
     );
-    assert.ok(emptyHtml.length > 0);
+    assert.ok(emptyHtml.includes("No active working hours or scheduled events for this week."));
+  });
+
+  test("WeekView pre-indexes events per day (O(1) lookup), sets keyboard a11y on events, and fixes Blocked title", () => {
+    let fetchCalls = 0;
+    const html = renderToStaticMarkup(
+      React.createElement(WeekView, {
+        currentWeekDays: weekDays,
+        onSelectDate: () => {},
+        getEventsForDate: (dateStr) => {
+          fetchCalls++;
+          if (dateStr === "2026-12-17") {
+            return [
+              {
+                id: "appt-1",
+                type: "APPOINTMENT",
+                status: "BOOKED",
+                start: "09:00",
+                end: "09:30",
+                patient_name: "Rohan Das",
+              },
+              {
+                id: "blk-1",
+                type: "BLOCKED",
+                status: "BOOKED",
+                start: "10:00",
+                end: "10:30",
+                reason: "Admin Sync",
+              },
+            ];
+          }
+          return [];
+        },
+        onEventClick: () => {},
+        workingHoursConfig: customWorkingHours,
+      })
+    );
+    assert.strictEqual(fetchCalls, weekDays.length, `Expected 7 getEventsForDate calls, got ${fetchCalls}`);
+    assert.ok(html.includes("Rohan Das"));
+    assert.ok(html.includes("Admin Sync"));
+    assert.ok(html.includes('tabindex="0"') || html.includes('tabIndex="0"'));
+    assert.strictEqual(html.includes("10:30 AM) (Admin Sync)"), false);
+    assert.ok(html.includes("Blocked: 10:00 AM - 10:30 AM (Admin Sync)"));
+  });
+
+  test("MonthView renders 42-day grid, appointment/leave badges, keyboard a11y, and handles empty grid", () => {
+    const miniCalDays = Array.from({ length: 42 }, (_, i) => ({
+      dateStr: `2026-12-${String((i % 31) + 1).padStart(2, "0")}-${i}`,
+      dayNum: (i % 31) + 1,
+      isCurrentMonth: i >= 2 && i < 33,
+      isToday: i === 16,
+      isSelected: i === 16,
+    }));
+    const html = renderToStaticMarkup(
+      React.createElement(MonthView, {
+        miniCalDays,
+        onSelectDate: () => {},
+        getEventsForDate: (d) =>
+          d === miniCalDays[16].dateStr
+            ? [
+                { id: "m-1", type: "APPOINTMENT", status: "BOOKED", start: "09:00", end: "09:30" },
+                { id: "m-2", type: "LEAVE", status: "BOOKED", start: "11:00", end: "12:00" },
+              ]
+            : [],
+      })
+    );
+    assert.ok(html.includes('aria-current="date"'));
+    assert.ok(html.includes('aria-pressed="true"'));
+    assert.ok(html.includes("1 appointments"));
+    assert.ok(html.includes("1 leaves"));
+    assert.ok(html.includes("Booked (30m)"));
+    assert.ok(html.includes("Leave/Block"));
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(MonthView, {
+        miniCalDays: [],
+        onSelectDate: () => {},
+        getEventsForDate: () => [],
+      })
+    );
+    assert.ok(emptyHtml.includes("Mon") && emptyHtml.includes("Sun"));
   });
 });
 
