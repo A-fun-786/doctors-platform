@@ -8,6 +8,7 @@ import {
   getInventoryItemTransactions,
   updateInventoryItem,
   type InventoryBatch,
+  type InventoryBatchMutationResponse,
   type InventoryItem,
   type InventoryItemDetail,
   type InventoryTransaction,
@@ -25,6 +26,7 @@ import DrawerOverviewTab, {
   type DrawerEditState,
 } from "./DrawerOverviewTab";
 import DrawerTransactionsTab from "./DrawerTransactionsTab";
+import EditBatchModal from "./EditBatchModal";
 import {
   formatQuantity,
   getStockStatusMeta,
@@ -34,6 +36,7 @@ import {
 export interface InventoryItemDrawerProps {
   isOpen: boolean;
   itemId: string | null;
+  isOwner?: boolean;
   refreshSignal?: number;
   onClose: () => void;
   onAddStock: (item: InventoryItem) => void;
@@ -56,6 +59,7 @@ export function canDeleteInventoryItem(
 export default function InventoryItemDrawer({
   isOpen,
   itemId,
+  isOwner = false,
   refreshSignal = 0,
   onClose,
   onAddStock,
@@ -85,6 +89,7 @@ export default function InventoryItemDrawer({
   const [togglingActive, setTogglingActive] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editingBatch, setEditingBatch] = useState<{ item: InventoryItemDetail; batch: InventoryBatch } | null>(null);
 
   const detailSeqRef = useRef(0);
   const txSeqRef = useRef(0);
@@ -106,13 +111,9 @@ export default function InventoryItemDrawer({
     } catch (err) {
       if (seq !== detailSeqRef.current) return;
       logger.error("Failed to fetch inventory item detail", err);
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load inventory item details."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load inventory item details.");
     } finally {
-      if (seq === detailSeqRef.current) {
-        setLoading(false);
-      }
+      if (seq === detailSeqRef.current) setLoading(false);
     }
   }, [isOpen, itemId, syncEditForm]);
 
@@ -132,13 +133,9 @@ export default function InventoryItemDrawer({
     } catch (err) {
       if (seq !== txSeqRef.current) return;
       logger.error("Failed to fetch inventory item transactions", err);
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load item ledger."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load item ledger.");
     } finally {
-      if (seq === txSeqRef.current) {
-        setTxLoading(false);
-      }
+      if (seq === txSeqRef.current) setTxLoading(false);
     }
   }, [isOpen, itemId, txTypeFilter, txPage]);
 
@@ -147,6 +144,7 @@ export default function InventoryItemDrawer({
       detailSeqRef.current += 1;
       txSeqRef.current += 1;
       setConfirmDelete(false);
+      setEditingBatch(null);
       setSuccessMsg(null);
       setErrorMsg(null);
       return;
@@ -155,6 +153,7 @@ export default function InventoryItemDrawer({
     setTxTypeFilter("ALL");
     setTxPage(1);
     setConfirmDelete(false);
+    setEditingBatch(null);
     setSuccessMsg(null);
   }, [isOpen, itemId]);
 
@@ -170,7 +169,7 @@ export default function InventoryItemDrawer({
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!detail || savingEdit) return;
+    if (!isOwner || !detail || savingEdit) return;
 
     const { payload, error } = buildInventoryUpdatePayload(editState);
     if (error || !payload) {
@@ -190,23 +189,19 @@ export default function InventoryItemDrawer({
       onItemUpdated(updated);
     } catch (err) {
       logger.error("Failed to update inventory item", err);
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to update inventory item."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update inventory item.");
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleToggleActive = async () => {
-    if (!detail || togglingActive) return;
+    if (!isOwner || !detail || togglingActive) return;
     setTogglingActive(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const updated = await updateInventoryItem(detail.id, {
-        is_active: !detail.is_active,
-      });
+      const updated = await updateInventoryItem(detail.id, { is_active: !detail.is_active });
       setDetail(updated);
       syncEditForm(updated);
       setSuccessMsg(
@@ -217,16 +212,14 @@ export default function InventoryItemDrawer({
       onItemUpdated(updated);
     } catch (err) {
       logger.error("Failed to toggle inventory item active state", err);
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to change item status."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to change item status.");
     } finally {
       setTogglingActive(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!detail || deleting || !canDeleteInventoryItem(detail)) return;
+    if (!isOwner || !detail || deleting || !canDeleteInventoryItem(detail)) return;
     setDeleting(true);
     setErrorMsg(null);
     try {
@@ -235,12 +228,23 @@ export default function InventoryItemDrawer({
       onClose();
     } catch (err) {
       logger.error("Failed to delete inventory item", err);
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to delete inventory item."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete inventory item.");
     } finally {
       setDeleting(false);
     }
+  };
+
+  const handleBatchUpdated = (response: InventoryBatchMutationResponse) => {
+    if (!detail) return;
+    const nextDetail: InventoryItemDetail = {
+      ...detail,
+      ...response.item,
+      batches: detail.batches.map((b) => (b.id === response.batch.id ? response.batch : b)),
+    };
+    setDetail(nextDetail);
+    syncEditForm(nextDetail);
+    setSuccessMsg("Batch details updated.");
+    onItemUpdated(nextDetail);
   };
 
   if (!isOpen) return null;
@@ -259,7 +263,7 @@ export default function InventoryItemDrawer({
       label: `Transactions (${detail?.transaction_count ?? transactions.length})`,
       Icon: History,
     },
-    { id: "overview", label: "Overview & Edit", Icon: SlidersHorizontal },
+    { id: "overview", label: isOwner ? "Overview & Edit" : "Overview", Icon: SlidersHorizontal },
   ];
 
   return (
@@ -318,7 +322,7 @@ export default function InventoryItemDrawer({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {detail && detail.is_active && (
+            {isOwner && detail && detail.is_active && (
               <button
                 type="button"
                 onClick={() => onAddStock(detail)}
@@ -378,53 +382,43 @@ export default function InventoryItemDrawer({
             <>
               {activeTab === "batches" && (
                 <DrawerBatchesTab
-                  detail={detail}
-                  showEmptyBatches={showEmptyBatches}
-                  onToggleShowEmpty={setShowEmptyBatches}
-                  onAdjustBatch={onAdjustBatch}
+                  detail={detail} isOwner={isOwner} showEmptyBatches={showEmptyBatches}
+                  onToggleShowEmpty={setShowEmptyBatches} onAdjustBatch={onAdjustBatch}
+                  onEditBatch={(itemDetail, batch) => isOwner && setEditingBatch({ item: itemDetail, batch })}
                 />
               )}
-
               {activeTab === "transactions" && (
                 <DrawerTransactionsTab
-                  detail={detail}
-                  transactions={transactions}
-                  txLoading={txLoading}
-                  txTypeFilter={txTypeFilter}
-                  page={txPage}
-                  pageSize={TX_PAGE_SIZE}
-                  total={txTotal}
-                  onChangeTypeFilter={(value) => {
-                    setTxTypeFilter(value);
-                    setTxPage(1);
-                  }}
+                  detail={detail} transactions={transactions} txLoading={txLoading}
+                  txTypeFilter={txTypeFilter} page={txPage} pageSize={TX_PAGE_SIZE} total={txTotal}
+                  onChangeTypeFilter={(value) => { setTxTypeFilter(value); setTxPage(1); }}
                   onPageChange={setTxPage}
                 />
               )}
-
               {activeTab === "overview" && (
                 <DrawerOverviewTab
-                  detail={detail}
-                  editState={editState}
-                  onChangeEdit={(patch) =>
-                    setEditState((prev) => ({ ...prev, ...patch }))
-                  }
-                  savingEdit={savingEdit}
-                  togglingActive={togglingActive}
-                  deletable={deletable}
-                  confirmDelete={confirmDelete}
-                  deleting={deleting}
-                  onSaveEdit={handleSaveEdit}
-                  onToggleActive={handleToggleActive}
-                  onRequestDelete={() => setConfirmDelete(true)}
-                  onCancelDelete={() => setConfirmDelete(false)}
-                  onConfirmDelete={handleDelete}
+                  detail={detail} isOwner={isOwner} editState={editState}
+                  onChangeEdit={(patch) => setEditState((prev) => ({ ...prev, ...patch }))}
+                  savingEdit={savingEdit} togglingActive={togglingActive} deletable={deletable}
+                  confirmDelete={confirmDelete} deleting={deleting} onSaveEdit={handleSaveEdit}
+                  onToggleActive={handleToggleActive} onRequestDelete={() => setConfirmDelete(true)}
+                  onCancelDelete={() => setConfirmDelete(false)} onConfirmDelete={handleDelete}
                 />
               )}
             </>
           )}
         </div>
       </div>
+
+      {isOwner && editingBatch && (
+        <EditBatchModal
+          isOpen={Boolean(editingBatch)}
+          onClose={() => setEditingBatch(null)}
+          item={editingBatch.item}
+          batch={editingBatch.batch}
+          onSuccess={handleBatchUpdated}
+        />
+      )}
     </div>
   );
 }

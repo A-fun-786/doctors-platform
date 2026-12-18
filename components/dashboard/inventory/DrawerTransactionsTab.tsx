@@ -14,6 +14,7 @@ import {
   INVENTORY_TRANSACTION_LABELS,
   toNumericQuantity,
 } from "./inventoryConstants";
+import { getNetDispatchedAbs, getReversalStatusBadgeProps } from "./inventoryDispatchUtils";
 
 export interface DrawerTransactionsTabProps {
   detail: InventoryItemDetail;
@@ -84,16 +85,25 @@ export default function DrawerTransactionsTab({
               const txMeta = INVENTORY_TRANSACTION_LABELS[tx.transaction_type];
               const deltaNum = toNumericQuantity(tx.quantity_delta);
               const isPositive = deltaNum > 0;
+              const reversalBadge =
+                tx.transaction_type === "STOCK_DISPATCHED"
+                  ? getReversalStatusBadgeProps(tx.reversal_status, getNetDispatchedAbs(tx))
+                  : null;
               return (
                 <div
                   key={tx.id}
                   className="rounded-2xl border border-hospital-border bg-white p-3.5 space-y-1.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline" className={txMeta.badgeClassName}>
                         {txMeta.label}
                       </Badge>
+                      {reversalBadge && (
+                        <Badge variant="outline" className={reversalBadge.className}>
+                          {reversalBadge.label}
+                        </Badge>
+                      )}
                       <span className="text-xs text-hospital-textSubtle">
                         {tx.batch_number || "Batch"}
                       </span>
@@ -115,6 +125,7 @@ export default function DrawerTransactionsTab({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-hospital-textSubtle">
                     <span>
                       By {tx.performed_by_name}
+                      {tx.performed_by_role ? ` (${tx.performed_by_role})` : ""}
                       {tx.reference_number ? ` • Ref: ${tx.reference_number}` : ""}
                     </span>
                     <span>

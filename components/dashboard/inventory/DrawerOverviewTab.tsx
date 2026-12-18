@@ -88,8 +88,22 @@ export function buildInventoryUpdatePayload(
   };
 }
 
+const OPTIONAL_TEXT_FIELDS: ReadonlyArray<{
+  key: "sku" | "brand" | "strength" | "genericName" | "formulation";
+  id: string;
+  label: string;
+  maxLength: number;
+}> = [
+  { key: "sku", id: "inv-edit-sku", label: "SKU / Clinic Code", maxLength: 64 },
+  { key: "brand", id: "inv-edit-brand", label: "Brand", maxLength: 120 },
+  { key: "strength", id: "inv-edit-strength", label: "Strength", maxLength: 100 },
+  { key: "genericName", id: "inv-edit-generic", label: "Generic Name", maxLength: 200 },
+  { key: "formulation", id: "inv-edit-formulation", label: "Formulation", maxLength: 100 },
+];
+
 export interface DrawerOverviewTabProps {
   detail: InventoryItemDetail;
+  isOwner?: boolean;
   editState: DrawerEditState;
   onChangeEdit: (patch: Partial<DrawerEditState>) => void;
   savingEdit: boolean;
@@ -106,6 +120,7 @@ export interface DrawerOverviewTabProps {
 
 export default function DrawerOverviewTab({
   detail,
+  isOwner = false,
   editState,
   onChangeEdit,
   savingEdit,
@@ -119,9 +134,25 @@ export default function DrawerOverviewTab({
   onCancelDelete,
   onConfirmDelete,
 }: DrawerOverviewTabProps) {
+  const fieldCls = isOwner
+    ? "w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+    : "w-full h-10 px-3.5 rounded-xl border border-hospital-border bg-hospital-surface text-sm text-hospital-textMuted cursor-default";
+  const selectCls = isOwner
+    ? "w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+    : "w-full h-10 px-3 rounded-xl border border-hospital-border bg-hospital-surface text-sm text-hospital-textMuted cursor-default";
+
   return (
     <div className="space-y-5">
-      <form onSubmit={onSaveEdit} className="space-y-3.5">
+      <form
+        onSubmit={(e) => {
+          if (!isOwner) {
+            e.preventDefault();
+            return;
+          }
+          onSaveEdit(e);
+        }}
+        className="space-y-3.5"
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="sm:col-span-2">
             <label
@@ -134,10 +165,11 @@ export default function DrawerOverviewTab({
               id="inv-edit-name"
               type="text"
               required
+              disabled={!isOwner}
               maxLength={200}
               value={editState.name}
               onChange={(e) => onChangeEdit({ name: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className={fieldCls}
             />
           </div>
 
@@ -150,11 +182,12 @@ export default function DrawerOverviewTab({
             </label>
             <select
               id="inv-edit-category"
+              disabled={!isOwner}
               value={editState.category}
               onChange={(e) =>
                 onChangeEdit({ category: e.target.value as InventoryCategory })
               }
-              className="w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className={selectCls}
             >
               {INVENTORY_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -173,11 +206,12 @@ export default function DrawerOverviewTab({
             </label>
             <select
               id="inv-edit-unit"
+              disabled={!isOwner}
               value={editState.unit}
               onChange={(e) =>
                 onChangeEdit({ unit: e.target.value as InventoryUnit })
               }
-              className="w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className={selectCls}
             >
               {INVENTORY_UNITS.map((unit) => (
                 <option key={unit} value={unit}>
@@ -199,96 +233,32 @@ export default function DrawerOverviewTab({
               type="number"
               min="0"
               step="any"
+              disabled={!isOwner}
               value={editState.minThreshold}
               onChange={(e) => onChangeEdit({ minThreshold: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className={fieldCls}
             />
           </div>
 
-          <div>
-            <label
-              htmlFor="inv-edit-sku"
-              className="block text-xs font-semibold text-hospital-textMain mb-1"
-            >
-              SKU / Clinic Code
-            </label>
-            <input
-              id="inv-edit-sku"
-              type="text"
-              maxLength={64}
-              value={editState.sku}
-              onChange={(e) => onChangeEdit({ sku: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="inv-edit-brand"
-              className="block text-xs font-semibold text-hospital-textMain mb-1"
-            >
-              Brand
-            </label>
-            <input
-              id="inv-edit-brand"
-              type="text"
-              maxLength={120}
-              value={editState.brand}
-              onChange={(e) => onChangeEdit({ brand: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="inv-edit-strength"
-              className="block text-xs font-semibold text-hospital-textMain mb-1"
-            >
-              Strength
-            </label>
-            <input
-              id="inv-edit-strength"
-              type="text"
-              maxLength={100}
-              value={editState.strength}
-              onChange={(e) => onChangeEdit({ strength: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="inv-edit-generic"
-              className="block text-xs font-semibold text-hospital-textMain mb-1"
-            >
-              Generic Name
-            </label>
-            <input
-              id="inv-edit-generic"
-              type="text"
-              maxLength={200}
-              value={editState.genericName}
-              onChange={(e) => onChangeEdit({ genericName: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="inv-edit-formulation"
-              className="block text-xs font-semibold text-hospital-textMain mb-1"
-            >
-              Formulation
-            </label>
-            <input
-              id="inv-edit-formulation"
-              type="text"
-              maxLength={100}
-              value={editState.formulation}
-              onChange={(e) => onChangeEdit({ formulation: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
+          {OPTIONAL_TEXT_FIELDS.map(({ key, id, label, maxLength }) => (
+            <div key={key}>
+              <label
+                htmlFor={id}
+                className="block text-xs font-semibold text-hospital-textMain mb-1"
+              >
+                {label}
+              </label>
+              <input
+                id={id}
+                type="text"
+                disabled={!isOwner}
+                maxLength={maxLength}
+                value={editState[key]}
+                onChange={(e) => onChangeEdit({ [key]: e.target.value })}
+                className={fieldCls}
+              />
+            </div>
+          ))}
 
           <div className="sm:col-span-2">
             <label
@@ -300,17 +270,23 @@ export default function DrawerOverviewTab({
             <textarea
               id="inv-edit-description"
               rows={2}
+              disabled={!isOwner}
               maxLength={2000}
               value={editState.description}
               onChange={(e) => onChangeEdit({ description: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className={`w-full px-3.5 py-2 rounded-xl border text-sm ${
+                isOwner
+                  ? "border-hospital-borderDark bg-white text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  : "border-hospital-border bg-hospital-surface text-hospital-textMuted cursor-default"
+              }`}
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label className="flex items-start gap-3 p-3 rounded-xl border border-hospital-border bg-hospital-surface cursor-pointer">
+            <label className={`flex items-start gap-3 p-3 rounded-xl border border-hospital-border bg-hospital-surface ${isOwner ? "cursor-pointer" : "cursor-default"}`}>
               <input
                 type="checkbox"
+                disabled={!isOwner}
                 checked={editState.expiryControlled}
                 onChange={(e) =>
                   onChangeEdit({ expiryControlled: e.target.checked })
@@ -329,28 +305,31 @@ export default function DrawerOverviewTab({
           </div>
         </div>
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={savingEdit}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            {savingEdit ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                <span>Saving...</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Save Changes</span>
-              </>
-            )}
-          </button>
-        </div>
+        {isOwner && (
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingEdit}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              {savingEdit ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Save Changes</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
       </form>
 
       {/* Lifecycle Controls: Deactivate / Reactivate & Delete */}
+      {isOwner && (
       <div className="rounded-2xl border border-hospital-border bg-hospital-surface p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -426,6 +405,7 @@ export default function DrawerOverviewTab({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

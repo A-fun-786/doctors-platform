@@ -237,7 +237,7 @@ export default function PublicClinicPortal({
     <div className="min-h-screen bg-slate-50 flex flex-col">
       {/* Patient Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <BrandLogo size="sm" />
             <span className="text-slate-300">|</span>
@@ -281,7 +281,7 @@ export default function PublicClinicPortal({
 
       {/* Sticky Services Navigation Tab Bar */}
       <nav className="sticky top-16 z-20 bg-white border-b border-slate-200 shadow-xs">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center gap-2 overflow-x-auto custom-scrollbar py-2.5">
+        <div className="w-full px-4 sm:px-6 lg:px-8 flex items-center gap-2 overflow-x-auto custom-scrollbar py-2.5">
           <button
             type="button"
             onClick={() => navigateToTab("home")}
@@ -353,7 +353,7 @@ export default function PublicClinicPortal({
       </nav>
 
       {/* Main Content Container */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 w-full flex-1">
+      <main className="px-4 sm:px-6 lg:px-8 py-8 w-full flex-1">
         {/* VIEW 1: HOME & OVERVIEW (Doctor Profile, Healthcare Philosophy, Services Showcase Cards) */}
         {activeTab === "home" && (
           <div className="space-y-12">
@@ -1084,7 +1084,7 @@ export default function PublicClinicPortal({
 
       {/* Patient Footer */}
       <footer className="bg-white border-t border-slate-200 py-8 text-center text-xs text-slate-500">
-        <div className="max-w-6xl mx-auto px-4 space-y-2">
+        <div className="w-full px-4 sm:px-6 lg:px-8 space-y-2">
           <p className="font-medium text-slate-700">
             {doctor.clinic_name || doctor.full_name} • {BRAND_CONFIG.poweredBy}
           </p>

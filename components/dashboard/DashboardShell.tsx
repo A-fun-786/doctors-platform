@@ -584,7 +584,7 @@ export default function DashboardShell({
           Fixed full-width header with backdrop blur
           ========================================================================= */}
       <header className="hidden md:block fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <ClinicHeaderBrand
               clinicLogo={clinicLogo}
@@ -853,7 +853,7 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
+      <div className="px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
         {/* =========================================================================
             DESKTOP / TABLET SIDEBAR (>= md)
             Persistent, collapsible (compact icon-rail or full width) navigation panel

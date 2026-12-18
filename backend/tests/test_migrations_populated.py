@@ -719,8 +719,6 @@ def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
     """Verify migration 032 matches SQLAlchemy metadata, seeds catalogue, and enforces SKU/CHECK constraints."""
     from datetime import date
     from decimal import Decimal
-    from alembic.autogenerate import compare_metadata
-    from alembic.migration import MigrationContext
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import Session
     from app.models.inventory import (
@@ -740,34 +738,10 @@ def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
     cfg = _make_alembic_cfg(db_url)
     command.upgrade(cfg, "head")
 
-    inv_tables = {
-        "inventory_catalogue_items",
-        "inventory_items",
-        "inventory_batches",
-        "inventory_transactions",
-    }
-
-    def _only_inventory_objects(obj, name, type_, _reflected, _compare_to):
-        if type_ == "table":
-            return name in inv_tables
-        if type_ == "column" and getattr(obj, "table", None) is not None:
-            if obj.table.name == "staff_members":
-                return name == "can_manage_inventory"
-            return obj.table.name in inv_tables
-        table = getattr(obj, "table", None)
-        if table is not None:
-            return table.name in inv_tables
-        return False
-
     engine = create_engine(db_url)
     try:
         with engine.connect() as conn:
-            mc = MigrationContext.configure(
-                conn,
-                opts={"include_object": _only_inventory_objects},
-            )
-            diffs = compare_metadata(mc, InventoryItem.metadata)
-            assert diffs == []
+            assert _compare_inventory_metadata(conn) == []
 
         # Verify seeded global catalogue + idempotency
         with Session(engine) as session:
@@ -943,3 +917,502 @@ def test_seed_global_catalogue_clamps_negative_rowcount(monkeypatch):
             assert summary["total"] == 1
     finally:
         engine.dispose()
+
+
+def _seed_032_inventory_data(conn: sa.Connection) -> dict:
+    """Seed doctor, tenant, item, batch, and legacy inventory_transactions at rev 032."""
+    from decimal import Decimal
+
+    now = datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc)
+    doc_id = uuid.uuid4()
+    tenant_id = uuid.uuid4()
+    item_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    tx_id = uuid.uuid4()
+
+    doctors_tbl = sa.table(
+        "doctors",
+        sa.column("id", sa.Uuid()),
+        sa.column("email", sa.String()),
+        sa.column("full_name", sa.String()),
+        sa.column("onboarding_completed", sa.Boolean()),
+        sa.column("auth_provider", sa.String()),
+        sa.column("is_active", sa.Boolean()),
+        sa.column("email_verified", sa.Boolean()),
+        sa.column("failed_login_attempts", sa.Integer()),
+        sa.column("token_version", sa.Integer()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    tenants_tbl = sa.table(
+        "tenants",
+        sa.column("id", sa.Uuid()),
+        sa.column("doctor_id", sa.Uuid()),
+        sa.column("slug", sa.String()),
+        sa.column("status", sa.String()),
+        sa.column("service_appointment", sa.Boolean()),
+        sa.column("service_video_consultation", sa.Boolean()),
+        sa.column("service_medicine_inventory", sa.Boolean()),
+        sa.column("service_lab_reports", sa.Boolean()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    items_tbl = sa.table(
+        "inventory_items",
+        sa.column("id", sa.Uuid()),
+        sa.column("doctor_id", sa.Uuid()),
+        sa.column("tenant_id", sa.Uuid()),
+        sa.column("name", sa.String()),
+        sa.column("category", sa.String()),
+        sa.column("unit", sa.String()),
+        sa.column("min_stock_threshold", sa.Numeric()),
+        sa.column("is_expiry_controlled", sa.Boolean()),
+        sa.column("is_active", sa.Boolean()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    batches_tbl = sa.table(
+        "inventory_batches",
+        sa.column("id", sa.Uuid()),
+        sa.column("doctor_id", sa.Uuid()),
+        sa.column("tenant_id", sa.Uuid()),
+        sa.column("item_id", sa.Uuid()),
+        sa.column("batch_number", sa.String()),
+        sa.column("expiry_date", sa.Date()),
+        sa.column("purchase_price_paise", sa.Integer()),
+        sa.column("initial_quantity", sa.Numeric()),
+        sa.column("remaining_quantity", sa.Numeric()),
+        sa.column("received_at", sa.DateTime(timezone=True)),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    tx_tbl = sa.table(
+        "inventory_transactions",
+        sa.column("id", sa.Uuid()),
+        sa.column("doctor_id", sa.Uuid()),
+        sa.column("tenant_id", sa.Uuid()),
+        sa.column("item_id", sa.Uuid()),
+        sa.column("batch_id", sa.Uuid()),
+        sa.column("transaction_type", sa.String()),
+        sa.column("quantity_delta", sa.Numeric()),
+        sa.column("balance_after_batch", sa.Numeric()),
+        sa.column("unit_price_paise", sa.Integer()),
+        sa.column("reason", sa.String()),
+        sa.column("performed_by_type", sa.String()),
+        sa.column("performed_by_id", sa.Uuid()),
+        sa.column("performed_by_name", sa.String()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+    )
+
+    conn.execute(
+        doctors_tbl.insert().values(
+            id=doc_id,
+            email=f"inv-033-{doc_id.hex[:8]}@clinic.com",
+            full_name="Dr Legacy Inv",
+            onboarding_completed=True,
+            auth_provider="email",
+            is_active=True,
+            email_verified=True,
+            failed_login_attempts=0,
+            token_version=0,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    conn.execute(
+        tenants_tbl.insert().values(
+            id=tenant_id,
+            doctor_id=doc_id,
+            slug=f"inv-033-{tenant_id.hex[:8]}",
+            status="active",
+            service_appointment=True,
+            service_video_consultation=False,
+            service_medicine_inventory=True,
+            service_lab_reports=False,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    conn.execute(
+        items_tbl.insert().values(
+            id=item_id,
+            doctor_id=doc_id,
+            tenant_id=tenant_id,
+            name="Paracetamol 500mg",
+            category="Medicines",
+            unit="Strip",
+            min_stock_threshold=Decimal("5.000"),
+            is_expiry_controlled=True,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    conn.execute(
+        batches_tbl.insert().values(
+            id=batch_id,
+            doctor_id=doc_id,
+            tenant_id=tenant_id,
+            item_id=item_id,
+            batch_number="B-032",
+            expiry_date=date(2028, 6, 30),
+            purchase_price_paise=2500,
+            initial_quantity=Decimal("20.000"),
+            remaining_quantity=Decimal("20.000"),
+            received_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    conn.execute(
+        tx_tbl.insert().values(
+            id=tx_id,
+            doctor_id=doc_id,
+            tenant_id=tenant_id,
+            item_id=item_id,
+            batch_id=batch_id,
+            transaction_type="OPENING_STOCK",
+            quantity_delta=Decimal("20.000"),
+            balance_after_batch=Decimal("20.000"),
+            unit_price_paise=2500,
+            reason="Initial stock at 032",
+            performed_by_type="doctor",
+            performed_by_id=doc_id,
+            performed_by_name="Dr Legacy Inv",
+            created_at=now,
+        )
+    )
+    return {
+        "doctor_id": doc_id,
+        "tenant_id": tenant_id,
+        "item_id": item_id,
+        "batch_id": batch_id,
+        "legacy_tx_id": tx_id,
+    }
+
+
+def _compare_inventory_metadata(conn: sa.Connection) -> list:
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from app.models.inventory import InventoryItem
+
+    inv_tables = {
+        "inventory_catalogue_items",
+        "inventory_items",
+        "inventory_batches",
+        "inventory_transactions",
+    }
+
+    def _only_inventory_objects(obj, name, type_, _reflected, _compare_to):
+        if type_ == "table":
+            return name in inv_tables
+        if type_ == "column" and getattr(obj, "table", None) is not None:
+            if obj.table.name == "staff_members":
+                return name == "can_manage_inventory"
+            return obj.table.name in inv_tables
+        table = getattr(obj, "table", None)
+        if table is not None:
+            return table.name in inv_tables
+        return False
+
+    mc = MigrationContext.configure(
+        conn,
+        opts={"include_object": _only_inventory_objects},
+    )
+    return compare_metadata(mc, InventoryItem.metadata)
+
+
+def test_populated_032_to_033_upgrade_preserves_legacy_rows_and_zero_drift(tmp_path):
+    """TC-1.4: Populated 032 -> 033 upgrade preserves legacy rows, constraints, indexes, and zero drift."""
+    db_file = tmp_path / "inv_032_to_033.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = _make_alembic_cfg(db_url)
+    command.upgrade(cfg, "032_inventory_management")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            seeded = _seed_032_inventory_data(conn)
+
+        command.upgrade(cfg, "033_inventory_dispatch_and_reversals")
+
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            cols = {c["name"]: c for c in inspector.get_columns("inventory_transactions")}
+            for col_name in ("dispatch_group_id", "parent_transaction_id", "performed_by_role"):
+                assert col_name in cols
+                assert cols[col_name]["nullable"] is True
+
+            fks = {fk["name"]: fk for fk in inspector.get_foreign_keys("inventory_transactions")}
+            assert "fk_inventory_tx_parent_tx_id" in fks
+            assert fks["fk_inventory_tx_parent_tx_id"]["referred_table"] == "inventory_transactions"
+            assert fks["fk_inventory_tx_parent_tx_id"]["constrained_columns"] == ["parent_transaction_id"]
+
+            checks = {c["name"] for c in inspector.get_check_constraints("inventory_transactions")}
+            assert {
+                "ck_inventory_tx_quantity_delta_nonzero",
+                "ck_inventory_tx_balance_non_negative",
+                "ck_inventory_tx_unit_price_non_negative",
+                "ck_inventory_tx_parent_not_self",
+            }.issubset(checks)
+
+            indexes = {idx["name"] for idx in inspector.get_indexes("inventory_transactions")}
+            assert {
+                "ix_inventory_transactions_doctor_id",
+                "ix_inventory_transactions_tenant_id",
+                "ix_inventory_transactions_item_id",
+                "ix_inventory_transactions_batch_id",
+                "ix_inventory_tx_tenant_item_created",
+                "ix_inventory_tx_tenant_created",
+                "ix_inventory_tx_tenant_dispatch_group",
+                "ix_inventory_tx_parent_tx_id",
+                "ix_inventory_tx_tenant_type_created",
+            }.issubset(indexes)
+
+            row = conn.execute(
+                text(
+                    "SELECT id, transaction_type, dispatch_group_id, parent_transaction_id, performed_by_role "
+                    "FROM inventory_transactions WHERE id = :tx_id"
+                ),
+                {"tx_id": seeded["legacy_tx_id"].hex},
+            ).fetchone()
+            assert row is not None
+            assert row.transaction_type == "OPENING_STOCK"
+            assert row.dispatch_group_id is None
+            assert row.parent_transaction_id is None
+            assert row.performed_by_role is None
+
+            assert _compare_inventory_metadata(conn) == []
+    finally:
+        engine.dispose()
+
+
+def test_033_enforces_parent_not_self_check_and_restrict_fk(tmp_path):
+    """TC-1.5: Enforce ck_inventory_tx_parent_not_self and fk_inventory_tx_parent_tx_id RESTRICT."""
+    from decimal import Decimal
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    from app.models.inventory import InventoryTransaction
+
+    db_file = tmp_path / "inv_033_constraints.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = _make_alembic_cfg(db_url)
+    command.upgrade(cfg, "033_inventory_dispatch_and_reversals")
+
+    engine = create_engine(db_url)
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fks(dbapi_conn, _conn_record):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    try:
+        with engine.begin() as conn:
+            seeded = _seed_032_inventory_data(conn)
+
+        with Session(engine) as session:
+            self_ref_id = uuid.uuid4()
+            session.add(
+                InventoryTransaction(
+                    id=self_ref_id,
+                    doctor_id=seeded["doctor_id"],
+                    tenant_id=seeded["tenant_id"],
+                    item_id=seeded["item_id"],
+                    batch_id=seeded["batch_id"],
+                    transaction_type="STOCK_RETURN",
+                    quantity_delta=Decimal("1.000"),
+                    balance_after_batch=Decimal("20.000"),
+                    parent_transaction_id=self_ref_id,
+                    performed_by_type="doctor",
+                    performed_by_id=seeded["doctor_id"],
+                    performed_by_name="Dr Legacy Inv",
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            session.add(
+                InventoryTransaction(
+                    id=uuid.uuid4(),
+                    doctor_id=seeded["doctor_id"],
+                    tenant_id=seeded["tenant_id"],
+                    item_id=seeded["item_id"],
+                    batch_id=seeded["batch_id"],
+                    transaction_type="STOCK_RETURN",
+                    quantity_delta=Decimal("1.000"),
+                    balance_after_batch=Decimal("20.000"),
+                    parent_transaction_id=uuid.uuid4(),
+                    performed_by_type="doctor",
+                    performed_by_id=seeded["doctor_id"],
+                    performed_by_name="Dr Legacy Inv",
+                )
+            )
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+
+            parent_id = uuid.uuid4()
+            child_id = uuid.uuid4()
+            dispatch_group_id = uuid.uuid4()
+            parent_tx = InventoryTransaction(
+                id=parent_id,
+                doctor_id=seeded["doctor_id"],
+                tenant_id=seeded["tenant_id"],
+                item_id=seeded["item_id"],
+                batch_id=seeded["batch_id"],
+                transaction_type="STOCK_DISPATCHED",
+                quantity_delta=Decimal("-3.000"),
+                balance_after_batch=Decimal("17.000"),
+                dispatch_group_id=dispatch_group_id,
+                performed_by_type="staff",
+                performed_by_id=seeded["doctor_id"],
+                performed_by_name="Pharmacist One",
+                performed_by_role="Pharmacist",
+            )
+            child_tx = InventoryTransaction(
+                id=child_id,
+                doctor_id=seeded["doctor_id"],
+                tenant_id=seeded["tenant_id"],
+                item_id=seeded["item_id"],
+                batch_id=seeded["batch_id"],
+                transaction_type="STOCK_RETURN",
+                quantity_delta=Decimal("3.000"),
+                balance_after_batch=Decimal("20.000"),
+                parent_transaction_id=parent_id,
+                performed_by_type="staff",
+                performed_by_id=seeded["doctor_id"],
+                performed_by_name="Pharmacist One",
+                performed_by_role="Pharmacist",
+            )
+            session.add_all([parent_tx, child_tx])
+            session.commit()
+
+            session.delete(parent_tx)
+            with pytest.raises(IntegrityError):
+                session.commit()
+            session.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_populated_033_downgrade_032_and_reupgrade_roundtrip(tmp_path):
+    """TC-1.6: Populated 033 -> 032 -> 033 downgrade and re-upgrade round-trip."""
+    from decimal import Decimal
+    from sqlalchemy.orm import Session
+    from app.models.inventory import InventoryTransaction
+
+    db_file = tmp_path / "inv_033_roundtrip.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = _make_alembic_cfg(db_url)
+    command.upgrade(cfg, "033_inventory_dispatch_and_reversals")
+
+    engine = create_engine(db_url)
+    try:
+        with engine.begin() as conn:
+            seeded = _seed_032_inventory_data(conn)
+
+        with Session(engine) as session:
+            parent_id = uuid.uuid4()
+            dispatch_group_id = uuid.uuid4()
+            session.add(
+                InventoryTransaction(
+                    id=parent_id,
+                    doctor_id=seeded["doctor_id"],
+                    tenant_id=seeded["tenant_id"],
+                    item_id=seeded["item_id"],
+                    batch_id=seeded["batch_id"],
+                    transaction_type="STOCK_DISPATCHED",
+                    quantity_delta=Decimal("-2.000"),
+                    balance_after_batch=Decimal("18.000"),
+                    dispatch_group_id=dispatch_group_id,
+                    performed_by_type="staff",
+                    performed_by_id=seeded["doctor_id"],
+                    performed_by_name="Pharmacist One",
+                    performed_by_role="Pharmacist",
+                )
+            )
+            session.add(
+                InventoryTransaction(
+                    id=uuid.uuid4(),
+                    doctor_id=seeded["doctor_id"],
+                    tenant_id=seeded["tenant_id"],
+                    item_id=seeded["item_id"],
+                    batch_id=seeded["batch_id"],
+                    transaction_type="STOCK_RETURN",
+                    quantity_delta=Decimal("2.000"),
+                    balance_after_batch=Decimal("20.000"),
+                    parent_transaction_id=parent_id,
+                    performed_by_type="staff",
+                    performed_by_id=seeded["doctor_id"],
+                    performed_by_name="Pharmacist One",
+                    performed_by_role="Pharmacist",
+                )
+            )
+            session.commit()
+
+        command.downgrade(cfg, "032_inventory_management")
+
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            cols = {c["name"] for c in inspector.get_columns("inventory_transactions")}
+            assert "dispatch_group_id" not in cols
+            assert "parent_transaction_id" not in cols
+            assert "performed_by_role" not in cols
+
+            fks = {fk["name"] for fk in inspector.get_foreign_keys("inventory_transactions")}
+            assert "fk_inventory_tx_parent_tx_id" not in fks
+
+            checks = {c["name"] for c in inspector.get_check_constraints("inventory_transactions")}
+            assert "ck_inventory_tx_parent_not_self" not in checks
+            assert "ck_inventory_tx_quantity_delta_nonzero" in checks
+
+            indexes = {idx["name"] for idx in inspector.get_indexes("inventory_transactions")}
+            assert "ix_inventory_tx_tenant_dispatch_group" not in indexes
+            assert "ix_inventory_tx_parent_tx_id" not in indexes
+            assert "ix_inventory_tx_tenant_type_created" not in indexes
+            assert "ix_inventory_tx_tenant_created" in indexes
+
+            count = conn.execute(text("SELECT COUNT(*) FROM inventory_transactions")).scalar_one()
+            assert count == 3
+
+        command.upgrade(cfg, "head")
+
+        with engine.connect() as conn:
+            assert _compare_inventory_metadata(conn) == []
+    finally:
+        engine.dispose()
+
+
+def test_postgres_offline_ddl_generation_033_and_downgrade():
+    """TC-1.7: Verify migration 033 emits clean PostgreSQL DDL in offline SQL mode."""
+    cfg = _make_alembic_cfg("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+
+    upgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(upgrade_buf):
+        command.upgrade(cfg, "032_inventory_management:033_inventory_dispatch_and_reversals", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+
+    assert "ADD COLUMN dispatch_group_id UUID" in upgrade_sql
+    assert "ADD COLUMN parent_transaction_id UUID" in upgrade_sql
+    assert "ADD COLUMN performed_by_role VARCHAR(50)" in upgrade_sql
+    assert "fk_inventory_tx_parent_tx_id" in upgrade_sql
+    assert "ck_inventory_tx_parent_not_self" in upgrade_sql
+    assert "CREATE INDEX ix_inventory_tx_tenant_dispatch_group" in upgrade_sql
+    assert "CREATE INDEX ix_inventory_tx_parent_tx_id" in upgrade_sql
+    assert "CREATE INDEX ix_inventory_tx_tenant_type_created" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(downgrade_buf):
+        command.downgrade(cfg, "033_inventory_dispatch_and_reversals:032_inventory_management", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+
+    assert "DROP INDEX IF EXISTS ix_inventory_tx_tenant_type_created" in downgrade_sql
+    assert "DROP INDEX IF EXISTS ix_inventory_tx_parent_tx_id" in downgrade_sql
+    assert "DROP INDEX IF EXISTS ix_inventory_tx_tenant_dispatch_group" in downgrade_sql
+    assert "DROP CONSTRAINT ck_inventory_tx_parent_not_self" in downgrade_sql
+    assert "DROP CONSTRAINT fk_inventory_tx_parent_tx_id" in downgrade_sql
+    assert "DROP COLUMN performed_by_role" in downgrade_sql
+    assert "DROP COLUMN parent_transaction_id" in downgrade_sql
+    assert "DROP COLUMN dispatch_group_id" in downgrade_sql

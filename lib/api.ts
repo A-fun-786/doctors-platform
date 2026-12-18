@@ -2305,10 +2305,16 @@ export type InventoryUnit =
 export type InventoryTransactionType =
   | "OPENING_STOCK"
   | "STOCK_RECEIVED"
+  | "STOCK_DISPATCHED"
   | "STOCK_ADJUSTMENT"
   | "DAMAGED_STOCK"
   | "EXPIRED_STOCK"
   | "STOCK_RETURN";
+
+export type InventoryTransactionReversalStatus =
+  | "ACTIVE"
+  | "PARTIALLY_REVERSED"
+  | "REVERSED";
 
 export type InventoryReceiveType = "OPENING_STOCK" | "STOCK_RECEIVED";
 
@@ -2319,6 +2325,13 @@ export type InventoryAdjustType =
   | "STOCK_RETURN";
 
 export type InventoryStockStatus = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+
+export type InventoryTransactionDirectionFilter =
+  | "all"
+  | "dispatched"
+  | "added"
+  | "returns"
+  | "adjustments";
 
 export interface InventoryCatalogueItem {
   id: string;
@@ -2457,6 +2470,7 @@ export interface InventoryStockReceivePayload {
   quantity: string | number;
   purchase_price_paise?: number;
   expiry_date?: string | null;
+  received_date?: string | null;
   batch_number?: string | null;
   supplier?: string | null;
   invoice_number?: string | null;
@@ -2487,9 +2501,16 @@ export interface InventoryTransaction {
   unit_price_paise?: number | null;
   reason?: string | null;
   reference_number?: string | null;
+  dispatch_group_id?: string | null;
+  parent_transaction_id?: string | null;
   performed_by_type: string;
   performed_by_id: string;
   performed_by_name: string;
+  performed_by_role?: string | null;
+  reversed_quantity?: string | number;
+  net_quantity_delta?: string | number | null;
+  reversal_status?: InventoryTransactionReversalStatus | null;
+  child_reversal_ids?: string[];
   created_at: string;
 }
 
@@ -2506,12 +2527,82 @@ export interface InventoryStockMutationResponse {
   transaction: InventoryTransaction;
 }
 
+export interface InventoryDispatchLinePayload {
+  item_id: string;
+  quantity: string | number;
+}
+
+export interface InventoryDispatchPayload {
+  items: InventoryDispatchLinePayload[];
+  reference_number?: string | null;
+  reason?: string | null;
+  notes?: string | null;
+}
+
+export interface InventoryDispatchResponse {
+  dispatch_group_id: string;
+  items: InventoryItem[];
+  transactions: InventoryTransaction[];
+}
+
+export interface InventoryTransactionReversePayload {
+  return_quantity?: string | number | null;
+  reason: string;
+}
+
+export interface InventoryTransactionReverseResponse {
+  item: InventoryItem;
+  batch: InventoryBatch;
+  reversal_transaction: InventoryTransaction;
+  original_transaction: InventoryTransaction;
+}
+
+export interface InventoryBatchUpdatePayload {
+  batch_number?: string | null;
+  expiry_date?: string | null;
+  purchase_price_paise?: number;
+  supplier?: string | null;
+  invoice_number?: string | null;
+}
+
+export interface InventoryBatchMutationResponse {
+  item: InventoryItem;
+  batch: InventoryBatch;
+}
+
 export function hasInventoryAccess(
   doctor?: Pick<DoctorMeResponse, "user_type" | "can_manage_inventory" | "scope"> | null
 ): boolean {
   if (!doctor) return false;
   if (doctor.scope === "owner_portal") return false;
   return doctor.user_type !== "staff" || Boolean(doctor.can_manage_inventory);
+}
+
+/** Return true when the role string represents a pharmacist. */
+export function isPharmacistRole(role?: string | null): boolean {
+  if (!role) return false;
+  return role.trim().toLowerCase().includes("pharmacist");
+}
+
+/** Return true only for a tenant-scoped clinic owner (not staff or owner_portal). */
+export function isInventoryOwner(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope"> | null
+): boolean {
+  if (!doctor) return false;
+  if (doctor.scope === "owner_portal") return false;
+  return doctor.user_type === "doctor";
+}
+
+/** Return true for a tenant-scoped clinic owner or an active permitted Pharmacist staff member. */
+export function canDispatchInventory(
+  doctor?: Pick<
+    DoctorMeResponse,
+    "user_type" | "can_manage_inventory" | "scope" | "role"
+  > | null
+): boolean {
+  if (!hasInventoryAccess(doctor)) return false;
+  if (isInventoryOwner(doctor)) return true;
+  return isPharmacistRole(doctor?.role);
 }
 
 export async function getInventoryCatalogue(params?: {
@@ -2612,19 +2703,52 @@ export async function deleteInventoryItem(itemId: string): Promise<void> {
   });
 }
 
-export async function receiveInventoryStock(
-  payload: InventoryStockReceivePayload,
-  idempotencyKey?: string
-): Promise<InventoryStockMutationResponse> {
+export interface InventoryTransactionQueryParams {
+  transaction_type?: InventoryTransactionType;
+  direction?: InventoryTransactionDirectionFilter;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  performed_by_id?: string;
+  dispatch_group_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+function buildInventoryMutationHeaders(idempotencyKey?: string): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
   if (idempotencyKey) {
     headers["Idempotency-Key"] = idempotencyKey;
   }
+  return headers;
+}
+
+function buildInventoryTransactionQueryString(
+  params?: InventoryTransactionQueryParams & { item_id?: string }
+): string {
+  const qs = new URLSearchParams();
+  if (params?.item_id) qs.set("item_id", params.item_id);
+  if (params?.transaction_type) qs.set("transaction_type", params.transaction_type);
+  if (params?.direction) qs.set("direction", params.direction);
+  if (params?.search) qs.set("search", params.search);
+  if (params?.date_from) qs.set("date_from", params.date_from);
+  if (params?.date_to) qs.set("date_to", params.date_to);
+  if (params?.performed_by_id) qs.set("performed_by_id", params.performed_by_id);
+  if (params?.dispatch_group_id) qs.set("dispatch_group_id", params.dispatch_group_id);
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.page_size) qs.set("page_size", String(params.page_size));
+  return qs.toString();
+}
+
+export async function receiveInventoryStock(
+  payload: InventoryStockReceivePayload,
+  idempotencyKey?: string
+): Promise<InventoryStockMutationResponse> {
   return apiFetch<InventoryStockMutationResponse>("/api/v1/inventory/stock/receive", {
     method: "POST",
-    headers,
+    headers: buildInventoryMutationHeaders(idempotencyKey),
     body: JSON.stringify(payload),
     requireAuth: true,
   });
@@ -2634,18 +2758,55 @@ export async function adjustInventoryStock(
   payload: InventoryStockAdjustPayload,
   idempotencyKey?: string
 ): Promise<InventoryStockMutationResponse> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (idempotencyKey) {
-    headers["Idempotency-Key"] = idempotencyKey;
-  }
   return apiFetch<InventoryStockMutationResponse>("/api/v1/inventory/stock/adjust", {
     method: "POST",
-    headers,
+    headers: buildInventoryMutationHeaders(idempotencyKey),
     body: JSON.stringify(payload),
     requireAuth: true,
   });
+}
+
+export async function dispatchInventoryStock(
+  payload: InventoryDispatchPayload,
+  idempotencyKey?: string
+): Promise<InventoryDispatchResponse> {
+  return apiFetch<InventoryDispatchResponse>("/api/v1/inventory/dispatch", {
+    method: "POST",
+    headers: buildInventoryMutationHeaders(idempotencyKey),
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function reverseInventoryTransaction(
+  txId: string,
+  payload: InventoryTransactionReversePayload,
+  idempotencyKey?: string
+): Promise<InventoryTransactionReverseResponse> {
+  return apiFetch<InventoryTransactionReverseResponse>(
+    `/api/v1/inventory/transactions/${encodeURIComponent(txId)}/reverse`,
+    {
+      method: "POST",
+      headers: buildInventoryMutationHeaders(idempotencyKey),
+      body: JSON.stringify(payload),
+      requireAuth: true,
+    }
+  );
+}
+
+export async function updateInventoryBatch(
+  batchId: string,
+  payload: InventoryBatchUpdatePayload
+): Promise<InventoryBatchMutationResponse> {
+  return apiFetch<InventoryBatchMutationResponse>(
+    `/api/v1/inventory/batches/${encodeURIComponent(batchId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      requireAuth: true,
+    }
+  );
 }
 
 export async function getInventoryItemBatches(
@@ -2668,17 +2829,9 @@ export async function getInventoryItemBatches(
 
 export async function getInventoryItemTransactions(
   itemId: string,
-  params?: {
-    transaction_type?: InventoryTransactionType;
-    page?: number;
-    page_size?: number;
-  }
+  params?: InventoryTransactionQueryParams
 ): Promise<InventoryTransactionListResponse> {
-  const qs = new URLSearchParams();
-  if (params?.transaction_type) qs.set("transaction_type", params.transaction_type);
-  if (params?.page) qs.set("page", String(params.page));
-  if (params?.page_size) qs.set("page_size", String(params.page_size));
-  const query = qs.toString();
+  const query = buildInventoryTransactionQueryString(params);
   return apiFetch<InventoryTransactionListResponse>(
     `/api/v1/inventory/items/${encodeURIComponent(itemId)}/transactions${query ? `?${query}` : ""}`,
     {
@@ -2688,18 +2841,10 @@ export async function getInventoryItemTransactions(
   );
 }
 
-export async function getInventoryTransactions(params?: {
-  item_id?: string;
-  transaction_type?: InventoryTransactionType;
-  page?: number;
-  page_size?: number;
-}): Promise<InventoryTransactionListResponse> {
-  const qs = new URLSearchParams();
-  if (params?.item_id) qs.set("item_id", params.item_id);
-  if (params?.transaction_type) qs.set("transaction_type", params.transaction_type);
-  if (params?.page) qs.set("page", String(params.page));
-  if (params?.page_size) qs.set("page_size", String(params.page_size));
-  const query = qs.toString();
+export async function getInventoryTransactions(
+  params?: InventoryTransactionQueryParams & { item_id?: string }
+): Promise<InventoryTransactionListResponse> {
+  const query = buildInventoryTransactionQueryString(params);
   return apiFetch<InventoryTransactionListResponse>(
     `/api/v1/inventory/transactions${query ? `?${query}` : ""}`,
     {

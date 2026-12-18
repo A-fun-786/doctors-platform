@@ -34,7 +34,7 @@ This architecture provides a unified, production-grade navigation and viewport s
 │ └────────────────────────────────────────────────────────────────────────────────────┘ │
 │                                                                                        │
 │ ┌────────────────────────────────────────────────────────────────────────────────────┐ │
-│ │ WORKSPACE CONTAINER (max-w-7xl mx-auto flex-1 min-h-0 flex gap-6 overflow-hidden)   │ │
+│ │ WORKSPACE CONTAINER (w-full flex-1 min-h-0 flex gap-6 overflow-hidden)               │ │
 │ │                                                                                    │ │
 │ │  ┌─────────────────────┐  ┌─────────────────────────────────────────────────────┐  │ │
 │ │  │ SIDEBAR (<aside>)   │  │ MAIN VIEWPORT (<main>)                              │  │ │

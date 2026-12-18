@@ -37,7 +37,7 @@ export function OnboardingHeader({
       role="banner"
       className="h-14 bg-white border-b border-hospital-border px-4 sm:px-6 flex items-center shrink-0 z-20 select-none"
     >
-      <div className="w-full max-w-5xl mx-auto flex items-center justify-between">
+      <div className="w-full flex items-center justify-between">
         {/* Brand Identity — Uses dynamic BrandLogo configuration */}
         <BrandLogo size="sm" href={null} priority />
 

@@ -1,18 +1,27 @@
 """API routes for clinic inventory management and global medicine/supply catalogue."""
 
+from datetime import date
 from typing import Optional
 import uuid
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_inventory_access
+from app.api.deps import (
+    require_inventory_access,
+    require_inventory_dispatcher,
+    require_inventory_owner,
+)
 from app.core.database import get_db
 from app.models.doctor import Doctor
 from app.schemas.inventory import (
     InventoryBatchListResponse,
+    InventoryBatchMutationResponse,
+    InventoryBatchUpdateRequest,
     InventoryCatalogueListResponse,
     InventoryCategory,
+    InventoryDispatchRequest,
+    InventoryDispatchResponse,
     InventoryItemCreate,
     InventoryItemDetailResponse,
     InventoryItemListResponse,
@@ -23,7 +32,10 @@ from app.schemas.inventory import (
     InventoryStockReceiveRequest,
     InventoryStockStatus,
     InventorySummaryResponse,
+    InventoryTransactionDirectionFilter,
     InventoryTransactionListResponse,
+    InventoryTransactionReverseRequest,
+    InventoryTransactionReverseResponse,
     InventoryTransactionType,
 )
 from app.services import inventory_service
@@ -102,7 +114,7 @@ def list_inventory_items(
 def create_inventory_item(
     request: Request,
     payload: InventoryItemCreate,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.create_item(
@@ -139,7 +151,7 @@ def update_inventory_item(
     request: Request,
     item_id: uuid.UUID,
     payload: InventoryItemUpdate,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.update_item(
@@ -158,7 +170,7 @@ def update_inventory_item(
 )
 def delete_inventory_item(
     item_id: uuid.UUID,
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     inventory_service.delete_item(
@@ -179,7 +191,7 @@ def receive_inventory_stock(
     request: Request,
     payload: InventoryStockReceiveRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.receive_stock(
@@ -201,7 +213,7 @@ def adjust_inventory_stock(
     request: Request,
     payload: InventoryStockAdjustRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
-    current_doctor: Doctor = Depends(require_inventory_access),
+    current_doctor: Doctor = Depends(require_inventory_owner),
     db: Session = Depends(get_db),
 ):
     return inventory_service.adjust_stock(
@@ -209,6 +221,74 @@ def adjust_inventory_stock(
         current_doctor=current_doctor,
         payload=payload,
         idempotency_key=idempotency_key,
+        request=request,
+    )
+
+
+@router.post(
+    "/dispatch",
+    response_model=InventoryDispatchResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Atomically Dispatch Multi-Item Stock in FEFO Order",
+)
+def dispatch_inventory_stock(
+    request: Request,
+    payload: InventoryDispatchRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    current_doctor: Doctor = Depends(require_inventory_dispatcher),
+    db: Session = Depends(get_db),
+):
+    return inventory_service.dispatch_stock(
+        db=db,
+        current_doctor=current_doctor,
+        payload=payload,
+        idempotency_key=idempotency_key,
+        request=request,
+    )
+
+
+@router.post(
+    "/transactions/{tx_id}/reverse",
+    response_model=InventoryTransactionReverseResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Reverse or Partially Return a Dispatched Ledger Entry",
+)
+def reverse_inventory_dispatch_transaction(
+    request: Request,
+    tx_id: uuid.UUID,
+    payload: InventoryTransactionReverseRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    current_doctor: Doctor = Depends(require_inventory_dispatcher),
+    db: Session = Depends(get_db),
+):
+    return inventory_service.reverse_dispatch_transaction(
+        db=db,
+        current_doctor=current_doctor,
+        tx_id=tx_id,
+        payload=payload,
+        idempotency_key=idempotency_key,
+        request=request,
+    )
+
+
+@router.patch(
+    "/batches/{batch_id}",
+    response_model=InventoryBatchMutationResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update Batch Metadata (Owner Only)",
+)
+def update_inventory_batch(
+    request: Request,
+    batch_id: uuid.UUID,
+    payload: InventoryBatchUpdateRequest,
+    current_doctor: Doctor = Depends(require_inventory_owner),
+    db: Session = Depends(get_db),
+):
+    return inventory_service.update_batch_metadata(
+        db=db,
+        current_doctor=current_doctor,
+        batch_id=batch_id,
+        payload=payload,
         request=request,
     )
 
@@ -240,6 +320,12 @@ def list_inventory_item_batches(
 def list_inventory_item_transactions(
     item_id: uuid.UUID,
     transaction_type: Optional[InventoryTransactionType] = Query(None),
+    direction: Optional[InventoryTransactionDirectionFilter] = Query(None),
+    search: Optional[str] = Query(None, max_length=200),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    performed_by_id: Optional[uuid.UUID] = Query(None),
+    dispatch_group_id: Optional[uuid.UUID] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     current_doctor: Doctor = Depends(require_inventory_access),
@@ -250,6 +336,12 @@ def list_inventory_item_transactions(
         current_doctor=current_doctor,
         item_id=item_id,
         transaction_type=transaction_type,
+        direction=direction,
+        search=search,
+        date_from=date_from,
+        date_to=date_to,
+        performed_by_id=performed_by_id,
+        dispatch_group_id=dispatch_group_id,
         page=page,
         page_size=page_size,
     )
@@ -263,6 +355,12 @@ def list_inventory_item_transactions(
 def list_inventory_transactions(
     item_id: Optional[uuid.UUID] = Query(None),
     transaction_type: Optional[InventoryTransactionType] = Query(None),
+    direction: Optional[InventoryTransactionDirectionFilter] = Query(None),
+    search: Optional[str] = Query(None, max_length=200),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    performed_by_id: Optional[uuid.UUID] = Query(None),
+    dispatch_group_id: Optional[uuid.UUID] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     current_doctor: Doctor = Depends(require_inventory_access),
@@ -273,6 +371,12 @@ def list_inventory_transactions(
         current_doctor=current_doctor,
         item_id=item_id,
         transaction_type=transaction_type,
+        direction=direction,
+        search=search,
+        date_from=date_from,
+        date_to=date_to,
+        performed_by_id=performed_by_id,
+        dispatch_group_id=dispatch_group_id,
         page=page,
         page_size=page_size,
     )

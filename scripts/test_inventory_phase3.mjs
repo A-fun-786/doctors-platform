@@ -541,4 +541,98 @@ await check("StaffTab wires can_manage_inventory, renders Inventory Access badge
   );
 });
 
+await check("TC-2.8: STAFF_ROLE_OPTIONS includes Pharmacist and inventory RBAC helpers match Phase 2 boundaries", () => {
+  assert.deepEqual([...staffUtils.STAFF_ROLE_OPTIONS], [
+    "Doctor",
+    "Pharmacist",
+    "Nurse",
+    "Receptionist",
+    "Other",
+  ]);
+  assert.equal(api.isDoctorRole("Pharmacist"), false);
+  assert.equal(api.isDoctorRole("Senior Pharmacist"), false);
+
+  assert.equal(api.isPharmacistRole("Pharmacist"), true);
+  assert.equal(api.isPharmacistRole("Senior Pharmacist"), true);
+  assert.equal(api.isPharmacistRole("  pharmacist  "), true);
+  assert.equal(api.isPharmacistRole("Receptionist"), false);
+  assert.equal(api.isPharmacistRole("Nurse"), false);
+  assert.equal(api.isPharmacistRole("Doctor"), false);
+  assert.equal(api.isPharmacistRole(""), false);
+  assert.equal(api.isPharmacistRole(null), false);
+  assert.equal(api.isPharmacistRole(undefined), false);
+
+  assert.equal(api.isInventoryOwner(null), false);
+  assert.equal(api.isInventoryOwner(undefined), false);
+  assert.equal(api.isInventoryOwner({ user_type: "doctor" }), true);
+  assert.equal(api.isInventoryOwner({ user_type: "doctor", scope: "tenant" }), true);
+  assert.equal(api.isInventoryOwner({ user_type: "doctor", scope: "owner_portal" }), false);
+  assert.equal(
+    api.isInventoryOwner({ user_type: "staff", role: "Pharmacist", can_manage_inventory: true }),
+    false
+  );
+
+  assert.equal(api.canDispatchInventory(null), false);
+  assert.equal(api.canDispatchInventory(undefined), false);
+  assert.equal(api.canDispatchInventory({ user_type: "doctor" }), true);
+  assert.equal(api.canDispatchInventory({ user_type: "doctor", scope: "tenant" }), true);
+  assert.equal(api.canDispatchInventory({ user_type: "doctor", scope: "owner_portal" }), false);
+
+  assert.equal(
+    api.canDispatchInventory({
+      user_type: "staff",
+      role: "Pharmacist",
+      can_manage_inventory: true,
+      scope: "tenant",
+    }),
+    true
+  );
+  assert.equal(
+    api.canDispatchInventory({
+      user_type: "staff",
+      role: "  Senior Pharmacist ",
+      can_manage_inventory: true,
+    }),
+    true
+  );
+  assert.equal(
+    api.canDispatchInventory({
+      user_type: "staff",
+      role: "Pharmacist",
+      can_manage_inventory: false,
+      scope: "tenant",
+    }),
+    false
+  );
+  assert.equal(
+    api.canDispatchInventory({
+      user_type: "staff",
+      role: "Pharmacist",
+      can_manage_inventory: true,
+      scope: "owner_portal",
+    }),
+    false
+  );
+  for (const nonPharmRole of ["Receptionist", "Nurse", "Doctor", "", null, undefined]) {
+    assert.equal(
+      api.canDispatchInventory({
+        user_type: "staff",
+        role: nonPharmRole,
+        can_manage_inventory: true,
+        scope: "tenant",
+      }),
+      false
+    );
+    assert.equal(
+      api.canDispatchInventory({
+        user_type: "staff",
+        role: nonPharmRole,
+        can_manage_inventory: false,
+        scope: "tenant",
+      }),
+      false
+    );
+  }
+});
+
 console.log(`Phase 3 Scorecard: ${passed}/${total} checks passed`);

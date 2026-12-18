@@ -196,7 +196,7 @@ export default function OwnerPortal() {
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="relative max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      <main className="relative w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {portal.status === "suspended" && (
           <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
             <div className="flex items-start gap-3">
