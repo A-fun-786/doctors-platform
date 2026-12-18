@@ -14,6 +14,7 @@ import {
   INVENTORY_TRANSACTION_LABELS,
   toNumericQuantity,
 } from "./inventoryConstants";
+import { REVERSAL_STATUS_META } from "./inventoryDispatchUtils";
 
 export interface DrawerTransactionsTabProps {
   detail: InventoryItemDetail;
@@ -90,10 +91,39 @@ export default function DrawerTransactionsTab({
                   className="rounded-2xl border border-hospital-border bg-white p-3.5 space-y-1.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline" className={txMeta.badgeClassName}>
                         {txMeta.label}
                       </Badge>
+                      {tx.transaction_type === "STOCK_DISPATCHED" &&
+                        tx.reversal_status === "REVERSED" && (
+                          <Badge
+                            variant="outline"
+                            className={REVERSAL_STATUS_META.REVERSED.badgeClassName}
+                          >
+                            {REVERSAL_STATUS_META.REVERSED.label}
+                          </Badge>
+                        )}
+                      {tx.transaction_type === "STOCK_DISPATCHED" &&
+                        tx.reversal_status === "PARTIALLY_REVERSED" && (
+                          <Badge
+                            variant="outline"
+                            className={
+                              REVERSAL_STATUS_META.PARTIALLY_REVERSED.badgeClassName
+                            }
+                          >
+                            {`Updated · Net −${formatQuantity(
+                              tx.net_quantity_delta !== undefined &&
+                                tx.net_quantity_delta !== null
+                                ? Math.abs(toNumericQuantity(tx.net_quantity_delta))
+                                : Math.max(
+                                    0,
+                                    Math.abs(toNumericQuantity(tx.quantity_delta)) -
+                                      toNumericQuantity(tx.reversed_quantity ?? 0)
+                                  )
+                            )}`}
+                          </Badge>
+                        )}
                       <span className="text-xs text-hospital-textSubtle">
                         {tx.batch_number || "Batch"}
                       </span>
@@ -115,6 +145,7 @@ export default function DrawerTransactionsTab({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-hospital-textSubtle">
                     <span>
                       By {tx.performed_by_name}
+                      {tx.performed_by_role ? ` (${tx.performed_by_role})` : ""}
                       {tx.reference_number ? ` • Ref: ${tx.reference_number}` : ""}
                     </span>
                     <span>

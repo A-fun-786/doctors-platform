@@ -63,6 +63,7 @@ const apiMock = {
   getInventoryItemBatches: async () => ({ items: [], total: 0 }),
   getInventoryItemTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
   getInventoryTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
+  listStaff: async () => [],
 };
 
 const moduleCache = new Map();
@@ -133,6 +134,8 @@ const drawerTxMod = loadTsx("components/dashboard/inventory/DrawerTransactionsTa
 const drawerOverviewMod = loadTsx("components/dashboard/inventory/DrawerOverviewTab.tsx");
 const stockIntakeTabMod = loadTsx("components/dashboard/inventory/StockIntakeTab.tsx");
 const editBatchModalMod = loadTsx("components/dashboard/inventory/EditBatchModal.tsx");
+const reverseDeductionModalMod = loadTsx("components/dashboard/inventory/ReverseDeductionModal.tsx");
+const inventoryHistoryTabMod = loadTsx("components/dashboard/inventory/InventoryHistoryTab.tsx");
 const adjustModalMod = loadTsx("components/dashboard/inventory/StockAdjustmentModal.tsx");
 const inventoryTabMod = loadTsx("components/dashboard/inventory/InventoryTab.tsx");
 
@@ -3238,6 +3241,977 @@ await check("TC-7.9: InventoryItemDrawer EditBatchModal integration refreshes ba
   assert.equal(itemUpdates.length, 1);
   assert.equal(itemUpdates[0].batches[0].batch_number, "B1-REV");
   assert.equal(itemUpdates[0].batches[0].purchase_price_paise, 1250);
+});
+
+// =========================================================================
+// Phase 8: Tab 3 (History) Ledger, Grouped View & Deduction Reversal UI
+// =========================================================================
+
+await check("TC-8.1: Phase 8 components obey line budgets, SSOT registrations, ergonomics, and palette/brand hygiene", () => {
+  const files = [
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    "components/dashboard/inventory/ReverseDeductionModal.tsx",
+    "components/dashboard/inventory/DrawerTransactionsTab.tsx",
+  ];
+  const ssotSrc = fs.readFileSync(
+    path.join(root, "scripts/test_subdomain_config_ssot.mjs"),
+    "utf8"
+  );
+  const brandSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_BRAND_SCOPED_FILES"),
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES")
+  );
+  const paletteSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES"),
+    ssotSrc.indexOf("const HARDCODED_PALETTE_RE")
+  );
+
+  for (const rel of files) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    const lineCount = src.split("\n").length;
+    assert.ok(lineCount < 450, `${rel} has ${lineCount} lines (expected < 450)`);
+    assert.ok(brandSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_BRAND_SCOPED_FILES`);
+    assert.ok(paletteSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_PALETTE_STRICT_FILES`);
+    assert.equal(src.match(/(emerald-|teal-|cyan-|sky-|blue-|indigo-)/), null, `${rel} uses disallowed palette`);
+    assert.equal(src.match(/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/), null, `${rel} uses raw hex`);
+    assert.equal(src.match(/(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i), null, `${rel} hardcodes brand`);
+    assert.equal(/\bconsole\.(log|warn)\s*\(/.test(src), false, `${rel} calls console.log/warn`);
+  }
+
+  for (const rel of [
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    "components/dashboard/inventory/ReverseDeductionModal.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(src.includes("h-10"), `${rel} missing h-10 input ergonomics`);
+    assert.ok(src.includes("rounded-xl"), `${rel} missing rounded-xl input ergonomics`);
+  }
+});
+
+await check("TC-8.2: InventoryHistoryTab renders Linear view, reversal badges, child return linkage, semantic deltas, and canDispatch RBAC", async () => {
+  const sampleLedger = [
+    {
+      id: "tx-disp-active",
+      item_id: "item-1",
+      item_name: "Paracetamol 500mg",
+      item_unit: "Strip",
+      batch_id: "b-1",
+      batch_number: "B-1",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-10",
+      balance_after_batch: "40",
+      reason: "OPD issue",
+      reference_number: "RX-101",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "0",
+      net_quantity_delta: "-10",
+      reversal_status: "ACTIVE",
+      child_reversal_ids: [],
+      created_at: "2026-06-01T10:00:00Z",
+    },
+    {
+      id: "tx-disp-partial",
+      item_id: "item-1",
+      item_name: "Amoxicillin 500mg",
+      item_unit: "Strip",
+      batch_id: "b-2",
+      batch_number: "B-2",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-10",
+      balance_after_batch: "14",
+      reason: "OPD partial",
+      reference_number: "RX-102",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "4",
+      net_quantity_delta: "-6",
+      reversal_status: "PARTIALLY_REVERSED",
+      child_reversal_ids: ["ret-partial-1"],
+      created_at: "2026-06-01T09:30:00Z",
+    },
+    {
+      id: "tx-disp-rev",
+      item_id: "item-2",
+      item_name: "Cefixime 200mg",
+      item_unit: "Strip",
+      batch_id: "b-3",
+      batch_number: "B-3",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-8",
+      balance_after_batch: "20",
+      reason: "Cancelled Rx",
+      reference_number: "RX-103",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "8",
+      net_quantity_delta: "0",
+      reversal_status: "REVERSED",
+      child_reversal_ids: ["ret-1"],
+      created_at: "2026-06-01T09:00:00Z",
+    },
+    {
+      id: "ret-1",
+      item_id: "item-2",
+      item_name: "Cefixime 200mg",
+      item_unit: "Strip",
+      batch_id: "b-3",
+      batch_number: "B-3",
+      transaction_type: "STOCK_RETURN",
+      quantity_delta: "8",
+      balance_after_batch: "28",
+      reason: "Patient order cancelled",
+      parent_transaction_id: "tx-disp-rev",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      created_at: "2026-06-01T09:05:00Z",
+    },
+    {
+      id: "tx-rec-1",
+      item_id: "item-1",
+      item_name: "Paracetamol 500mg",
+      item_unit: "Strip",
+      batch_id: "b-1",
+      batch_number: "B-1",
+      transaction_type: "STOCK_RECEIVED",
+      quantity_delta: "20",
+      balance_after_batch: "50",
+      performed_by_type: "doctor",
+      performed_by_id: "doc-1",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-06-01T08:00:00Z",
+    },
+    {
+      id: "tx-exp-1",
+      item_id: "item-3",
+      item_name: "Old Gel",
+      item_unit: "Tube",
+      batch_id: "b-4",
+      batch_number: "B-4",
+      transaction_type: "EXPIRED_STOCK",
+      quantity_delta: "-3",
+      balance_after_batch: "0",
+      performed_by_type: "doctor",
+      performed_by_id: "doc-1",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-06-01T07:00:00Z",
+    },
+  ];
+
+  for (const canDispatch of [true, false]) {
+    const { renderTree } = createStatefulComponentHarness(
+      "components/dashboard/inventory/InventoryHistoryTab.tsx",
+      {
+        getInventoryTransactions: async () => ({
+          items: sampleLedger,
+          total: sampleLedger.length,
+          page: 1,
+          page_size: 25,
+        }),
+        listStaff: async () => [],
+      }
+    );
+    const props = { canDispatch };
+    let tree = renderTree(props);
+    await flushMicrotasks();
+    tree = renderTree(props);
+
+    const linearBtn = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).trim() === "Linear"
+    )[0];
+    assert.equal(linearBtn?.props?.["aria-pressed"], true);
+
+    const html = renderToStaticMarkup(tree);
+    assert.ok(html.includes("text-brand-700"));
+    assert.ok(html.includes("text-rose-700"));
+    assert.ok(html.includes("Updated · Net −6"));
+    assert.ok(html.includes("bg-amber-50 text-amber-800 border-amber-200"));
+    assert.ok(html.includes("Reversed"));
+    assert.ok(html.includes("bg-slate-100 text-slate-700 border-slate-200"));
+    assert.ok(html.includes("ret-1"));
+    assert.ok(html.includes("tx-disp-rev"));
+    assert.ok(html.includes("+20 Strip"));
+    assert.ok(html.includes("-3 Tube"));
+
+    const reverseBtns = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+    );
+    if (canDispatch) {
+      assert.equal(reverseBtns.length, 2, "Only ACTIVE and PARTIALLY_REVERSED rows show Edit / Reverse");
+    } else {
+      assert.equal(reverseBtns.length, 0, "canDispatch=false must omit all Edit / Reverse buttons");
+    }
+  }
+});
+
+await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups, keeps standalone inline, and gates expanded actions", async () => {
+  const groupedLedger = [
+    {
+      id: "g1-row-1",
+      item_id: "item-1",
+      item_name: "Amoxicillin 500mg",
+      item_unit: "Strip",
+      batch_id: "b-1",
+      batch_number: "B-1",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-10",
+      balance_after_batch: "20",
+      reason: "OPD issue",
+      reference_number: "RX-204",
+      dispatch_group_id: "grp-1",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "4",
+      net_quantity_delta: "-6",
+      reversal_status: "PARTIALLY_REVERSED",
+      created_at: "2026-06-02T10:00:00Z",
+    },
+    {
+      id: "g1-row-2",
+      item_id: "item-2",
+      item_name: "Paracetamol 500mg",
+      item_unit: "Strip",
+      batch_id: "b-2",
+      batch_number: "B-2",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-5",
+      balance_after_batch: "15",
+      reason: "OPD issue",
+      reference_number: "RX-204",
+      dispatch_group_id: "grp-1",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "0",
+      net_quantity_delta: "-5",
+      reversal_status: "ACTIVE",
+      created_at: "2026-06-02T10:00:00Z",
+    },
+    {
+      id: "g2-row-1",
+      item_id: "item-3",
+      item_name: "Azithromycin",
+      item_unit: "Strip",
+      batch_id: "b-3",
+      batch_number: "B-3",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-8",
+      balance_after_batch: "8",
+      reason: "Cancelled Rx",
+      reference_number: "RX-205",
+      dispatch_group_id: "grp-2",
+      performed_by_type: "staff",
+      performed_by_id: "staff-1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      reversed_quantity: "8",
+      net_quantity_delta: "0",
+      reversal_status: "REVERSED",
+      created_at: "2026-06-02T09:00:00Z",
+    },
+    {
+      id: "standalone-rec",
+      item_id: "item-4",
+      item_name: "Gloves",
+      item_unit: "Pair",
+      batch_id: "b-4",
+      batch_number: "B-4",
+      transaction_type: "STOCK_RECEIVED",
+      quantity_delta: "50",
+      balance_after_batch: "50",
+      dispatch_group_id: null,
+      performed_by_type: "doctor",
+      performed_by_id: "doc-1",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-06-02T08:00:00Z",
+    },
+    {
+      id: "standalone-exp",
+      item_id: "item-5",
+      item_name: "Saline",
+      item_unit: "Bottle",
+      batch_id: "b-5",
+      batch_number: "B-5",
+      transaction_type: "EXPIRED_STOCK",
+      quantity_delta: "-2",
+      balance_after_batch: "0",
+      dispatch_group_id: null,
+      performed_by_type: "doctor",
+      performed_by_id: "doc-1",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-06-02T07:00:00Z",
+    },
+  ];
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    {
+      getInventoryTransactions: async () => ({
+        items: groupedLedger,
+        total: groupedLedger.length,
+        page: 1,
+        page_size: 25,
+      }),
+      listStaff: async () => [],
+    }
+  );
+
+  const props = { canDispatch: true };
+  let tree = renderTree(props);
+  await flushMicrotasks();
+  tree = renderTree(props);
+
+  const groupedBtn = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped"
+  )[0];
+  groupedBtn.props.onClick();
+  tree = renderTree(props);
+
+  const collapsedHtml = renderToStaticMarkup(tree);
+  assert.ok(collapsedHtml.includes("15 dispatched"));
+  assert.ok(collapsedHtml.includes("4 reversed"));
+  assert.ok(collapsedHtml.includes("11 net"));
+  assert.ok(collapsedHtml.includes("RX-204"));
+  assert.ok(collapsedHtml.includes("OPD issue"));
+  assert.ok(collapsedHtml.includes("Asha (Pharmacist)"));
+  assert.ok(collapsedHtml.includes("Updated · Net −11"));
+  assert.ok(collapsedHtml.includes("Reversed"));
+  assert.ok(collapsedHtml.includes("Gloves"), "Standalone STOCK_RECEIVED rendered inline");
+  assert.ok(collapsedHtml.includes("Saline"), "Standalone EXPIRED_STOCK rendered inline");
+  assert.equal(collapsedHtml.includes("B-1"), false, "Collapsed grp-1 hides per-batch child rows");
+
+  const groupCards = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean"
+  );
+  assert.equal(groupCards.length, 2);
+  assert.equal(groupCards[0].props["aria-expanded"], false);
+
+  groupCards[0].props.onClick();
+  tree = renderTree(props);
+
+  const expandedHtml = renderToStaticMarkup(tree);
+  assert.ok(expandedHtml.includes("Batch: B-1"));
+  assert.ok(expandedHtml.includes("Batch: B-2"));
+  const reverseBtns = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+  );
+  assert.equal(reverseBtns.length, 2);
+});
+
+await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/actor filters, listStaff failure resilience, pagination, and refreshSignal", async () => {
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const scheduled = [];
+  globalThis.setTimeout = (cb) => {
+    scheduled.push(cb);
+    return scheduled.length;
+  };
+  globalThis.clearTimeout = () => {};
+
+  try {
+    const ownerDoc = {
+      id: "doc-owner-1",
+      full_name: "Dr. Meera",
+      role: "Clinic Admin",
+      user_type: "doctor",
+      onboarding_completed: true,
+      auth_provider: "email",
+    };
+    const staff1 = { id: "staff-1", full_name: "Asha", role: "Pharmacist" };
+    const staff2 = { id: "staff-2", full_name: "Ravi", role: "Receptionist" };
+
+    const apiCalls = [];
+    const h1 = createStatefulComponentHarness(
+      "components/dashboard/inventory/InventoryHistoryTab.tsx",
+      {
+        listStaff: async () => [staff1, staff2],
+        getInventoryTransactions: async (params) => {
+          apiCalls.push(params);
+          return {
+            items: [
+              {
+                id: `tx-page-${params.page}`,
+                item_id: "item-1",
+                item_name: "Item 1",
+                item_unit: "Strip",
+                batch_id: "b-1",
+                batch_number: "B-1",
+                transaction_type: "STOCK_RECEIVED",
+                quantity_delta: "10",
+                balance_after_batch: "10",
+                performed_by_type: "doctor",
+                performed_by_id: "doc-owner-1",
+                performed_by_name: "Dr. Meera",
+                created_at: "2026-06-01T10:00:00Z",
+              },
+            ],
+            total: 40,
+            page: params.page ?? 1,
+            page_size: 25,
+          };
+        },
+      }
+    );
+
+    let props = { doctor: ownerDoc, canDispatch: true, refreshSignal: 0 };
+    let tree = h1.renderTree(props);
+    await flushMicrotasks();
+    tree = h1.renderTree(props);
+
+    const actorHtml = renderToStaticMarkup(tree);
+    assert.ok(actorHtml.includes("Dr. Meera (Clinic Admin)"));
+    assert.ok(actorHtml.includes("Asha (Pharmacist)"));
+    assert.ok(actorHtml.includes("Ravi (Receptionist)"));
+    assert.equal(apiCalls[0].direction, "all");
+    assert.equal(apiCalls[0].page, 1);
+
+    // Go to page 2
+    collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).includes("Next")
+    )[0].props.onClick();
+    tree = h1.renderTree(props);
+    await flushMicrotasks();
+    tree = h1.renderTree(props);
+    assert.equal(apiCalls[apiCalls.length - 1].page, 2);
+
+    // Cycle direction pills (resets page to 1)
+    for (const pillLabel of ["Dispatched", "Added", "Returns", "Adjustments", "All"]) {
+      collectTreeNodes(
+        tree,
+        (n) => n.type === "button" && extractTreeText(n).trim() === pillLabel
+      )[0].props.onClick();
+      tree = h1.renderTree(props);
+      await flushMicrotasks();
+      tree = h1.renderTree(props);
+    }
+    const directionsSeen = apiCalls.map((c) => c.direction);
+    for (const expectedDir of ["all", "dispatched", "added", "returns", "adjustments"]) {
+      assert.ok(directionsSeen.includes(expectedDir), `Missing direction ${expectedDir}`);
+    }
+    assert.equal(apiCalls[apiCalls.length - 1].page, 1);
+
+    // Enter search, date_from, date_to, actor
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "history-search")[0].props.onChange({
+      target: { value: "RX-90" },
+    });
+    tree = h1.renderTree(props);
+    while (scheduled.length > 0) scheduled.shift()();
+    tree = h1.renderTree(props);
+    await flushMicrotasks();
+
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "history-date-from")[0].props.onChange({
+      target: { value: "2026-05-01" },
+    });
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "history-date-to")[0].props.onChange({
+      target: { value: "2026-05-31" },
+    });
+    collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id === "history-actor-filter")[0].props.onChange({
+      target: { value: "staff-1" },
+    });
+    tree = h1.renderTree(props);
+    await flushMicrotasks();
+    tree = h1.renderTree(props);
+
+    const lastFilterCall = apiCalls[apiCalls.length - 1];
+    assert.equal(lastFilterCall.search, "RX-90");
+    assert.equal(lastFilterCall.date_from, "2026-05-01");
+    assert.equal(lastFilterCall.date_to, "2026-05-31");
+    assert.equal(lastFilterCall.performed_by_id, "staff-1");
+    assert.equal(lastFilterCall.page, 1);
+
+    // Increment refreshSignal
+    const callsBeforeRefresh = apiCalls.length;
+    props = { ...props, refreshSignal: 1 };
+    tree = h1.renderTree(props);
+    await flushMicrotasks();
+    assert.ok(apiCalls.length > callsBeforeRefresh, "refreshSignal increment must trigger re-fetch");
+
+    // Verify resilience when listStaff fails with HTTP 500
+    const errCalls = [];
+    const hErr = createStatefulComponentHarness(
+      "components/dashboard/inventory/InventoryHistoryTab.tsx",
+      {
+        listStaff: async () => {
+          throw new Error("HTTP 500 Internal Server Error");
+        },
+        getInventoryTransactions: async (params) => {
+          errCalls.push(params);
+          return { items: [], total: 0, page: 1, page_size: 25 };
+        },
+      }
+    );
+    let errTree = hErr.renderTree({ doctor: ownerDoc, canDispatch: false, refreshSignal: 0 });
+    await flushMicrotasks();
+    errTree = hErr.renderTree({ doctor: ownerDoc, canDispatch: false, refreshSignal: 0 });
+    assert.equal(errCalls.length, 1);
+    const errHtml = renderToStaticMarkup(errTree);
+    assert.equal(errHtml.includes("HTTP 500"), false, "listStaff failure must not block ledger with error banner");
+    assert.ok(errHtml.includes("No transactions found"));
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+  }
+});
+
+await check("TC-8.5: ReverseDeductionModal renders context, Full Reverse vs Correct Actual Qty live previews, and validation bounds", async () => {
+  let apiCalled = 0;
+  const tx = {
+    id: "tx-rev-modal-1",
+    item_id: "item-amox",
+    item_name: "Amoxicillin 500mg",
+    item_unit: "Strip",
+    batch_id: "b-42",
+    batch_number: "B-42",
+    transaction_type: "STOCK_DISPATCHED",
+    quantity_delta: "-10",
+    reversed_quantity: "4",
+    net_quantity_delta: "-6",
+    balance_after_batch: "14",
+    performed_by_type: "staff",
+    performed_by_id: "staff-1",
+    performed_by_name: "Asha",
+    created_at: "2026-06-01T10:00:00Z",
+  };
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/ReverseDeductionModal.tsx",
+    {
+      reverseInventoryTransaction: async () => {
+        apiCalled += 1;
+        return null;
+      },
+    }
+  );
+  const props = { isOpen: true, onClose: () => {}, transaction: tx, onSuccess: () => {} };
+  let tree = renderTree(props);
+  const initHtml = renderToStaticMarkup(tree);
+  assert.ok(initHtml.includes("Amoxicillin 500mg"));
+  assert.ok(initHtml.includes("B-42"));
+  assert.ok(initHtml.includes("10 Strip"));
+  assert.ok(initHtml.includes("4 Strip"));
+  assert.ok(initHtml.includes("6 Strip"));
+  assert.ok(initHtml.includes("Returns +6 Strip to B-42"));
+
+  // Blank/whitespace Reason blocks submit
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+  assert.equal(apiCalled, 0);
+  assert.ok(renderToStaticMarkup(tree).includes("Reason is required"));
+
+  // Switch to Correct Actual Qty
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Correct Actual Qty")
+  )[0].props.onClick();
+  tree = renderTree(props);
+
+  // Enter "2" -> returns +4
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "reverse-actual-qty")[0].props.onChange({
+    target: { value: "2" },
+  });
+  tree = renderTree(props);
+  assert.ok(renderToStaticMarkup(tree).includes("Returns +4 Strip to B-42"));
+
+  // Enter "1.5" -> returns +4.5
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "reverse-actual-qty")[0].props.onChange({
+    target: { value: "1.5" },
+  });
+  tree = renderTree(props);
+  assert.ok(renderToStaticMarkup(tree).includes("Returns +4.5 Strip to B-42"));
+
+  // Click quick reason chip
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Wrong quantity entered")
+  )[0].props.onClick();
+  tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "reverse-reason")[0].props.value,
+    "Wrong quantity entered"
+  );
+
+  // Test invalid actual qty bounds before API call
+  for (const invalidQty of ["6", "8", "-1", "1.2345", "", "abc"]) {
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "reverse-actual-qty")[0].props.onChange({
+      target: { value: invalidQty },
+    });
+    tree = renderTree(props);
+    await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+    tree = renderTree(props);
+    assert.equal(apiCalled, 0, `Invalid qty "${invalidQty}" must block API call`);
+    const errBanner = collectTreeNodes(tree, (n) => n.props?.variant === "error")[0];
+    assert.ok(errBanner, `Expected inline validation error for "${invalidQty}"`);
+  }
+});
+
+await check("TC-8.6: ReverseDeductionModal submits Idempotency-Key, guards double-submit, preserves context on 409, and refreshes InventoryHistoryTab", async () => {
+  const initialTx = {
+    id: "tx-flow-1",
+    item_id: "item-1",
+    item_name: "Amoxicillin 500mg",
+    item_unit: "Strip",
+    batch_id: "b-42",
+    batch_number: "B-42",
+    transaction_type: "STOCK_DISPATCHED",
+    quantity_delta: "-10",
+    reversed_quantity: "4",
+    net_quantity_delta: "-6",
+    reversal_status: "PARTIALLY_REVERSED",
+    balance_after_batch: "14",
+    performed_by_type: "staff",
+    performed_by_id: "staff-1",
+    performed_by_name: "Asha",
+    performed_by_role: "Pharmacist",
+    created_at: "2026-06-01T10:00:00Z",
+  };
+  const updatedTx = {
+    ...initialTx,
+    reversed_quantity: "8",
+    net_quantity_delta: "-2",
+    reversal_status: "PARTIALLY_REVERSED",
+    child_reversal_ids: ["ret-new-1"],
+  };
+  const childReturnTx = {
+    id: "ret-new-1",
+    item_id: "item-1",
+    item_name: "Amoxicillin 500mg",
+    item_unit: "Strip",
+    batch_id: "b-42",
+    batch_number: "B-42",
+    transaction_type: "STOCK_RETURN",
+    quantity_delta: "4",
+    balance_after_batch: "18",
+    reason: "Corrected dispense",
+    parent_transaction_id: "tx-flow-1",
+    performed_by_type: "staff",
+    performed_by_id: "staff-1",
+    performed_by_name: "Asha",
+    performed_by_role: "Pharmacist",
+    created_at: "2026-06-01T10:05:00Z",
+  };
+
+  let ledgerState = [initialTx];
+  const historyHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    {
+      getInventoryTransactions: async () => ({
+        items: ledgerState,
+        total: ledgerState.length,
+        page: 1,
+        page_size: 25,
+      }),
+      listStaff: async () => [],
+    }
+  );
+  const histProps = { canDispatch: true };
+  let histTree = historyHarness.renderTree(histProps);
+  await flushMicrotasks();
+  histTree = historyHarness.renderTree(histProps);
+
+  // Open ReverseDeductionModal via Edit / Reverse button
+  collectTreeNodes(
+    histTree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+  )[0].props.onClick();
+  histTree = historyHarness.renderTree(histProps);
+
+  const modalNode = collectTreeNodes(
+    histTree,
+    (n) => typeof n.type === "function" && n.props?.transaction?.id === "tx-flow-1" && n.props?.isOpen
+  )[0];
+  assert.ok(modalNode, "Expected ReverseDeductionModal to open for tx-flow-1");
+
+  // (a) 409 Conflict preserves context and keeps modal open
+  let modalClosedOn409 = false;
+  const revCalls = [];
+  let resolveSecondSubmit;
+  let phase = "409";
+
+  const modalHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/ReverseDeductionModal.tsx",
+    {
+      reverseInventoryTransaction: async (txId, payload, idemKey) => {
+        revCalls.push({ txId, payload, idemKey });
+        if (phase === "409") {
+          throw new Error("Cannot reverse more than remaining net quantity");
+        }
+        return await new Promise((res) => { resolveSecondSubmit = res; });
+      },
+    },
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        generateIdempotencyKey: () => "idem-rev-ui-1",
+      },
+    }
+  );
+
+  const mProps = {
+    ...modalNode.props,
+    onClose: () => {
+      modalClosedOn409 = true;
+      modalNode.props.onClose();
+    },
+  };
+
+  let modalTree = modalHarness.renderTree(mProps);
+  collectTreeNodes(
+    modalTree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Correct Actual Qty")
+  )[0].props.onClick();
+  modalTree = modalHarness.renderTree(mProps);
+  collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "reverse-actual-qty")[0].props.onChange({
+    target: { value: "2" },
+  });
+  collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "reverse-reason")[0].props.onChange({
+    target: { value: "Corrected dispense" },
+  });
+  modalTree = modalHarness.renderTree(mProps);
+
+  await collectTreeNodes(modalTree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  modalTree = modalHarness.renderTree(mProps);
+
+  assert.equal(modalClosedOn409, false);
+  const banner409 = collectTreeNodes(modalTree, (n) => n.props?.variant === "error")[0];
+  assert.equal(banner409?.props?.message, "Cannot reverse more than remaining net quantity");
+  assert.equal(
+    collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "reverse-actual-qty")[0].props.value,
+    "2"
+  );
+  assert.equal(
+    collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "reverse-reason")[0].props.value,
+    "Corrected dispense"
+  );
+
+  // (b) Double-submit guard and 200 OK refresh
+  phase = "200";
+  const form = collectTreeNodes(modalTree, (n) => n.type === "form")[0];
+  const p1 = form.props.onSubmit({ preventDefault: () => {} });
+  modalTree = modalHarness.renderTree(mProps);
+  assert.equal(
+    collectTreeNodes(modalTree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
+    true
+  );
+  const p2 = form.props.onSubmit({ preventDefault: () => {} });
+  assert.equal(revCalls.length, 2, "Only 1 call for 409 + 1 call for in-flight 200");
+  assert.equal(revCalls[1].txId, "tx-flow-1");
+  assert.deepEqual(revCalls[1].payload, { return_quantity: 4, reason: "Corrected dispense" });
+  assert.equal(revCalls[1].idemKey, "idem-rev-ui-1");
+
+  ledgerState = [childReturnTx, updatedTx];
+  resolveSecondSubmit({
+    item: sampleItem,
+    batch: sampleBatches[0],
+    reversal_transaction: childReturnTx,
+    original_transaction: updatedTx,
+  });
+  await Promise.all([p1, p2]);
+  await flushMicrotasks();
+
+  histTree = historyHarness.renderTree(histProps);
+  await flushMicrotasks();
+  histTree = historyHarness.renderTree(histProps);
+
+  const closedModalNodes = collectTreeNodes(
+    histTree,
+    (n) => typeof n.type === "function" && n.props?.isOpen === true
+  );
+  assert.equal(closedModalNodes.length, 0, "Modal must close after 200 OK");
+  const refreshedHtml = renderToStaticMarkup(histTree);
+  assert.ok(refreshedHtml.includes("Updated · Net −2"));
+  assert.ok(refreshedHtml.includes("ret-new-1"));
+  assert.ok(refreshedHtml.includes("+4 Strip"));
+});
+
+await check("TC-8.7: DrawerTransactionsTab displays performed_by_role and reversal_status badges without regressions", () => {
+  const detailSample = { ...sampleItem, unit: "Strip", batches: sampleBatches };
+  const txs = [
+    {
+      id: "dtx-1",
+      item_id: sampleItem.id,
+      batch_id: "b1",
+      batch_number: "B1",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-10",
+      reversed_quantity: "0",
+      net_quantity_delta: "-10",
+      reversal_status: "ACTIVE",
+      balance_after_batch: "40",
+      performed_by_type: "staff",
+      performed_by_id: "s1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      created_at: "2026-06-01T10:00:00Z",
+    },
+    {
+      id: "dtx-2",
+      item_id: sampleItem.id,
+      batch_id: "b1",
+      batch_number: "B1",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-10",
+      reversed_quantity: "4",
+      net_quantity_delta: "-6",
+      reversal_status: "PARTIALLY_REVERSED",
+      balance_after_batch: "44",
+      performed_by_type: "staff",
+      performed_by_id: "s1",
+      performed_by_name: "Asha",
+      performed_by_role: "Pharmacist",
+      created_at: "2026-06-01T09:30:00Z",
+    },
+    {
+      id: "dtx-3",
+      item_id: sampleItem.id,
+      batch_id: "b1",
+      batch_number: "B1",
+      transaction_type: "STOCK_DISPATCHED",
+      quantity_delta: "-5",
+      reversed_quantity: "5",
+      net_quantity_delta: "0",
+      reversal_status: "REVERSED",
+      balance_after_batch: "49",
+      performed_by_type: "doctor",
+      performed_by_id: "d1",
+      performed_by_name: "Dr. Owner",
+      performed_by_role: "Clinic Admin",
+      created_at: "2026-06-01T09:00:00Z",
+    },
+    {
+      id: "dtx-4",
+      item_id: sampleItem.id,
+      batch_id: "b1",
+      batch_number: "B1",
+      transaction_type: "STOCK_RECEIVED",
+      quantity_delta: "20",
+      balance_after_batch: "50",
+      performed_by_type: "doctor",
+      performed_by_id: "d1",
+      performed_by_name: "Dr. Owner",
+      created_at: "2026-06-01T08:00:00Z",
+    },
+    {
+      id: "dtx-5",
+      item_id: sampleItem.id,
+      batch_id: "b1",
+      batch_number: "B1",
+      transaction_type: "STOCK_RETURN",
+      quantity_delta: "4",
+      balance_after_batch: "44",
+      performed_by_type: "staff",
+      performed_by_id: "s1",
+      performed_by_name: "Asha",
+      created_at: "2026-06-01T09:35:00Z",
+    },
+    {
+      id: "dtx-6",
+      item_id: sampleItem.id,
+      batch_id: "b2",
+      batch_number: "B2",
+      transaction_type: "EXPIRED_STOCK",
+      quantity_delta: "-3",
+      balance_after_batch: "0",
+      performed_by_type: "doctor",
+      performed_by_id: "d1",
+      performed_by_name: "Dr. Owner",
+      created_at: "2026-06-01T07:00:00Z",
+    },
+  ];
+
+  let filterChanged = null;
+  let pageChanged = null;
+  const html = renderToStaticMarkup(
+    React.createElement(drawerTxMod.default, {
+      detail: detailSample,
+      transactions: txs,
+      txLoading: false,
+      txTypeFilter: "ALL",
+      page: 2,
+      pageSize: 25,
+      total: 60,
+      onChangeTypeFilter: (v) => { filterChanged = v; },
+      onPageChange: (p) => { pageChanged = p; },
+    })
+  );
+  assert.ok(html.includes("Pharmacist"));
+  assert.ok(html.includes("Clinic Admin"));
+  assert.ok(html.includes("Updated · Net −6"));
+  assert.ok(html.includes("bg-amber-50 text-amber-800 border-amber-200"));
+  assert.ok(html.includes("Reversed"));
+  assert.ok(html.includes("bg-slate-100 text-slate-700 border-slate-200"));
+  assert.ok(html.includes("text-brand-700"));
+  assert.ok(html.includes("text-rose-700"));
+  assert.ok(html.includes("+20 Strip"));
+  assert.ok(html.includes("-10 Strip"));
+  assert.ok(html.includes("Page 2 of 3 (60 entries)"));
+
+  const tree = drawerTxMod.default({
+    detail: detailSample,
+    transactions: txs,
+    txLoading: false,
+    txTypeFilter: "ALL",
+    page: 2,
+    pageSize: 25,
+    total: 60,
+    onChangeTypeFilter: (v) => { filterChanged = v; },
+    onPageChange: (p) => { pageChanged = p; },
+  });
+  collectTreeNodes(tree, (n) => n.type === "select")[0].props.onChange({ target: { value: "STOCK_DISPATCHED" } });
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Prev"))[0].props.onClick();
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Next"))[0].props.onClick();
+  assert.equal(filterChanged, "STOCK_DISPATCHED");
+  assert.equal(pageChanged, 3);
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(drawerTxMod.default, {
+      detail: detailSample,
+      transactions: [],
+      txLoading: true,
+      txTypeFilter: "ALL",
+      page: 1,
+      pageSize: 25,
+      total: 0,
+      onChangeTypeFilter: () => {},
+      onPageChange: () => {},
+    })
+  );
+  assert.ok(loadingHtml.includes("Loading ledger..."));
+
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(drawerTxMod.default, {
+      detail: detailSample,
+      transactions: [],
+      txLoading: false,
+      txTypeFilter: "ALL",
+      page: 1,
+      pageSize: 25,
+      total: 0,
+      onChangeTypeFilter: () => {},
+      onPageChange: () => {},
+    })
+  );
+  assert.ok(emptyHtml.includes("No transactions found"));
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);
