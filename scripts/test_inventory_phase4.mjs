@@ -131,6 +131,8 @@ const drawerMod = loadTsx("components/dashboard/inventory/InventoryItemDrawer.ts
 const drawerBatchesMod = loadTsx("components/dashboard/inventory/DrawerBatchesTab.tsx");
 const drawerTxMod = loadTsx("components/dashboard/inventory/DrawerTransactionsTab.tsx");
 const drawerOverviewMod = loadTsx("components/dashboard/inventory/DrawerOverviewTab.tsx");
+const stockIntakeTabMod = loadTsx("components/dashboard/inventory/StockIntakeTab.tsx");
+const editBatchModalMod = loadTsx("components/dashboard/inventory/EditBatchModal.tsx");
 const adjustModalMod = loadTsx("components/dashboard/inventory/StockAdjustmentModal.tsx");
 const inventoryTabMod = loadTsx("components/dashboard/inventory/InventoryTab.tsx");
 
@@ -784,13 +786,16 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   const batchesHtmlActiveOnly = renderToStaticMarkup(
     React.createElement(drawerBatchesMod.default, {
       detail: detailSample,
+      isOwner: true,
       showEmptyBatches: false,
       onToggleShowEmpty: () => {},
       onAdjustBatch: () => {},
+      onEditBatch: () => {},
     })
   );
   assert.ok(batchesHtmlActiveOnly.includes("Show empty (1)"));
-  assert.ok(batchesHtmlActiveOnly.includes("Record Adjustment / Write-Off"));
+  assert.ok(batchesHtmlActiveOnly.includes("Adjust Qty"));
+  assert.ok(batchesHtmlActiveOnly.includes("Edit Details"));
   assert.equal(batchesHtmlActiveOnly.includes("B-EMPTY"), false);
 
   const batchesHtmlEmptyOnly = renderToStaticMarkup(
@@ -806,16 +811,18 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
           },
         ],
       },
+      isOwner: true,
       showEmptyBatches: true,
       onToggleShowEmpty: () => {},
       onAdjustBatch: () => {},
+      onEditBatch: () => {},
     })
   );
   assert.ok(batchesHtmlEmptyOnly.includes("B-EMPTY"));
   assert.equal(
-    batchesHtmlEmptyOnly.includes("Record Adjustment / Write-Off"),
+    batchesHtmlEmptyOnly.includes("Adjust Qty"),
     false,
-    "Zero-remaining batches must not show Record Adjustment / Write-Off"
+    "Zero-remaining batches must not show Adjust Qty"
   );
 
   const txHtml = renderToStaticMarkup(
@@ -868,6 +875,7 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
     React.createElement(drawerMod.default, {
       isOpen: true,
       itemId: sampleItem.id,
+      isOwner: true,
       onClose: () => {},
       onAddStock: () => {},
       onAdjustBatch: () => {},
@@ -883,6 +891,7 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   const overviewHtml = renderToStaticMarkup(
     React.createElement(drawerOverviewMod.default, {
       detail: detailSample,
+      isOwner: true,
       editState: {
         name: detailSample.name,
         category: detailSample.category,
@@ -2330,6 +2339,905 @@ await check("TC-6.9: DispatchConfirmModal handles 409 Conflict with StatusBanner
     collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
     true
   );
+});
+
+// =========================================================================
+// Phase 7: Tab 2 (Stock Intake · Owner-Only) & Drawer Batch Metadata Edit / RBAC UI
+// =========================================================================
+
+function createStatefulComponentHarness(relPath, apiOverrides = {}, extraMocks = {}) {
+  const hooks = [];
+  let hookIdx = 0;
+  let pendingEffects = [];
+  let stateChanged = false;
+  const depsChanged = (prev, next) =>
+    !prev || !next || prev.length !== next.length || next.some((d, i) => !Object.is(d, prev[i]));
+
+  const statefulReact = {
+    ...React,
+    useState(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooks)) {
+        hooks[idx] = { value: typeof init === "function" ? init() : init };
+      }
+      const setter = (next) => {
+        const cur = hooks[idx].value;
+        const resolved = typeof next === "function" ? next(cur) : next;
+        if (!Object.is(cur, resolved)) {
+          hooks[idx].value = resolved;
+          stateChanged = true;
+        }
+      };
+      return [hooks[idx].value, setter];
+    },
+    useMemo(factory, deps) {
+      const idx = hookIdx++;
+      if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) {
+        hooks[idx] = { value: factory(), deps };
+      }
+      return hooks[idx].value;
+    },
+    useCallback(fn, deps) {
+      const idx = hookIdx++;
+      if (!(idx in hooks) || depsChanged(hooks[idx].deps, deps)) {
+        hooks[idx] = { value: fn, deps };
+      }
+      return hooks[idx].value;
+    },
+    useRef(init) {
+      const idx = hookIdx++;
+      if (!(idx in hooks)) {
+        hooks[idx] = { current: init };
+      }
+      return hooks[idx];
+    },
+    useEffect(effect, deps) {
+      const idx = hookIdx++;
+      const prev = hooks[idx];
+      if (!prev || depsChanged(prev.deps, deps)) {
+        pendingEffects.push({ idx, effect, deps, cleanup: prev?.cleanup });
+      }
+    },
+  };
+
+  const mod = loadTsx(relPath, {
+    react: statefulReact,
+    "@/lib/api": { ...apiMock, ...apiOverrides },
+    ...extraMocks,
+  });
+
+  const renderTree = (props) => {
+    let tree;
+    for (let pass = 0; pass < 8; pass++) {
+      hookIdx = 0;
+      pendingEffects = [];
+      stateChanged = false;
+      tree = mod.default(props);
+      for (const item of pendingEffects) {
+        if (typeof item.cleanup === "function") item.cleanup();
+        const cleanup = item.effect();
+        hooks[item.idx] = { deps: item.deps, cleanup };
+      }
+      if (!stateChanged) break;
+    }
+    return tree;
+  };
+
+  return { mod, renderTree };
+}
+
+await check("TC-7.1: Phase 7 components obey line budgets, SSOT registrations, ergonomics, and palette/brand hygiene", () => {
+  const files = [
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    "components/dashboard/inventory/EditBatchModal.tsx",
+    "components/dashboard/inventory/InventoryItemDrawer.tsx",
+    "components/dashboard/inventory/DrawerBatchesTab.tsx",
+    "components/dashboard/inventory/DrawerOverviewTab.tsx",
+  ];
+  const ssotSrc = fs.readFileSync(
+    path.join(root, "scripts/test_subdomain_config_ssot.mjs"),
+    "utf8"
+  );
+  const brandSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_BRAND_SCOPED_FILES"),
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES")
+  );
+  const paletteSection = ssotSrc.slice(
+    ssotSrc.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES"),
+    ssotSrc.indexOf("const HARDCODED_PALETTE_RE")
+  );
+
+  for (const rel of files) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    const lineCount = src.split("\n").length;
+    assert.ok(lineCount < 450, `${rel} has ${lineCount} lines (expected < 450)`);
+    assert.ok(brandSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_BRAND_SCOPED_FILES`);
+    assert.ok(paletteSection.includes(`"${rel}"`), `${rel} missing from SUBDOMAIN_PALETTE_STRICT_FILES`);
+    assert.equal(src.match(/(emerald-|teal-|cyan-|sky-|blue-|indigo-)/), null, `${rel} uses disallowed palette`);
+    assert.equal(src.match(/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/), null, `${rel} uses raw hex`);
+    assert.equal(src.match(/(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i), null, `${rel} hardcodes brand`);
+    assert.equal(/\bconsole\.(log|warn)\s*\(/.test(src), false, `${rel} calls console.log/warn`);
+  }
+
+  for (const rel of [
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    "components/dashboard/inventory/EditBatchModal.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(src.includes("h-10"), `${rel} missing h-10 input ergonomics`);
+    assert.ok(src.includes("rounded-xl"), `${rel} missing rounded-xl input ergonomics`);
+  }
+});
+
+await check("TC-7.2: StockIntakeTab renders shared header, dynamic rows, live INR totals, and catalog/disposal tools", () => {
+  const activeExpiryItem = {
+    ...sampleItem,
+    id: "item-active-1",
+    name: "Amoxicillin 500mg",
+    unit: "Strip",
+    is_active: true,
+    is_expiry_controlled: true,
+    usable_quantity: "10",
+    expired_quantity: "3",
+  };
+  const activeNonExpiryItem = {
+    ...sampleItem,
+    id: "item-active-2",
+    name: "Surgical Gloves",
+    unit: "Pair",
+    is_active: true,
+    is_expiry_controlled: false,
+    usable_quantity: "25",
+    expired_quantity: "0",
+  };
+  const inactiveItem = {
+    ...sampleItem,
+    id: "item-inactive-1",
+    name: "Discontinued Syringe",
+    unit: "Piece",
+    is_active: false,
+    expired_quantity: "0",
+  };
+
+  let addItemOpened = 0;
+  const writeOffCalls = [];
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    {},
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        getLocalTodayIso: () => "2026-05-10",
+      },
+    }
+  );
+
+  const props = {
+    items: [activeExpiryItem, activeNonExpiryItem, inactiveItem],
+    onOpenAddItem: () => { addItemOpened += 1; },
+    onOpenWriteOff: (item) => { writeOffCalls.push(item.id); },
+    onStockReceived: () => {},
+  };
+
+  let tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id === "intake-tx-type")[0].props.value,
+    "STOCK_RECEIVED"
+  );
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-received-date")[0].props.value,
+    "2026-05-10"
+  );
+
+  // Inactive item must be excluded from item selector
+  const initialHtml = renderToStaticMarkup(tree);
+  assert.equal(initialHtml.includes("Discontinued Syringe"), false);
+
+  // Add second row
+  const addRowBtn = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Add Row")
+  )[0];
+  addRowBtn.props.onClick();
+  tree = renderTree(props);
+
+  // Remove and re-add row to test dynamic row removal
+  const removeButtons = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && typeof n.props?.["aria-label"] === "string" && n.props["aria-label"].startsWith("Remove row")
+  );
+  assert.equal(removeButtons.length, 2);
+  removeButtons[1].props.onClick();
+  tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "select" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-item-")).length,
+    1
+  );
+
+  // Add row back and populate Row 1 & Row 2
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
+  tree = renderTree(props);
+
+  const qtyInputs = collectTreeNodes(
+    tree,
+    (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-qty-")
+  );
+  const costInputs = collectTreeNodes(
+    tree,
+    (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-cost-")
+  );
+  const itemSelects = collectTreeNodes(
+    tree,
+    (n) => n.type === "select" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-item-")
+  );
+
+  itemSelects[1].props.onChange({ target: { value: "item-active-2" } });
+  qtyInputs[0].props.onChange({ target: { value: "2.5" } });
+  costInputs[0].props.onChange({ target: { value: "12.50" } });
+  qtyInputs[1].props.onChange({ target: { value: "4" } });
+  costInputs[1].props.onChange({ target: { value: "10" } });
+  tree = renderTree(props);
+
+  const totalsHtml = renderToStaticMarkup(tree);
+  assert.ok(totalsHtml.includes("₹31.25"), "Expected Row 1 line total ₹31.25");
+  assert.ok(totalsHtml.includes("₹40"), "Expected Row 2 line total ₹40");
+  assert.ok(totalsHtml.includes("₹71.25"), "Expected grand total ₹71.25");
+
+  // Trigger + New Catalog Item and Write-Off Expired / Damaged actions
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("+ New Catalog Item")
+  )[0].props.onClick();
+  assert.equal(addItemOpened, 1);
+
+  assert.ok(totalsHtml.includes("Expired: 3 Strip"));
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Write Off Expired")
+  )[0].props.onClick();
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "select" && n.props?.["aria-label"] === "Select active item to write off or adjust"
+  )[0].props.onChange({ target: { value: "item-active-2" } });
+  tree = renderTree(props);
+  collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Write Off / Adjust")
+  )[0].props.onClick();
+
+  assert.deepEqual(writeOffCalls, ["item-active-1", "item-active-2"]);
+});
+
+await check("TC-7.3: StockIntakeTab validates expiry-controlled items, quantities, and unit costs before API calls", async () => {
+  const expiryItem = {
+    ...sampleItem,
+    id: "item-exp",
+    name: "Insulin Pen",
+    is_active: true,
+    is_expiry_controlled: true,
+  };
+  const nonExpiryItem = {
+    ...sampleItem,
+    id: "item-nonexp",
+    name: "Cotton Roll",
+    is_active: true,
+    is_expiry_controlled: false,
+  };
+
+  let receiveCalls = 0;
+  const { mod, renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    {
+      receiveInventoryStock: async () => {
+        receiveCalls += 1;
+        return null;
+      },
+    }
+  );
+
+  // Pure validation checks for invalid cases (a)-(c) and valid case (d)
+  const makeRow = (itemId, qty, cost, expiry = "") => ({
+    rowId: "r-1",
+    itemId,
+    batchNumber: "B1",
+    expiryDate: expiry,
+    quantityRaw: qty,
+    unitCostRaw: cost,
+  });
+
+  const missingExpiry = mod.validateIntakeDraft({
+    rows: [makeRow("item-exp", "2", "10", "")],
+    activeItems: [expiryItem, nonExpiryItem],
+    transactionType: "STOCK_RECEIVED",
+    supplier: "",
+    invoiceNumber: "",
+    receivedDate: "2026-05-10",
+  });
+  assert.equal(missingExpiry.hasErrors, true);
+  assert.ok(missingExpiry.rows[0].error.includes("Expiry date is required"));
+
+  for (const badQty of ["0", "-1", "", "1.2345"]) {
+    const res = mod.validateIntakeDraft({
+      rows: [makeRow("item-nonexp", badQty, "10", "")],
+      activeItems: [expiryItem, nonExpiryItem],
+      transactionType: "STOCK_RECEIVED",
+      supplier: "",
+      invoiceNumber: "",
+      receivedDate: "2026-05-10",
+    });
+    assert.equal(res.hasErrors, true, `Expected qty ${badQty} to fail`);
+  }
+
+  for (const badCost of ["-5", "12.345"]) {
+    const res = mod.validateIntakeDraft({
+      rows: [makeRow("item-nonexp", "2", badCost, "")],
+      activeItems: [expiryItem, nonExpiryItem],
+      transactionType: "STOCK_RECEIVED",
+      supplier: "",
+      invoiceNumber: "",
+      receivedDate: "2026-05-10",
+    });
+    assert.equal(res.hasErrors, true, `Expected cost ${badCost} to fail`);
+  }
+
+  const validNonExpiry = mod.validateIntakeDraft({
+    rows: [makeRow("item-nonexp", "0.001", "", "")],
+    activeItems: [expiryItem, nonExpiryItem],
+    transactionType: "STOCK_RECEIVED",
+    supplier: "",
+    invoiceNumber: "",
+    receivedDate: "2026-05-10",
+  });
+  assert.equal(validNonExpiry.hasErrors, false);
+  assert.equal(validNonExpiry.rows[0].payload.purchase_price_paise, 0);
+  assert.equal(validNonExpiry.rows[0].payload.expiry_date, null);
+
+  // Submitting invalid expiry-controlled row in UI blocks API call & renders inline error
+  const props = {
+    items: [expiryItem, nonExpiryItem],
+    onOpenAddItem: () => {},
+    onOpenWriteOff: () => {},
+    onStockReceived: () => {},
+  };
+  let tree = renderTree(props);
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"))[0].props.onChange({
+    target: { value: "5" },
+  });
+  tree = renderTree(props);
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+  assert.equal(receiveCalls, 0);
+  assert.ok(renderToStaticMarkup(tree).includes("Expiry date is required"));
+});
+
+await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per-row Idempotency-Key, and double-submit guard", async () => {
+  const item1 = { ...sampleItem, id: "item-1", name: "Tab A", is_active: true, is_expiry_controlled: true };
+  const item2 = { ...sampleItem, id: "item-2", name: "Gauze B", is_active: true, is_expiry_controlled: false };
+
+  const keys = ["idem-row-1", "idem-row-2"];
+  let keyIdx = 0;
+  const apiCalls = [];
+  let resolveFirst;
+  let callbackResponses = null;
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    {
+      receiveInventoryStock: async (payload, idempotencyKey) => {
+        apiCalls.push({ payload, idempotencyKey });
+        if (apiCalls.length === 1) {
+          await new Promise((res) => { resolveFirst = res; });
+        }
+        return {
+          item: payload.item_id === "item-1" ? item1 : item2,
+          batch: { ...sampleBatches[0], id: `batch-${apiCalls.length}` },
+          transaction: { id: `tx-${apiCalls.length}` },
+        };
+      },
+    },
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        getLocalTodayIso: () => "2026-05-10",
+        generateIdempotencyKey: () => keys[keyIdx++] ?? `idem-extra-${keyIdx}`,
+      },
+    }
+  );
+
+  const props = {
+    items: [item1, item2],
+    onOpenAddItem: () => {},
+    onOpenWriteOff: () => {},
+    onStockReceived: (resList) => { callbackResponses = resList; },
+  };
+  let tree = renderTree(props);
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
+  tree = renderTree(props);
+
+  // Set shared header
+  collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id === "intake-tx-type")[0].props.onChange({ target: { value: "OPENING_STOCK" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.onChange({ target: { value: "MedCo" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-invoice")[0].props.onChange({ target: { value: "INV-77" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-received-date")[0].props.onChange({ target: { value: "2026-05-08" } });
+
+  // Populate Row 1 & Row 2
+  const itemSelects = collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id?.startsWith("intake-item-"));
+  const batchInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"));
+  const expiryInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-expiry-"));
+  const qtyInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"));
+  const costInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-cost-"));
+
+  batchInputs[0].props.onChange({ target: { value: "B-10" } });
+  expiryInputs[0].props.onChange({ target: { value: "2027-06-01" } });
+  qtyInputs[0].props.onChange({ target: { value: "5" } });
+  costInputs[0].props.onChange({ target: { value: "12.50" } });
+  itemSelects[1].props.onChange({ target: { value: "item-2" } });
+  qtyInputs[1].props.onChange({ target: { value: "2" } });
+  tree = renderTree(props);
+
+  // Trigger rapid double submit while first row is pending
+  const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  const submitPromise1 = form.props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
+    true
+  );
+  const submitPromise2 = form.props.onSubmit({ preventDefault: () => {} });
+  assert.equal(apiCalls.length, 1, "Second submit while in-flight must be ignored");
+
+  resolveFirst();
+  await Promise.all([submitPromise1, submitPromise2]);
+  tree = renderTree(props);
+
+  assert.equal(apiCalls.length, 2);
+  assert.equal(apiCalls[0].idempotencyKey, "idem-row-1");
+  assert.equal(apiCalls[1].idempotencyKey, "idem-row-2");
+  assert.deepEqual(apiCalls[0].payload, {
+    item_id: "item-1",
+    transaction_type: "OPENING_STOCK",
+    quantity: 5,
+    purchase_price_paise: 1250,
+    expiry_date: "2027-06-01",
+    received_date: "2026-05-08",
+    batch_number: "B-10",
+    supplier: "MedCo",
+    invoice_number: "INV-77",
+  });
+  assert.deepEqual(apiCalls[1].payload, {
+    item_id: "item-2",
+    transaction_type: "OPENING_STOCK",
+    quantity: 2,
+    purchase_price_paise: 0,
+    expiry_date: null,
+    received_date: "2026-05-08",
+    batch_number: null,
+    supplier: "MedCo",
+    invoice_number: "INV-77",
+  });
+  assert.equal(callbackResponses?.length, 2);
+});
+
+await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded rows and prevents double-receiving", async () => {
+  const item1 = { ...sampleItem, id: "item-1", name: "Item 1", is_active: true, is_expiry_controlled: false };
+  const item2 = { ...sampleItem, id: "item-2", name: "Item 2", is_active: true, is_expiry_controlled: false };
+  const item3 = { ...sampleItem, id: "item-3", name: "Item 3", is_active: true, is_expiry_controlled: false };
+
+  const callsByBatch = [];
+  let failNextRow1 = true;
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    {
+      receiveInventoryStock: async (payload) => {
+        callsByBatch.push(payload.batch_number);
+        if (payload.batch_number === "ROW-1" && failNextRow1) {
+          throw new Error("Invalid batch expiry");
+        }
+        return {
+          item: item1,
+          batch: { ...sampleBatches[0], batch_number: payload.batch_number },
+          transaction: { id: `tx-${callsByBatch.length}` },
+        };
+      },
+    }
+  );
+
+  const props = {
+    items: [item1, item2, item3],
+    onOpenAddItem: () => {},
+    onOpenWriteOff: () => {},
+    onStockReceived: () => {},
+  };
+  let tree = renderTree(props);
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
+  tree = renderTree(props);
+  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
+  tree = renderTree(props);
+
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.onChange({ target: { value: "ApexVendor" } });
+  const batchInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"));
+  const qtyInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"));
+  ["ROW-0", "ROW-1", "ROW-2"].forEach((label, idx) => {
+    batchInputs[idx].props.onChange({ target: { value: label } });
+    qtyInputs[idx].props.onChange({ target: { value: String(idx + 1) } });
+  });
+  tree = renderTree(props);
+
+  // Attempt 1: ROW-0 succeeds, ROW-1 fails with 422
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+
+  const errBanner = collectTreeNodes(tree, (n) => n.props?.variant === "error" && typeof n.props?.message === "string")[0];
+  assert.equal(errBanner?.props?.message, "Invalid batch expiry");
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.value,
+    "ApexVendor"
+  );
+  const remainingBatchValues = collectTreeNodes(
+    tree,
+    (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-")
+  ).map((n) => n.props.value);
+  assert.deepEqual(remainingBatchValues, ["ROW-1", "ROW-2"]);
+
+  // Attempt 2: fix ROW-1 and re-submit
+  failNextRow1 = false;
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+
+  assert.deepEqual(callsByBatch, ["ROW-0", "ROW-1", "ROW-1", "ROW-2"]);
+  assert.equal(callsByBatch.filter((b) => b === "ROW-0").length, 1);
+});
+
+await check("TC-7.6: EditBatchModal pre-populates INR cost, enforces expiry-controlled guard, and submits metadata-only payload", async () => {
+  const batch = {
+    ...sampleBatches[0],
+    id: "batch-1",
+    batch_number: "B-100",
+    expiry_date: "2027-03-01",
+    purchase_price_paise: 1550,
+    supplier: "MedSupply",
+    invoice_number: "INV-1",
+  };
+  const updateCalls = [];
+  let successPayload = null;
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/EditBatchModal.tsx",
+    {
+      updateInventoryBatch: async (batchId, payload) => {
+        updateCalls.push({ batchId, payload });
+        return { item: sampleItem, batch: { ...batch, ...payload } };
+      },
+    }
+  );
+
+  // (a) Expiry-controlled item blocks blank expiry & invalid prices
+  const expiryProps = {
+    isOpen: true,
+    onClose: () => {},
+    item: { ...sampleItem, is_expiry_controlled: true },
+    batch,
+    onSuccess: (res) => { successPayload = res; },
+  };
+  let tree = renderTree(expiryProps);
+  const costInputA = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-cost")[0];
+  assert.ok(costInputA.props.value === "15.5" || costInputA.props.value === "15.50");
+
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-expiry")[0].props.onChange({ target: { value: "" } });
+  tree = renderTree(expiryProps);
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(expiryProps);
+  assert.equal(updateCalls.length, 0);
+  assert.ok(renderToStaticMarkup(tree).includes("Expiry date is required"));
+
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-expiry")[0].props.onChange({ target: { value: "2027-03-01" } });
+  for (const badPrice of ["-1", "10.999"]) {
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-cost")[0].props.onChange({ target: { value: badPrice } });
+    tree = renderTree(expiryProps);
+    await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+    assert.equal(updateCalls.length, 0);
+  }
+
+  // (b) Non-expiry item allows clearing expiry_date and sends strictly metadata fields
+  const nonExpiryProps = {
+    isOpen: true,
+    onClose: () => {},
+    item: { ...sampleItem, is_expiry_controlled: false },
+    batch: { ...batch, id: "batch-2" },
+    onSuccess: (res) => { successPayload = res; },
+  };
+  tree = renderTree(nonExpiryProps);
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-number")[0].props.onChange({ target: { value: " B-101 " } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-cost")[0].props.onChange({ target: { value: "17.25" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-supplier")[0].props.onChange({ target: { value: "NewVendor" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-invoice")[0].props.onChange({ target: { value: "  " } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-expiry")[0].props.onChange({ target: { value: "" } });
+  tree = renderTree(nonExpiryProps);
+
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  assert.equal(updateCalls.length, 1);
+  assert.equal(updateCalls[0].batchId, "batch-2");
+  assert.deepEqual(updateCalls[0].payload, {
+    batch_number: "B-101",
+    expiry_date: null,
+    purchase_price_paise: 1725,
+    supplier: "NewVendor",
+    invoice_number: null,
+  });
+  for (const forbidden of ["initial_quantity", "remaining_quantity", "item_id", "doctor_id"]) {
+    assert.equal(forbidden in updateCalls[0].payload, false);
+  }
+  assert.ok(successPayload);
+});
+
+await check("TC-7.7: EditBatchModal guards double-submit and preserves edited inputs on 422/403 API error", async () => {
+  const batch = { ...sampleBatches[0], id: "batch-err-1", batch_number: "B-OLD", purchase_price_paise: 1000 };
+  let callCount = 0;
+  let rejectPending;
+  let closed = false;
+
+  const { renderTree } = createStatefulComponentHarness(
+    "components/dashboard/inventory/EditBatchModal.tsx",
+    {
+      updateInventoryBatch: async () => {
+        callCount += 1;
+        return await new Promise((_, rej) => { rejectPending = rej; });
+      },
+    }
+  );
+
+  const props = {
+    isOpen: true,
+    onClose: () => { closed = true; },
+    item: { ...sampleItem, is_expiry_controlled: true },
+    batch,
+    onSuccess: () => {},
+  };
+  let tree = renderTree(props);
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-number")[0].props.onChange({ target: { value: "B-EDITED" } });
+  tree = renderTree(props);
+
+  const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  const p1 = form.props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
+    true
+  );
+  const p2 = form.props.onSubmit({ preventDefault: () => {} });
+  assert.equal(callCount, 1);
+
+  rejectPending(new Error("Expiry date is required"));
+  await Promise.all([p1, p2]);
+  tree = renderTree(props);
+
+  assert.equal(closed, false);
+  const errBanner = collectTreeNodes(tree, (n) => n.props?.variant === "error" && typeof n.props?.message === "string")[0];
+  assert.equal(errBanner?.props?.message, "Expiry date is required");
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-number")[0].props.value,
+    "B-EDITED"
+  );
+});
+
+await check("TC-7.8: InventoryItemDrawer, DrawerBatchesTab, and DrawerOverviewTab enforce fail-closed RBAC (isOwner omitted/false vs true)", async () => {
+  const deletableDetail = {
+    ...sampleItem,
+    id: "item-rbac-1",
+    is_active: true,
+    transaction_count: 0,
+    batch_count: 0,
+    batches: [
+      { ...sampleBatches[0], id: "b-active", batch_number: "B-ACT", remaining_quantity: "5" },
+      { ...sampleBatches[0], id: "b-empty", batch_number: "B-EMP", remaining_quantity: "0" },
+    ],
+  };
+
+  // 1. Direct DrawerBatchesTab checks: omitted / false vs true
+  for (const flag of [undefined, false]) {
+    const html = renderToStaticMarkup(
+      React.createElement(drawerBatchesMod.default, {
+        detail: deletableDetail,
+        ...(flag !== undefined ? { isOwner: flag } : {}),
+        showEmptyBatches: true,
+        onToggleShowEmpty: () => {},
+        onAdjustBatch: () => {},
+      })
+    );
+    assert.ok(html.includes("B-ACT"));
+    assert.ok(html.includes("Show empty (1)"));
+    assert.equal(html.includes("Adjust Stock"), false);
+    assert.equal(html.includes("Edit Details"), false);
+    assert.equal(html.includes("Adjust Qty"), false);
+  }
+  const ownerBatchesHtml = renderToStaticMarkup(
+    React.createElement(drawerBatchesMod.default, {
+      detail: deletableDetail,
+      isOwner: true,
+      showEmptyBatches: false,
+      onToggleShowEmpty: () => {},
+      onAdjustBatch: () => {},
+      onEditBatch: () => {},
+    })
+  );
+  assert.ok(ownerBatchesHtml.includes("Adjust Stock"));
+  assert.ok(ownerBatchesHtml.includes("Edit Details"));
+  assert.ok(ownerBatchesHtml.includes("Adjust Qty"));
+
+  // 2. Direct DrawerOverviewTab checks: omitted / false vs true
+  const editState = drawerOverviewMod.itemDetailToEditState(deletableDetail);
+  for (const flag of [undefined, false]) {
+    const html = renderToStaticMarkup(
+      React.createElement(drawerOverviewMod.default, {
+        detail: deletableDetail,
+        ...(flag !== undefined ? { isOwner: flag } : {}),
+        editState,
+        onChangeEdit: () => {},
+        savingEdit: false,
+        togglingActive: false,
+        deletable: true,
+        confirmDelete: false,
+        deleting: false,
+        onSaveEdit: () => {},
+        onToggleActive: () => {},
+        onRequestDelete: () => {},
+        onCancelDelete: () => {},
+        onConfirmDelete: () => {},
+      })
+    );
+    assert.equal(html.includes("Save Changes"), false);
+    assert.equal(html.includes("Deactivate"), false);
+    assert.equal(html.includes("Delete Item"), false);
+    assert.ok(html.includes("disabled"));
+  }
+  const ownerOverviewHtml = renderToStaticMarkup(
+    React.createElement(drawerOverviewMod.default, {
+      detail: deletableDetail,
+      isOwner: true,
+      editState,
+      onChangeEdit: () => {},
+      savingEdit: false,
+      togglingActive: false,
+      deletable: true,
+      confirmDelete: false,
+      deleting: false,
+      onSaveEdit: () => {},
+      onToggleActive: () => {},
+      onRequestDelete: () => {},
+      onCancelDelete: () => {},
+      onConfirmDelete: () => {},
+    })
+  );
+  assert.ok(ownerOverviewHtml.includes("Save Changes"));
+  assert.ok(ownerOverviewHtml.includes("Deactivate"));
+  assert.ok(ownerOverviewHtml.includes("Delete Item"));
+
+  // 3. Full InventoryItemDrawer header + tab RBAC check
+  for (const flag of [false, true]) {
+    const { renderTree } = createStatefulComponentHarness(
+      "components/dashboard/inventory/InventoryItemDrawer.tsx",
+      {
+        getInventoryItem: async () => deletableDetail,
+        getInventoryItemTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 25 }),
+      }
+    );
+    const props = {
+      isOpen: true,
+      itemId: deletableDetail.id,
+      isOwner: flag,
+      onClose: () => {},
+      onAddStock: () => {},
+      onAdjustBatch: () => {},
+      onItemUpdated: () => {},
+      onItemDeleted: () => {},
+    };
+    let tree = renderTree(props);
+    await flushMicrotasks();
+    tree = renderTree(props);
+    const html = renderToStaticMarkup(tree);
+    assert.equal(html.includes("Add Stock"), flag);
+    assert.equal(html.includes("Overview &amp; Edit"), flag);
+    if (!flag) assert.ok(html.includes("Overview"));
+  }
+});
+
+await check("TC-7.9: InventoryItemDrawer EditBatchModal integration refreshes batch metadata and notifies onItemUpdated", async () => {
+  const b1 = {
+    ...sampleBatches[0],
+    id: "b1",
+    batch_number: "B1",
+    purchase_price_paise: 1000,
+    supplier: "OrigVendor",
+    invoice_number: "INV-1",
+  };
+  const detailWithB1 = {
+    ...sampleItem,
+    id: "item-int-1",
+    is_active: true,
+    batches: [b1],
+  };
+  const updatedBatch = { ...b1, batch_number: "B1-REV", purchase_price_paise: 1250 };
+  const updatedItemSummary = { ...sampleItem, id: "item-int-1" };
+  const itemUpdates = [];
+  const patchCalls = [];
+
+  const drawerHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryItemDrawer.tsx",
+    {
+      getInventoryItem: async () => detailWithB1,
+      getInventoryItemTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 25 }),
+    }
+  );
+  const drawerProps = {
+    isOpen: true,
+    itemId: detailWithB1.id,
+    isOwner: true,
+    onClose: () => {},
+    onAddStock: () => {},
+    onAdjustBatch: () => {},
+    onItemUpdated: (itemDetail) => { itemUpdates.push(itemDetail); },
+    onItemDeleted: () => {},
+  };
+
+  let drawerTree = drawerHarness.renderTree(drawerProps);
+  await flushMicrotasks();
+  drawerTree = drawerHarness.renderTree(drawerProps);
+
+  // Render DrawerBatchesTab node to invoke Edit Details for b1
+  const batchesTabNode = collectTreeNodes(drawerTree, (n) => n.type === drawerBatchesMod.default)[0];
+  assert.ok(batchesTabNode);
+  const batchesTree = drawerBatchesMod.default(batchesTabNode.props);
+  const editDetailsBtn = collectTreeNodes(
+    batchesTree,
+    (n) => n.type === "button" && extractTreeText(n).includes("Edit Details")
+  )[0];
+  assert.ok(editDetailsBtn);
+  editDetailsBtn.props.onClick();
+  drawerTree = drawerHarness.renderTree(drawerProps);
+
+  // Grab rendered EditBatchModal props from InventoryItemDrawer and run through EditBatchModal harness
+  const editModalNode = collectTreeNodes(
+    drawerTree,
+    (n) => typeof n.type === "function" && n.props?.batch?.id === "b1"
+  )[0];
+  assert.ok(editModalNode, "Expected EditBatchModal to open for batch b1");
+
+  const modalHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/EditBatchModal.tsx",
+    {
+      updateInventoryBatch: async (batchId, payload) => {
+        patchCalls.push({ batchId, payload });
+        return { item: updatedItemSummary, batch: updatedBatch };
+      },
+    }
+  );
+  let modalTree = modalHarness.renderTree(editModalNode.props);
+  collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "edit-batch-number")[0].props.onChange({
+    target: { value: "B1-REV" },
+  });
+  collectTreeNodes(modalTree, (n) => n.type === "input" && n.props?.id === "edit-batch-cost")[0].props.onChange({
+    target: { value: "12.50" },
+  });
+  modalTree = modalHarness.renderTree(editModalNode.props);
+  await collectTreeNodes(modalTree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+
+  drawerTree = drawerHarness.renderTree(drawerProps);
+  assert.equal(patchCalls.length, 1);
+  assert.equal(patchCalls[0].batchId, "b1");
+  assert.equal(
+    collectTreeNodes(drawerTree, (n) => typeof n.type === "function" && n.props?.batch?.id === "b1").length,
+    0,
+    "EditBatchModal should close after 200 OK"
+  );
+
+  const updatedDrawerHtml = renderToStaticMarkup(drawerTree);
+  assert.ok(updatedDrawerHtml.includes("B1-REV"));
+  assert.ok(updatedDrawerHtml.includes("₹12.50"));
+  assert.equal(itemUpdates.length, 1);
+  assert.equal(itemUpdates[0].batches[0].batch_number, "B1-REV");
+  assert.equal(itemUpdates[0].batches[0].purchase_price_paise, 1250);
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);

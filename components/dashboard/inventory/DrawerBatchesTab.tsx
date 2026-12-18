@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { Pencil, SlidersHorizontal } from "lucide-react";
 import type { InventoryBatch, InventoryItemDetail } from "@/lib/api";
 import Badge from "@/components/ui/Badge";
 import {
@@ -15,16 +15,20 @@ import {
 
 export interface DrawerBatchesTabProps {
   detail: InventoryItemDetail;
+  isOwner?: boolean;
   showEmptyBatches: boolean;
   onToggleShowEmpty: (show: boolean) => void;
   onAdjustBatch: (item: InventoryItemDetail, batch?: InventoryBatch) => void;
+  onEditBatch?: (item: InventoryItemDetail, batch: InventoryBatch) => void;
 }
 
 export default function DrawerBatchesTab({
   detail,
+  isOwner = false,
   showEmptyBatches,
   onToggleShowEmpty,
   onAdjustBatch,
+  onEditBatch,
 }: DrawerBatchesTabProps) {
   const sorted = sortBatchesFefo(detail.batches);
   const visibleBatches = showEmptyBatches
@@ -53,7 +57,7 @@ export default function DrawerBatchesTab({
               <span>Show empty ({emptyBatchCount})</span>
             </label>
           )}
-          {hasNonEmptyBatch && (
+          {isOwner && hasNonEmptyBatch && (
             <button
               type="button"
               onClick={() => onAdjustBatch(detail)}
@@ -129,16 +133,26 @@ export default function DrawerBatchesTab({
                   </p>
                 )}
 
-                {remaining > 0 && (
-                  <div className="mt-3 pt-2.5 border-t border-hospital-border flex justify-end">
+                {isOwner && (
+                  <div className="mt-3 pt-2.5 border-t border-hospital-border flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => onAdjustBatch(detail, batch)}
+                      onClick={() => onEditBatch?.(detail, batch)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Record Adjustment / Write-Off</span>
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Edit Details</span>
                     </button>
+                    {remaining > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onAdjustBatch(detail, batch)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Adjust Qty</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
