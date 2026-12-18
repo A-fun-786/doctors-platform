@@ -64,6 +64,18 @@ const apiMock = {
   getInventoryItemTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
   getInventoryTransactions: async () => ({ items: [], total: 0, page: 1, page_size: 50 }),
   listStaff: async () => [],
+  hasInventoryAccess: (doctor) => {
+    if (!doctor) return false;
+    if (doctor.scope === "owner_portal") return false;
+    return doctor.user_type !== "staff" || Boolean(doctor.can_manage_inventory);
+  },
+  isPharmacistRole: (role) => Boolean(role && role.trim().toLowerCase().includes("pharmacist")),
+  isInventoryOwner: (doctor) => Boolean(doctor && doctor.scope !== "owner_portal" && doctor.user_type === "doctor"),
+  canDispatchInventory: (doctor) => {
+    if (!doctor || doctor.scope === "owner_portal") return false;
+    if (doctor.user_type !== "staff") return doctor.user_type === "doctor";
+    return Boolean(doctor.can_manage_inventory) && Boolean(doctor.role && doctor.role.trim().toLowerCase().includes("pharmacist"));
+  },
 };
 
 const moduleCache = new Map();
@@ -123,7 +135,6 @@ const dispatchItemsTableMod = loadTsx("components/dashboard/inventory/DispatchIt
 const dispatchSelectionBarMod = loadTsx("components/dashboard/inventory/DispatchSelectionBar.tsx");
 const dispatchConfirmModalMod = loadTsx("components/dashboard/inventory/DispatchConfirmModal.tsx");
 const summaryBarMod = loadTsx("components/dashboard/inventory/InventorySummaryBar.tsx");
-const itemsTableMod = loadTsx("components/dashboard/inventory/InventoryItemsTable.tsx");
 const addItemModalMod = loadTsx("components/dashboard/inventory/AddItemModal.tsx");
 const addItemStepCatalogueMod = loadTsx("components/dashboard/inventory/AddItemStepCatalogue.tsx");
 const addItemStepReviewMod = loadTsx("components/dashboard/inventory/AddItemStepReview.tsx");
@@ -288,43 +299,6 @@ await check("InventorySummaryBar renders KPIs, clickable Low/Out of Stock pills,
   assert.ok(html.includes("Out of Stock (1)"));
   assert.ok(html.includes('aria-pressed="true"'));
   assert.ok(html.includes("2 batches expiring within 30 days"));
-});
-
-await check("InventoryItemsTable renders desktop/mobile item data, expired indicators, and empty states", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(itemsTableMod.default, {
-      items: [sampleItem],
-      loading: false,
-      hasActiveFilters: false,
-      showInactive: false,
-      onClearFilters: () => {},
-      onAddItem: () => {},
-      onAddStock: () => {},
-      onViewItem: () => {},
-    })
-  );
-  assert.ok(html.includes("Paracetamol 500mg Tablet"));
-  assert.ok(html.includes("Calpol • 500mg • SKU: PARA-500"));
-  assert.ok(html.includes("Expiry Controlled"));
-  assert.ok(html.includes("2 expired"));
-  assert.ok(html.includes("Low Stock"));
-  assert.ok(html.includes("Add Stock"));
-  assert.ok(html.includes("View Batches / Ledger"));
-
-  const emptyFilteredHtml = renderToStaticMarkup(
-    React.createElement(itemsTableMod.default, {
-      items: [],
-      loading: false,
-      hasActiveFilters: true,
-      showInactive: false,
-      onClearFilters: () => {},
-      onAddItem: () => {},
-      onAddStock: () => {},
-      onViewItem: () => {},
-    })
-  );
-  assert.ok(emptyFilteredHtml.includes("No matching inventory items"));
-  assert.ok(emptyFilteredHtml.includes("Clear Filters"));
 });
 
 await check("AddItemModal supports 3-step catalogue-first pre-population, Already Added badges, and custom fallback", () => {
@@ -925,7 +899,7 @@ await check("InventoryItemDrawer gates Delete Item to zero-transaction/zero-batc
   assert.ok(overviewHtml.includes("Delete Item"));
 });
 
-await check("InventoryTab orchestrator renders full workspace, paginates >100 active items for AddStockModal, and adheres to logger & SSOT constraints", async () => {
+await check("InventoryTab orchestrator renders 3-tab workspace, paginates >100 active items, and adheres to logger & SSOT constraints", async () => {
   const html = renderToStaticMarkup(
     React.createElement(inventoryTabMod.default, {
       doctor: {
@@ -934,12 +908,16 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
         onboarding_completed: true,
         auth_provider: "email",
         user_type: "doctor",
+        scope: "tenant",
       },
     })
   );
   assert.ok(html.includes("Clinic Inventory"));
-  assert.ok(html.includes("Add Item"));
-  assert.ok(html.includes("Add Stock"));
+  assert.ok(html.includes("Dispatch"));
+  assert.ok(html.includes("Stock Intake"));
+  assert.ok(html.includes("History"));
+  assert.ok(!html.includes("Add Item"));
+  assert.ok(!html.includes("Add Stock"));
   assert.ok(html.includes("Show Inactive"));
   assert.ok(html.includes("Total Inventory Items"));
 
@@ -998,12 +976,28 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
       },
     };
     const prevWindow = globalThis.window;
+    const prevSetInterval = globalThis.setInterval;
+    const prevClearInterval = globalThis.clearInterval;
+    const activeIntervals = new Set();
+    let intervalsRegistered = 0;
+    let nextIntervalId = 1;
     globalThis.window = { setTimeout: () => 1, clearTimeout: () => {} };
+    globalThis.setInterval = () => {
+      const id = nextIntervalId++;
+      intervalsRegistered += 1;
+      activeIntervals.add(id);
+      return id;
+    };
+    globalThis.clearInterval = (id) => {
+      activeIntervals.delete(id);
+    };
     try {
       const paginatedTabMod = loadTsx("components/dashboard/inventory/InventoryTab.tsx", {
         react: statefulReact,
         "@/lib/api": {
           ...apiMock,
+          isInventoryOwner: (d) => Boolean(d && d.scope !== "owner_portal" && d.user_type === "doctor"),
+          canDispatchInventory: (d) => Boolean(d && d.scope !== "owner_portal" && d.user_type === "doctor"),
           getInventorySummary: async () => ({
             total_items: 105,
             inactive_items: 0,
@@ -1042,7 +1036,7 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
           pendingEffects = [];
           stateChanged = false;
           lastTree = paginatedTabMod.default({
-            doctor: { id: "doc-1", full_name: "Dr. Test", onboarding_completed: true, auth_provider: "email", user_type: "doctor" },
+            doctor: { id: "doc-1", full_name: "Dr. Test", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" },
           });
           for (const item of pendingEffects) {
             if (typeof item.cleanup === "function") item.cleanup();
@@ -1060,15 +1054,31 @@ await check("InventoryTab orchestrator renders full workspace, paginates >100 ac
       assert.equal(capturedAddStockItems[104].id, "active-105");
       assert.ok(itemApiCalls.some((c) => c.page === 2 && c.page_size === 100));
     } finally {
+      for (const h of hooks) {
+        if (h && typeof h.cleanup === "function") {
+          h.cleanup();
+          h.cleanup = undefined;
+        }
+      }
       globalThis.window = prevWindow;
+      globalThis.setInterval = prevSetInterval;
+      globalThis.clearInterval = prevClearInterval;
     }
+    assert.ok(intervalsRegistered > 0, "Expected InventoryTab to register polling interval");
+    assert.equal(activeIntervals.size, 0, "Effect cleanup on teardown must clear all polling intervals");
   }
 
   const inventoryFiles = [
     "components/dashboard/inventory/inventoryConstants.ts",
     "components/dashboard/inventory/inventoryDispatchUtils.ts",
+    "components/dashboard/inventory/DispatchItemsTable.tsx",
+    "components/dashboard/inventory/DispatchSelectionBar.tsx",
+    "components/dashboard/inventory/DispatchConfirmModal.tsx",
+    "components/dashboard/inventory/StockIntakeTab.tsx",
+    "components/dashboard/inventory/EditBatchModal.tsx",
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    "components/dashboard/inventory/ReverseDeductionModal.tsx",
     "components/dashboard/inventory/InventorySummaryBar.tsx",
-    "components/dashboard/inventory/InventoryItemsTable.tsx",
     "components/dashboard/inventory/AddItemModal.tsx",
     "components/dashboard/inventory/AddItemStepCatalogue.tsx",
     "components/dashboard/inventory/AddItemStepReview.tsx",
@@ -2426,7 +2436,16 @@ function createStatefulComponentHarness(relPath, apiOverrides = {}, extraMocks =
     return tree;
   };
 
-  return { mod, renderTree };
+  const unmount = () => {
+    for (const h of hooks) {
+      if (h && typeof h.cleanup === "function") {
+        h.cleanup();
+        h.cleanup = undefined;
+      }
+    }
+  };
+
+  return { mod, renderTree, unmount };
 }
 
 await check("TC-7.1: Phase 7 components obey line budgets, SSOT registrations, ergonomics, and palette/brand hygiene", () => {
@@ -4212,6 +4231,754 @@ await check("TC-8.7: DrawerTransactionsTab displays performed_by_role and revers
     })
   );
   assert.ok(emptyHtml.includes("No transactions found"));
+});
+
+function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
+  const captured = {
+    summaryBarProps: null,
+    dispatchTableProps: null,
+    selectionBarProps: null,
+    dispatchModalProps: null,
+    stockIntakeProps: null,
+    historyTabProps: null,
+    addItemModalProps: null,
+    addStockModalProps: null,
+    adjustModalProps: null,
+    drawerProps: null,
+    toastProps: null,
+    dispatchLoadingStates: [],
+    mounted: {
+      stockIntake: 0,
+      addItem: 0,
+      addStock: 0,
+      adjustModal: 0,
+      selectionBar: 0,
+      dispatchModal: 0,
+      historyTab: 0,
+    },
+  };
+
+  const resetCaptureCounts = () => {
+    for (const k of Object.keys(captured.mounted)) captured.mounted[k] = 0;
+    captured.stockIntakeProps = null;
+    captured.addItemModalProps = null;
+    captured.addStockModalProps = null;
+    captured.adjustModalProps = null;
+    captured.selectionBarProps = null;
+    captured.dispatchModalProps = null;
+    captured.historyTabProps = null;
+  };
+
+  const stub = (key, propName) => ({
+    __esModule: true,
+    default: (props) => {
+      if (key) captured.mounted[key] += 1;
+      if (propName === "dispatchTableProps") {
+        captured.dispatchLoadingStates.push(Boolean(props.loading));
+      }
+      captured[propName] = props;
+      return null;
+    },
+  });
+
+  const harness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryTab.tsx",
+    apiOverrides,
+    {
+      "./InventorySummaryBar": stub(null, "summaryBarProps"),
+      "./DispatchItemsTable": stub(null, "dispatchTableProps"),
+      "./DispatchSelectionBar": stub("selectionBar", "selectionBarProps"),
+      "./DispatchConfirmModal": stub("dispatchModal", "dispatchModalProps"),
+      "./StockIntakeTab": stub("stockIntake", "stockIntakeProps"),
+      "./InventoryHistoryTab": stub("historyTab", "historyTabProps"),
+      "./AddItemModal": stub("addItem", "addItemModalProps"),
+      "./AddStockModal": stub("addStock", "addStockModalProps"),
+      "./StockAdjustmentModal": stub("adjustModal", "adjustModalProps"),
+      "./InventoryItemDrawer": stub(null, "drawerProps"),
+      "@/components/ui/Toast": stub(null, "toastProps"),
+      ...extraMocks,
+    }
+  );
+
+  const renderAndFlush = async (props) => {
+    resetCaptureCounts();
+    let tree = harness.renderTree(props);
+    renderToStaticMarkup(tree);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    resetCaptureCounts();
+    tree = harness.renderTree(props);
+    renderToStaticMarkup(tree);
+    return tree;
+  };
+
+  return { ...harness, captured, renderAndFlush, resetCaptureCounts };
+}
+
+await check("TC-9.1: InventoryTab line budget, legacy table retirement, and SSOT/hygiene compliance across final inventory files", () => {
+  const retiredName = ["InventoryItems", "Table"].join("");
+  const retiredPath = path.join(root, `components/dashboard/inventory/${retiredName}.tsx`);
+  assert.equal(fs.existsSync(retiredPath), false, `${retiredName}.tsx must be deleted from disk`);
+
+  const inventoryTabPath = path.join(root, "components/dashboard/inventory/InventoryTab.tsx");
+  const inventoryTabSrc = fs.readFileSync(inventoryTabPath, "utf8");
+  const inventoryTabLines = inventoryTabSrc.split("\n").length;
+  assert.ok(inventoryTabLines < 450, `InventoryTab.tsx must be < 450 lines (got ${inventoryTabLines})`);
+  assert.equal(inventoryTabSrc.includes(retiredName), false, "InventoryTab.tsx must have zero references to retired table");
+
+  const ssotScript = fs.readFileSync(path.join(root, "scripts/test_subdomain_config_ssot.mjs"), "utf8");
+  assert.equal(ssotScript.includes(retiredName), false, "SSOT script must remove retired table reference");
+  const selfScript = fs.readFileSync(path.join(root, "scripts/test_inventory_phase4.mjs"), "utf8");
+  assert.equal(selfScript.includes(retiredName), false, "Inventory test script must have zero references to retired table");
+
+  const brandBlockStart = ssotScript.indexOf("const SUBDOMAIN_BRAND_SCOPED_FILES = [");
+  const brandBlockEnd = ssotScript.indexOf("const SUBDOMAIN_PALETTE_STRICT_FILES = [");
+  const paletteBlockEnd = ssotScript.indexOf("const HARDCODED_PALETTE_RE =");
+  const brandBlock = ssotScript.slice(brandBlockStart, brandBlockEnd);
+  const paletteBlock = ssotScript.slice(brandBlockEnd, paletteBlockEnd);
+
+  const dirFiles = fs
+    .readdirSync(path.join(root, "components/dashboard/inventory"))
+    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+    .map((f) => `components/dashboard/inventory/${f}`);
+
+  const paletteRe = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;
+  const hexRe = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
+  const brandRe = /(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i;
+
+  for (const rel of dirFiles) {
+    assert.ok(brandBlock.includes(rel), `${rel} must be in SUBDOMAIN_BRAND_SCOPED_FILES`);
+    assert.ok(paletteBlock.includes(rel), `${rel} must be in SUBDOMAIN_PALETTE_STRICT_FILES`);
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(paletteRe.test(src), false, `${rel} contains disallowed palette`);
+    assert.equal(hexRe.test(src), false, `${rel} contains raw hex color`);
+    assert.equal(brandRe.test(src), false, `${rel} contains hardcoded brand literal`);
+    assert.equal(/console\.(log|warn)/.test(src), false, `${rel} must not use console.log/warn`);
+  }
+});
+
+await check("TC-9.2: Role-based workspace tab visibility, header cleanup, and fail-closed owner/dispatcher RBAC", async () => {
+  const contexts = [
+    {
+      name: "owner",
+      doctor: { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" },
+      expectTabs: ["Dispatch", "Stock Intake", "History"],
+      expectOwner: true,
+      expectDispatch: true,
+    },
+    {
+      name: "pharmacist",
+      doctor: { id: "staff-ph", full_name: "Asha Pharm", onboarding_completed: true, auth_provider: "email", user_type: "staff", can_manage_inventory: true, role: "Pharmacist", scope: "tenant" },
+      expectTabs: ["Dispatch", "History"],
+      expectOwner: false,
+      expectDispatch: true,
+    },
+    {
+      name: "receptionist",
+      doctor: { id: "staff-rec", full_name: "Rita Front", onboarding_completed: true, auth_provider: "email", user_type: "staff", can_manage_inventory: true, role: "Receptionist", scope: "tenant" },
+      expectTabs: ["Dispatch", "History"],
+      expectOwner: false,
+      expectDispatch: false,
+    },
+    {
+      name: "undefined",
+      doctor: undefined,
+      expectTabs: ["Dispatch", "History"],
+      expectOwner: false,
+      expectDispatch: false,
+    },
+    {
+      name: "owner_portal",
+      doctor: { id: "doc-portal", full_name: "Portal Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "owner_portal" },
+      expectTabs: ["Dispatch", "History"],
+      expectOwner: false,
+      expectDispatch: false,
+    },
+  ];
+
+  for (const ctx of contexts) {
+    const h = createPhase9InventoryHarness();
+    const tree = await h.renderAndFlush({ doctor: ctx.doctor });
+    try {
+      const tabButtons = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab");
+      assert.deepEqual(
+        tabButtons.map((b) => extractTreeText(b).trim()),
+        ctx.expectTabs,
+        `${ctx.name}: unexpected workspace tabs`
+      );
+      const headerButtons = collectTreeNodes(tree, (n) => n.type === "button" && (extractTreeText(n).includes("Add Stock") || extractTreeText(n).includes("Add Item")));
+      assert.equal(headerButtons.length, 0, `${ctx.name}: top-header Add Stock/Add Item buttons must be absent`);
+      assert.equal(h.captured.drawerProps?.isOwner, ctx.expectOwner, `${ctx.name}: drawer isOwner mismatch`);
+      assert.equal(h.captured.dispatchTableProps?.canDispatch, ctx.expectDispatch, `${ctx.name}: dispatchTable canDispatch mismatch`);
+
+      if (ctx.expectOwner) {
+        assert.ok(h.captured.mounted.addItem > 0, "Owner mounts AddItemModal");
+        assert.ok(h.captured.mounted.addStock > 0, "Owner mounts AddStockModal");
+      } else {
+        assert.equal(h.captured.mounted.stockIntake, 0, `${ctx.name}: StockIntakeTab must not mount`);
+        assert.equal(h.captured.mounted.addItem, 0, `${ctx.name}: AddItemModal must not mount`);
+        assert.equal(h.captured.mounted.addStock, 0, `${ctx.name}: AddStockModal must not mount`);
+        assert.equal(h.captured.mounted.adjustModal, 0, `${ctx.name}: StockAdjustmentModal must not mount`);
+      }
+
+      if (!ctx.expectDispatch) {
+        assert.equal(h.captured.mounted.selectionBar, 0, `${ctx.name}: DispatchSelectionBar must not mount`);
+        assert.equal(h.captured.mounted.dispatchModal, 0, `${ctx.name}: DispatchConfirmModal must not mount`);
+      }
+
+      // Check real DispatchItemsTable RBAC markup as well
+      const tableHtml = renderToStaticMarkup(
+        React.createElement(dispatchItemsTableMod.default, {
+          items: [sampleItem],
+          loading: false,
+          hasActiveFilters: false,
+          showInactive: false,
+          canDispatch: ctx.expectDispatch,
+          selectedItemIds: [],
+          onToggleSelect: () => {},
+          onQuickDeduct: () => {},
+          onViewItem: () => {},
+          onClearFilters: () => {},
+        })
+      );
+      if (ctx.expectDispatch) {
+        assert.ok(tableHtml.includes("Quick Deduct"));
+        assert.ok(tableHtml.includes('type="checkbox"'));
+      } else {
+        assert.equal(tableHtml.includes("Quick Deduct"), false);
+        assert.equal(tableHtml.includes('type="checkbox"'), false);
+      }
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+await check("TC-9.3: Guarded tab switching defaults to dispatch and falls back from intake when owner role is lost", async () => {
+  const owner = { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" };
+  const pharmacist = { id: "staff-ph", full_name: "Asha", onboarding_completed: true, auth_provider: "email", user_type: "staff", can_manage_inventory: true, role: "Pharmacist", scope: "tenant" };
+
+  for (const downgraded of [pharmacist, undefined]) {
+    const h = createPhase9InventoryHarness();
+    try {
+      let tree = await h.renderAndFlush({ doctor: owner });
+      const activeDispatchTab = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && n.props["aria-selected"] === true);
+      assert.equal(extractTreeText(activeDispatchTab[0]).trim(), "Dispatch");
+
+      const intakeTabBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("Stock Intake"))[0];
+      intakeTabBtn.props.onClick();
+      tree = await h.renderAndFlush({ doctor: owner });
+      assert.equal(h.captured.mounted.stockIntake, 1, "StockIntakeTab mounts when owner selects Stock Intake");
+
+      // Re-render with downgraded/undefined doctor
+      tree = await h.renderAndFlush({ doctor: downgraded });
+      assert.equal(h.captured.mounted.stockIntake, 0, "StockIntakeTab must immediately unmount on role downgrade");
+      assert.equal(h.captured.mounted.addItem, 0, "AddItemModal must unmount on role downgrade");
+      assert.equal(h.captured.mounted.addStock, 0, "AddStockModal must unmount on role downgrade");
+      assert.equal(h.captured.mounted.adjustModal, 0, "StockAdjustmentModal must unmount on role downgrade");
+      assert.ok(h.captured.dispatchTableProps !== null, "DispatchItemsTable must render immediately on fallback");
+      const activeAfterFallback = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && n.props["aria-selected"] === true);
+      assert.equal(extractTreeText(activeAfterFallback[0]).trim(), "Dispatch");
+    } finally {
+      h.unmount();
+    }
+  }
+});
+
+await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Quick Deduct isolation", async () => {
+  const all60 = Array.from({ length: 60 }, (_, idx) => ({
+    ...sampleItem,
+    id: `item-${idx + 1}`,
+    name: `Medicine ${idx + 1}`,
+    usable_quantity: "10",
+    is_active: true,
+  }));
+  const itemCalls = [];
+  const timers = [];
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    const t = timers.find((entry) => entry.id === id);
+    if (t) t.cleared = true;
+  };
+
+  const h = createPhase9InventoryHarness({
+    getInventorySummary: async () => ({
+      total_items: 60, inactive_items: 0, total_available_stock: 600, total_expired_stock: 0,
+      in_stock_count: 60, low_stock_count: 2, out_of_stock_count: 0, expiring_soon_count: 0,
+    }),
+    getInventoryItems: async (params = {}) => {
+      itemCalls.push(params);
+      const p = params.page || 1;
+      const ps = params.page_size || 50;
+      const start = (p - 1) * ps;
+      return { items: all60.slice(start, start + ps), total: all60.length, page: p, page_size: ps };
+    },
+  });
+
+  const pharmacist = { id: "staff-ph", full_name: "Asha", onboarding_completed: true, auth_provider: "email", user_type: "staff", can_manage_inventory: true, role: "Pharmacist", scope: "tenant" };
+  try {
+    let tree = await h.renderAndFlush({ doctor: pharmacist });
+
+    // Paginate to page 2
+    const nextBtn = collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Next"))[0];
+    nextBtn.props.onClick();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 2 && c.page_size === 50), "Should request page 2");
+
+    // Toggle KPI resets page to 1 and sets stock_status
+    itemCalls.length = 0;
+    h.captured.summaryBarProps.onToggleStockStatus("LOW_STOCK");
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 1 && c.stock_status === "LOW_STOCK"), "KPI toggle must reset page to 1");
+
+    // Paginate to page 2, then category change resets to page 1
+    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Next"))[0].props.onClick();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    itemCalls.length = 0;
+    collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({ target: { value: "Consumables" } });
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 1 && c.category === "Consumables"), "Category filter must reset page to 1");
+
+    // Show Inactive toggle
+    itemCalls.length = 0;
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.type === "checkbox")[0].props.onChange({ target: { checked: true } });
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 1 && c.include_inactive === true), "Show Inactive must send include_inactive=true");
+
+    // Debounced search
+    itemCalls.length = 0;
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props["aria-label"] === "Search clinic inventory")[0].props.onChange({ target: { value: "Paracetamol" } });
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    const searchTimer = [...timers].reverse().find((t) => !t.cleared && t.ms === 250);
+    assert.ok(searchTimer, "Search input must schedule 250ms debounce");
+    searchTimer.fn();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 1 && c.search === "Paracetamol"), "Debounced search must reset page to 1 and query search");
+
+    // Select 2 items, Quick Deduct 3rd item (cancel + complete) without mutating queue
+    h.captured.dispatchTableProps.onToggleSelect(all60[0]);
+    h.captured.dispatchTableProps.onToggleSelect(all60[1]);
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
+
+    h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.equal(h.captured.dispatchModalProps.isOpen, true);
+    assert.deepEqual(h.captured.dispatchModalProps.items.map((i) => i.id), ["item-3"]);
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
+
+    // Cancel Quick Deduct
+    h.captured.dispatchModalProps.onClose();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.equal(h.captured.dispatchModalProps.isOpen, false);
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
+
+    // Complete Quick Deduct
+    h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-q", items: [all60[2]], transactions: [] });
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"], "Completing Quick Deduct must preserve 2-item selection queue");
+
+    // Proceed via DispatchSelectionBar
+    h.captured.selectionBarProps.onProceed();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.equal(h.captured.dispatchModalProps.isOpen, true);
+    assert.deepEqual(h.captured.dispatchModalProps.items.map((i) => i.id), ["item-1", "item-2"]);
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+    h.unmount();
+  }
+});
+
+await check("TC-9.5: Tab 2 (Stock Intake) owner orchestration, >100 active item pagination, owner modals, and drawer delete lifecycle", async () => {
+  const all105 = Array.from({ length: 105 }, (_, idx) => ({
+    ...sampleItem,
+    id: `active-${idx + 1}`,
+    name: `Active Item ${idx + 1}`,
+    is_active: true,
+  }));
+  const detailCalls = [];
+  let itemsFetchCount = 0;
+  const h = createPhase9InventoryHarness({
+    getInventorySummary: async () => ({
+      total_items: 105, inactive_items: 0, total_available_stock: 1050, total_expired_stock: 0,
+      in_stock_count: 105, low_stock_count: 0, out_of_stock_count: 0, expiring_soon_count: 0,
+    }),
+    getInventoryItems: async (params = {}) => {
+      itemsFetchCount++;
+      const p = params.page || 1;
+      const ps = params.page_size || 50;
+      const start = (p - 1) * ps;
+      return { items: all105.slice(start, start + ps), total: all105.length, page: p, page_size: ps };
+    },
+    getInventoryItem: async (id) => {
+      detailCalls.push(id);
+      return { ...all105[0], id, batches: sampleBatches };
+    },
+  });
+
+  const owner = { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" };
+  try {
+    let tree = await h.renderAndFlush({ doctor: owner });
+    const intakeBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("Stock Intake"))[0];
+    intakeBtn.props.onClick();
+    tree = await h.renderAndFlush({ doctor: owner });
+
+    assert.equal(h.captured.stockIntakeProps.items.length, 105, "StockIntakeTab must receive all 105 paginated active items");
+    assert.equal(h.captured.stockIntakeProps.items[104].id, "active-105");
+
+    // Open AddItemModal from StockIntakeTab
+    h.captured.stockIntakeProps.onOpenAddItem();
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.equal(h.captured.addItemModalProps.isOpen, true);
+
+    // Open Write-off StockAdjustmentModal from StockIntakeTab
+    h.captured.stockIntakeProps.onOpenWriteOff(all105[0]);
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.deepEqual(detailCalls, ["active-1"]);
+    assert.equal(h.captured.adjustModalProps?.isOpen, true);
+    assert.equal(h.captured.adjustModalProps?.batches.length, sampleBatches.length);
+
+    // Open drawer on active-1 then trigger onItemDeleted("active-1")
+    h.captured.drawerProps.onClose();
+    const historyCountBeforeDelete = itemsFetchCount;
+    // Switch back to dispatch to click view item
+    const dispatchBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("Dispatch"))[0];
+    dispatchBtn.props.onClick();
+    tree = await h.renderAndFlush({ doctor: owner });
+    h.captured.dispatchTableProps.onViewItem(all105[0]);
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.equal(h.captured.drawerProps.isOpen, true);
+    assert.equal(h.captured.drawerProps.itemId, "active-1");
+
+    h.captured.drawerProps.onItemDeleted("active-1");
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.equal(h.captured.drawerProps.isOpen, false);
+    assert.ok(itemsFetchCount > historyCountBeforeDelete, "Deleting open drawer item must refresh inventory");
+  } finally {
+    h.unmount();
+  }
+});
+
+await check("TC-9.6: Tab 3 (History) orchestration and bidirectional post-mutation silent refresh", async () => {
+  let summaryCalls = 0;
+  let itemCalls = 0;
+
+  const h = createPhase9InventoryHarness({
+    getInventorySummary: async () => {
+      summaryCalls++;
+      return {
+        total_items: 1, inactive_items: 0, total_available_stock: 8, total_expired_stock: 2,
+        in_stock_count: 1, low_stock_count: 0, out_of_stock_count: 0, expiring_soon_count: 1,
+      };
+    },
+    getInventoryItems: async () => {
+      itemCalls++;
+      return { items: [sampleItem], total: 1, page: 1, page_size: 50 };
+    },
+    getInventoryItem: async (id) => ({ ...sampleItem, id, batches: sampleBatches }),
+  });
+
+  const owner = { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" };
+  try {
+    let tree = await h.renderAndFlush({ doctor: owner });
+    // Open drawer on "item-1"
+    h.captured.dispatchTableProps.onViewItem(sampleItem);
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.equal(h.captured.drawerProps.itemId, "item-1");
+
+    const checkHistoryRefreshSignal = async () => {
+      const histTabBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("History"))[0];
+      histTabBtn.props.onClick();
+      tree = await h.renderAndFlush({ doctor: owner });
+      const sig = h.captured.historyTabProps.refreshSignal;
+      const dispatchBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("Dispatch"))[0];
+      dispatchBtn.props.onClick();
+      tree = await h.renderAndFlush({ doctor: owner });
+      return sig;
+    };
+
+    // (a) DispatchConfirmModal.onSuccess
+    h.captured.dispatchLoadingStates.length = 0;
+    const prevSummary = summaryCalls;
+    const prevItems = itemCalls;
+    const prevDrawerSig = h.captured.drawerProps.refreshSignal;
+    h.captured.dispatchTableProps.onQuickDeduct(sampleItem);
+    tree = await h.renderAndFlush({ doctor: owner });
+    h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-1", items: [sampleItem], transactions: [] });
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.ok(h.captured.toastProps?.message?.includes("Dispatched"));
+    assert.equal(summaryCalls, prevSummary + 1);
+    assert.equal(itemCalls, prevItems + 1);
+    assert.equal(h.captured.dispatchLoadingStates.includes(true), false, "Post-dispatch refresh must be silent");
+    assert.equal(h.captured.drawerProps.refreshSignal, prevDrawerSig + 1);
+    assert.equal(await checkHistoryRefreshSignal(), 1);
+
+    // (b) StockIntakeTab.onStockReceived
+    const intakeBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("Stock Intake"))[0];
+    intakeBtn.props.onClick();
+    tree = await h.renderAndFlush({ doctor: owner });
+    h.captured.dispatchLoadingStates.length = 0;
+    const s2 = summaryCalls;
+    const i2 = itemCalls;
+    const d2 = h.captured.drawerProps.refreshSignal;
+    h.captured.stockIntakeProps.onStockReceived([{ item: sampleItem, batch: sampleBatches[1], transaction: { id: "tx-1" } }]);
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.ok(h.captured.toastProps?.message?.includes("Stock received"));
+    assert.equal(summaryCalls, s2 + 1);
+    assert.equal(itemCalls, i2 + 1);
+    assert.equal(h.captured.drawerProps.refreshSignal, d2 + 1);
+    assert.equal(await checkHistoryRefreshSignal(), 2);
+
+    // (c) StockAdjustmentModal.onSuccess
+    h.captured.drawerProps.onAdjustBatch({ ...sampleItem, batches: sampleBatches }, sampleBatches[1]);
+    tree = await h.renderAndFlush({ doctor: owner });
+    h.captured.dispatchLoadingStates.length = 0;
+    const s3 = summaryCalls;
+    const i3 = itemCalls;
+    const d3 = h.captured.drawerProps.refreshSignal;
+    h.captured.adjustModalProps.onSuccess({ item: sampleItem, batch: sampleBatches[1], transaction: { id: "tx-2" } });
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.ok(h.captured.toastProps?.message?.includes("Stock updated"));
+    assert.equal(summaryCalls, s3 + 1);
+    assert.equal(itemCalls, i3 + 1);
+    assert.equal(h.captured.dispatchLoadingStates.includes(true), false, "Post-adjust refresh must be silent");
+    assert.equal(h.captured.drawerProps.refreshSignal, d3 + 1);
+    assert.equal(await checkHistoryRefreshSignal(), 3);
+
+    // (d) InventoryHistoryTab.onTransactionsUpdated
+    const histBtn = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && extractTreeText(n).includes("History"))[0];
+    histBtn.props.onClick();
+    tree = await h.renderAndFlush({ doctor: owner });
+    const s4 = summaryCalls;
+    const i4 = itemCalls;
+    const d4 = h.captured.drawerProps.refreshSignal;
+    h.captured.historyTabProps.onTransactionsUpdated();
+    tree = await h.renderAndFlush({ doctor: owner });
+    assert.equal(summaryCalls, s4 + 1);
+    assert.equal(itemCalls, i4 + 1);
+    assert.equal(h.captured.drawerProps.refreshSignal, d4 + 1);
+  } finally {
+    h.unmount();
+  }
+});
+
+await check("TC-9.7: 10_000ms visibility-aware polling lifecycle, silent refresh, and selectedItemIds preservation/pruning", async () => {
+  const prevSetInterval = globalThis.setInterval;
+  const prevClearInterval = globalThis.clearInterval;
+  const prevDocument = globalThis.document;
+
+  const intervals = [];
+  const docListeners = new Map();
+  const fakeDoc = {
+    visibilityState: "visible",
+    addEventListener: (ev, cb) => docListeners.set(ev, cb),
+    removeEventListener: (ev, cb) => {
+      if (docListeners.get(ev) === cb) docListeners.delete(ev);
+    },
+  };
+  globalThis.setInterval = (fn, ms) => {
+    const entry = { id: intervals.length + 1, fn, ms, cleared: false };
+    intervals.push(entry);
+    return entry.id;
+  };
+  globalThis.clearInterval = (id) => {
+    const entry = intervals.find((i) => i.id === id);
+    if (entry) entry.cleared = true;
+  };
+  globalThis.document = fakeDoc;
+
+  const activeItem1 = { ...sampleItem, id: "item-active-1", name: "Active 1", usable_quantity: "5", is_active: true };
+  let item2State = { ...sampleItem, id: "item-zero-2", name: "Zero 2", usable_quantity: "4", is_active: true };
+  let summaryPolls = 0;
+  let itemPolls = 0;
+
+  const h = createPhase9InventoryHarness({
+    getInventorySummary: async () => {
+      summaryPolls++;
+      return {
+        total_items: 2, inactive_items: 0, total_available_stock: 9, total_expired_stock: 0,
+        in_stock_count: 2, low_stock_count: 0, out_of_stock_count: 0, expiring_soon_count: 0,
+      };
+    },
+    getInventoryItems: async () => {
+      itemPolls++;
+      return { items: [activeItem1, item2State], total: 2, page: 1, page_size: 50 };
+    },
+  });
+
+  const owner = { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" };
+  try {
+    await h.renderAndFlush({ doctor: owner });
+    const pollInterval = intervals.find((i) => i.ms === 10_000);
+    assert.ok(pollInterval, "Must register 10_000ms polling interval");
+    assert.equal(typeof docListeners.get("visibilitychange"), "function", "Must register visibilitychange listener");
+
+    // Select both items initially
+    h.captured.dispatchTableProps.onToggleSelect(activeItem1);
+    h.captured.dispatchTableProps.onToggleSelect(item2State);
+    await h.renderAndFlush({ doctor: owner });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-active-1", "item-zero-2"]);
+
+    // Advance 10_000ms while visible -> 1 silent poll
+    h.captured.dispatchLoadingStates.length = 0;
+    const sBefore = summaryPolls;
+    const iBefore = itemPolls;
+    pollInterval.fn();
+    await h.renderAndFlush({ doctor: owner });
+    assert.equal(summaryPolls, sBefore + 1);
+    assert.equal(itemPolls, iBefore + 1);
+    assert.equal(h.captured.dispatchLoadingStates.includes(true), false, "10_000ms poll must run silently without loading=true");
+
+    // Switch hidden and advance 30_000ms -> 0 polls
+    fakeDoc.visibilityState = "hidden";
+    const sHidden = summaryPolls;
+    const iHidden = itemPolls;
+    pollInterval.fn();
+    pollInterval.fn();
+    pollInterval.fn();
+    await h.renderAndFlush({ doctor: owner });
+    assert.equal(summaryPolls, sHidden, "Must pause summary polls while hidden");
+    assert.equal(itemPolls, iHidden, "Must pause item polls while hidden");
+
+    // Switch back to visible with item-zero-2 now usable_quantity: "0"
+    item2State = { ...item2State, usable_quantity: "0" };
+    fakeDoc.visibilityState = "visible";
+    h.captured.dispatchLoadingStates.length = 0;
+    docListeners.get("visibilitychange")();
+    await h.renderAndFlush({ doctor: owner });
+    assert.equal(summaryPolls, sHidden + 1);
+    assert.equal(itemPolls, iHidden + 1);
+    assert.equal(h.captured.dispatchLoadingStates.includes(true), false, "Visibility resume refresh must be silent");
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-active-1"], "Non-usable item-zero-2 must be pruned while item-active-1 stays selected");
+
+    // Re-select inactive-becoming item and verify is_active: false pruning too
+    item2State = { ...item2State, usable_quantity: "3", is_active: true };
+    docListeners.get("visibilitychange")();
+    await h.renderAndFlush({ doctor: owner });
+    h.captured.dispatchTableProps.onToggleSelect(item2State);
+    await h.renderAndFlush({ doctor: owner });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-active-1", "item-zero-2"]);
+    item2State = { ...item2State, is_active: false };
+    docListeners.get("visibilitychange")();
+    await h.renderAndFlush({ doctor: owner });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-active-1"], "Inactive item must be pruned");
+
+    // Unmount cleans up interval and listener
+    h.unmount();
+    assert.equal(pollInterval.cleared, true, "Polling interval must be cleared on unmount");
+    assert.equal(docListeners.has("visibilitychange"), false, "visibilitychange listener must be removed on unmount");
+  } finally {
+    globalThis.setInterval = prevSetInterval;
+    globalThis.clearInterval = prevClearInterval;
+    globalThis.document = prevDocument;
+  }
+});
+
+await check("TC-9.8: Foreground load failure surfacing, silent poll error resilience, and stale request suppression", async () => {
+  const owner = { id: "doc-1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor", scope: "tenant" };
+
+  // (a) Initial foreground HTTP 500 surfaces StatusBanner and returns loading=false
+  {
+    const h = createPhase9InventoryHarness({
+      getInventoryItems: async () => {
+        throw new Error("HTTP 500: Inventory service unavailable");
+      },
+    });
+    try {
+      const tree = await h.renderAndFlush({ doctor: owner });
+      const html = renderToStaticMarkup(tree);
+      assert.ok(html.includes("HTTP 500: Inventory service unavailable"), "Foreground error must surface in StatusBanner");
+      assert.equal(h.captured.dispatchTableProps.loading, false, "loading must return to false on foreground error");
+    } finally {
+      h.unmount();
+    }
+  }
+
+  // (b) Silent 10_000ms poll error preserves loaded summary/items without error banner
+  {
+    const prevSetInterval = globalThis.setInterval;
+    const prevClearInterval = globalThis.clearInterval;
+    const prevDoc = globalThis.document;
+    const intervals = [];
+    globalThis.setInterval = (fn, ms) => { const e = { id: 1, fn, ms }; intervals.push(e); return 1; };
+    globalThis.clearInterval = () => {};
+    globalThis.document = { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} };
+
+    let shouldFail = false;
+    const h = createPhase9InventoryHarness({
+      getInventorySummary: async () => ({
+        total_items: 1, inactive_items: 0, total_available_stock: 8, total_expired_stock: 2,
+        in_stock_count: 1, low_stock_count: 0, out_of_stock_count: 0, expiring_soon_count: 1,
+      }),
+      getInventoryItems: async () => {
+        if (shouldFail) throw new Error("Transient network timeout");
+        return { items: [sampleItem], total: 1, page: 1, page_size: 50 };
+      },
+    });
+    try {
+      let tree = await h.renderAndFlush({ doctor: owner });
+      assert.equal(h.captured.dispatchTableProps.items.length, 1);
+      shouldFail = true;
+      intervals[0].fn();
+      tree = await h.renderAndFlush({ doctor: owner });
+      const html = renderToStaticMarkup(tree);
+      assert.equal(h.captured.dispatchTableProps.items.length, 1, "Loaded items must remain rendered on poll failure");
+      assert.equal(h.captured.summaryBarProps.summary.total_items, 1, "Loaded summary must remain rendered on poll failure");
+      assert.equal(html.includes("Transient network timeout"), false, "Silent poll error must not flash error banner");
+    } finally {
+      globalThis.setInterval = prevSetInterval;
+      globalThis.clearInterval = prevClearInterval;
+      globalThis.document = prevDoc;
+      h.unmount();
+    }
+  }
+
+  // (c) Stale overlapping foreground fetch resolves after newer filter fetch and is discarded
+  {
+    let resolveFirst;
+    let resolveSecond;
+    let callNum = 0;
+    const staleItem = { ...sampleItem, id: "stale-item", name: "Stale Older Result" };
+    const freshItem = { ...sampleItem, id: "fresh-item", name: "Newer Filtered Result" };
+
+    const h = createPhase9InventoryHarness({
+      getInventoryItems: (params = {}) => {
+        callNum++;
+        if (callNum === 1) {
+          return new Promise((res) => { resolveFirst = res; });
+        }
+        if (params.category === "Consumables") {
+          return new Promise((res) => { resolveSecond = res; });
+        }
+        return Promise.resolve({ items: [freshItem], total: 1, page: 1, page_size: 50 });
+      },
+    });
+    try {
+      let tree = await h.renderAndFlush({ doctor: owner });
+      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({ target: { value: "Consumables" } });
+      tree = await h.renderAndFlush({ doctor: owner });
+
+      // Newer fetch resolves first
+      resolveSecond({ items: [freshItem], total: 1, page: 1, page_size: 50 });
+      tree = await h.renderAndFlush({ doctor: owner });
+      assert.equal(h.captured.dispatchTableProps.items[0]?.id, "fresh-item");
+
+      // Older fetch resolves afterwards -> must be ignored
+      resolveFirst({ items: [staleItem], total: 1, page: 1, page_size: 50 });
+      tree = await h.renderAndFlush({ doctor: owner });
+      assert.equal(h.captured.dispatchTableProps.items[0]?.id, "fresh-item", "Stale response must not overwrite newer filtered results");
+    } finally {
+      h.unmount();
+    }
+  }
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);
