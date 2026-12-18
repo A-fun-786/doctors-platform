@@ -14,7 +14,7 @@ import {
   INVENTORY_TRANSACTION_LABELS,
   toNumericQuantity,
 } from "./inventoryConstants";
-import { REVERSAL_STATUS_META } from "./inventoryDispatchUtils";
+import { getNetDispatchedAbs, getReversalStatusBadgeProps } from "./inventoryDispatchUtils";
 
 export interface DrawerTransactionsTabProps {
   detail: InventoryItemDetail;
@@ -85,6 +85,10 @@ export default function DrawerTransactionsTab({
               const txMeta = INVENTORY_TRANSACTION_LABELS[tx.transaction_type];
               const deltaNum = toNumericQuantity(tx.quantity_delta);
               const isPositive = deltaNum > 0;
+              const reversalBadge =
+                tx.transaction_type === "STOCK_DISPATCHED"
+                  ? getReversalStatusBadgeProps(tx.reversal_status, getNetDispatchedAbs(tx))
+                  : null;
               return (
                 <div
                   key={tx.id}
@@ -95,35 +99,11 @@ export default function DrawerTransactionsTab({
                       <Badge variant="outline" className={txMeta.badgeClassName}>
                         {txMeta.label}
                       </Badge>
-                      {tx.transaction_type === "STOCK_DISPATCHED" &&
-                        tx.reversal_status === "REVERSED" && (
-                          <Badge
-                            variant="outline"
-                            className={REVERSAL_STATUS_META.REVERSED.badgeClassName}
-                          >
-                            {REVERSAL_STATUS_META.REVERSED.label}
-                          </Badge>
-                        )}
-                      {tx.transaction_type === "STOCK_DISPATCHED" &&
-                        tx.reversal_status === "PARTIALLY_REVERSED" && (
-                          <Badge
-                            variant="outline"
-                            className={
-                              REVERSAL_STATUS_META.PARTIALLY_REVERSED.badgeClassName
-                            }
-                          >
-                            {`Updated · Net −${formatQuantity(
-                              tx.net_quantity_delta !== undefined &&
-                                tx.net_quantity_delta !== null
-                                ? Math.abs(toNumericQuantity(tx.net_quantity_delta))
-                                : Math.max(
-                                    0,
-                                    Math.abs(toNumericQuantity(tx.quantity_delta)) -
-                                      toNumericQuantity(tx.reversed_quantity ?? 0)
-                                  )
-                            )}`}
-                          </Badge>
-                        )}
+                      {reversalBadge && (
+                        <Badge variant="outline" className={reversalBadge.className}>
+                          {reversalBadge.label}
+                        </Badge>
+                      )}
                       <span className="text-xs text-hospital-textSubtle">
                         {tx.batch_number || "Batch"}
                       </span>

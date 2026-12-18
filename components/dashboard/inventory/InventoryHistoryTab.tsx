@@ -12,7 +12,9 @@ import Card from "@/components/ui/Card";
 import StatusBanner from "@/components/ui/StatusBanner";
 import ReverseDeductionModal from "./ReverseDeductionModal";
 import { formatDisplayDateTime, formatQuantity, INVENTORY_TRANSACTION_LABELS, toNumericQuantity } from "./inventoryConstants";
-import { groupTransactionsByDispatch, HISTORY_DIRECTION_FILTERS, REVERSAL_STATUS_META } from "./inventoryDispatchUtils";
+import {
+  getNetDispatchedAbs, getReversalStatusBadgeProps, groupTransactionsByDispatch, HISTORY_DIRECTION_FILTERS,
+} from "./inventoryDispatchUtils";
 
 const HISTORY_PAGE_SIZE = 25;
 const FIELD_CLS = "w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500";
@@ -26,29 +28,13 @@ export interface InventoryHistoryTabProps {
   onTransactionsUpdated?: () => void;
 }
 
-function getNetDispatchedAbs(tx: InventoryTransaction): number {
-  if (tx.net_quantity_delta !== undefined && tx.net_quantity_delta !== null) {
-    return Math.abs(toNumericQuantity(tx.net_quantity_delta));
-  }
-  const orig = Math.abs(toNumericQuantity(tx.quantity_delta));
-  return Math.max(0, Math.round((orig - toNumericQuantity(tx.reversed_quantity ?? 0)) * 1000) / 1000);
-}
-
 function renderReversalStatusBadge(
   status: InventoryTransactionReversalStatus | null | undefined,
   netQtyAbs: number,
   showActive = false
 ): React.ReactNode {
-  if (status === "REVERSED") {
-    return <Badge variant="outline" className={REVERSAL_STATUS_META.REVERSED.badgeClassName}>{REVERSAL_STATUS_META.REVERSED.label}</Badge>;
-  }
-  if (status === "PARTIALLY_REVERSED") {
-    return <Badge variant="outline" className={REVERSAL_STATUS_META.PARTIALLY_REVERSED.badgeClassName}>{`Updated · Net −${formatQuantity(netQtyAbs)}`}</Badge>;
-  }
-  if (showActive && status === "ACTIVE") {
-    return <Badge variant="outline" className={REVERSAL_STATUS_META.ACTIVE.badgeClassName}>{REVERSAL_STATUS_META.ACTIVE.label}</Badge>;
-  }
-  return null;
+  const badge = getReversalStatusBadgeProps(status, netQtyAbs, showActive);
+  return badge ? <Badge variant="outline" className={badge.className}>{badge.label}</Badge> : null;
 }
 
 export default function InventoryHistoryTab({

@@ -1052,7 +1052,7 @@ def list_transactions(
                 date_from, datetime_time.min, tzinfo=clinic_tz
             ).astimezone(timezone.utc)
             query = query.filter(InventoryTransaction.created_at >= start_utc)
-        if date_to is not None:
+        if date_to is not None and date_to < date.max:
             end_utc = datetime.combine(
                 date_to + timedelta(days=1), datetime_time.min, tzinfo=clinic_tz
             ).astimezone(timezone.utc)
@@ -1816,6 +1816,190 @@ def adjust_stock(
     return response_data
 
 
+def _format_dispatch_tx_reason(
+    reason: Optional[str],
+    notes: Optional[str],
+) -> Optional[str]:
+    if reason and notes:
+        if reason == notes:
+            return reason
+        return f"{reason} — {notes}"[:255]
+    return reason or notes
+
+
+def _load_and_validate_dispatch_items(
+    db: Session,
+    doctor_id: uuid.UUID,
+    lines: List[Any],
+) -> Dict[uuid.UUID, InventoryItem]:
+    requested_item_ids = [line.item_id for line in lines]
+    db_items = (
+        db.query(InventoryItem)
+        .filter(
+            InventoryItem.doctor_id == doctor_id,
+            InventoryItem.id.in_(requested_item_ids),
+        )
+        .all()
+    )
+    items_by_id = {item.id: item for item in db_items}
+    for line in lines:
+        item = items_by_id.get(line.item_id)
+        if item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Inventory item not found.",
+            )
+        if not item.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot dispatch stock for an inactive inventory item.",
+            )
+    return items_by_id
+
+
+def _allocate_fefo_batches_for_dispatch(
+    db: Session,
+    doctor_id: uuid.UUID,
+    sorted_lines: List[Any],
+    items_by_id: Dict[uuid.UUID, InventoryItem],
+    clinic_today: date,
+) -> Dict[uuid.UUID, List[Tuple[InventoryBatch, Decimal]]]:
+    sorted_item_ids = [line.item_id for line in sorted_lines]
+    bind = db.get_bind()
+    use_for_update = bind is not None and bind.dialect.name == "postgresql"
+    batch_query = (
+        db.query(InventoryBatch)
+        .filter(
+            InventoryBatch.doctor_id == doctor_id,
+            InventoryBatch.item_id.in_(sorted_item_ids),
+            InventoryBatch.remaining_quantity > 0,
+            or_(
+                InventoryBatch.expiry_date.is_(None),
+                InventoryBatch.expiry_date >= clinic_today,
+            ),
+        )
+        .order_by(
+            InventoryBatch.item_id.asc(),
+            InventoryBatch.expiry_date.asc().nulls_last(),
+            InventoryBatch.received_at.asc(),
+            InventoryBatch.id.asc(),
+        )
+    )
+    if use_for_update:
+        batch_query = batch_query.with_for_update()
+
+    batches_by_item: Dict[uuid.UUID, List[InventoryBatch]] = {}
+    for batch in batch_query.all():
+        batches_by_item.setdefault(batch.item_id, []).append(batch)
+
+    allocations_by_item: Dict[uuid.UUID, List[Tuple[InventoryBatch, Decimal]]] = {}
+    for line in sorted_lines:
+        item = items_by_id[line.item_id]
+        item_batches = batches_by_item.get(line.item_id, [])
+        available_qty = sum(
+            (_to_decimal(b.remaining_quantity) for b in item_batches),
+            Decimal("0"),
+        )
+        if available_qty < line.quantity:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Insufficient usable stock for '{item.name}'. "
+                    f"Available: {available_qty}, requested: {line.quantity}."
+                ),
+            )
+
+        remaining_needed = line.quantity
+        line_allocs: List[Tuple[InventoryBatch, Decimal]] = []
+        for batch in item_batches:
+            if remaining_needed <= Decimal("0"):
+                break
+            batch_avail = _to_decimal(batch.remaining_quantity)
+            if batch_avail <= Decimal("0"):
+                continue
+            take_qty = min(batch_avail, remaining_needed)
+            line_allocs.append((batch, take_qty))
+            remaining_needed -= take_qty
+
+        if remaining_needed > Decimal("0"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Insufficient usable stock for '{item.name}'.",
+            )
+        allocations_by_item[line.item_id] = line_allocs
+    return allocations_by_item
+
+
+def _apply_dispatch_allocations(
+    db: Session,
+    *,
+    doctor_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    sorted_lines: List[Any],
+    items_by_id: Dict[uuid.UUID, InventoryItem],
+    allocations_by_item: Dict[uuid.UUID, List[Tuple[InventoryBatch, Decimal]]],
+    actor_type: str,
+    actor_id: uuid.UUID,
+    actor_name: str,
+    actor_role: str,
+    dispatch_group_id: uuid.UUID,
+    tx_reason: Optional[str],
+    reference_number: Optional[str],
+    utc_now: datetime,
+) -> Dict[uuid.UUID, List[Tuple[InventoryTransaction, InventoryItem, InventoryBatch]]]:
+    tx_records_by_item: Dict[
+        uuid.UUID, List[Tuple[InventoryTransaction, InventoryItem, InventoryBatch]]
+    ] = {}
+    for line in sorted_lines:
+        item = items_by_id[line.item_id]
+        for batch, take_qty in allocations_by_item[line.item_id]:
+            updated_rows = (
+                db.query(InventoryBatch)
+                .filter(
+                    InventoryBatch.id == batch.id,
+                    InventoryBatch.doctor_id == doctor_id,
+                    InventoryBatch.remaining_quantity >= take_qty,
+                )
+                .update(
+                    {
+                        InventoryBatch.remaining_quantity: InventoryBatch.remaining_quantity
+                        - take_qty,
+                        InventoryBatch.updated_at: utc_now,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if updated_rows == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Insufficient usable stock for '{item.name}' due to a concurrent update.",
+                )
+            new_remaining = _to_decimal(batch.remaining_quantity) - take_qty
+            tx = InventoryTransaction(
+                id=uuid.uuid4(),
+                doctor_id=doctor_id,
+                tenant_id=tenant_id,
+                item_id=item.id,
+                batch_id=batch.id,
+                transaction_type="STOCK_DISPATCHED",
+                quantity_delta=-take_qty,
+                balance_after_batch=new_remaining,
+                unit_price_paise=batch.purchase_price_paise,
+                reason=tx_reason,
+                reference_number=reference_number,
+                dispatch_group_id=dispatch_group_id,
+                parent_transaction_id=None,
+                performed_by_type=actor_type,
+                performed_by_id=actor_id,
+                performed_by_name=actor_name,
+                performed_by_role=actor_role,
+                created_at=utc_now,
+            )
+            db.add(tx)
+            tx_records_by_item.setdefault(item.id, []).append((tx, item, batch))
+    return tx_records_by_item
+
+
 def dispatch_stock(
     db: Session,
     current_doctor: Doctor,
@@ -1848,153 +2032,32 @@ def dispatch_stock(
 
     try:
         lock_doctor_for_scheduling(db, current_doctor.id)
-
-        requested_item_ids = [line.item_id for line in payload.items]
-        db_items = (
-            db.query(InventoryItem)
-            .filter(
-                InventoryItem.doctor_id == current_doctor.id,
-                InventoryItem.id.in_(requested_item_ids),
-            )
-            .all()
+        items_by_id = _load_and_validate_dispatch_items(
+            db, current_doctor.id, payload.items
         )
-        items_by_id = {item.id: item for item in db_items}
-        for line in payload.items:
-            item = items_by_id.get(line.item_id)
-            if item is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Inventory item not found.",
-                )
-            if not item.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot dispatch stock for an inactive inventory item.",
-                )
-
         sorted_lines = sorted(payload.items, key=lambda line: str(line.item_id))
-        sorted_item_ids = [line.item_id for line in sorted_lines]
-
-        bind = db.get_bind()
-        use_for_update = bind is not None and bind.dialect.name == "postgresql"
-        batch_query = (
-            db.query(InventoryBatch)
-            .filter(
-                InventoryBatch.doctor_id == current_doctor.id,
-                InventoryBatch.item_id.in_(sorted_item_ids),
-                InventoryBatch.remaining_quantity > 0,
-                or_(
-                    InventoryBatch.expiry_date.is_(None),
-                    InventoryBatch.expiry_date >= clinic_today,
-                ),
-            )
-            .order_by(
-                InventoryBatch.item_id.asc(),
-                InventoryBatch.expiry_date.asc().nulls_last(),
-                InventoryBatch.received_at.asc(),
-                InventoryBatch.id.asc(),
-            )
+        allocations_by_item = _allocate_fefo_batches_for_dispatch(
+            db, current_doctor.id, sorted_lines, items_by_id, clinic_today
         )
-        if use_for_update:
-            batch_query = batch_query.with_for_update()
-        usable_batches = batch_query.all()
-
-        batches_by_item: Dict[uuid.UUID, List[InventoryBatch]] = {}
-        for batch in usable_batches:
-            batches_by_item.setdefault(batch.item_id, []).append(batch)
-
-        allocations_by_item: Dict[uuid.UUID, List[Tuple[InventoryBatch, Decimal]]] = {}
-        for line in sorted_lines:
-            item = items_by_id[line.item_id]
-            item_batches = batches_by_item.get(line.item_id, [])
-            available_qty = sum(
-                (_to_decimal(b.remaining_quantity) for b in item_batches),
-                Decimal("0"),
-            )
-            if available_qty < line.quantity:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=(
-                        f"Insufficient usable stock for '{item.name}'. "
-                        f"Available: {available_qty}, requested: {line.quantity}."
-                    ),
-                )
-
-            remaining_needed = line.quantity
-            line_allocs: List[Tuple[InventoryBatch, Decimal]] = []
-            for batch in item_batches:
-                if remaining_needed <= Decimal("0"):
-                    break
-                batch_avail = _to_decimal(batch.remaining_quantity)
-                if batch_avail <= Decimal("0"):
-                    continue
-                take_qty = min(batch_avail, remaining_needed)
-                line_allocs.append((batch, take_qty))
-                remaining_needed -= take_qty
-
-            if remaining_needed > Decimal("0"):
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Insufficient usable stock for '{item.name}'.",
-                )
-            allocations_by_item[line.item_id] = line_allocs
 
         dispatch_group_id = uuid.uuid4()
-        tx_reason = payload.reason or payload.notes
-        tx_records_by_item: Dict[
-            uuid.UUID, List[Tuple[InventoryTransaction, InventoryItem, InventoryBatch]]
-        ] = {}
-
-        for line in sorted_lines:
-            item = items_by_id[line.item_id]
-            for batch, take_qty in allocations_by_item[line.item_id]:
-                updated_rows = (
-                    db.query(InventoryBatch)
-                    .filter(
-                        InventoryBatch.id == batch.id,
-                        InventoryBatch.doctor_id == current_doctor.id,
-                        InventoryBatch.remaining_quantity >= take_qty,
-                    )
-                    .update(
-                        {
-                            InventoryBatch.remaining_quantity: InventoryBatch.remaining_quantity
-                            - take_qty,
-                            InventoryBatch.updated_at: utc_now,
-                        },
-                        synchronize_session=False,
-                    )
-                )
-                if updated_rows == 0:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail=f"Insufficient usable stock for '{item.name}' due to a concurrent update.",
-                    )
-                db.refresh(batch)
-                new_remaining = _to_decimal(batch.remaining_quantity)
-
-                tx_kwargs: Dict[str, Any] = {
-                    "doctor_id": current_doctor.id,
-                    "tenant_id": tenant_id,
-                    "item_id": item.id,
-                    "batch_id": batch.id,
-                    "transaction_type": "STOCK_DISPATCHED",
-                    "quantity_delta": -take_qty,
-                    "balance_after_batch": new_remaining,
-                    "unit_price_paise": batch.purchase_price_paise,
-                    "reason": tx_reason,
-                    "reference_number": payload.reference_number,
-                    "dispatch_group_id": dispatch_group_id,
-                    "parent_transaction_id": None,
-                    "performed_by_type": actor_type,
-                    "performed_by_id": actor_id,
-                    "performed_by_name": actor_name,
-                    "performed_by_role": actor_role,
-                }
-                if now is not None:
-                    tx_kwargs["created_at"] = utc_now
-                tx = InventoryTransaction(**tx_kwargs)
-                db.add(tx)
-                tx_records_by_item.setdefault(item.id, []).append((tx, item, batch))
+        tx_reason = _format_dispatch_tx_reason(payload.reason, payload.notes)
+        tx_records_by_item = _apply_dispatch_allocations(
+            db,
+            doctor_id=current_doctor.id,
+            tenant_id=tenant_id,
+            sorted_lines=sorted_lines,
+            items_by_id=items_by_id,
+            allocations_by_item=allocations_by_item,
+            actor_type=actor_type,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            actor_role=actor_role,
+            dispatch_group_id=dispatch_group_id,
+            tx_reason=tx_reason,
+            reference_number=payload.reference_number,
+            utc_now=utc_now,
+        )
 
         ordered_tx_records: List[
             Tuple[InventoryTransaction, InventoryItem, InventoryBatch]
@@ -2021,11 +2084,12 @@ def dispatch_stock(
             },
         )
         db.flush()
-        for tx, _item, _batch in ordered_tx_records:
-            db.refresh(tx)
 
         agg_items_map = _fetch_aggregated_items_map(
-            db, current_doctor.id, requested_item_ids, clinic_today
+            db,
+            current_doctor.id,
+            [line.item_id for line in payload.items],
+            clinic_today,
         )
         serialized_txs: List[InventoryTransactionResponse] = []
         for tx, item, batch in ordered_tx_records:
@@ -2079,6 +2143,104 @@ def dispatch_stock(
     return response_data
 
 
+def _load_locked_reversal_target(
+    db: Session,
+    doctor_id: uuid.UUID,
+    tx_id: uuid.UUID,
+) -> Tuple[InventoryTransaction, InventoryBatch, InventoryItem]:
+    bind = db.get_bind()
+    use_for_update = bind is not None and bind.dialect.name == "postgresql"
+
+    tx_query = db.query(InventoryTransaction).filter(
+        InventoryTransaction.doctor_id == doctor_id,
+        InventoryTransaction.id == tx_id,
+    )
+    if use_for_update:
+        tx_query = tx_query.with_for_update()
+    orig_tx = tx_query.first()
+    if orig_tx is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Inventory transaction not found.",
+        )
+    if orig_tx.transaction_type != "STOCK_DISPATCHED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only STOCK_DISPATCHED transactions can be reversed.",
+        )
+
+    batch_query = db.query(InventoryBatch).filter(
+        InventoryBatch.doctor_id == doctor_id,
+        InventoryBatch.id == orig_tx.batch_id,
+    )
+    if use_for_update:
+        batch_query = batch_query.with_for_update()
+    batch = batch_query.first()
+    item = (
+        db.query(InventoryItem)
+        .filter(
+            InventoryItem.doctor_id == doctor_id,
+            InventoryItem.id == orig_tx.item_id,
+        )
+        .first()
+    )
+    if batch is None or item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target batch or item not found.",
+        )
+    return orig_tx, batch, item
+
+
+def _compute_reversal_return_qty(
+    db: Session,
+    doctor_id: uuid.UUID,
+    orig_tx: InventoryTransaction,
+    requested_return_qty: Optional[Decimal],
+) -> Tuple[List[InventoryTransaction], Decimal, Decimal]:
+    existing_reversals = (
+        db.query(InventoryTransaction)
+        .filter(
+            InventoryTransaction.doctor_id == doctor_id,
+            InventoryTransaction.parent_transaction_id == orig_tx.id,
+            InventoryTransaction.transaction_type == "STOCK_RETURN",
+            InventoryTransaction.quantity_delta > 0,
+        )
+        .order_by(
+            InventoryTransaction.created_at.asc(),
+            InventoryTransaction.id.asc(),
+        )
+        .all()
+    )
+    already_reversed = sum(
+        (_to_decimal(r.quantity_delta) for r in existing_reversals),
+        Decimal("0"),
+    )
+    dispatched_qty = abs(_to_decimal(orig_tx.quantity_delta))
+    remaining_reversible = dispatched_qty - already_reversed
+
+    if remaining_reversible <= Decimal("0"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This dispatch transaction has already been fully reversed.",
+        )
+
+    return_qty = (
+        requested_return_qty
+        if requested_return_qty is not None
+        else remaining_reversible
+    )
+    if return_qty > remaining_reversible:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Return quantity {return_qty} exceeds remaining reversible "
+                f"quantity {remaining_reversible}."
+            ),
+        )
+    return existing_reversals, already_reversed, return_qty
+
+
 def reverse_dispatch_transaction(
     db: Session,
     current_doctor: Doctor,
@@ -2113,89 +2275,14 @@ def reverse_dispatch_transaction(
 
     try:
         lock_doctor_for_scheduling(db, current_doctor.id)
-
-        bind = db.get_bind()
-        use_for_update = bind is not None and bind.dialect.name == "postgresql"
-
-        tx_query = db.query(InventoryTransaction).filter(
-            InventoryTransaction.doctor_id == current_doctor.id,
-            InventoryTransaction.id == tx_id,
+        orig_tx, batch, item = _load_locked_reversal_target(
+            db, current_doctor.id, tx_id
         )
-        if use_for_update:
-            tx_query = tx_query.with_for_update()
-        orig_tx = tx_query.first()
-        if orig_tx is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Inventory transaction not found.",
+        existing_reversals, already_reversed, return_qty = (
+            _compute_reversal_return_qty(
+                db, current_doctor.id, orig_tx, payload.return_quantity
             )
-        if orig_tx.transaction_type != "STOCK_DISPATCHED":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Only STOCK_DISPATCHED transactions can be reversed.",
-            )
-
-        batch_query = db.query(InventoryBatch).filter(
-            InventoryBatch.doctor_id == current_doctor.id,
-            InventoryBatch.id == orig_tx.batch_id,
         )
-        if use_for_update:
-            batch_query = batch_query.with_for_update()
-        batch = batch_query.first()
-        item = (
-            db.query(InventoryItem)
-            .filter(
-                InventoryItem.doctor_id == current_doctor.id,
-                InventoryItem.id == orig_tx.item_id,
-            )
-            .first()
-        )
-        if batch is None or item is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Target batch or item not found.",
-            )
-
-        existing_reversals = (
-            db.query(InventoryTransaction)
-            .filter(
-                InventoryTransaction.doctor_id == current_doctor.id,
-                InventoryTransaction.parent_transaction_id == orig_tx.id,
-                InventoryTransaction.transaction_type == "STOCK_RETURN",
-                InventoryTransaction.quantity_delta > 0,
-            )
-            .order_by(
-                InventoryTransaction.created_at.asc(),
-                InventoryTransaction.id.asc(),
-            )
-            .all()
-        )
-        already_reversed = sum(
-            (_to_decimal(r.quantity_delta) for r in existing_reversals),
-            Decimal("0"),
-        )
-        dispatched_qty = abs(_to_decimal(orig_tx.quantity_delta))
-        remaining_reversible = dispatched_qty - already_reversed
-
-        if remaining_reversible <= Decimal("0"):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This dispatch transaction has already been fully reversed.",
-            )
-
-        return_qty = (
-            payload.return_quantity
-            if payload.return_quantity is not None
-            else remaining_reversible
-        )
-        if return_qty > remaining_reversible:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"Return quantity {return_qty} exceeds remaining reversible "
-                    f"quantity {remaining_reversible}."
-                ),
-            )
 
         updated_rows = (
             db.query(InventoryBatch)
@@ -2220,31 +2307,30 @@ def reverse_dispatch_transaction(
         db.refresh(batch)
         new_remaining = _to_decimal(batch.remaining_quantity)
 
-        rev_kwargs: Dict[str, Any] = {
-            "doctor_id": current_doctor.id,
-            "tenant_id": tenant_id,
-            "item_id": item.id,
-            "batch_id": batch.id,
-            "transaction_type": "STOCK_RETURN",
-            "quantity_delta": return_qty,
-            "balance_after_batch": new_remaining,
-            "unit_price_paise": (
+        rev_tx = InventoryTransaction(
+            id=uuid.uuid4(),
+            doctor_id=current_doctor.id,
+            tenant_id=tenant_id,
+            item_id=item.id,
+            batch_id=batch.id,
+            transaction_type="STOCK_RETURN",
+            quantity_delta=return_qty,
+            balance_after_batch=new_remaining,
+            unit_price_paise=(
                 orig_tx.unit_price_paise
                 if orig_tx.unit_price_paise is not None
                 else batch.purchase_price_paise
             ),
-            "reason": payload.reason,
-            "reference_number": orig_tx.reference_number,
-            "dispatch_group_id": orig_tx.dispatch_group_id,
-            "parent_transaction_id": orig_tx.id,
-            "performed_by_type": actor_type,
-            "performed_by_id": actor_id,
-            "performed_by_name": actor_name,
-            "performed_by_role": actor_role,
-        }
-        if now is not None:
-            rev_kwargs["created_at"] = utc_now
-        rev_tx = InventoryTransaction(**rev_kwargs)
+            reason=payload.reason,
+            reference_number=orig_tx.reference_number,
+            dispatch_group_id=orig_tx.dispatch_group_id,
+            parent_transaction_id=orig_tx.id,
+            performed_by_type=actor_type,
+            performed_by_id=actor_id,
+            performed_by_name=actor_name,
+            performed_by_role=actor_role,
+            created_at=utc_now,
+        )
         db.add(rev_tx)
 
         record_audit_event(
@@ -2269,7 +2355,6 @@ def reverse_dispatch_transaction(
             },
         )
         db.flush()
-        db.refresh(rev_tx)
 
         total_reversed = already_reversed + return_qty
         net_delta, rev_status = _compute_dispatch_reversal_summary(

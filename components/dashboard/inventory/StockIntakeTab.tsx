@@ -197,6 +197,10 @@ export default function StockIntakeTab({
     [rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate]
   );
 
+  const clearRowIdempotencyKeys = () => {
+    rowIdempotencyKeysRef.current.clear();
+  };
+
   const updateRow = (rowId: string, patch: Partial<IntakeRowDraft>) => {
     rowIdempotencyKeysRef.current.delete(rowId);
     setRows((prev) => prev.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)));
@@ -291,21 +295,21 @@ export default function StockIntakeTab({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-2xl border border-hospital-border bg-hospital-surface p-3.5">
             <div>
               <label htmlFor="intake-tx-type" className={LABEL_CLS}>Receipt Type</label>
-              <select id="intake-tx-type" value={transactionType} onChange={(e) => setTransactionType(e.target.value as InventoryReceiveType)} disabled={submitting} className={FIELD_CLS}>
+              <select id="intake-tx-type" value={transactionType} onChange={(e) => { setTransactionType(e.target.value as InventoryReceiveType); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS}>
                 {INVENTORY_RECEIVE_TYPES.map((opt) => (<option key={opt.value} value={opt.value}>{opt.label}</option>))}
               </select>
             </div>
             <div>
               <label htmlFor="intake-supplier" className={LABEL_CLS}>Supplier</label>
-              <input id="intake-supplier" type="text" maxLength={200} value={supplier} onChange={(e) => setSupplier(e.target.value)} disabled={submitting} placeholder="Distributor / vendor" className={FIELD_CLS} />
+              <input id="intake-supplier" type="text" maxLength={200} value={supplier} onChange={(e) => { setSupplier(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="Distributor / vendor" className={FIELD_CLS} />
             </div>
             <div>
               <label htmlFor="intake-invoice" className={LABEL_CLS}>Invoice #</label>
-              <input id="intake-invoice" type="text" maxLength={100} value={invoiceNumber} onChange={(e) => setInvoiceNumber(e.target.value)} disabled={submitting} placeholder="e.g., INV-8821" className={FIELD_CLS} />
+              <input id="intake-invoice" type="text" maxLength={100} value={invoiceNumber} onChange={(e) => { setInvoiceNumber(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="e.g., INV-8821" className={FIELD_CLS} />
             </div>
             <div>
               <label htmlFor="intake-received-date" className={LABEL_CLS}>Received Date <span className="text-rose-600">*</span></label>
-              <input id="intake-received-date" type="date" required value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} disabled={submitting} className={FIELD_CLS} />
+              <input id="intake-received-date" type="date" required value={receivedDate} onChange={(e) => { setReceivedDate(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS} />
             </div>
           </div>
 

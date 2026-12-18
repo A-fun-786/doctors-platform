@@ -1,10 +1,17 @@
 import type {
   InventoryBatch,
+  InventoryDispatchPayload,
+  InventoryItem,
   InventoryTransaction,
   InventoryTransactionDirectionFilter,
   InventoryTransactionReversalStatus,
 } from "@/lib/api";
-import { sortBatchesFefo, toNumericQuantity } from "./inventoryConstants";
+import {
+  formatQuantity,
+  parsePositiveQuantity,
+  sortBatchesFefo,
+  toNumericQuantity,
+} from "./inventoryConstants";
 
 export type InventoryWorkspaceTabId = "dispatch" | "intake" | "history";
 
@@ -187,64 +194,56 @@ export type GroupedTransactionEntry =
       transaction: InventoryTransaction;
     };
 
+type GroupPassEntry =
+  | { kind: "standalone"; entry: GroupedTransactionEntry }
+  | { kind: "group"; groupId: string };
+
 /**
  * Group chronologically ordered ledger rows by `dispatch_group_id` while
- * preserving input order and keeping `dispatch_group_id: null` rows standalone.
+ * preserving input order, keeping `dispatch_group_id: null` rows standalone,
+ * and rendering orphan non-dispatch group rows (e.g. `direction="returns"`) inline.
  */
 export function groupTransactionsByDispatch(
   transactions: readonly InventoryTransaction[]
 ): GroupedTransactionEntry[] {
-  const entries: GroupedTransactionEntry[] = [];
-  const groupBuckets = new Map<
-    string,
-    {
-      entryIndex: number;
-      rows: InventoryTransaction[];
-    }
-  >();
+  const orderedSlots: GroupPassEntry[] = [];
+  const groupBuckets = new Map<string, InventoryTransaction[]>();
 
   for (const tx of transactions) {
     const groupId = tx.dispatch_group_id ?? null;
     if (!groupId) {
-      entries.push({
+      orderedSlots.push({
         kind: "standalone",
-        key: tx.id,
-        transaction: tx,
+        entry: { kind: "standalone", key: tx.id, transaction: tx },
       });
       continue;
     }
 
     let bucket = groupBuckets.get(groupId);
     if (!bucket) {
-      const entryIndex = entries.length;
-      bucket = { entryIndex, rows: [] };
+      bucket = [];
       groupBuckets.set(groupId, bucket);
-      entries.push({
-        kind: "group",
-        key: `group:${groupId}`,
-        dispatchGroupId: groupId,
-        createdAt: tx.created_at,
-        performedById: tx.performed_by_id,
-        performedByName: tx.performed_by_name,
-        performedByRole: tx.performed_by_role ?? null,
-        referenceNumber: tx.reference_number ?? null,
-        reason: tx.reason ?? null,
-        transactions: bucket.rows,
-        dispatchedCount: 0,
-        totalDispatched: 0,
-        totalReversed: 0,
-        netDispatched: 0,
-        reversalStatus: null,
-      });
+      orderedSlots.push({ kind: "group", groupId });
     }
-    bucket.rows.push(tx);
+    bucket.push(tx);
   }
 
-  for (const bucket of groupBuckets.values()) {
-    const rows = bucket.rows;
+  const entries: GroupedTransactionEntry[] = [];
+  for (const slot of orderedSlots) {
+    if (slot.kind === "standalone") {
+      entries.push(slot.entry);
+      continue;
+    }
+    const rows = groupBuckets.get(slot.groupId) ?? [];
     const dispatchRows = rows.filter((r) => r.transaction_type === "STOCK_DISPATCHED");
-    const primary = dispatchRows[0] ?? rows[0];
+    if (dispatchRows.length === 0) {
+      for (const row of rows) {
+        entries.push({ kind: "standalone", key: row.id, transaction: row });
+      }
+      continue;
+    }
 
+    const primary = dispatchRows[0];
     let totalDispatchedMilli = 0;
     let totalReversedMilli = 0;
     let totalNetMilli = 0;
@@ -263,18 +262,14 @@ export function groupTransactionsByDispatch(
       totalNetMilli += netMilli;
     }
 
-    let reversalStatus: InventoryTransactionReversalStatus | null = null;
-    if (dispatchRows.length > 0) {
-      if (totalReversedMilli <= 0) {
-        reversalStatus = "ACTIVE";
-      } else if (totalNetMilli <= 0) {
-        reversalStatus = "REVERSED";
-      } else {
-        reversalStatus = "PARTIALLY_REVERSED";
-      }
-    }
+    const reversalStatus: InventoryTransactionReversalStatus =
+      totalReversedMilli <= 0
+        ? "ACTIVE"
+        : totalNetMilli <= 0
+        ? "REVERSED"
+        : "PARTIALLY_REVERSED";
 
-    entries[bucket.entryIndex] = {
+    entries.push({
       kind: "group",
       key: `group:${primary.dispatch_group_id}`,
       dispatchGroupId: primary.dispatch_group_id as string,
@@ -290,8 +285,128 @@ export function groupTransactionsByDispatch(
       totalReversed: fromMilliUnits(totalReversedMilli),
       netDispatched: fromMilliUnits(totalNetMilli),
       reversalStatus,
-    };
+    });
   }
 
   return entries;
+}
+
+export function getNetDispatchedAbs(
+  tx: Pick<InventoryTransaction, "quantity_delta" | "reversed_quantity" | "net_quantity_delta">
+): number {
+  if (tx.net_quantity_delta !== undefined && tx.net_quantity_delta !== null) {
+    return Math.abs(toNumericQuantity(tx.net_quantity_delta));
+  }
+  const orig = Math.abs(toNumericQuantity(tx.quantity_delta));
+  return Math.max(0, Math.round((orig - toNumericQuantity(tx.reversed_quantity ?? 0)) * MILLI_FACTOR) / MILLI_FACTOR);
+}
+
+export function getReversalStatusBadgeProps(
+  status: InventoryTransactionReversalStatus | null | undefined,
+  netQtyAbs: number,
+  showActive = false
+): { label: string; className: string } | null {
+  if (status === "REVERSED") {
+    return { label: REVERSAL_STATUS_META.REVERSED.label, className: REVERSAL_STATUS_META.REVERSED.badgeClassName };
+  }
+  if (status === "PARTIALLY_REVERSED") {
+    return {
+      label: `Updated · Net −${formatQuantity(netQtyAbs)}`,
+      className: REVERSAL_STATUS_META.PARTIALLY_REVERSED.badgeClassName,
+    };
+  }
+  if (showActive && status === "ACTIVE") {
+    return { label: REVERSAL_STATUS_META.ACTIVE.label, className: REVERSAL_STATUS_META.ACTIVE.badgeClassName };
+  }
+  return null;
+}
+
+export interface DispatchLineAnalysis {
+  item: InventoryItem;
+  rawQuantity: string;
+  parsedQuantity: number | null;
+  availableQuantity: number;
+  batchesLoaded: boolean;
+  splitsResult: FefoBatchSplitResult;
+  error: string | null;
+}
+
+export interface DispatchDraftValidation {
+  lines: DispatchLineAnalysis[];
+  hasErrors: boolean;
+  payload: InventoryDispatchPayload | null;
+}
+
+export function buildInitialDispatchQuantities(items: readonly InventoryItem[]): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const item of items) {
+    const usableMilli = toMilliUnits(item.usable_quantity);
+    next[item.id] = String(fromMilliUnits(usableMilli > 0 ? Math.min(MILLI_FACTOR, usableMilli) : 0));
+  }
+  return next;
+}
+
+export function stepDispatchQuantity(currentRaw: string, delta: number, maxAvailable: number): string {
+  const currentMilli = toMilliUnits(currentRaw);
+  const deltaMilli = Math.round(delta * MILLI_FACTOR);
+  const maxMilli = toMilliUnits(maxAvailable);
+  let nextMilli = currentMilli + deltaMilli;
+  if (deltaMilli > 0) {
+    if (maxMilli > 0) nextMilli = Math.min(maxMilli, nextMilli);
+  } else if (nextMilli <= 0) {
+    if (currentMilli > 0) {
+      nextMilli = maxMilli > 0 ? Math.min(currentMilli, maxMilli) : currentMilli;
+    } else {
+      nextMilli = maxMilli > 0 ? Math.min(MILLI_FACTOR, maxMilli) : 1;
+    }
+  }
+  return String(fromMilliUnits(nextMilli));
+}
+
+export function selectQuickDispatchQuantity(chipQty: number, maxAvailable: number): string {
+  const chipMilli = Math.max(0, Math.round(chipQty * MILLI_FACTOR));
+  const maxMilli = toMilliUnits(maxAvailable);
+  return String(fromMilliUnits(maxMilli > 0 ? Math.min(chipMilli, maxMilli) : chipMilli));
+}
+
+export function validateDispatchDraft(params: {
+  items: readonly InventoryItem[];
+  quantities: Record<string, string>;
+  batchesByItem: Record<string, InventoryBatch[]>;
+  referenceNumber: string;
+  notes: string;
+}): DispatchDraftValidation {
+  const { items, quantities, batchesByItem, referenceNumber, notes } = params;
+  const lines: DispatchLineAnalysis[] = items.map((item) => {
+    const rawQuantity = (quantities[item.id] ?? "").trim();
+    const itemBatches = batchesByItem[item.id];
+    const batchesLoaded = Array.isArray(itemBatches);
+    const parsedQuantity = parsePositiveQuantity(rawQuantity);
+    const splitsResult = computeFefoBatchSplits(batchesLoaded ? itemBatches : [], parsedQuantity ?? 0);
+    const availableQuantity = batchesLoaded ? splitsResult.totalAvailable : toNumericQuantity(item.usable_quantity);
+
+    let error: string | null = null;
+    if (!rawQuantity) error = "Enter quantity to dispatch.";
+    else if (parsedQuantity === null) error = "Enter a valid positive quantity (up to 3 decimals).";
+    else if (batchesLoaded && splitsResult.hasShortage) {
+      error = `Insufficient usable stock: short by ${formatQuantity(splitsResult.shortage)} ${item.unit} (${formatQuantity(availableQuantity)} available).`;
+    } else if (!batchesLoaded && parsedQuantity > availableQuantity) {
+      error = `Exceeds available stock (${formatQuantity(availableQuantity)} ${item.unit} available).`;
+    }
+
+    return { item, rawQuantity, parsedQuantity, availableQuantity, batchesLoaded, splitsResult, error };
+  });
+
+  if (lines.length === 0 || lines.some((line) => line.error !== null)) {
+    return { lines, hasErrors: true, payload: null };
+  }
+  return {
+    lines,
+    hasErrors: false,
+    payload: {
+      items: lines.map((line) => ({ item_id: line.item.id, quantity: line.rawQuantity })),
+      reference_number: referenceNumber.trim() || null,
+      notes: notes.trim() || null,
+    },
+  };
 }

@@ -500,8 +500,11 @@ def test_resolve_actor_and_performed_by_role_persistence(client, db_session):
 
     for raw_role, expected_role in (
         ("Pharmacist", "Pharmacist"),
+        ("  Pharmacist  ", "Pharmacist"),
         ("A" * 60, "A" * 50),
         ("", "Staff"),
+        ("   ", "Staff"),
+        ("\t\n", "Staff"),
     ):
         staff_id = uuid.uuid4()
         principal = SimpleNamespace(

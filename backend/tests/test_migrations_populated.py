@@ -719,8 +719,6 @@ def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
     """Verify migration 032 matches SQLAlchemy metadata, seeds catalogue, and enforces SKU/CHECK constraints."""
     from datetime import date
     from decimal import Decimal
-    from alembic.autogenerate import compare_metadata
-    from alembic.migration import MigrationContext
     from sqlalchemy.exc import IntegrityError
     from sqlalchemy.orm import Session
     from app.models.inventory import (
@@ -740,34 +738,10 @@ def test_sqlite_head_matches_inventory_metadata_and_constraints(tmp_path):
     cfg = _make_alembic_cfg(db_url)
     command.upgrade(cfg, "head")
 
-    inv_tables = {
-        "inventory_catalogue_items",
-        "inventory_items",
-        "inventory_batches",
-        "inventory_transactions",
-    }
-
-    def _only_inventory_objects(obj, name, type_, _reflected, _compare_to):
-        if type_ == "table":
-            return name in inv_tables
-        if type_ == "column" and getattr(obj, "table", None) is not None:
-            if obj.table.name == "staff_members":
-                return name == "can_manage_inventory"
-            return obj.table.name in inv_tables
-        table = getattr(obj, "table", None)
-        if table is not None:
-            return table.name in inv_tables
-        return False
-
     engine = create_engine(db_url)
     try:
         with engine.connect() as conn:
-            mc = MigrationContext.configure(
-                conn,
-                opts={"include_object": _only_inventory_objects},
-            )
-            diffs = compare_metadata(mc, InventoryItem.metadata)
-            assert diffs == []
+            assert _compare_inventory_metadata(conn) == []
 
         # Verify seeded global catalogue + idempotency
         with Session(engine) as session:

@@ -1429,6 +1429,33 @@ await check("TC-5.4: groupTransactionsByDispatch groups dispatch batches, summar
   assert.equal(g2.netDispatched, 3);
   assert.equal(g2.reversalStatus, "ACTIVE");
   assert.equal(g2.performedByRole, "Clinic Admin");
+
+  // P8-MED-1: STOCK_RETURN rows inheriting dispatch_group_id without parent STOCK_DISPATCHED rows render standalone
+  const orphanReturns = dispatchUtilsMod.groupTransactionsByDispatch([
+    mkTx("ret-only-1", {
+      transaction_type: "STOCK_RETURN",
+      quantity_delta: "4",
+      dispatch_group_id: "g-returns",
+      parent_transaction_id: "tx-g1-a",
+      reversal_status: null,
+      net_quantity_delta: null,
+    }),
+    mkTx("ret-only-2", {
+      transaction_type: "STOCK_RETURN",
+      quantity_delta: "2",
+      dispatch_group_id: "g-returns",
+      parent_transaction_id: "tx-g1-b",
+      reversal_status: null,
+      net_quantity_delta: null,
+    }),
+  ]);
+  assert.deepEqual(
+    orphanReturns.map((e) => [e.kind, e.transaction.id]),
+    [
+      ["standalone", "ret-only-1"],
+      ["standalone", "ret-only-2"],
+    ]
+  );
 });
 
 await check("TC-5.5: lib/api.ts mutation methods serialize endpoints, headers, Idempotency-Key, and received_date", async () => {
@@ -1790,6 +1817,7 @@ await check("TC-6.2: DispatchItemsTable renders table-fixed geometry, mobile car
   for (const colWidth of ["w-[6%]", "w-[46%]", "w-[20%]", "w-[14%]"]) {
     assert.ok(html.includes(colWidth), `Missing column width ${colWidth}`);
   }
+  assert.ok(html.includes("min-w-0 line-clamp-2"));
   assert.ok(html.includes("line-clamp-2"));
   assert.ok(html.includes("Expiry controlled"));
   assert.ok(html.includes("truncate"));
@@ -2110,6 +2138,23 @@ await check("TC-6.6: DispatchConfirmModal fetches batches, auto-focuses, clamps 
     assert.ok(html.includes("B2"));
     assert.ok(html.includes("−2 Strip"));
     assert.equal(html.includes("Insufficient usable stock"), false);
+
+    // P6-001: '-' stepper must never increase fractional quantity < 1 (e.g. 0.5 -> 1), and '+' disabled when availableQuantity is 0
+    assert.equal(dispatchConfirmModalMod.stepDispatchQuantity("0.5", -1, 8), "0.5");
+    assert.equal(dispatchConfirmModalMod.stepDispatchQuantity("1.5", -1, 8), "0.5");
+    const zeroItem = { ...sampleItem, id: "item-zero", name: "ZeroStock", usable_quantity: "0", unit: "Strip" };
+    const zeroHarness = createStatefulModalHarness({
+      getInventoryItemBatches: async () => ({ items: [], total: 0 }),
+    });
+    const zeroProps = { isOpen: true, onClose: () => {}, items: [zeroItem], onSuccess: () => {} };
+    let zeroTree = zeroHarness.renderTree(zeroProps);
+    await flushMicrotasks();
+    zeroTree = zeroHarness.renderTree(zeroProps);
+    const zeroIncBtn = collectTreeNodes(
+      zeroTree,
+      (n) => n.type === "button" && n.props?.["aria-label"] === "Increase quantity for ZeroStock"
+    )[0];
+    assert.equal(zeroIncBtn.props.disabled, true);
   } finally {
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
@@ -2352,6 +2397,57 @@ await check("TC-6.9: DispatchConfirmModal handles 409 Conflict with StatusBanner
     collectTreeNodes(tree, (n) => n.type === "button" && n.props?.type === "submit")[0].props.disabled,
     true
   );
+
+  // P6-002: failed submit preserves Idempotency-Key for exact retry, while input edit rotates it
+  let keyCounter = 0;
+  const retryKeys = [];
+  let shouldFailDispatch = true;
+  const retryHarness = createStatefulModalHarness(
+    {
+      getInventoryItemBatches: async () => ({
+        items: [
+          {
+            id: "b-retry",
+            item_id: "item-1",
+            batch_number: "B1",
+            expiry_date: "2027-01-10",
+            purchase_price_paise: 1000,
+            initial_quantity: "8",
+            remaining_quantity: "8",
+            received_at: "2026-01-01T00:00:00Z",
+            is_expired: false,
+            is_expiring_soon: false,
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+        total: 1,
+      }),
+      dispatchInventoryStock: async (_payload, key) => {
+        retryKeys.push(key);
+        if (shouldFailDispatch) {
+          throw new Error("Network timeout");
+        }
+        return { dispatch_group_id: "grp-retry", items: [item1], transactions: [] };
+      },
+    },
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        generateIdempotencyKey: () => `idem-retry-${++keyCounter}`,
+      },
+    }
+  );
+  const retryProps = { isOpen: true, onClose: () => {}, items: [item1], onSuccess: () => {} };
+  let retryTree = retryHarness.renderTree(retryProps);
+  await flushMicrotasks();
+  retryTree = retryHarness.renderTree(retryProps);
+  await collectTreeNodes(retryTree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  retryTree = retryHarness.renderTree(retryProps);
+  shouldFailDispatch = false;
+  await collectTreeNodes(retryTree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  assert.equal(retryKeys.length, 2);
+  assert.equal(retryKeys[0], retryKeys[1], "Retry after failure must reuse same Idempotency-Key");
 });
 
 // =========================================================================
@@ -2847,13 +2943,16 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
   const item3 = { ...sampleItem, id: "item-3", name: "Item 3", is_active: true, is_expiry_controlled: false };
 
   const callsByBatch = [];
+  const keysByCall = [];
   let failNextRow1 = true;
+  let keySeq = 0;
 
   const { renderTree } = createStatefulComponentHarness(
     "components/dashboard/inventory/StockIntakeTab.tsx",
     {
-      receiveInventoryStock: async (payload) => {
+      receiveInventoryStock: async (payload, key) => {
         callsByBatch.push(payload.batch_number);
+        keysByCall.push({ batch: payload.batch_number, key });
         if (payload.batch_number === "ROW-1" && failNextRow1) {
           throw new Error("Invalid batch expiry");
         }
@@ -2862,6 +2961,12 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
           batch: { ...sampleBatches[0], batch_number: payload.batch_number },
           transaction: { id: `tx-${callsByBatch.length}` },
         };
+      },
+    },
+    {
+      "./inventoryConstants": {
+        ...constantsMod,
+        generateIdempotencyKey: () => `intake-idem-${++keySeq}`,
       },
     }
   );
@@ -2903,13 +3008,20 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
   ).map((n) => n.props.value);
   assert.deepEqual(remainingBatchValues, ["ROW-1", "ROW-2"]);
 
-  // Attempt 2: fix ROW-1 and re-submit
+  // Attempt 2: edit shared header field (Supplier) -> must clear rowIdempotencyKeysRef before retry
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.onChange({
+    target: { value: "ApexVendorUpdated" },
+  });
+  tree = renderTree(props);
   failNextRow1 = false;
   await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
   tree = renderTree(props);
 
   assert.deepEqual(callsByBatch, ["ROW-0", "ROW-1", "ROW-1", "ROW-2"]);
   assert.equal(callsByBatch.filter((b) => b === "ROW-0").length, 1);
+  const row1Keys = keysByCall.filter((entry) => entry.batch === "ROW-1").map((entry) => entry.key);
+  assert.equal(row1Keys.length, 2);
+  assert.notEqual(row1Keys[0], row1Keys[1], "Header edit must rotate cached row Idempotency-Key");
 });
 
 await check("TC-7.6: EditBatchModal pre-populates INR cost, enforces expiry-controlled guard, and submits metadata-only payload", async () => {
@@ -3635,6 +3747,92 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
     (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
   );
   assert.equal(reverseBtns.length, 2);
+
+  // P8-LOW-2: expand REVERSED group grp-2 -> B-3 visible, zero extra Edit / Reverse buttons
+  const groupCardsAfterG1 = collectTreeNodes(
+    tree,
+    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean"
+  );
+  groupCardsAfterG1[1].props.onClick();
+  tree = renderTree(props);
+  const expandedWithReversedHtml = renderToStaticMarkup(tree);
+  assert.ok(expandedWithReversedHtml.includes("Batch: B-3"));
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
+    2
+  );
+
+  // P8-LOW-2: canDispatch={false} hides Edit / Reverse inside expanded grouped rows
+  const readOnlyHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    {
+      getInventoryTransactions: async () => ({
+        items: groupedLedger,
+        total: groupedLedger.length,
+        page: 1,
+        page_size: 25,
+      }),
+      listStaff: async () => [],
+    }
+  );
+  let roTree = readOnlyHarness.renderTree({ canDispatch: false });
+  await flushMicrotasks();
+  roTree = readOnlyHarness.renderTree({ canDispatch: false });
+  collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped")[0].props.onClick();
+  roTree = readOnlyHarness.renderTree({ canDispatch: false });
+  collectTreeNodes(roTree, (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean")[0].props.onClick();
+  roTree = readOnlyHarness.renderTree({ canDispatch: false });
+  const roExpandedHtml = renderToStaticMarkup(roTree);
+  assert.ok(roExpandedHtml.includes("Batch: B-1"));
+  assert.ok(roExpandedHtml.includes("Batch: B-2"));
+  assert.equal(
+    collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
+    0
+  );
+
+  // P8-MED-1: Grouped view under direction="returns" renders STOCK_RETURN rows inline without "Dispatch Group (0 items)"
+  const returnsOnlyHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    {
+      getInventoryTransactions: async () => ({
+        items: [
+          {
+            id: "ret-grp-1",
+            item_id: "item-1",
+            item_name: "Amoxicillin 500mg",
+            item_unit: "Strip",
+            batch_id: "b-1",
+            batch_number: "B-1",
+            transaction_type: "STOCK_RETURN",
+            quantity_delta: "4",
+            balance_after_batch: "24",
+            reason: "Returned at counter",
+            reference_number: "RX-204",
+            dispatch_group_id: "grp-1",
+            parent_transaction_id: "g1-row-1",
+            performed_by_type: "staff",
+            performed_by_id: "staff-1",
+            performed_by_name: "Asha",
+            performed_by_role: "Pharmacist",
+            created_at: "2026-06-02T10:05:00Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 25,
+      }),
+      listStaff: async () => [],
+    }
+  );
+  let retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
+  await flushMicrotasks();
+  retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
+  collectTreeNodes(retTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped")[0].props.onClick();
+  retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
+  const retHtml = renderToStaticMarkup(retTree);
+  assert.equal(retHtml.includes("Dispatch Group (0 items)"), false);
+  assert.equal(retHtml.includes("0 dispatched"), false);
+  assert.ok(retHtml.includes("Return for dispatch: g1-row-1"));
 });
 
 await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/actor filters, listStaff failure resilience, pagination, and refreshSignal", async () => {
@@ -3824,6 +4022,11 @@ await check("TC-8.5: ReverseDeductionModal renders context, Full Reverse vs Corr
   );
   const props = { isOpen: true, onClose: () => {}, transaction: tx, onSuccess: () => {} };
   let tree = renderTree(props);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "form")[0].props.noValidate,
+    true,
+    "ReverseDeductionModal form must set noValidate so inline StatusBanner handles invalid numbers"
+  );
   const initHtml = renderToStaticMarkup(tree);
   assert.ok(initHtml.includes("Amoxicillin 500mg"));
   assert.ok(initHtml.includes("B-42"));
@@ -4451,6 +4654,41 @@ await check("TC-9.2: Role-based workspace tab visibility, header cleanup, and fa
       h.unmount();
     }
   }
+
+  // P9-PERF-001: Read-only non-owner, non-dispatch staff skips fetchAllActiveInventoryItems even when total > 50 or filters applied
+  {
+    const readOnlyCalls = [];
+    const receptionist = {
+      id: "staff-rec",
+      full_name: "Rita Front",
+      onboarding_completed: true,
+      auth_provider: "email",
+      user_type: "staff",
+      can_manage_inventory: true,
+      role: "Receptionist",
+      scope: "tenant",
+    };
+    const h = createPhase9InventoryHarness({
+      getInventoryItems: async (params = {}) => {
+        readOnlyCalls.push(params);
+        return { items: [sampleItem], total: 65, page: params.page || 1, page_size: params.page_size || 50 };
+      },
+    });
+    try {
+      let tree = await h.renderAndFlush({ doctor: receptionist });
+      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
+        target: { value: "Medicines" },
+      });
+      await h.renderAndFlush({ doctor: receptionist });
+      assert.equal(
+        readOnlyCalls.some((c) => c.page_size === 100),
+        false,
+        "Read-only staff must never run fetchAllActiveInventoryItems()"
+      );
+    } finally {
+      h.unmount();
+    }
+  }
 });
 
 await check("TC-9.3: Guarded tab switching defaults to dispatch and falls back from intake when owner role is lost", async () => {
@@ -4478,6 +4716,41 @@ await check("TC-9.3: Guarded tab switching defaults to dispatch and falls back f
       assert.ok(h.captured.dispatchTableProps !== null, "DispatchItemsTable must render immediately on fallback");
       const activeAfterFallback = collectTreeNodes(tree, (n) => n.type === "button" && n.props?.role === "tab" && n.props["aria-selected"] === true);
       assert.equal(extractTreeText(activeAfterFallback[0]).trim(), "Dispatch");
+    } finally {
+      h.unmount();
+    }
+  }
+
+  // P9-PERF-001: Read-only non-owner, non-dispatch staff skips fetchAllActiveInventoryItems even when total > 50 or filters applied
+  {
+    const readOnlyCalls = [];
+    const receptionist = {
+      id: "staff-rec",
+      full_name: "Rita Front",
+      onboarding_completed: true,
+      auth_provider: "email",
+      user_type: "staff",
+      can_manage_inventory: true,
+      role: "Receptionist",
+      scope: "tenant",
+    };
+    const h = createPhase9InventoryHarness({
+      getInventoryItems: async (params = {}) => {
+        readOnlyCalls.push(params);
+        return { items: [sampleItem], total: 65, page: params.page || 1, page_size: params.page_size || 50 };
+      },
+    });
+    try {
+      let tree = await h.renderAndFlush({ doctor: receptionist });
+      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
+        target: { value: "Medicines" },
+      });
+      await h.renderAndFlush({ doctor: receptionist });
+      assert.equal(
+        readOnlyCalls.some((c) => c.page_size === 100),
+        false,
+        "Read-only staff must never run fetchAllActiveInventoryItems()"
+      );
     } finally {
       h.unmount();
     }
@@ -4975,6 +5248,41 @@ await check("TC-9.8: Foreground load failure surfacing, silent poll error resili
       resolveFirst({ items: [staleItem], total: 1, page: 1, page_size: 50 });
       tree = await h.renderAndFlush({ doctor: owner });
       assert.equal(h.captured.dispatchTableProps.items[0]?.id, "fresh-item", "Stale response must not overwrite newer filtered results");
+    } finally {
+      h.unmount();
+    }
+  }
+
+  // P9-PERF-001: Read-only non-owner, non-dispatch staff skips fetchAllActiveInventoryItems even when total > 50 or filters applied
+  {
+    const readOnlyCalls = [];
+    const receptionist = {
+      id: "staff-rec",
+      full_name: "Rita Front",
+      onboarding_completed: true,
+      auth_provider: "email",
+      user_type: "staff",
+      can_manage_inventory: true,
+      role: "Receptionist",
+      scope: "tenant",
+    };
+    const h = createPhase9InventoryHarness({
+      getInventoryItems: async (params = {}) => {
+        readOnlyCalls.push(params);
+        return { items: [sampleItem], total: 65, page: params.page || 1, page_size: params.page_size || 50 };
+      },
+    });
+    try {
+      let tree = await h.renderAndFlush({ doctor: receptionist });
+      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
+        target: { value: "Medicines" },
+      });
+      await h.renderAndFlush({ doctor: receptionist });
+      assert.equal(
+        readOnlyCalls.some((c) => c.page_size === 100),
+        false,
+        "Read-only staff must never run fetchAllActiveInventoryItems()"
+      );
     } finally {
       h.unmount();
     }

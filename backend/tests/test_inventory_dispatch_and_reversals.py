@@ -334,7 +334,7 @@ def test_multi_item_fefo_dispatch_splits_batches_and_respects_clinic_today(
                 ],
                 "reference_number": "RX-2026-01",
                 "reason": "Counter pickup",
-                "notes": "Ignored when reason present",
+                "notes": "OPD window 2",
             },
             headers=pharm_hdrs,
         )
@@ -344,6 +344,7 @@ def test_multi_item_fefo_dispatch_splits_batches_and_respects_clinic_today(
         assert len(body["transactions"]) == 4
         assert all(tx["transaction_type"] == "STOCK_DISPATCHED" for tx in body["transactions"])
         assert all(tx["dispatch_group_id"] == group_id for tx in body["transactions"])
+        assert all(tx["reason"] == "Counter pickup — OPD window 2" for tx in body["transactions"])
         assert all(tx["performed_by_role"] == "Pharmacist" for tx in body["transactions"])
         assert all(tx["performed_by_id"] == str(pharmacist.id) for tx in body["transactions"])
         assert all(tx["reversal_status"] == "ACTIVE" for tx in body["transactions"])
@@ -1367,6 +1368,15 @@ def test_filtered_history_timezone_wildcards_actor_group_and_direction(
         ).json()
         assert grp_res["total"] == 2  # dispatch + its child reversal share dispatch_group_id
         assert all(row["dispatch_group_id"] == group1 for row in grp_res["items"])
+
+        # date.max boundary must not raise OverflowError
+        max_date_res = client.get(
+            "/api/v1/inventory/transactions",
+            params={"date_to": "9999-12-31"},
+            headers=owner_hdrs,
+        )
+        assert max_date_res.status_code == 200
+        assert max_date_res.json()["total"] >= 1
 
         # Unknown item_id -> 404
         assert (

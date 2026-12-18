@@ -4,16 +4,25 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, PackageMinus, Plus, RefreshCw } from "lucide-react";
 import {
   dispatchInventoryStock, getInventoryItemBatches,
-  type InventoryBatch, type InventoryDispatchPayload, type InventoryDispatchResponse, type InventoryItem,
+  type InventoryBatch, type InventoryDispatchResponse, type InventoryItem,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { AdaptiveModal } from "@/components/layout";
 import Badge from "@/components/ui/Badge";
 import StatusBanner from "@/components/ui/StatusBanner";
 import {
-  formatDisplayDate, formatQuantity, generateIdempotencyKey, parsePositiveQuantity, toNumericQuantity,
+  formatDisplayDate, formatQuantity, generateIdempotencyKey, toNumericQuantity,
 } from "./inventoryConstants";
-import { computeFefoBatchSplits, DISPATCH_QUICK_QUANTITIES, type FefoBatchSplitResult } from "./inventoryDispatchUtils";
+import {
+  buildInitialDispatchQuantities, computeFefoBatchSplits, DISPATCH_QUICK_QUANTITIES,
+  selectQuickDispatchQuantity, stepDispatchQuantity, validateDispatchDraft,
+  type DispatchDraftValidation, type DispatchLineAnalysis,
+} from "./inventoryDispatchUtils";
+
+export {
+  buildInitialDispatchQuantities, selectQuickDispatchQuantity, stepDispatchQuantity, validateDispatchDraft,
+  type DispatchDraftValidation, type DispatchLineAnalysis,
+};
 
 export interface DispatchConfirmModalProps {
   isOpen: boolean;
@@ -22,107 +31,7 @@ export interface DispatchConfirmModalProps {
   onSuccess: (response: InventoryDispatchResponse) => void;
 }
 
-export interface DispatchLineAnalysis {
-  item: InventoryItem;
-  rawQuantity: string;
-  parsedQuantity: number | null;
-  availableQuantity: number;
-  batchesLoaded: boolean;
-  splitsResult: FefoBatchSplitResult;
-  error: string | null;
-}
-
-export interface DispatchDraftValidation {
-  lines: DispatchLineAnalysis[];
-  hasErrors: boolean;
-  payload: InventoryDispatchPayload | null;
-}
-
 const MILLI_FACTOR = 1000;
-
-function toMilli(val: string | number | null | undefined): number {
-  const num = toNumericQuantity(val);
-  if (!Number.isFinite(num) || num <= 0) return 0;
-  return Math.round(num * MILLI_FACTOR);
-}
-
-export function buildInitialDispatchQuantities(items: readonly InventoryItem[]): Record<string, string> {
-  const next: Record<string, string> = {};
-  for (const item of items) {
-    const usableMilli = toMilli(item.usable_quantity);
-    next[item.id] = String((usableMilli > 0 ? Math.min(MILLI_FACTOR, usableMilli) : 0) / MILLI_FACTOR);
-  }
-  return next;
-}
-
-export function stepDispatchQuantity(currentRaw: string, delta: number, maxAvailable: number): string {
-  const currentMilli = toMilli(currentRaw);
-  const deltaMilli = Math.round(delta * MILLI_FACTOR);
-  const maxMilli = toMilli(maxAvailable);
-  let nextMilli = currentMilli + deltaMilli;
-  if (deltaMilli > 0) {
-    if (maxMilli > 0) nextMilli = Math.min(maxMilli, nextMilli);
-  } else if (nextMilli <= 0) {
-    nextMilli = maxMilli > 0 ? Math.min(MILLI_FACTOR, maxMilli) : 1;
-  }
-  return String(nextMilli / MILLI_FACTOR);
-}
-
-export function selectQuickDispatchQuantity(chipQty: number, maxAvailable: number): string {
-  const chipMilli = Math.max(0, Math.round(chipQty * MILLI_FACTOR));
-  const maxMilli = toMilli(maxAvailable);
-  return String((maxMilli > 0 ? Math.min(chipMilli, maxMilli) : chipMilli) / MILLI_FACTOR);
-}
-
-export function validateDispatchDraft(params: {
-  items: readonly InventoryItem[];
-  quantities: Record<string, string>;
-  batchesByItem: Record<string, InventoryBatch[]>;
-  referenceNumber: string;
-  notes: string;
-}): DispatchDraftValidation {
-  const { items, quantities, batchesByItem, referenceNumber, notes } = params;
-  const lines: DispatchLineAnalysis[] = items.map((item) => {
-    const rawQuantity = (quantities[item.id] ?? "").trim();
-    const itemBatches = batchesByItem[item.id];
-    const batchesLoaded = Array.isArray(itemBatches);
-    const parsedQuantity = parsePositiveQuantity(rawQuantity);
-    const splitsResult = computeFefoBatchSplits(
-      batchesLoaded ? itemBatches : [],
-      parsedQuantity ?? 0
-    );
-    const availableQuantity = batchesLoaded
-      ? splitsResult.totalAvailable
-      : toNumericQuantity(item.usable_quantity);
-
-    let error: string | null = null;
-    if (!rawQuantity) {
-      error = "Enter quantity to dispatch.";
-    } else if (parsedQuantity === null) {
-      error = "Enter a valid positive quantity (up to 3 decimals).";
-    } else if (batchesLoaded && splitsResult.hasShortage) {
-      error = `Insufficient usable stock: short by ${formatQuantity(splitsResult.shortage)} ${item.unit} (${formatQuantity(availableQuantity)} available).`;
-    } else if (!batchesLoaded && parsedQuantity > availableQuantity) {
-      error = `Exceeds available stock (${formatQuantity(availableQuantity)} ${item.unit} available).`;
-    }
-
-    return { item, rawQuantity, parsedQuantity, availableQuantity, batchesLoaded, splitsResult, error };
-  });
-
-  if (lines.length === 0 || lines.some((line) => line.error !== null)) {
-    return { lines, hasErrors: true, payload: null };
-  }
-
-  return {
-    lines,
-    hasErrors: false,
-    payload: {
-      items: lines.map((line) => ({ item_id: line.item.id, quantity: line.rawQuantity })),
-      reference_number: referenceNumber.trim() || null,
-      notes: notes.trim() || null,
-    },
-  };
-}
 
 export async function fetchDispatchItemBatches(
   items: readonly InventoryItem[],
@@ -149,6 +58,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
   const [notes, setNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const submitLockRef = useRef<boolean>(false);
   const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
   const firstInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -161,6 +71,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
     setNotes("");
     setErrorMsg(null);
     setSubmitting(false);
+    submitLockRef.current = false;
     idempotencyKeyRef.current = generateIdempotencyKey();
 
     let cancelled = false;
@@ -205,18 +116,30 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
   };
 
   const updateItemQuantity = (itemId: string, nextValue: string) => {
+    idempotencyKeyRef.current = generateIdempotencyKey();
     setQuantities((prev) => ({ ...prev, [itemId]: nextValue }));
+  };
+
+  const updateReferenceNumber = (nextValue: string) => {
+    idempotencyKeyRef.current = generateIdempotencyKey();
+    setReferenceNumber(nextValue);
+  };
+
+  const updateNotes = (nextValue: string) => {
+    idempotencyKeyRef.current = generateIdempotencyKey();
+    setNotes(nextValue);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || batchesLoading) return;
+    if (submitLockRef.current || submitting || batchesLoading) return;
     if (validation.hasErrors || !validation.payload) {
       const firstLineErr = validation.lines.find((l) => l.error)?.error;
       setErrorMsg(firstLineErr ?? "Fix quantity errors before dispatching.");
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -224,13 +147,14 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
         validation.payload,
         idempotencyKeyRef.current
       );
+      idempotencyKeyRef.current = generateIdempotencyKey();
       onSuccess(response);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to dispatch stock.";
       logger.error("Failed to dispatch inventory stock", err);
       setErrorMsg(msg);
-      idempotencyKeyRef.current = generateIdempotencyKey();
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -292,7 +216,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
                     <button
                       type="button"
                       onClick={() => updateItemQuantity(item.id, stepDispatchQuantity(rawQuantity, -1, availableQuantity))}
-                      disabled={submitting}
+                      disabled={submitting || availableQuantity <= 0 || (currentNum > 0 && currentNum <= 1)}
                       aria-label={`Decrease quantity for ${item.name}`}
                       className="h-10 w-10 inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface disabled:opacity-40 cursor-pointer transition-colors"
                     >
@@ -312,7 +236,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
                     <button
                       type="button"
                       onClick={() => updateItemQuantity(item.id, stepDispatchQuantity(rawQuantity, 1, availableQuantity))}
-                      disabled={submitting || (availableQuantity > 0 && currentNum >= availableQuantity)}
+                      disabled={submitting || availableQuantity <= 0 || currentNum >= availableQuantity}
                       aria-label={`Increase quantity for ${item.name}`}
                       className="h-10 w-10 inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface disabled:opacity-40 cursor-pointer transition-colors"
                     >
@@ -389,7 +313,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
               type="text"
               maxLength={100}
               value={referenceNumber}
-              onChange={(e) => setReferenceNumber(e.target.value)}
+              onChange={(e) => updateReferenceNumber(e.target.value)}
               disabled={submitting}
               placeholder="e.g., RX-1042 or Patient Name"
               className="h-10 w-full rounded-xl border border-hospital-borderDark bg-white px-3 text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -404,7 +328,7 @@ export default function DispatchConfirmModal({ isOpen, onClose, items, onSuccess
               type="text"
               maxLength={300}
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => updateNotes(e.target.value)}
               disabled={submitting}
               placeholder="e.g., OPD counter dispense"
               className="h-10 w-full rounded-xl border border-hospital-borderDark bg-white px-3 text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"

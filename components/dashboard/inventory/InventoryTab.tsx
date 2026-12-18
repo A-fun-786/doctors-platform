@@ -109,6 +109,8 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const fetchSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadInventorySilentRef = useRef<() => void>(() => {});
+  const selectedItemsRef = useRef<InventoryItem[]>([]);
+  selectedItemsRef.current = selectedItems;
   const selectedItemIds = useMemo(() => selectedItems.map((item) => item.id), [selectedItems]);
 
   const showToast = useCallback((message: string, type: "success" | "error" | "info" = "success") => {
@@ -141,6 +143,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     const seq = ++fetchSeqRef.current;
     if (!silent) { setLoading(true); setErrorMsg(null); }
     try {
+      const needsAllActive = isOwner || (canDispatch && selectedItemsRef.current.length > 0);
       const filtersApplied = Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || showInactive || page > 1;
       const [summaryRes, itemsRes, selectorItems] = await Promise.all([
         getInventorySummary(),
@@ -150,12 +153,14 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
           stock_status: stockStatusFilter === "ALL" ? undefined : stockStatusFilter,
           include_inactive: showInactive, page, page_size: DEFAULT_PAGE_SIZE,
         }),
-        filtersApplied ? fetchAllActiveInventoryItems() : Promise.resolve(null),
+        needsAllActive && filtersApplied ? fetchAllActiveInventoryItems() : Promise.resolve(null),
       ]);
       if (seq !== fetchSeqRef.current) return;
 
       let nextSelectorItems: InventoryItem[];
-      if (selectorItems) {
+      if (!needsAllActive) {
+        nextSelectorItems = [];
+      } else if (selectorItems) {
         nextSelectorItems = selectorItems;
       } else if (itemsRes.total > DEFAULT_PAGE_SIZE) {
         const allActive = await fetchAllActiveInventoryItems();
@@ -184,7 +189,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     } finally {
       if (seq === fetchSeqRef.current) setLoading((prev) => (prev ? false : prev));
     }
-  }, [debouncedSearch, categoryFilter, stockStatusFilter, showInactive, page]);
+  }, [debouncedSearch, categoryFilter, stockStatusFilter, showInactive, page, isOwner, canDispatch]);
 
   useEffect(() => { void loadInventoryData(); }, [loadInventoryData]);
   useEffect(() => { loadInventorySilentRef.current = () => { void loadInventoryData({ silent: true }); }; }, [loadInventoryData]);

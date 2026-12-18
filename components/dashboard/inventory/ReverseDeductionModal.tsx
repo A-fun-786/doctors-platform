@@ -252,7 +252,7 @@ export default function ReverseDeductionModal({
       description={`Return dispatched ${itemName} stock back to ${batchLabel}.`}
       size="md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {errorMsg && (
           <StatusBanner
             variant="error"

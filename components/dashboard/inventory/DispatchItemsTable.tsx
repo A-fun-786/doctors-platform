@@ -46,6 +46,18 @@ function isDispatchable(item: InventoryItem): boolean {
   return item.is_active && toNumericQuantity(item.usable_quantity) > 0;
 }
 
+function deriveRowMeta(item: InventoryItem, selectedSet: ReadonlySet<string>) {
+  const dispatchable = isDispatchable(item);
+  return {
+    dispatchable,
+    selected: dispatchable && selectedSet.has(item.id),
+    subline: buildCategorySubline(item),
+    expiredQty: toNumericQuantity(item.expired_quantity),
+    expiringSoonQty: toNumericQuantity(item.expiring_soon_quantity),
+    statusMeta: getStockStatusMeta(item.stock_status),
+  };
+}
+
 export default function DispatchItemsTable({
   items,
   loading = false,
@@ -149,12 +161,8 @@ export default function DispatchItemsTable({
             </thead>
             <tbody className="divide-y divide-hospital-border text-sm">
               {items.map((item) => {
-                const dispatchable = isDispatchable(item);
-                const selected = dispatchable && selectedSet.has(item.id);
-                const subline = buildCategorySubline(item);
-                const expiredQty = toNumericQuantity(item.expired_quantity);
-                const expiringSoonQty = toNumericQuantity(item.expiring_soon_quantity);
-                const statusMeta = getStockStatusMeta(item.stock_status);
+                const { dispatchable, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
+                  deriveRowMeta(item, selectedSet);
 
                 return (
                   <tr
@@ -183,7 +191,7 @@ export default function DispatchItemsTable({
                         <button
                           type="button"
                           onClick={() => onViewItem(item)}
-                          className="line-clamp-2 font-semibold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
+                          className="min-w-0 line-clamp-2 font-semibold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
                         >
                           {item.name}
                         </button>
@@ -295,12 +303,8 @@ export default function DispatchItemsTable({
         </div>
       )}
       renderMobileCard={(item) => {
-        const dispatchable = isDispatchable(item);
-        const selected = dispatchable && selectedSet.has(item.id);
-        const subline = buildCategorySubline(item);
-        const expiredQty = toNumericQuantity(item.expired_quantity);
-        const expiringSoonQty = toNumericQuantity(item.expiring_soon_quantity);
-        const statusMeta = getStockStatusMeta(item.stock_status);
+        const { dispatchable, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
+          deriveRowMeta(item, selectedSet);
 
         return (
           <Card
@@ -327,7 +331,7 @@ export default function DispatchItemsTable({
                     <button
                       type="button"
                       onClick={() => onViewItem(item)}
-                      className="line-clamp-2 text-sm font-bold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
+                      className="min-w-0 line-clamp-2 text-sm font-bold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
                     >
                       {item.name}
                     </button>
