@@ -11,7 +11,7 @@
 **GoSmart Clinic** (formerly DocSpace; white-labeled via `config/brand.config.ts`) is a **multi-tenant white-label SaaS platform** for clinics and doctors. Each clinic owner who registers gets their own branded subdomain / slug route (e.g. `carewell.gosmartclinic.com` or `/dr-sarah-johnson`), a patient-facing web portal, a multi-doctor & staff workspace, and an optional custom Android APK, all managed from a unified dashboard and private Owner Portal (`/portal`).
 
 - **Phase 1 (Complete):** Foundation setup and public-facing marketing landing page (`/`, `/register`, `/login`) with `BRAND_CONFIG` & `HOSPITAL_THEME_COLORS` Single Source of Truth (SSOT) and mobile-first carousels (`MobileCarousel`).
-- **Phase 2 (Complete):** Backend foundation and database layer (FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic migrations `001`–`031`, `Doctor` + `Tenant` multi-tenant identity boundary).
+- **Phase 2 (Complete):** Backend foundation and database layer (FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic migrations `001`–`033`, `Doctor` + `Tenant` multi-tenant identity boundary).
 - **Phase 3 (Complete):** Authentication and Doctor Registration (Email/Password registration & login, email verification `/verify-email`, forgot/reset password `/auth/forgot-password` & `/auth/reset-password`, Google Sign-In with GCP OAuth, PBKDF2-HMAC-SHA256 password hashing, auto-provisioning Doctor + Tenant, stateless JWT access tokens + rotating refresh tokens, `/api/v1/auth/*` endpoints).
 - **Phase 4 (Complete):** Doctor Onboarding & Live Practice Profile Management (3-step onboarding wizard at `/onboarding`, profile photo & clinic logo upload, speciality selector, bio editor, 4-service feature toggles, in-dashboard profile & clinic settings editors at `/dashboard`).
 - **Phase 5 (Complete):** Public Patient-Facing Practice Portal Architecture (`/[slug]`, `/dr/[slug]`, and `app/tenant-site/[slug]/*`): Sticky service navigation tabs, Practice Home, dedicated service views (In-Clinic Booking, Telehealth Video Scheduling, Pharmacy Medicine Orders, Lab Reports), and public patient API endpoints with feature toggle enforcement.
@@ -20,6 +20,7 @@
 - **Phase 8 (Complete):** Staff Management, Domain-Qualified User IDs & RBAC (`name@clinicname.gosmartclinic.com`, `is_doctor_role`, `require_doctor_owner`, mandatory password change, `token_version` session invalidation, code-based `/staff/reset-password`, sensitive roster masking).
 - **Phase 9 (Complete):** Appointment, Schedule & Calendar Engine (`appointment.py`, `schedule.py`, `calendar.py`, partial unique slot indexes, `lock_doctor_for_scheduling`, `O(1)` calendar preloading, practitioner availability boundaries, clinic working hours).
 - **Phase 10 (Complete):** Legal, Compliance & Production Hardening (`/privacy`, `/terms`, PostgreSQL Row-Level Security via migrations `030`–`031`, moving-window rate limiting, `IdempotencyRecord`, `AuditEvent`, `apiFetch` timeouts/retries, CI/CD & DR cutover runbooks).
+- **Phase 11 (Complete):** Clinic Pharmacy & Inventory Management (`InventoryTab`, `Dispatch` / owner-only `Stock Intake` / `History` tabs, atomic multi-item FEFO dispatch, deduction reversals, migrations `032`–`033`).
 - **Upcoming Phases:** Payment Gateway Integration (Stripe / Razorpay checkout for appointment fees and medicine orders) and full EHR / Clinical Records.
 
 ---
@@ -46,7 +47,7 @@
 | **PostgreSQL 16 & SQLite** | Multi-tenant relational isolation in production with transparent SQLite auto-column migration helper for local zero-friction testing |
 | **PBKDF2-HMAC-SHA256 (`hashlib` + `secrets`)** | Stdlib-based password hashing with per-user cryptographic salt and timing-safe comparison — zero external security dependencies |
 | **PyJWT** | RFC 7519 compliant JSON Web Token encoding and decoding for platform sessions |
-| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `031_rls_cross_tenant_helpers`) |
+| **Alembic** | Source-of-truth migration management (`001_initial_foundation` through `033_inventory_dispatch_and_reversals`) |
 | **PostgreSQL RLS & Rate Limiting** | Tenant isolation enforced via PostgreSQL Row-Level Security (`030`/`031`) and moving-window rate limiting (`backend/app/core/rate_limit.py`) |
 | **Pydantic v2 / Settings** | Type-safe environment variable parsing (`pydantic-settings`) and strict request/response validation schemas |
 | **Docker Compose** | Local PostgreSQL containerization without heavy container overhead on the backend |
@@ -85,6 +86,7 @@ The project is structured as a modular frontend + backend workspace.
 │  │   ├── routes/appointment.py ─────── /api/v1/doctor/appointments/* [Tenant Scoped]    │
 │  │   ├── routes/calendar.py ────────── /api/v1/doctor/calendar [Tenant Scoped]          │
 │  │   ├── routes/staff.py ───────────── /api/v1/staff/* (roster, reset-code, RBAC)     │
+│  │   ├── routes/inventory.py ───────── /api/v1/inventory/* (catalogue, FEFO dispatch)   │
 │  │   ├── routes/app_build.py ───────── /api/v1/doctor/app/* (preview, build, download)  │
 │  │   ├── routes/public.py & tenant.py  /api/v1/public/tenants/{slug}/* & host resolution│
 │  │   └── routes/health.py & internal.py /api/v1/health/* & internal maintenance         │
@@ -156,6 +158,7 @@ Browser → GET "/"
         └── Wrapped by app/layout.tsx (always)
               ├── Injects <html lang="en">
               ├── Sets <title> and <meta description> from metadata export
+              ├── Loads Instrument Sans / Red Hat Display / Red Hat Mono via next/font/google (CSS vars on <html>)
               ├── Applies body classes: font-sans antialiased text-slate-900 bg-white
               └── Imports app/globals.css
                     └── @tailwind directives resolve to compiled CSS from tailwind.config.ts
@@ -210,14 +213,17 @@ Browser → GET "/dashboard"
         ├── If staff.must_change_password === true:
         │     └── Unmounts <DashboardShell> completely and renders <MandatoryChangePasswordModal />
         └── Renders <DashboardShell> (components/dashboard/DashboardShell.tsx):
-              ├── Fixed Top Header (Mobile & Desktop) + Slide-Out Mobile Drawer:
-              │     ├── MobileTopBar (non-overview tabs: back-to-overview + title + menu toggle)
-              │     ├── ClinicHeaderBrand (clinicLogo + clinicName → navigates to "overview")
-              │     └── ProfileDropdownMenu (UserAvatar, resolveProfileIdentity, Profile link, Sign Out)
-              ├── Collapsible Desktop Sidebar (Overview, Appointments, Manage Staff, Settings, Android App)
+              ├── Full-Height Desktop Sidebar (DashboardSidebar.tsx, md+, w-64 / w-20 collapsed):
+              │     ├── Clinic brand block (logo + clinicName + subdomain host → navigates to "overview")
+              │     ├── Workspace nav (Overview, Appointments [today's BOOKED badge], Inventory, Manage Staff, Settings)
+              │     └── Footer: Owner Portal (owners) + Sign Out
+              ├── Top Bars + Slide-Out Mobile Drawer:
+              │     ├── Mobile (< md, fixed): MobileTopBar on non-overview tabs / ClinicHeaderBrand + menu toggle
+              │     └── Desktop (md+, in-flow): ProfileDropdownMenu only (UserAvatar, resolveProfileIdentity)
               └── Active Tab Workspace (URL-synced via useUrlTabState ?tab=...):
-                    ├── "overview" ──── OverviewTab.tsx (Welcome banner, Today's Snapshot MobileCarousel/Grid,
-                    │                   Today's Appointments, Quick Actions)
+                    ├── "overview" ──── OverviewTab.tsx → overview/* (KPI grid, weekly volume & donut analytics,
+                    │                   staff load & inventory alerts, Today's Appointments)
+                    ├── "inventory" ─── InventoryTab.tsx (lazy-loaded, hasInventoryAccess: Dispatch / Stock Intake / History)
                     ├── "appointment" ─ CalendarTab.tsx (lazy-loaded: Month/Week/Day/Agenda, slots, modals)
                     ├── "staff" ─────── StaffTab.tsx (lazy-loaded: StaffDirectory / StaffMobileDirectory, User IDs, reset codes)
                     ├── "settings" ──── SettingsTab.tsx (lazy-loaded, owner-only: Clinic Profile & Working Hours)
@@ -272,8 +278,11 @@ Brand & Surface colors → config/theme.config.ts (HOSPITAL_THEME_COLORS)
 
 Spacing/layout/text    → Tailwind defaults (no custom config needed)
 
-Body font              → app/layout.tsx (className="font-sans antialiased ...")
-                          font-sans = system font stack (Inter/Helvetica/Arial)
+Fonts                  → app/layout.tsx (next/font/google CSS variables on <html>)
+                          → tailwind.config.ts fontFamily:
+                            font-sans    = Instrument Sans (body default)
+                            font-display = Red Hat Display (headings, KPI numbers)
+                            font-mono    = Red Hat Mono (times, counts)
 
 Smooth scroll & motion → app/globals.css (html { scroll-behavior: smooth; },
                           .no-scrollbar, .animate-stat-lr, .animate-stat-row)
@@ -450,6 +459,7 @@ Tenant (app/models/tenant.py)
 **Key content:**
 - Exports `metadata: Metadata` populated via `BRAND_CONFIG` (`formatMetaTitle()`, `description`, `name`, `assets.logo`, `getMetadataIcons()`) and `SITE_URL` (`metadataBase`, canonical `/`, `robots`, `openGraph`, `twitter`).
 - Exports `viewport: Viewport` (`device-width`, `initialScale: 1`, `maximumScale: 5`, `viewportFit: "cover"`).
+- Loads `Instrument_Sans`, `Red_Hat_Display`, and `Red_Hat_Mono` from `next/font/google` (`display: "swap"`) and applies their variables (`--font-instrument-sans`, `--font-red-hat-display`, `--font-red-hat-mono`) on `<html>`; `tailwind.config.ts` maps them to `font-sans`, `font-display`, and `font-mono`.
 - Imports `./globals.css` and wraps `{children}` in `<body className="font-sans antialiased text-slate-900 bg-white">`.
 
 ---
@@ -546,8 +556,9 @@ export default function Home() {
 **Key content:**
 - Loads authenticated session via `getCurrentDoctor()`, subscribes to cross-tab session changes (`subscribeToAuthSessionChanges`) and 403 forced-password events (`subscribeToForbiddenResponses`).
 - Unmounts `<DashboardShell>` completely and dynamically renders `<MandatoryChangePasswordModal />` if `doctor.must_change_password` is `true`.
-- Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`MobileTopBar` on non-overview mobile tabs, `ClinicHeaderBrand` + `ProfileDropdownMenu` + collapsible sidebar + mobile slide-out drawer) and 6 tabs:
-  - `overview`: `OverviewTab` (welcome banner, `Today's Snapshot` KPIs via `MobileCarousel` on mobile / 3-col grid on `md+`, `Today's Appointments`, quick actions)
+- Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`MobileTopBar` on non-overview mobile tabs, full-height `DashboardSidebar` on `md+` (auto-collapsed on tablet portrait), `ProfileDropdownMenu`, mobile slide-out drawer) and its tabs:
+  - Passes `navBadges={{ appointment: todayBookedCount }}` to the shell; the count comes from `getDoctorAppointments({ from: today, to: today, status: "BOOKED", page_size: 1 }).total`, refreshed on tab change and skipped while `must_change_password` is true.
+  - `overview`: `OverviewTab` orchestrator rendering `overview/OverviewKpiGrid`, `OverviewAnalyticsRow`, `OverviewOperationsRow`, and `OverviewTodayAppointments` (see [`DESKTOP_DASHBOARD_REDESIGN.md`](./ui-progress/DESKTOP_DASHBOARD_REDESIGN.md)); staff and inventory metrics are gated by `can_manage_staff` / `hasInventoryAccess`.
   - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
   - `CalendarTab` (`components/dashboard/CalendarTab.tsx`) coordinates `CalendarHeader` (dedicated mobile header with practitioner selector, `MMM d` date pill, unified patient/phone search + status filter dropdown, and `Agenda | Day` segmented switcher; full desktop header on `md+`), `AgendaView` (synced search/status filters, mobile duplicate controls hidden), `DayView` & `WeekView` (responsive compact shift legend pills via `formatCompact12Hour`), `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, mobile bottom sheets, and mobile-only `FloatingActionButton` for quick slot actions. On mobile (`max-width: 767px`), `week` and `month` views automatically normalize to `agenda`.
 - Enforces owner/staff RBAC boundaries (e.g., blocking non-owner staff from `settings` and `android` tabs).
@@ -903,13 +914,14 @@ Components in this directory are **server components by default**, except `Navba
 
 #### [`backend/alembic/versions/`](../backend/alembic/versions/)
 
-**Purpose:** Database migration manifests (`001` through `031`).
+**Purpose:** Database migration manifests (`001` through `033`).
 - `001_initial_foundation.py` – `005_alter_avatar_url_to_text.py`: Core `doctors` and `tenants` tables, auth providers, onboarding/services, `app_icon_url`, and `Text` `avatar_url`.
 - `006_appointment_system_foundation.py` – `009_add_working_hours_to_doctor.py`: Appointment & schedule models, active-slot unique indexes, patient details, and doctor working hours.
 - `010_add_email_verification_and_security.py` – `014_align_doctor_working_hours_closed_days.py`: Email verification tokens, password reset support, `token_version` on doctors, and working-hours closed-day alignment.
 - `015_staff_management.py` – `020_staff_case_insensitive_unique_indexes.py`: `staff_members` roster, staff portal auth (`username`, `token_version`, `must_change_password`), multi-doctor appointments, staff `speciality`, `idempotency_records`, and case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`).
 - `021_add_clinic_settings_to_tenants.py` – `028_add_refresh_tokens.py`: Clinic-centric settings on `tenants`, `ix_appointments_doctor_date_status`, primary-doctor removal (`023`), staff avatar/phone/username updates, architecture cleanup indexes, and rotating `refresh_tokens`.
 - `029_subdomain_workspaces_foundation.py` – `031_rls_cross_tenant_helpers.py`: Subdomain `tenant_domains`, PostgreSQL Row-Level Security (`030`), and RLS cross-tenant helper functions (`031`).
+- `032_inventory_management.py` – `033_inventory_dispatch_and_reversals.py`: Clinic inventory catalogue, batches, transactions, staff `can_access_inventory` flag, FEFO dispatch, and deduction reversals.
 
 ---
 
@@ -1170,8 +1182,11 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) & [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) | Workspace status, slug setup (`lib/slugUtils.ts`), service config, and subdomain launch |
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
-| **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand`, `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, sidebar & mobile drawer |
-| **Dashboard Overview & KPI Snapshot** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) | Welcome banner, `Today's Snapshot` (`MobileCarousel` / 3-col grid), `Today's Appointments`, quick actions |
+| **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand` (mobile), `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, nav item RBAC & mobile drawer |
+| **Desktop Sidebar & Nav Badges** | [`DashboardSidebar.tsx`](../components/dashboard/DashboardSidebar.tsx) | Clinic brand block, `Workspace` nav, `navBadges` pills, collapse toggle, Owner Portal & Sign Out footer |
+| **Dashboard Overview & Analytics** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) & [`overview/*`](../components/dashboard/overview/) | Data fetching (orchestrator), `OverviewKpiGrid`, `OverviewAnalyticsRow` (weekly area chart, donuts), `OverviewOperationsRow`, `OverviewTodayAppointments`, pure helpers in `overviewTypes.ts` |
+| **Inventory & Pharmacy Dispatch** | [`InventoryTab.tsx`](../components/dashboard/inventory/InventoryTab.tsx) & [`inventory/*`](../components/dashboard/inventory/) | `DispatchItemsTable` (FEFO dispatch), owner-only `StockIntakeTab`, `InventoryHistoryTab` (reversals), `InventoryItemDrawer` |
+| **Fonts (sans / display / mono)** | [`app/layout.tsx`](../app/layout.tsx) & [`tailwind.config.ts`](../tailwind.config.ts) | `next/font/google` loaders and `fontFamily` mapping |
 | **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | `StaffDirectory` (`hidden sm:grid` desktop header), `StaffMobileDirectory`, `StaffMemberForm`, `StaffResetCodeCard`, and `PortalLoginAccessCard` |
 | **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
@@ -1197,7 +1212,8 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Android APK build API endpoints** | [`backend/app/api/routes/app_build.py`](../backend/app/api/routes/app_build.py) | Preview, icon upload, build trigger, status poll, log fetch, download routes |
 | **APK compilation & template injection logic** | [`backend/app/services/app_build_service.py`](../backend/app/services/app_build_service.py) | `prepare_project_workspace`, `run_gradle_build`, `trigger_app_build` |
 | **Public tenant & patient API endpoints** | [`backend/app/api/routes/public.py`](../backend/app/api/routes/public.py) | `get_public_tenant`, `list_public_practitioners`, `get_public_available_slots`, `book_appointment`, `upload_report`, `order_medicine` |
-| **Database Migrations** | [`backend/alembic/versions/`](../backend/alembic/versions/) | Add new migration version scripts (`001`–`031`+) |
+| **Inventory & FEFO dispatch API** | [`backend/app/api/routes/inventory.py`](../backend/app/api/routes/inventory.py) & [`inventory_service.py`](../backend/app/services/inventory_service.py) | Catalogue, batches, atomic multi-item FEFO dispatch, reversals, and RBAC (`models/inventory.py`) |
+| **Database Migrations** | [`backend/alembic/versions/`](../backend/alembic/versions/) | Add new migration version scripts (`001`–`033`+) |
 | **Automated backend tests** | [`backend/tests/`](../backend/tests/) | `test_auth.py`, `test_profile_and_public.py`, `test_staff*.py`, `test_schedule.py`, `test_rls_*.py` |
 
 ### Android Template
@@ -1250,7 +1266,7 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 | Feature Phase | Status | Where Implemented / Extended |
 | :--- | :--- | :--- |
 | **Foundation, Brand SSOT & Landing (Phase 1)** | **Complete** | `config/brand.config.ts`, `config/theme.config.ts`, `components/landing/*` (`MobileCarousel`) |
-| **Backend & DB Foundation (Phase 2)** | **Complete** | FastAPI, PostgreSQL, SQLAlchemy 2.x, Alembic (`001`–`031`), `Doctor` + `Tenant` models |
+| **Backend & DB Foundation (Phase 2)** | **Complete** | FastAPI, PostgreSQL, SQLAlchemy 2.x, Alembic (`001`–`033`), `Doctor` + `Tenant` models |
 | **Auth, Email Verification & Reset (Phase 3)** | **Complete** | Email/Password & Google auth, PBKDF2 hashing, JWT + refresh tokens, `/verify-email`, `/auth/*` |
 | **Doctor Onboarding & Live Profile Sync (Phase 4)** | **Complete** | 3-step wizard (`/onboarding`), photo/logo upload, 4-service toggles, `/dashboard` live sync |
 | **Patient-Facing Webpage Architecture (Phase 5)** | **Complete** | Sticky tabs, Practice Home, dedicated service views, public API endpoints with toggle enforcement |
@@ -1259,6 +1275,7 @@ These are implicit contracts between files. Breaking them causes silent visual, 
 | **Staff Management & RBAC (Phase 8)** | **Complete** | `staff.py`, `staff_service.py`, `name@clinic.domain` User IDs, `is_doctor_role`, `/staff/reset-password` |
 | **Appointments, Schedules & Calendar (Phase 9)** | **Complete** | `appointment.py`, `schedule.py`, `calendar.py`, partial unique slot indexes, row locks |
 | **Legal & Production Hardening (Phase 10)** | **Complete** | `/privacy`, `/terms`, PostgreSQL RLS (`030`/`031`), moving-window rate limits, DR/cutover runbooks |
+| **Inventory & Pharmacy Dispatch (Phase 11)** | **Complete** | `InventoryTab`, `Dispatch` / `Stock Intake` / `History`, FEFO dispatch, reversals (`032`–`033`) |
 | **Payment Gateway & EHR (Upcoming)** | Planned | Stripe / Razorpay checkout for appointment fees and medicine orders; clinical EHR records |
 
 ---
@@ -1298,6 +1315,8 @@ For deep-dive technical specifications and design systems, refer to the followin
 - **[Staff Management Architecture](./feature/staff%20management/STAFF_MANAGEMENT_ARCHITECTURE.md)**: Workforce roster directory, dual-portal authentication, domain-qualified User IDs, case-insensitive identity uniqueness, `token_version` session invalidation, and role-isolated access control.
 - **[Clinic Subdomains PRD](./feature/subdomain/PRD_CLINIC_SUBDOMAINS.md)**: Multi-tenant subdomain routing, `middleware.ts` host resolution, Owner Portal (`/portal`), and cross-domain handoff.
 - **[DashboardShell Refactoring Guide](./ui-progress/DASHBOARDSHELL_REFACTOR.md)**: Historical transition and verification suite for the desktop sidebar and mobile shell.
+- **[Desktop Dashboard Redesign](./ui-progress/DESKTOP_DASHBOARD_REDESIGN.md)**: Full-height `DashboardSidebar`, appointments nav badge, analytics-driven `OverviewTab` split into `overview/*` subcomponents, and the Instrument Sans / Red Hat typography system.
+- **[Inventory & Pharmacy Dispatch Plan](./features/make-implementation-plan-to-implemen/00_execution_plan.md)**: Deduction-first `Dispatch` workspace, owner-only `Stock Intake`, `History` ledger, atomic multi-item FEFO dispatch, and deduction reversals.
 - **[Appointment System Specification](./feature/appointment/APPOINTMENT_SYSTEM.md)**: Complete guide to calendar slot calculations, status transitions, demographics generation, and clinic scheduling.
 - **[Menu & Settings UI Architecture](./ui-progress/menu-ui.md)**: Dashboard navigation menu, mobile drawer split, and owner-only clinic Settings tab (`SettingsTab`, `ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, buffered logo upload).
 - **[Production Deployment & DR Cutover Runbook](./production/dr_and_cutover_runbook.md)**: Neon PostgreSQL RLS provisioning (`app_user`), migration cutover, and disaster recovery procedures.

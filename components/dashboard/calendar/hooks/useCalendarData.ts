@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { CalendarEvent, getDoctorCalendar } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { CalendarViewMode, WeekDayItem, MiniCalDayItem } from "../types";
@@ -23,6 +23,9 @@ export function useCalendarData() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [practitionerFilter, setPractitionerFilter] = useState<string | null>(null);
 
+  const fetchSeqRef = useRef(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Mini Calendar Month Navigation initialized to current month
   const [miniCalMonth, setMiniCalMonth] = useState<Date>(() => {
     const now = new Date();
@@ -30,8 +33,22 @@ export function useCalendarData() {
   });
 
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   // Jump immediately to today's real date, centering week and mini-calendar
@@ -71,11 +88,13 @@ export function useCalendarData() {
     return generateMiniCalDays(miniCalMonth, selectedDate, getEventsForDate);
   }, [miniCalMonth, selectedDate, getEventsForDate]);
 
-  // Fetch live operational calendar from backend API
+  // Fetch live operational calendar from backend API with sequence guard against stale responses
   const fetchCalendar = useCallback(async (startIso: string, endIso: string) => {
+    const seq = ++fetchSeqRef.current;
     try {
       setLoading(true);
       const res = await getDoctorCalendar(startIso, endIso, practitionerFilter);
+      if (seq !== fetchSeqRef.current) return;
       const map: Record<string, CalendarEvent[]> = {};
       let totalEvents = 0;
       res.dates?.forEach((d) => {
@@ -91,21 +110,44 @@ export function useCalendarData() {
         practitionerFilter,
       });
     } catch (err: unknown) {
+      if (seq !== fetchSeqRef.current) return;
       logger.warn("Calendar", "Backend calendar fetch notice, defaulting to empty calendar view", {
         error: err instanceof Error ? err.message : String(err),
       });
+      showToast("Unable to load calendar events. Please try again.");
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [practitionerFilter]);
+  }, [practitionerFilter, showToast]);
+
+  const activeDateRange = useMemo(() => {
+    if (viewMode === "month") {
+      const monthStart = new Date(miniCalMonth.getFullYear(), miniCalMonth.getMonth(), 1);
+      const monthEnd = new Date(miniCalMonth.getFullYear(), miniCalMonth.getMonth() + 1, 0);
+      return {
+        start: formatDateToYYYYMMDD(monthStart),
+        end: formatDateToYYYYMMDD(monthEnd),
+      };
+    }
+    if (currentWeekDays.length > 0) {
+      return {
+        start: currentWeekDays[0].dateStr,
+        end: currentWeekDays[currentWeekDays.length - 1].dateStr,
+      };
+    }
+    return null;
+  }, [viewMode, miniCalMonth, currentWeekDays]);
+
+  const activeStart = activeDateRange?.start;
+  const activeEnd = activeDateRange?.end;
 
   useEffect(() => {
-    if (currentWeekDays.length > 0) {
-      const start = currentWeekDays[0].dateStr;
-      const end = currentWeekDays[6].dateStr;
-      fetchCalendar(start, end);
+    if (activeStart && activeEnd) {
+      fetchCalendar(activeStart, activeEnd);
     }
-  }, [currentWeekDays, fetchCalendar]);
+  }, [activeStart, activeEnd, fetchCalendar]);
 
   // Navigate week
   const handlePrevWeek = useCallback(() => {
@@ -157,10 +199,10 @@ export function useCalendarData() {
   }, []);
 
   const refreshCurrentWeek = useCallback(() => {
-    if (currentWeekDays.length > 0) {
-      fetchCalendar(currentWeekDays[0].dateStr, currentWeekDays[6].dateStr);
+    if (activeDateRange) {
+      fetchCalendar(activeDateRange.start, activeDateRange.end);
     }
-  }, [currentWeekDays, fetchCalendar]);
+  }, [activeDateRange, fetchCalendar]);
 
   return {
     selectedDate,

@@ -14,7 +14,7 @@
     "test:public-isr": "node scripts/test_public_isr_revalidation.mjs",
     "test:api-resilience": "node scripts/test_api_fetch_resilience.mjs",
     "test:session-sync": "node scripts/test_cross_tab_session_sync.mjs",
-    "test:dashboard": "node scripts/tests/dashboard/test_dashboard_header.mjs",
+    "test:dashboard": "node scripts/tests/dashboard/test_dashboard_header.mjs && node scripts/tests/dashboard/test_overview_edge_cases.mjs",
     "test:onboarding": "node scripts/tests/onboarding/test_onboarding_hardening.mjs",
     "test:calendar": "node scripts/tests/calendar/test_calendar_utils.mjs",
     "test:calendar:sidebar": "node scripts/tests/calendar/test_calendar_sidebar_theme.mjs",

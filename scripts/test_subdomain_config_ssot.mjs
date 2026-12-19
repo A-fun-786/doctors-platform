@@ -451,7 +451,13 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/portal/PortalAccountTab.tsx",
   "components/portal/portalConfig.ts",
   "components/dashboard/DashboardShell.tsx",
+  "components/dashboard/DashboardSidebar.tsx",
   "components/dashboard/OverviewTab.tsx",
+  "components/dashboard/overview/overviewTypes.ts",
+  "components/dashboard/overview/OverviewKpiGrid.tsx",
+  "components/dashboard/overview/OverviewAnalyticsRow.tsx",
+  "components/dashboard/overview/OverviewOperationsRow.tsx",
+  "components/dashboard/overview/OverviewTodayAppointments.tsx",
   "components/dashboard/PortalLoginAccessCard.tsx",
   "components/dashboard/StaffTab.tsx",
   "components/dashboard/StaffDirectory.tsx",
@@ -514,6 +520,11 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/portal/PortalAccountTab.tsx",
   "components/portal/portalConfig.ts",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/overview/overviewTypes.ts",
+  "components/dashboard/overview/OverviewKpiGrid.tsx",
+  "components/dashboard/overview/OverviewAnalyticsRow.tsx",
+  "components/dashboard/overview/OverviewOperationsRow.tsx",
+  "components/dashboard/overview/OverviewTodayAppointments.tsx",
   "components/dashboard/inventory/inventoryConstants.ts",
   "components/dashboard/inventory/inventoryDispatchUtils.ts",
   "components/dashboard/inventory/DispatchItemsTable.tsx",
@@ -580,7 +591,12 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
   const shellBlocks = [
     extractBlock(shellSrc, "{!isStaff && onOpenPortal && (", "      )}", "DashboardShell dropdown Owner Portal"),
     extractBlock(shellSrc, "{!isStaff && (", "                </button>\n              )}", "DashboardShell mobile drawer Owner Portal"),
-    extractBlock(shellSrc, "{!isStaff && (\n              <button", "              </button>\n            )}", "DashboardShell desktop sidebar Owner Portal"),
+    extractBlock(
+      fs.readFileSync(path.join(root, "components/dashboard/DashboardSidebar.tsx"), "utf8"),
+      "{showOwnerPortal && (",
+      "          </button>\n        )}",
+      "DashboardSidebar desktop sidebar Owner Portal"
+    ),
   ];
   for (const block of shellBlocks) {
     assert.ok(!HARDCODED_PALETTE_RE.test(block), `DashboardShell Portal block has hardcoded palette class:\n${block}`);
@@ -589,12 +605,15 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
     assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Portal block must use focus-visible:ring-brand-500");
   }
 
-  // 3. Targeted booking URL block in OverviewTab.tsx
+  // 3. OverviewTab.tsx (welcome/booking banner removed in desktop redesign) stays on-palette
   const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
-  const bookingUrlBlock = extractBlock(overviewSrc, "{bookingUrl && (", "          )}", "OverviewTab booking URL banner");
-  assert.ok(!HARDCODED_PALETTE_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has hardcoded palette class");
-  assert.ok(!HARDCODED_HEX_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has raw hex color");
-  assert.ok(bookingUrlBlock.includes("text-brand-600"), "OverviewTab booking URL copy checkmark must use text-brand-600");
+  assert.ok(!HARDCODED_PALETTE_RE.test(overviewSrc), "OverviewTab has hardcoded palette class");
+  assert.ok(!HARDCODED_HEX_RE.test(overviewSrc), "OverviewTab has raw hex color");
+  const sidebarSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
+  assert.ok(
+    sidebarSrc.includes("buildClinicSubdomainUrl(clinicSlug"),
+    "DashboardShell must derive the sidebar clinic host via buildClinicSubdomainUrl"
+  );
 
   // 4. StaffResetPasswordForm.tsx subdomain additions
   const staffResetSrc = fs.readFileSync(path.join(root, "components/auth/StaffResetPasswordForm.tsx"), "utf8");

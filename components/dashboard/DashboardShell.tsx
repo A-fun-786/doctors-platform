@@ -8,8 +8,6 @@ import {
   LogOut,
   Menu,
   X,
-  PanelLeftClose,
-  PanelLeftOpen,
   ChevronDown,
   ChevronRight,
   Activity,
@@ -31,6 +29,7 @@ import {
   hasInventoryAccess,
 } from "@/lib/api";
 import UserAvatar from "./UserAvatar";
+import DashboardSidebar from "./DashboardSidebar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 
@@ -118,6 +117,8 @@ interface DashboardShellProps {
   onLogout: () => void;
   onOpenDiagnostics?: () => void;
   enableAndroidBuild: boolean;
+  /** Optional per-tab counters rendered as pills in the desktop sidebar. */
+  navBadges?: Partial<Record<DashboardTabId, number>>;
   children: React.ReactNode;
 }
 
@@ -340,11 +341,20 @@ export default function DashboardShell({
   onLogout,
   onOpenDiagnostics,
   enableAndroidBuild,
+  navBadges,
   children,
 }: DashboardShellProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  // Default to compact icon-rail sidebar on Tablet Portrait (768px–1023px)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.innerWidth >= 768 && window.innerWidth < 1024) {
+      setIsSidebarCollapsed(true);
+    }
+  }, []);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
 
@@ -481,7 +491,29 @@ export default function DashboardShell({
   };
 
   return (
-    <div className="h-screen w-full bg-slate-50 flex flex-col text-slate-900 selection:bg-brand-100 selection:text-brand-900 overflow-hidden overscroll-none">
+    <div className="h-screen w-full bg-hospital-surface flex text-hospital-textMain selection:bg-brand-100 selection:text-brand-900 overflow-hidden overscroll-none">
+      {/* =========================================================================
+          DESKTOP / TABLET SIDEBAR (>= md)
+          Full-height workspace rail: clinic brand, navigation, portal & sign out
+          ========================================================================= */}
+      <DashboardSidebar
+        navItems={desktopNavItems}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        navBadges={navBadges}
+        collapsed={isSidebarCollapsed}
+        onToggleCollapsed={() => setIsSidebarCollapsed((prev) => !prev)}
+        clinicLogo={clinicLogo}
+        clinicName={clinicName}
+        clinicDisplayHost={clinicDisplayHost}
+        onLogoError={handleClinicLogoError}
+        showOwnerPortal={!isStaff}
+        openingPortal={openingPortal}
+        onOpenPortal={() => void handleOpenOwnerPortal()}
+        onLogout={onLogout}
+      />
+
+      <div className="flex-1 min-w-0 h-full flex flex-col">
       {/* =========================================================================
           MOBILE TOP BAR (< md)
           Fixed full-width header with backdrop blur
@@ -581,27 +613,20 @@ export default function DashboardShell({
 
       {/* =========================================================================
           DESKTOP TOP BAR (>= md)
-          Fixed full-width header with backdrop blur
+          Fixed full-width header with frosted glassmorphism
           ========================================================================= */}
-      <header className="hidden md:block fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
-        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <ClinicHeaderBrand
-              clinicLogo={clinicLogo}
-              clinicName={clinicName}
-              onClick={() => onTabChange("overview")}
-            />
-          </div>
+      <header className="hidden md:block shrink-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-hospital-border">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-end gap-4">
 
           {/* Profile Avatar Pill & Dropdown Popover */}
           <div className="relative shrink-0" ref={profileMenuRef}>
             <button
               type="button"
               onClick={() => setIsProfileMenuOpen((prev) => !prev)}
-              className={`flex items-center gap-3 p-1.5 pr-3.5 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-xs group cursor-pointer ${
+              className={`flex items-center gap-2.5 p-1 pr-3 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs group cursor-pointer ${
                 isProfileMenuOpen
-                  ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
-                  : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
+                  ? "bg-white border border-brand-500 ring-2 ring-brand-500/20"
+                  : "bg-white hover:bg-slate-50 border border-hospital-border"
               }`}
               aria-expanded={isProfileMenuOpen}
               aria-haspopup="true"
@@ -615,7 +640,7 @@ export default function DashboardShell({
                   initials={initials}
                   sizeClass="w-8 h-8"
                   textSizeClass="text-xs"
-                  className="border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs transition-all"
+                  className="border border-brand-200"
                 />
                 <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
               </div>
@@ -853,94 +878,7 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
-        {/* =========================================================================
-            DESKTOP / TABLET SIDEBAR (>= md)
-            Persistent, collapsible (compact icon-rail or full width) navigation panel
-            ========================================================================= */}
-        <aside
-          className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
-            isSidebarCollapsed ? "w-20" : "w-60"
-          }`}
-        >
-          {/* Collapse Toggle Card */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-3.5 py-2.5 flex items-center justify-between shrink-0">
-            {!isSidebarCollapsed && (
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Menu
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-              className={`p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                isSidebarCollapsed ? "mx-auto" : ""
-              }`}
-              title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {isSidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          {/* Desktop Nav Items */}
-          <nav
-            aria-label="Main Navigation"
-            className="bg-white rounded-2xl border border-slate-200 shadow-xs p-2 flex flex-col gap-1.5"
-          >
-            {desktopNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onTabChange(item.id)}
-                  title={item.label}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 ${
-                    isSidebarCollapsed
-                      ? "justify-center p-3"
-                      : "gap-3 px-3.5 py-2.5"
-                  } ${
-                    isActive
-                      ? "bg-brand-50 text-brand-800 font-bold shadow-2xs border-l-4 border-brand-600"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-brand-600" : "text-slate-400"}`} aria-hidden="true" />
-                  {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-            {!isStaff && (
-              <button
-                type="button"
-                onClick={() => void handleOpenOwnerPortal()}
-                disabled={openingPortal}
-                title="Owner Portal"
-                className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-brand-700 hover:text-brand-800 hover:bg-brand-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer ${
-                  isSidebarCollapsed
-                    ? "justify-center p-3"
-                    : "justify-between px-3.5 py-2.5"
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <BarChart3 className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
-                  {!isSidebarCollapsed && <span className="truncate">Owner Portal</span>}
-                </span>
-                {!isSidebarCollapsed && (
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0 text-brand-500" aria-hidden="true" />
-                )}
-              </button>
-            )}
-          </nav>
-        </aside>
-
+      <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* =========================================================================
             DYNAMIC CONTENT VIEWPORT
             Independent scroll container with overscroll containment.
@@ -951,10 +889,11 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-[72px] md:pt-20 pr-1 pb-8"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain auto-hide-scrollbar px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8"
         >
           {children}
         </main>
+      </div>
       </div>
     </div>
   );

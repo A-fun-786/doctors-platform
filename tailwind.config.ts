@@ -10,6 +10,11 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["var(--font-instrument-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        display: ["var(--font-red-hat-display)", "var(--font-instrument-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        mono: ["var(--font-red-hat-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
       colors: {
         brand: HOSPITAL_THEME_COLORS.brand,
         hospital: {

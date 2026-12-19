@@ -23,6 +23,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 | [`docs/feature/staff management/`](./feature/staff%20management/) | Staff roster architecture, domain-qualified User IDs, RBAC, and authentication (`STAFF_MANAGEMENT_ARCHITECTURE.md`). |
 | [`docs/feature/subdomain/`](./feature/subdomain/) | Multi-tenant clinic subdomain routing and workspace PRD (`PRD_CLINIC_SUBDOMAINS.md`, `clinic_subdomains_progress.md`). |
 | [`docs/feature/email/`](./feature/email/) | Email registration, verification tokens, and password reset flows. |
+| [`docs/features/use-this-plan-users-mdaffanahmed-gem/`](./features/use-this-plan-users-mdaffanahmed-gem/) & [`docs/features/make-implementation-plan-to-implemen/`](./features/make-implementation-plan-to-implemen/) | Clinic inventory module: catalogue, batches & staff inventory flag, then deduction-first pharmacy Dispatch / owner-only Stock Intake / History workspace with FEFO dispatch and reversals. |
 | [`docs/features/`](./features/) | Feature execution plans, QA logs, and implementation summaries (e.g., `p0-3-startup-migration-vs-neon-rls-r`, `p0-4-missing-privacy-policy-terms-of`, `p1-high-priority-launch-risks`). |
 
 ---
@@ -31,9 +32,9 @@ This directory contains the architecture guides, feature specifications, UI prog
 
 | Directory | Scope |
 | :--- | :--- |
-| [`docs/ui-progress/`](./ui-progress/) | Landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), responsive UI transformation (`RESPONSIVE_UI_TRANSFORMATION.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme plan, and responsive QA. |
+| [`docs/ui-progress/`](./ui-progress/) | Desktop dashboard redesign — full-height sidebar, analytics Overview & typography (`DESKTOP_DASHBOARD_REDESIGN.md`), landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), responsive UI transformation (`RESPONSIVE_UI_TRANSFORMATION.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme plan, and responsive QA. |
 | [`docs/refactor/`](./refactor/) | Refactoring implementation plan and progress logs. |
-| [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`). |
+| [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`, `inventory/ADD_ITEM_CATALOGUE_SEARCH_FLINCH.md`). |
 
 ---
 

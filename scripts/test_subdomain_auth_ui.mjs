@@ -698,7 +698,8 @@ check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes Owner
   const resetCardSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffResetCodeCard.tsx"), "utf8");
   const shellSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
 
-  assert.ok(overviewSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
+  assert.ok(shellSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
+  assert.ok(!overviewSrc.includes("https://"), "OverviewTab must not hardcode absolute URLs");
   assert.ok(staffTabSrc.includes("buildClinicSubdomainUrl(doctor.tenant.slug"));
   assert.ok(resetCardSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
   assert.ok(shellSrc.includes('createAuthHandoff("owner_portal")'));

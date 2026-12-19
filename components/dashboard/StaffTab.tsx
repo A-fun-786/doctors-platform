@@ -93,6 +93,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null);
   const [editModeEnteredAt, setEditModeEnteredAt] = useState<number>(0);
   const [editCustomRole, setEditCustomRole] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const startEditingStaff = (staff: StaffMember) => {
     setSuccessMsg(null);
@@ -250,6 +251,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   // Handle Add Staff
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const effectiveRole = staffForm.role === "Other" ? staffForm.custom_role.trim() : staffForm.role;
     if (!effectiveRole) {
       setErrorMsg("Please enter a custom role / designation.");
@@ -277,6 +279,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     try {
+      setSubmitting(true);
       const paise = parseSalaryRupeesToPaise(staffForm.base_salary_rupees);
       const created = await createStaffMember({
         full_name: staffForm.full_name,
@@ -325,13 +328,15 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to add staff member.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   // Handle Update Staff
   const handleUpdateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingStaff) return;
+    if (submitting || !editingStaff) return;
     if (Date.now() - editModeEnteredAt < 500) {
       // Discard accidental click-through / double-click when entering edit mode
       return;
@@ -378,6 +383,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
 
     try {
+      setSubmitting(true);
       const updated = await updateStaffMember(editingStaff.id, {
         full_name: editingStaff.full_name,
         username: editingStaff.username ? editingStaff.username.trim() : undefined,
@@ -406,13 +412,17 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update staff member.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   // Handle Delete Staff
   const handleDeleteStaff = async (staffId: string, name: string) => {
+    if (submitting) return;
     if (!window.confirm(`Are you sure you want to remove ${name} from clinic roster?`)) return;
     try {
+      setSubmitting(true);
       await deleteStaffMember(staffId);
       setStaffList((prev) => prev.filter((s) => s.id !== staffId));
       if (selectedStaff?.id === staffId) {
@@ -422,6 +432,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       loadData();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to remove staff member.");
+    } finally {
+      setSubmitting(false);
     }
   };
 

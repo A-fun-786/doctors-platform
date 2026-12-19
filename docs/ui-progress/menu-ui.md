@@ -4,22 +4,28 @@
 This document summarizes the dashboard navigation menu and Settings tab UI structure.
 
 ## Navigation Menu (`components/dashboard/DashboardShell.tsx`)
-The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
+The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "inventory" | "staff" | "settings" | "profile" | "android"`):
 
-- **Clinic Workspace Header (`ClinicHeaderBrand`):**
-  - Mobile top bar and desktop top bar render `<ClinicHeaderBrand />` displaying the clinic logo (`clinicLogo` with `DEFAULT_CLINIC_LOGO` fallback and `handleClinicLogoError`) and `clinicName`. Clicking the header brand navigates directly to `overview`.
-- **Desktop Sidebar (`desktopNavItems`):**
+- **Clinic Workspace Identity:**
+  - **Mobile:** the top bar renders `<ClinicHeaderBrand />` displaying the clinic logo (`clinicLogo` with `DEFAULT_CLINIC_LOGO` fallback and `handleClinicLogoError`) and `clinicName`.
+  - **Desktop (`md+`):** the brand block at the top of [`DashboardSidebar`](../../components/dashboard/DashboardSidebar.tsx) shows the logo, `clinicName`, and the clinic subdomain host (`clinicDisplayHost`, derived from `buildClinicSubdomainUrl`). The desktop top bar now contains only the avatar/profile trigger.
+  - Clicking either brand navigates directly to `overview`.
+- **Desktop Sidebar (`DashboardSidebar` fed by `desktopNavItems`):**
+  - Full-height rail (`w-64`, collapsible to a `w-20` icon rail; collapsed by default on tablet portrait 768–1023px) with a `Workspace` label + collapse toggle, nav list, and footer (`Owner Portal` for owners, rose `Sign Out`).
+  - Optional `navBadges` pills — `Appointments` shows today's confirmed (`BOOKED`) visit count supplied by `app/dashboard/page.tsx`.
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
+  - `Inventory` (`inventory`) — shown when `hasInventoryAccess(doctor)`
   - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
   - `Settings` (`settings`) — shown for clinic owners (`!isStaff`); `app/dashboard/page.tsx` also blocks staff from switching to or rendering `settings`
   - `Android App` (`android`) — shown when `enableAndroidBuild && !isStaff`
 - **Mobile Slide-Out Drawer (`navItems`):**
-  - Replaces a persistent mobile bottom bar so `<main>` keeps full vertical height (`pt-[72px] md:pt-20 pr-1 pb-8`) on narrow viewports.
+  - Replaces a persistent mobile bottom bar so `<main>` keeps full vertical height (`px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8`) on narrow viewports.
   - Renders a compact `MENU` header bar with close (`X`) button, followed by a clinic & doctor identity block featuring the rounded-square clinic logo (`bg-brand-700` for `DEFAULT_CLINIC_LOGO`, bordered card for custom logos) with active dot, `clinicName`, and `formattedDoctorName` (clicking navigates to `profile`), an external clinic subdomain link pill (`buildClinicSubdomainUrl`), and a role badge (`Clinic Admin` or staff role) alongside practice status (`Practice Active` / `Setup Pending` / `Practice Suspended`).
   - Includes all `desktopNavItems` (with `bg-brand-50 text-brand-700` active pill styling), `Android App` (`android`) when `enableAndroidBuild && !isStaff`, an `Owner Portal` action for clinic owners, and a rose-bordered `Sign Out` button (`border-rose-200`).
-- **Overview Snapshot (`components/dashboard/OverviewTab.tsx`):**
-  - Displays a simplified `bg-brand-700` welcome banner, a **Today's Snapshot** KPI section (`<MobileCarousel snapAlign="start" />` on `< md`, 3-column grid on `md+`), **Today's Appointments**, and Quick Actions.
+- **Overview (`components/dashboard/OverviewTab.tsx` + `components/dashboard/overview/*`):**
+  - `OverviewTab` is a data orchestrator; it renders `OverviewKpiGrid` (**Today's Snapshot**: Appointments Today, Staff On Duty *or* Upcoming Booked, Inventory Stock when permitted, Completion Rate), `OverviewAnalyticsRow` (weekly volume area chart, consultation mix & inventory health donuts), `OverviewOperationsRow` (staff shift/doctor load and inventory alerts), and `OverviewTodayAppointments`.
+  - The former welcome banner, booking-URL copy pill, mobile KPI carousel, and Quick Actions were removed. See [`DESKTOP_DASHBOARD_REDESIGN.md`](./DESKTOP_DASHBOARD_REDESIGN.md).
 - **Profile Dropdown Menu (`ProfileDropdownMenu`):**
   - Uses `resolveProfileIdentity` (`components/dashboard/profileIdentity.ts`) and `<UserAvatar />` (`components/dashboard/UserAvatar.tsx`) to separate personal identity from clinic workspace branding:
     - **Active Clinic Context Header:** Displays `clinicLogo` and `clinicName`.

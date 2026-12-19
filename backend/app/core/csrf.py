@@ -2,7 +2,7 @@
 from urllib.parse import urlparse
 from fastapi import HTTPException, Request, status
 
-from app.core.config import get_settings
+from app.core.config import get_settings, is_local_hostname
 from app.core.host_context import classify_hostname, secrets_match
 
 
@@ -47,8 +47,7 @@ def validate_cookie_csrf(request: Request) -> None:
     if proxy_trusted and raw_tenant_host:
         kind, norm_host, _ = classify_hostname(raw_tenant_host, cfg)
         if kind in {"apex", "subdomain"} and norm_host:
-            is_local = norm_host.startswith(("localhost", "127.0.0.1")) or ".localhost" in norm_host
-            scheme = "http" if (is_local and not cfg.is_cookie_secure) else "https"
+            scheme = "http" if (is_local_hostname(norm_host) and not cfg.is_cookie_secure) else "https"
             allowed_origins.add(f"{scheme}://{norm_host}")
 
     has_custom_header = bool(

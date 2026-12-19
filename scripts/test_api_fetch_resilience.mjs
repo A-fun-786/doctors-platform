@@ -616,6 +616,40 @@ async function runTests() {
         globalThis.CustomEvent = prevCustomEvent;
       }
     });
+
+    await testCase("200 OK with empty response body returns undefined safely", async () => {
+      globalThis.fetch = async () => new Response("", { status: 200 });
+      const res = await api.apiFetch("/api/v1/health", { method: "GET" });
+      assert.equal(res, undefined);
+    });
+
+    await testCase("HandoffRedeemView uses handoffPromiseRef for StrictMode safety", async () => {
+      const src = fs.readFileSync(path.join(root, "components/auth/HandoffRedeemView.tsx"), "utf8");
+      assert.ok(src.includes("handoffPromiseRef"), "HandoffRedeemView must use handoffPromiseRef");
+      assert.ok(!src.includes("startedRef"), "HandoffRedeemView must not use StrictMode-breaking startedRef");
+    });
+
+    await testCase("useCalendarData guards stale fetches and fetches month range in month view", async () => {
+      const src = fs.readFileSync(
+        path.join(root, "components/dashboard/calendar/hooks/useCalendarData.ts"),
+        "utf8"
+      );
+      assert.ok(src.includes("fetchSeqRef"), "useCalendarData must guard out-of-order responses with fetchSeqRef");
+      assert.ok(src.includes('viewMode === "month"'), "useCalendarData must fetch full month range in month view");
+      assert.ok(src.includes("toastTimerRef"), "useCalendarData must clean up toast timers");
+    });
+
+    await testCase("Dashboard page guards ?tab=staff when can_manage_staff is false", async () => {
+      const src = fs.readFileSync(path.join(root, "app/dashboard/page.tsx"), "utf8");
+      assert.ok(
+        src.includes('activeTab === "staff" && doctor.can_manage_staff === false'),
+        "Dashboard page must redirect unauthorized ?tab=staff"
+      );
+      assert.ok(
+        src.includes('activeTab === "staff" && doctor.can_manage_staff !== false'),
+        "Dashboard page must not mount StaffTab when can_manage_staff is false"
+      );
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }
