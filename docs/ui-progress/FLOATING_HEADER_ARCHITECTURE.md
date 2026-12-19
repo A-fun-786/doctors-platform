@@ -1,12 +1,15 @@
 # Header Navigation, Scroll Isolation & Profile Menu Architecture
 
-**Document Version:** 2.0.0  
+**Document Version:** 3.0.0  
 **Target Files:**
 - `components/dashboard/DashboardShell.tsx` (Doctor Dashboard Shell & Header)
+- `components/dashboard/DashboardSidebar.tsx` (Full-Height Desktop Sidebar)
 - `components/landing/Navbar.tsx` (Public Landing Page Navigation)
-- `components/dashboard/OverviewTab.tsx` (Dashboard Overview Quick Actions)
 - `app/globals.css` (Root Scroll Engine, Overscroll Locks & Auto-Hiding Scrollbar)
-**Date:** November 2026  
+**Date:** November 2026 (v3.0.0 desktop sidebar update: December 2026)  
+
+> [!NOTE]
+> **v3.0.0 (December 2026):** The desktop shell moved to a two-column layout with a full-height [`DashboardSidebar`](../../components/dashboard/DashboardSidebar.tsx) and an in-flow (non-fixed) desktop top bar. Sections 2, 3.1, 3.2, 3.4, 3.5 and 4 reflect the new layout. See [`DESKTOP_DASHBOARD_REDESIGN.md`](./DESKTOP_DASHBOARD_REDESIGN.md) for the full change log.
 **Status:** Implemented, Production-Verified & Fully Documented  
 
 ---
@@ -18,7 +21,7 @@ This architecture provides a unified, production-grade navigation and viewport s
 1. **Edge-to-Edge Glassmorphic Transparent Sticky Headers**: Consistent, modern, edge-to-edge frosted headers on both public marketing pages and authenticated doctor dashboards.
 2. **Strict Viewport Scroll Isolation**: Complete elimination of rubber-banding, bouncing, and layout jitter on macOS trackpads and mobile Safari when reaching scroll boundaries.
 3. **Auto-Hiding Scrollbars with Zero Re-Renders**: Sleek, non-intrusive scrollbars that remain completely invisible at rest and smoothly fade in only while scrolling.
-4. **Content-Hugging Modular Sidebar**: A compact sidebar that hugs its active modules rather than stretching empty blank space to the bottom of the screen.
+4. **Full-Height Workspace Sidebar**: A full-height rail housing clinic branding, navigation (with count badges), Owner Portal and Sign Out (superseding the v2 content-hugging card sidebar).
 5. **Integrated Profile Avatar Popover**: Removal of isolated logout buttons in favor of an intuitive, high-contrast avatar dropdown that cleanly distinguishes read-only doctor identity from clickable actions (**Admin Profile** and **Sign Out**).
 
 ---
@@ -26,31 +29,21 @@ This architecture provides a unified, production-grade navigation and viewport s
 ## 2. Architecture Diagram
 
 ```
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ WINDOW ROOT (h-screen w-full overflow-hidden overscroll-none)                           │
-│ ┌────────────────────────────────────────────────────────────────────────────────────┐ │
-│ │ FIXED HEADER (top-0 left-0 right-0 z-40 h-14 md:h-16 bg-white/80 backdrop-blur-md)  │ │
-│ │  [BrandLogo]                                 [Doctor Avatar Trigger + Dropdown]    │ │
-│ └────────────────────────────────────────────────────────────────────────────────────┘ │
-│                                                                                        │
-│ ┌────────────────────────────────────────────────────────────────────────────────────┐ │
-│ │ WORKSPACE CONTAINER (w-full flex-1 min-h-0 flex gap-6 overflow-hidden)               │ │
-│ │                                                                                    │ │
-│ │  ┌─────────────────────┐  ┌─────────────────────────────────────────────────────┐  │ │
-│ │  │ SIDEBAR (<aside>)   │  │ MAIN VIEWPORT (<main>)                              │  │ │
-│ │  │ pt-20 pb-6          │  │ pt-18 md:pt-20 pb-24 md:pb-8 pr-1                   │  │ │
-│ │  │ self-start          │  │ h-full overflow-y-auto overscroll-contain           │  │ │
-│ │  │ w-60 (w-20 collapse)│  │ auto-hide-scrollbar                                 │  │ │
-│ │  │                     │  │                                                     │  │ │
-│ │  │ ┌─────────────────┐ │  │ ┌─────────────────────────────────────────────────┐ │  │ │
-│ │  │ │ Menu Toggle     │ │  │ │ Page Content Physically Flows Underneath Header │ │  │ │
-│ │  │ ├─────────────────┤ │  │ │ With Frosted Glass Blur Backdrop                │ │  │ │
-│ │  │ │ [Overview]      │ │  │ └─────────────────────────────────────────────────┘ │  │ │
-│ │  │ │ [Appointments]  │ │  │                                                     │  │ │
-│ │  │ └─────────────────┘ │  │                                                     │  │ │
-│ │  └─────────────────────┘  └─────────────────────────────────────────────────────┘  │ │
-│ └────────────────────────────────────────────────────────────────────────────────────┘ │
-└────────────────────────────────────────────────────────────────────────────────────────┘
+WINDOW ROOT (h-screen w-full flex bg-hospital-surface overflow-hidden overscroll-none)
+├── DashboardSidebar  <aside> hidden md:flex h-full w-64 (w-20 collapsed) border-r bg-white
+│     ├── Clinic brand block (h-16, aligned with desktop top bar)
+│     ├── WORKSPACE label + collapse toggle
+│     ├── <nav> flex-1 min-h-0 overflow-y-auto
+│     │     [Overview] [Appointments (badge)] [Inventory] [Manage Staff] [Settings]
+│     └── Footer: [Owner Portal ↗] (owners) + [Sign Out]
+└── RIGHT COLUMN  flex-1 min-w-0 h-full flex flex-col
+      ├── Mobile header (< md): fixed top-0 z-40 h-14 bg-white/80 backdrop-blur-md
+      │     [ClinicHeaderBrand / MobileTopBar]            [Avatar + Menu toggle]
+      ├── Desktop top bar (md+): in-flow shrink-0 h-16 bg-white/80 backdrop-blur-md
+      │                                                    [Avatar Trigger + Dropdown]
+      └── WORKSPACE  w-full flex-1 min-h-0 flex flex-col overflow-hidden
+            └── <main> flex-1 min-h-0 overflow-y-auto overscroll-contain auto-hide-scrollbar
+                       px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8
 ```
 
 ---
@@ -58,13 +51,15 @@ This architecture provides a unified, production-grade navigation and viewport s
 ## 3. Core Subsystems
 
 ### 3.1 Transparent Sticky Header System
-Both the marketing homepage ([`components/landing/Navbar.tsx`](file:///Users/emanur/doctors-platform/components/landing/Navbar.tsx)) and the doctor portal ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)) use an edge-to-edge transparent sticky header.
+Both the marketing homepage ([`components/landing/Navbar.tsx`](../../components/landing/Navbar.tsx)) and the doctor portal ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)) use an edge-to-edge transparent sticky header.
 
 #### Design Tokens & Configuration:
-- **Positioning**: `fixed top-0 left-0 right-0 z-40 w-full` (Dashboard) / `sticky top-0 z-50 w-full` (Landing).
-- **Surface**: `bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs`.
-- **Height**: Mobile `h-14` (56px), Desktop `h-16` (64px).
-- **Physical Content Flow**: Content within `<main>` passes physically underneath the header. The top padding on `<main>` (`pt-18 md:pt-20` / 80px) offsets the 64px header height with 16px of breathing margin, so elements are never occluded on initial load.
+- **Positioning**: Dashboard mobile header `fixed top-0 left-0 right-0 z-40 w-full`; dashboard desktop top bar is in-flow (`hidden md:block shrink-0 z-40 w-full`) inside the right column; landing `sticky top-0 z-50 w-full`.
+- **Surface**: Desktop dashboard `bg-white/80 backdrop-blur-md border-b border-hospital-border`; mobile `bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs`.
+- **Height**: Mobile `h-14` (56px), Desktop `h-16` (64px) — matched by the sidebar brand block (`h-16`).
+- **Clinic Identity**: On mobile, `ClinicHeaderBrand` displays the clinic logo (`DEFAULT_CLINIC_LOGO` fallback with `handleClinicLogoError`) and `clinicName`. On desktop, the identity lives in the `DashboardSidebar` brand block (logo, `clinicName`, and `clinicDisplayHost` derived from `buildClinicSubdomainUrl`); the desktop top bar is `justify-end` and shows only the avatar trigger. Both click through to `overview`.
+- **Mobile Navigation**: Uses the top hamburger button + slide-out drawer (with `MENU` header, clinic/doctor identity block, public subdomain link pill, role/practice status row, `navItems`, and rose-bordered `Sign Out` footer) rather than a fixed bottom bar, reclaiming full bottom vertical height (`pb-8`).
+- **Physical Content Flow**: On mobile, content within `<main>` passes physically underneath the fixed header and `pt-[72px]` offsets it. On desktop the top bar is in-flow, so `<main>` only needs `md:pt-6` breathing room.
 
 ---
 
@@ -72,7 +67,7 @@ Both the marketing homepage ([`components/landing/Navbar.tsx`](file:///Users/ema
 A recurring issue on macOS trackpads and mobile touch devices is **rubber-band bouncing**: when reaching the top or bottom of a scrollable section, the entire browser window shifts, causing fixed and sticky elements to visibly jitter.
 
 #### The Multi-Layer Solution:
-1. **Root HTML/Body Settings** ([`app/globals.css`](file:///Users/emanur/doctors-platform/app/globals.css)):
+1. **Root HTML/Body Settings** ([`app/globals.css`](../../app/globals.css)):
    ```css
    html, body {
      scroll-behavior: smooth;
@@ -81,16 +76,19 @@ A recurring issue on macOS trackpads and mobile touch devices is **rubber-band b
    }
    ```
    - Note: Overscroll locking is scoped strictly to the dashboard container rather than globally, preserving mobile pull-to-refresh on public and marketing routes.
-2. **Dashboard Shell Root Lock** ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)):
+2. **Dashboard Shell Root Lock** ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)):
    ```tsx
-   <div className="h-screen w-full bg-slate-50 flex flex-col overflow-hidden overscroll-none">
+   <div className="h-screen w-full bg-hospital-surface flex text-hospital-textMain overflow-hidden overscroll-none">
+     <DashboardSidebar ... />
+     <div className="flex-1 min-w-0 h-full flex flex-col">{/* headers + workspace */}</div>
+   </div>
    ```
 3. **Dedicated Main Scroll Viewport**:
    ```tsx
    <main
      ref={mainRef}
      onScroll={handleMainScroll}
-     className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+     className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain auto-hide-scrollbar px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8"
    >
    ```
    - Because `<main>` is the primary scrollable container in the dashboard, any child tab logic requiring programmatic scrolling should target this container (e.g. `mainRef.current?.scrollTo()`) rather than `window.scrollTo()`. Boundary overscroll is isolated via `overscroll-contain`.
@@ -100,7 +98,7 @@ A recurring issue on macOS trackpads and mobile touch devices is **rubber-band b
 ### 3.3 Auto-Hiding Custom Scrollbar Engine
 Native custom scrollbars (`::-webkit-scrollbar`) traditionally stay permanently visible once defined, cluttering the UI. We solved this with a performant CSS + DOM hybrid:
 
-#### 1. CSS Engine ([`app/globals.css`](file:///Users/emanur/doctors-platform/app/globals.css)):
+#### 1. CSS Engine ([`app/globals.css`](../../app/globals.css)):
 ```css
 /* At rest: completely invisible */
 .auto-hide-scrollbar {
@@ -137,7 +135,7 @@ Native custom scrollbars (`::-webkit-scrollbar`) traditionally stay permanently 
 }
 ```
 
-#### 2. Zero-Re-Render Event Listener ([`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)):
+#### 2. Zero-Re-Render Event Listener ([`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)):
 ```tsx
 const mainRef = useRef<HTMLElement>(null);
 const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -168,23 +166,25 @@ useEffect(() => {
 
 ---
 
-### 3.4 Compact Sidebar Navigation (`<aside>`)
-When temporary development modules were removed, having `h-full` and `flex-1 min-h-0` on the sidebar forced the white navigation card to stretch across the full viewport height, leaving 70% of the box as empty white space.
+### 3.4 Full-Height Sidebar Navigation (`DashboardSidebar`)
 
-#### Architectural Fix:
-- **`self-start` Content Hugging**: Changed `<aside>` from `h-full` to `self-start`.
-- **Natural Content Sizing**: Removed `flex-1 min-h-0` from `<nav>`. The card now sizes directly to its 2 primary items: **Overview** and **Appointments** (~110px).
-- **Proportional Width**: Refined expanded sidebar width from `w-64` (256px) to `w-60` (240px). Collapsed rail remains `w-20` (80px).
-- **Profile Relocation**: Profile navigation was intentionally removed from the sidebar since it is prominently accessible in the top-right avatar popover.
+> [!NOTE]
+> v2 used a content-hugging `self-start` card sidebar (`w-60`) beneath a fixed header. v3 replaces it with a full-height rail extracted into [`DashboardSidebar.tsx`](../../components/dashboard/DashboardSidebar.tsx).
+
+- **Structure**: `<aside className="hidden md:flex h-full shrink-0 flex-col bg-white border-r border-hospital-border">` with three zones: brand block (`h-16`), `Workspace` label + collapse toggle and scrollable `<nav>` (`flex-1 min-h-0 overflow-y-auto`), and a footer (Owner Portal for owners, rose Sign Out).
+- **Width**: Expanded `w-64` (256px), collapsed icon rail `w-20` (80px). `DashboardShell` defaults to collapsed on tablet portrait (`768px ≤ width < 1024px`) on mount.
+- **Nav Items**: Supplied by `DashboardShell` (`desktopNavItems`: **Overview**, **Appointments**, and role-permitted **Inventory**, **Manage Staff**, **Settings**). Active item uses `bg-brand-50 text-brand-700 font-semibold`.
+- **Count Badges**: Optional `navBadges` (`Partial<Record<DashboardTabId, number>>`) render brand pills when expanded and a brand dot when collapsed. `app/dashboard/page.tsx` currently supplies `{ appointment: todayBookedCount }`.
+- **Profile Relocation**: Profile navigation stays out of the sidebar; it is accessible via the top-right avatar popover.
 
 ---
 
 ### 3.5 Avatar Trigger & Profile Popover Dropdown Architecture
 
 #### 1. High-Contrast Avatar Trigger:
-- **Pill Container**: `bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400 shadow-xs`.
-- **Open Active State**: When `isProfileMenuOpen` is true, the pill activates `border-2 border-brand-500 ring-2 ring-brand-500/20`.
-- **Avatar Image**: Dual-layer `border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs` with a green `bg-emerald-500 ring-2 ring-white` active presence dot.
+- **Pill Container (desktop)**: `gap-2.5 p-1 pr-3 rounded-full bg-white hover:bg-slate-50 border border-hospital-border shadow-2xs`.
+- **Open Active State**: When `isProfileMenuOpen` is true, the pill activates `border border-brand-500 ring-2 ring-brand-500/20`.
+- **Avatar Image**: `UserAvatar` (`w-8 h-8`) with `border border-brand-200` and a `bg-brand-500 ring-2 ring-white` presence dot.
 
 #### 2. Reusable Modular Popover (`ProfileDropdownMenu`):
 Extracted into a reusable subcomponent shared between mobile and desktop headers, backed by `resolveProfileIdentity` ([`components/dashboard/profileIdentity.ts`](file:///d:/doctors-platform/components/dashboard/profileIdentity.ts)) and [`UserAvatar.tsx`](file:///d:/doctors-platform/components/dashboard/UserAvatar.tsx):
@@ -226,17 +226,20 @@ interface ProfileDropdownMenuProps {
    - Use direct class manipulation (`classList.add("is-scrolling")`) on `mainRef` via `handleMainScroll`.
    - Never call `setState()` on every scroll event, as this forces React to re-render the entire dashboard tree at 60Hz.
 
-3. **Do NOT Add `flex-1 min-h-0` to the Desktop Sidebar `<nav>`**:
-   - The desktop sidebar uses `self-start` to hug its content.
-   - Forcing `flex-1` causes the white sidebar card to stretch down the full viewport height, creating an unsightly empty box when there are few modules.
+3. **Keep `DashboardSidebar` Presentational & Full-Height**:
+   - Nav item RBAC stays in `DashboardShell`; badge data stays in `app/dashboard/page.tsx`. Do not fetch data inside the sidebar.
+   - Keep `h-full` on `<aside>` and `flex-1 min-h-0 overflow-y-auto` on `<nav>` so the footer actions stay pinned to the bottom and long nav lists scroll inside the rail.
 
 4. **Keep `ProfileDropdownMenu` as the Single Source of Truth**:
    - Both the mobile top bar and the desktop top bar render `<ProfileDropdownMenu ... />`.
    - Never duplicate the popover JSX; make all changes inside `ProfileDropdownMenu`.
 
-5. **Maintain High Contrast on Avatar Borders**:
-   - The avatar image must have `border-2 border-white ring-2 ring-slate-300`.
-   - Never revert to transparent or faint single-pixel borders (`border-slate-200/50`), which blend into the white frosted header.
+5. **Maintain Visible Avatar Borders**:
+   - The desktop avatar uses `border border-brand-200` inside a `border-hospital-border` pill.
+   - Never revert to transparent or faint borders (`border-slate-200/50`), which blend into the white frosted header.
+
+6. **Do NOT Re-Fix the Desktop Top Bar Without Restoring Offsets**:
+   - The desktop top bar is in-flow; `<main>` uses `md:pt-6`. Making it `fixed` again requires restoring `md:pt-20` and re-aligning the sidebar brand block.
 
 ---
 
@@ -244,8 +247,9 @@ interface ProfileDropdownMenuProps {
 
 - [x] `npx tsc --noEmit` compiles with 0 errors.
 - [x] Window rubber-banding locked on macOS trackpad and mobile Safari.
-- [x] Content scrolls physically behind the 64px header with frosted blur.
+- [x] Mobile content scrolls physically behind the fixed 56px header with frosted blur; desktop top bar stays in-flow above `<main>`.
 - [x] Scrollbar remains completely invisible at rest and appears smoothly only during active scrolling.
 - [x] Profile avatar dropdown works identically on mobile and desktop viewports.
-- [x] Desktop sidebar neatly hugs its 2 active navigation items.
+- [x] Desktop sidebar spans full height with brand block aligned to the 64px top bar, and collapses to a `w-20` icon rail (default on tablet portrait).
+- [x] Appointments nav badge shows today's confirmed visit count (pill expanded, dot collapsed).
 - [x] Clicking outside or pressing `Escape` dismisses the profile popover and mobile drawer.

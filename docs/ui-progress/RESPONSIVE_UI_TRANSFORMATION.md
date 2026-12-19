@@ -465,3 +465,27 @@ export default function AnyNewFeatureScreen() {
 | **Mobile Bottom Sheet** | Mobile (<768px) | Touch Emulation | Mini calendar and working hours open as swipeable bottom sheets with backdrop blur and `.pb-safe` bottom padding. | ✅ Verified & Tested |
 | **Appointments & Vitals** | Desktop & Mobile | Live E2E API | Patient appointments record full vitals and adhere to double-booking prevention and slot freeing on reschedule/cancellation. | ✅ Verified & Tested |
 | **WCAG 2.1 AA Compliance** | All Viewports | Automated QA | Semantic dialog roles, color-plus-text legends, focus indicators, and touch target minimums (>= 36/44px). | ✅ Verified & Tested |
+
+---
+
+## 📱 18. Mobile Calendar Header, Unified Search/Filter & Compact Shift Legend Redesign
+
+- **`CalendarTab.tsx`**:
+  - Enforces mobile view-mode normalization (`max-width: 767px`): `week` and `month` views automatically fall back to `agenda`.
+  - Lifts `agendaSearchQuery`, `agendaStatusFilter` (`"ALL" | "BOOKED" | "COMPLETED"`), and `agendaStatusCounts` into `CalendarTab` so `CalendarHeader` and `AgendaView` stay synchronized.
+  - Renders a mobile-only `FloatingActionButton` (`md:hidden`) for non-staff-doctors to trigger `openSlotActionModal` ("Slot Action").
+- **`CalendarHeader.tsx`**:
+  - Splits into a dedicated mobile header (`md:hidden`) and desktop header (`hidden md:block`).
+  - Mobile header includes the practitioner selector + compact `MMM d` date pill + Prev/Today/Next controls, a unified `Search patient or phone...` input with status filter dropdown (`All`, `Confirmed`, `Completed` with live counts), and a 2-option `Agenda | Day` segmented view switcher.
+- **`AgendaView.tsx`**:
+  - Accepts controlled `searchQuery`, `onSearchQueryChange`, `statusFilter`, and `onStatusFilterChange` props (with local state fallback) and hides duplicate mobile search/filter controls (`hidden md:flex`) now handled by `CalendarHeader`.
+- **`DayView.tsx`, `WeekView.tsx` & `calendarUtils.ts`**:
+  - Added `formatCompact12Hour()` in `calendarUtils.ts` (`9a`, `1p`, `9:30a`) for compact mobile shift legend pills on `< sm` while preserving `format12Hour()` on `sm+`.
+- **`MobileClinicStatusCapsule.tsx` & `MobileHorizonDayStrip.tsx`**:
+  - Streamlined mobile capsule styling (`bg-brand-50/80`, circular white icon badge, `bg-brand-500` active indicator) and refined `Quick Week Jump` spacing.
+- **Settings, Auth, Shell & Landing Responsive Polish**:
+  - `SettingsTab.tsx` (`ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`) and calendar `WeekView.tsx` / `MonthView.tsx` received responsive layout and spacing refinements, verified by `npm run test:settings` (`scripts/test_settings_tab.mjs`) and `npm run test:calendar:all` (`scripts/tests/calendar/test_calendar_responsive_ui.mjs`).
+  - `WorkingHoursForm.tsx` preserves disabled shifts (`enabled: false`) in fallback and per-day schedules (avoiding silent fallback or deletion on save) and provides per-shift enable/disable switch toggles (`handleToggleShift`) plus inline editable shift labels (`handleLabelChange`).
+  - `DashboardShell.tsx` uses `bg-brand-500` for the profile avatar online indicator dot (SSOT palette compliance), `Testimonials.tsx` uses `overflow-x-auto no-scrollbar` on the mobile stat strip, and `EmailAuthForm.tsx` conditionally renders the Google Sign-In section only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
+  - `StaffDirectory.tsx` hides the desktop column header row on mobile (`hidden sm:grid`), and `Hero.tsx` includes a single `<h1 className="sr-only">` for accessibility/SEO while leading directly with the 4-slide `GALLERY_SLIDES` showcase on desktop/tablet (`hidden md:block`).
+  - `StaffTab.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `DayView.tsx`, and `calendarUtils.ts` (`getDayStatus`, `SHIFT_THEME_PALETTES` Shift 2 `brand-*` & Shift 3 `slate-*`) are aligned to SSOT `brand-*` / `slate-*` tokens, with `calendarUtils.ts` using `logger.error` from `@/lib/logger` and verified by `scripts/tests/calendar/test_calendar_utils.mjs` and `scripts/tests/calendar/test_past_slot_and_4xx_logging.mjs`.

@@ -21,21 +21,21 @@ export default function MobileHorizonDayStrip({
   onOpenFullMonth,
 }: MobileHorizonDayStripProps) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-2 shadow-xs space-y-2 select-none">
+    <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs space-y-3 select-none">
       {/* Top micro bar: Date indicator & Expand to Full Month */}
-      <div className="flex items-center justify-between px-1.5 pt-0.5">
-        <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+      <div className="flex items-center justify-between px-0.5">
+        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
           Quick Week Jump
         </span>
         <button
           type="button"
           onClick={onOpenFullMonth}
-          className="flex items-center gap-1 text-[11px] font-bold text-brand-600 hover:text-brand-700 active:bg-brand-50 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+          className="flex items-center gap-1 text-xs font-bold text-brand-700 hover:text-brand-800 active:bg-brand-50 px-1.5 py-0.5 rounded-lg transition-colors cursor-pointer"
           title="Open Full Month Calendar"
         >
           <CalendarIcon className="w-3.5 h-3.5" />
           <span>Full Month</span>
-          <ChevronDown className="w-3 h-3 text-brand-500" />
+          <ChevronDown className="w-3.5 h-3.5 text-brand-600" />
         </button>
       </div>
 
@@ -58,16 +58,16 @@ export default function MobileHorizonDayStrip({
               aria-label={`${day.dayName}, ${day.dateStr}${isToday ? " (Today)" : ""}${isSelected ? " (Selected)" : ""}`}
               aria-current={isToday ? "date" : undefined}
               aria-pressed={isSelected}
-              className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl transition-all cursor-pointer relative min-h-[54px] ${
+              className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl transition-all cursor-pointer relative ${
                 isSelected
-                  ? "bg-brand-600 text-white shadow-xs font-bold scale-[1.03]"
+                  ? "bg-brand-700 text-white shadow-xs font-bold"
                   : isToday
                   ? "border border-brand-300 bg-brand-50 text-brand-900 font-semibold hover:bg-brand-100"
-                  : "hover:bg-slate-100 text-slate-700 font-medium"
+                  : "hover:bg-slate-50 text-slate-800 font-medium"
               }`}
               title={`${day.dayName}, ${day.dateStr}`}
             >
-              {/* Short day label (M, T, W, T, F, S, S) */}
+              {/* Short day label (MON, TUE, ...) */}
               <span
                 className={`text-[10px] uppercase font-semibold leading-none mb-1 ${
                   isSelected
@@ -81,27 +81,29 @@ export default function MobileHorizonDayStrip({
               </span>
 
               {/* Day Number */}
-              <span className="text-sm leading-none font-bold">
+              <span className="text-sm leading-tight font-bold">
                 {day.dayNum}
               </span>
 
               {/* Activity indicator dot */}
-              <div className="flex items-center justify-center gap-0.5 mt-1 h-1.5" aria-hidden="true">
-                {hasAppointments && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isSelected ? "bg-white" : "bg-brand-600"
-                    }`}
-                  />
-                )}
-                {hasLeave && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isSelected ? "bg-red-200" : "bg-red-500"
-                    }`}
-                  />
-                )}
-              </div>
+              {(hasAppointments || hasLeave) && (
+                <div className="flex items-center justify-center gap-0.5 mt-1 h-1" aria-hidden="true">
+                  {hasAppointments && (
+                    <span
+                      className={`w-1 h-1 rounded-full ${
+                        isSelected ? "bg-white" : "bg-brand-600"
+                      }`}
+                    />
+                  )}
+                  {hasLeave && (
+                    <span
+                      className={`w-1 h-1 rounded-full ${
+                        isSelected ? "bg-rose-200" : "bg-rose-500"
+                      }`}
+                    />
+                  )}
+                </div>
+              )}
             </button>
           );
         })}

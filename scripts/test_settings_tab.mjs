@@ -382,6 +382,143 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
   });
 });
 
+describe("WorkingHoursSection & WorkingHoursForm Edge Cases", () => {
+  test("WorkingHoursSection sorts unsorted shifts before computing today summary range", () => {
+    const sectionSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursSection.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(a.start) - timeToMinutes(b.start)"),
+      "WorkingHoursSection must sort shifts chronologically before extracting firstStart"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(s.end) > timeToMinutes(latest.end)"),
+      "WorkingHoursSection must compute latest end time across all shifts"
+    );
+  });
+
+  test("WorkingHoursForm generates collision-free shift IDs and cleans up copy feedback timer", () => {
+    const formSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursForm.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      formSource.includes("shiftCounterRef") && formSource.includes("++shiftCounterRef.current"),
+      "WorkingHoursForm must append a monotonic counter to shift IDs to prevent same-millisecond collisions"
+    );
+    assert.ok(
+      formSource.includes("clearTimeout(copiedTimerRef.current)"),
+      "WorkingHoursForm must clear copiedTimerRef on unmount and re-trigger"
+    );
+  });
+
+  const loadTsxExports = (relPath, extraMocks = {}) => {
+    const src = readRel(relPath);
+    const js = ts.transpileModule(src, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    const customRequire = (specifier) => {
+      if (specifier === "@/lib/api") return { DEFAULT_CLINIC_LOGO, updateDoctorWorkingHours: async (c) => c };
+      if (specifier === "@/lib/logger") return { logger: { error: noop, warn: noop, info: noop } };
+      if (specifier === "lucide-react") return lucideReact;
+      if (specifier in extraMocks) return extraMocks[specifier];
+      return nodeRequire(specifier);
+    };
+    const fn = new Function("exports", "require", "module", js);
+    fn(mod.exports, customRequire, mod);
+    return mod.exports;
+  };
+
+  const calendarConstants = loadTsxExports("components/dashboard/calendar/constants.ts");
+  const calendarUtils = loadTsxExports("components/dashboard/calendar/calendarUtils.ts", {
+    "./types": {},
+    "./constants": calendarConstants,
+  });
+  const WorkingHoursForm = loadTsxExports("components/dashboard/settings/WorkingHoursForm.tsx", {
+    "../calendar/constants": calendarConstants,
+    "../calendar/calendarUtils": calendarUtils,
+  }).default;
+
+  test("WorkingHoursForm preserves disabled shifts, disables their time selects, and skips them in slot/validation math", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 1,
+        initialConfig: {
+          shifts: [
+            { id: "m1", label: "Morning", start: "09:00", end: "12:00", enabled: true },
+            { id: "e1", label: "Evening", start: "11:00", end: "10:00", enabled: false },
+          ],
+          closed_days: [0],
+          day_schedules: {
+            "1": [
+              { id: "m1", label: "Morning", start: "09:00", end: "12:00", enabled: true },
+              // Overlapping AND inverted time, but disabled -> must NOT trigger validation error
+              { id: "e1", label: "Evening", start: "11:00", end: "10:00", enabled: false },
+            ],
+          },
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes('aria-label="Toggle Morning"'), "Must render toggle switch for Morning");
+    assert.ok(html.includes('aria-label="Toggle Evening"'), "Must render toggle switch for Evening");
+    assert.ok(html.includes('aria-checked="true"'), "Enabled shift switch must be checked");
+    assert.ok(html.includes('aria-checked="false"'), "Disabled shift switch must be unchecked");
+    assert.ok(html.includes("Disabled"), "Disabled shift must show Disabled badge");
+    assert.ok(html.includes("6 slots"), "Only enabled Morning shift (09:00-12:00 = 6 slots) should be counted");
+    assert.ok(!html.includes("End time must be after start time"), "Disabled shift must not trigger inverted time error");
+    assert.ok(!html.includes("overlap in time"), "Disabled shift must not trigger overlap error");
+    assert.ok(html.includes('aria-label="Shift 2 start time" disabled=""'), "Disabled shift start select must be disabled");
+    assert.ok(html.includes('aria-label="Shift 2 end time" disabled=""'), "Disabled shift end select must be disabled");
+  });
+
+  test("WorkingHoursForm treats undefined shift.enabled as enabled and handles empty labels safely", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 1,
+        initialConfig: {
+          shifts: [{ id: "s1", label: "", start: "09:00", end: "11:00" }],
+          closed_days: [],
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes('aria-checked="true"'), "Shift with undefined enabled must default to checked");
+    assert.ok(html.includes("4 slots"), "Shift with undefined enabled must count its slots (09:00-11:00 = 4 slots)");
+    assert.ok(html.includes('aria-label="Toggle Shift 1"'), "Empty shift label must fall back to Shift 1 in toggle aria-label");
+    assert.ok(html.includes('aria-label="Shift 1 label"'), "Shift label input must expose accessible aria-label");
+  });
+
+  test("WorkingHoursForm handles all shifts disabled on an open day without crashing or false errors", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 2,
+        initialConfig: {
+          shifts: [{ id: "s1", label: "Morning", start: "09:00", end: "12:00", enabled: false }],
+          closed_days: [],
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes("0 slots"), "All-disabled open day must report 0 slots");
+    assert.ok(html.includes("0h 00m"), "All-disabled open day must report 0h 00m");
+    assert.ok(!html.includes("End time must be after start time"));
+  });
+});
+
 console.log(`\n============================================================`);
 console.log(`🏁 SETTINGS TAB & CLINIC UI SCORECARD`);
 console.log(`============================================================`);

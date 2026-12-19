@@ -9,6 +9,8 @@ export interface AdaptiveDataViewProps<T> {
   renderDesktopTable: () => React.ReactNode;
   /** Optional custom card renderer for mobile screens (< 768px). If omitted, table scrolls horizontally with protection */
   renderMobileCard?: (item: T, index: number) => React.ReactNode;
+  /** Optional custom class for the mobile card list container */
+  mobileListClassName?: string;
   /** Empty state message or component */
   emptyState?: React.ReactNode;
   className?: string;
@@ -23,6 +25,7 @@ export function AdaptiveDataView<T>({
   data,
   renderDesktopTable,
   renderMobileCard,
+  mobileListClassName = "md:hidden flex flex-col gap-3",
   emptyState,
   className = "",
 }: AdaptiveDataViewProps<T>) {
@@ -41,7 +44,7 @@ export function AdaptiveDataView<T>({
     return (
       <div className={`w-full ${className}`}>
         {/* Mobile Card List (< md) */}
-        <div className="md:hidden flex flex-col gap-3">
+        <div className={mobileListClassName}>
           {data.map((item, idx) => (
             <div key={idx}>{renderMobileCard(item, idx)}</div>
           ))}

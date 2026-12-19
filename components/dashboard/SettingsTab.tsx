@@ -6,6 +6,7 @@ import {
   ClinicSettingsUpdateRequest,
   DoctorMeResponse,
   DoctorProfileResponse,
+  buildClinicSubdomainUrl,
   getClinicSettings,
   updateClinicSettings,
   uploadClinicLogo,
@@ -355,26 +356,25 @@ export default function SettingsTab({
   };
 
   const displayLogoUrl = previewLogoUrl || clinicLogoUrl;
+  const activeSlug =
+    clinicSettings?.tenant_slug ||
+    doctor.tenant?.slug ||
+    profile?.tenant_slug ||
+    "";
+  const subdomainHost = activeSlug
+    ? buildClinicSubdomainUrl(activeSlug).replace(/^https?:\/\//, "")
+    : "";
+
+  const handleToggleEditMode = () => {
+    if (isEditing) {
+      handleCancelEdit();
+    } else {
+      handleEnterEditMode();
+    }
+  };
 
   return (
-    <div className="space-y-2.5">
-      {/* Settings Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-            Settings
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage clinic-wide configuration and account preferences.
-          </p>
-        </div>
-        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-600 self-start sm:self-auto">
-          Clinic Workspace
-        </span>
-      </div>
-
-      <hr className="border-0 border-t border-slate-200/80" />
-
+    <div className="max-w-4xl flex flex-col gap-4">
       {saveSuccess && (
         <StatusBanner
           variant="success"
@@ -391,8 +391,24 @@ export default function SettingsTab({
         />
       )}
 
-      {isEditing && !isStaff ? (
+      <ClinicViewCard
+        isStaff={isStaff}
+        loading={isLoadingSettings}
+        clinicName={clinicName}
+        location={location}
+        phone={phone}
+        email={email}
+        bio={bio}
+        clinicLogoUrl={clinicLogoUrl}
+        subdomainHost={subdomainHost}
+        isEditing={isEditing}
+        profileControlsId="clinic-profile-drawer"
+        onEditClick={handleToggleEditMode}
+      />
+
+      {isEditing && !isStaff && (
         <ClinicEditForm
+          id="clinic-profile-drawer"
           clinicName={clinicName}
           location={location}
           phone={phone}
@@ -411,21 +427,7 @@ export default function SettingsTab({
           onSubmit={handleSaveClinic}
           onLogoError={setSaveError}
         />
-      ) : (
-        <ClinicViewCard
-          isStaff={isStaff}
-          loading={isLoadingSettings}
-          clinicName={clinicName}
-          location={location}
-          phone={phone}
-          email={email}
-          bio={bio}
-          clinicLogoUrl={clinicLogoUrl}
-          onEditClick={handleEnterEditMode}
-        />
       )}
-
-      <hr className="border-0 border-t border-slate-200/80" />
 
       <WorkingHoursSection
         isStaff={isStaff}
@@ -434,20 +436,12 @@ export default function SettingsTab({
       />
 
       {!isStaff && (
-        <>
-          <hr className="border-0 border-t border-slate-200/80" />
-          <ClinicSubdomainSection
-            currentSlug={
-              clinicSettings?.tenant_slug ||
-              doctor.tenant?.slug ||
-              profile?.tenant_slug ||
-              ""
-            }
-            isStaff={isStaff}
-            onSuccess={showSaveSuccess}
-            onError={(msg) => setSaveError(msg || null)}
-          />
-        </>
+        <ClinicSubdomainSection
+          currentSlug={activeSlug}
+          isStaff={isStaff}
+          onSuccess={showSaveSuccess}
+          onError={(msg) => setSaveError(msg || null)}
+        />
       )}
     </div>
   );

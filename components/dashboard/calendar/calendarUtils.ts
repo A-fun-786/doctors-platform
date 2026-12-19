@@ -1,4 +1,5 @@
 import { CalendarEvent } from "@/lib/api";
+import { logger } from "@/lib/logger";
 import { WeekDayItem, MiniCalDayItem, DayStatusInfo } from "./types";
 import { DAY_NAMES, BREAK_TIME_LABEL } from "./constants";
 
@@ -9,11 +10,23 @@ export function format12Hour(time24: string): string {
   if (!time24) return "";
   const [hStr, mStr] = time24.split(":");
   let h = parseInt(hStr, 10);
-  const m = mStr || "00";
+  if (Number.isNaN(h) || h < 0 || h > 23) return "";
+  const mNum = mStr !== undefined ? parseInt(mStr, 10) : 0;
+  if (Number.isNaN(mNum) || mNum < 0 || mNum > 59) return "";
+  const m = String(mNum).padStart(2, "0");
   const ampm = h >= 12 ? "PM" : "AM";
   h = h % 12;
   if (h === 0) h = 12;
   return `${h}:${m} ${ampm}`;
+}
+
+/**
+ * Format 24-hour time "HH:MM" to compact 12-hour "hAM/PM" or "h:MMAM/PM" for tight mobile badges.
+ */
+export function formatCompact12Hour(time24: string): string {
+  const full = format12Hour(time24);
+  if (!full) return "";
+  return full.replace(":00 ", " ").replace(/\s+(AM|PM)$/i, "$1");
 }
 
 /**
@@ -278,7 +291,7 @@ export function getDayStatus(
   if (enabledShifts.length === 0) {
     return { text: "Closed", color: "bg-red-50 text-red-600 border-red-200" };
   }
-  return { text: "Clinic Open", color: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  return { text: "Clinic Open", color: "bg-brand-50 text-brand-700 border-brand-200" };
 }
 
 /**
@@ -491,7 +504,7 @@ export function getDoctorWorkingHours(): WorkingHoursConfig {
       return parsed;
     }
   } catch (err) {
-    console.error("Error loading working hours:", err);
+    logger.error("Error loading working hours:", err);
   }
   return DEFAULT_WORKING_HOURS;
 }
@@ -506,7 +519,7 @@ export function saveDoctorWorkingHours(config: WorkingHoursConfig): void {
   try {
     localStorage.setItem(WORKING_HOURS_STORAGE_KEY, JSON.stringify(config));
   } catch (err) {
-    console.error("Error saving working hours:", err);
+    logger.error("Error saving working hours:", err);
   }
 }
 
@@ -658,41 +671,41 @@ export const SHIFT_THEME_PALETTES: ShiftThemeStyle[] = [
     plusIcon: 'text-amber-600 group-hover/slot:text-amber-700',
     apptBorder: 'border-l-[4px] border-l-amber-500 border-amber-300 bg-amber-50/40 hover:border-amber-400',
   },
-  // Shift 2: Sky Blue
+  // Shift 2: Brand Primary
   {
     name: 'Shift 2',
     badgeLabel: 'Schedule 2',
-    pillBg: 'bg-sky-50',
-    pillText: 'text-sky-900',
-    pillBorder: 'border-sky-300',
-    indicator: 'bg-sky-500',
-    timeBg: 'bg-sky-50/50',
-    timeText: 'text-sky-950 font-bold',
-    bookedBorder: 'border-2 border-sky-400 bg-sky-50/20 hover:border-sky-500',
-    emptyCard: 'border-2 border-dashed border-sky-300 bg-sky-50/15 hover:bg-sky-50/40 hover:border-sky-400',
-    emptySlot: 'border-2 border-dashed border-sky-300 bg-sky-50/15 hover:bg-sky-50/40 hover:border-sky-400 text-sky-700',
-    emptyTimeText: 'text-slate-700 group-hover:text-sky-950',
-    plusBtn: 'border-sky-300 text-sky-600 group-hover:border-sky-500 group-hover:text-sky-700',
-    plusIcon: 'text-sky-600 group-hover/slot:text-sky-700',
-    apptBorder: 'border-l-[4px] border-l-sky-500 border-sky-300 bg-sky-50/40 hover:border-sky-400',
+    pillBg: 'bg-brand-50',
+    pillText: 'text-brand-900',
+    pillBorder: 'border-brand-300',
+    indicator: 'bg-brand-500',
+    timeBg: 'bg-brand-50/50',
+    timeText: 'text-brand-950 font-bold',
+    bookedBorder: 'border-2 border-brand-400 bg-brand-50/20 hover:border-brand-500',
+    emptyCard: 'border-2 border-dashed border-brand-300 bg-brand-50/15 hover:bg-brand-50/40 hover:border-brand-400',
+    emptySlot: 'border-2 border-dashed border-brand-300 bg-brand-50/15 hover:bg-brand-50/40 hover:border-brand-400 text-brand-700',
+    emptyTimeText: 'text-slate-700 group-hover:text-brand-950',
+    plusBtn: 'border-brand-300 text-brand-600 group-hover:border-brand-500 group-hover:text-brand-700',
+    plusIcon: 'text-brand-600 group-hover/slot:text-brand-700',
+    apptBorder: 'border-l-[4px] border-l-brand-500 border-brand-300 bg-brand-50/40 hover:border-brand-400',
   },
-  // Shift 3: Emerald Green
+  // Shift 3: Neutral Slate
   {
     name: 'Shift 3',
     badgeLabel: 'Schedule 3',
-    pillBg: 'bg-emerald-50',
-    pillText: 'text-emerald-900',
-    pillBorder: 'border-emerald-300',
-    indicator: 'bg-emerald-500',
-    timeBg: 'bg-emerald-50/50',
-    timeText: 'text-emerald-950 font-bold',
-    bookedBorder: 'border-2 border-emerald-400 bg-emerald-50/20 hover:border-emerald-500',
-    emptyCard: 'border-2 border-dashed border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/40 hover:border-emerald-400',
-    emptySlot: 'border-2 border-dashed border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/40 hover:border-emerald-400 text-emerald-700',
-    emptyTimeText: 'text-slate-700 group-hover:text-emerald-950',
-    plusBtn: 'border-emerald-300 text-emerald-600 group-hover:border-emerald-500 group-hover:text-emerald-700',
-    plusIcon: 'text-emerald-600 group-hover/slot:text-emerald-700',
-    apptBorder: 'border-l-[4px] border-l-emerald-500 border-emerald-300 bg-emerald-50/40 hover:border-emerald-400',
+    pillBg: 'bg-slate-100',
+    pillText: 'text-slate-900',
+    pillBorder: 'border-slate-300',
+    indicator: 'bg-slate-500',
+    timeBg: 'bg-slate-100/70',
+    timeText: 'text-slate-900 font-bold',
+    bookedBorder: 'border-2 border-slate-400 bg-slate-50/40 hover:border-slate-500',
+    emptyCard: 'border-2 border-dashed border-slate-300 bg-slate-50/30 hover:bg-slate-100/60 hover:border-slate-400',
+    emptySlot: 'border-2 border-dashed border-slate-300 bg-slate-50/30 hover:bg-slate-100/60 hover:border-slate-400 text-slate-700',
+    emptyTimeText: 'text-slate-700 group-hover:text-slate-900',
+    plusBtn: 'border-slate-300 text-slate-600 group-hover:border-slate-500 group-hover:text-slate-700',
+    plusIcon: 'text-slate-600 group-hover/slot:text-slate-700',
+    apptBorder: 'border-l-[4px] border-l-slate-500 border-slate-300 bg-slate-50/60 hover:border-slate-400',
   },
   // Shift 4: Royal Violet
   {

@@ -1,7 +1,7 @@
 """Integration and concurrency tests for clinic timezone expiry boundaries, idempotency, and race protection."""
 
 import concurrent.futures
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import uuid
 

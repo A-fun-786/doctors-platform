@@ -216,7 +216,7 @@ Updated all landing page components to reflect Option 2 (Clinical Emerald & Vita
   - Day / Week / Month view toggle buttons unified with `bg-brand-600 hover:bg-brand-700 text-white` active state and `focus-visible:ring-brand-500` accessibility rings.
 
 ### ✅ Phase 7: Auth & Onboarding Flow (Completed)
-- **Email & Google Auth Forms ([`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx), [`GoogleAuthForm.tsx`](../components/auth/GoogleAuthForm.tsx)):** Radial background glow (`ellipse 80% 60%`), clinical top accent bar, input focus rings (`focus:ring-brand-500/25 focus:border-brand-600`), primary CTA buttons (`shadow-brand-600/25`), reassurance security badges.
+- **Split-Panel Auth Architecture ([`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx), [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx), [`AuthInput.tsx`](../components/auth/AuthInput.tsx), [`PasswordStrengthChecklist.tsx`](../components/auth/PasswordStrengthChecklist.tsx)):** Full-screen split-panel layout with curved dark-brand welcome panel (`from-brand-700 to-brand-900`), soft-surface `AuthInput` fields (`bg-hospital-surface`, `focus:ring-brand-600`), 4-segment `PasswordStrengthMeter` and `PasswordStrengthChecklist`, `StatusBanner` alerts, Google Identity Services integration, and `BRAND_CONFIG` SSOT header/footer.
 - **Onboarding Multi-Step Flow ([`page.tsx`](../app/onboarding/page.tsx)):** Frosted glassmorphism header, dual-tone gradient progress indicator, doctor photo container (`border-brand-200`), clinical services selector (`ring-brand-500/20 border-brand-600`), and launch success CTAs.
 
 ---

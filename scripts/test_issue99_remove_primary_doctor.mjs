@@ -54,15 +54,15 @@ it("1.2 DashboardShell labels Clinic Admin without auto-prefixing Dr.", () => {
   assert.ok(identitySrc.includes("const isStaffDoctor = isStaff && isDoctorRole(doctor.role);"));
 });
 
-it("1.3 OverviewTab removes Primary Doctor fallback and only prefixes Dr. for isStaffDoctor", () => {
+it("1.3 OverviewTab removes Primary Doctor fallback and greets without a Dr.-prefixed banner", () => {
   const src = readRel("components/dashboard/OverviewTab.tsx");
   assert.ok(!src.includes("Primary Doctor"));
-  assert.ok(src.includes("if (!isStaffDoctor) return name;"));
+  assert.ok(!src.includes("`Dr. ${name}`"));
 });
 
-it("1.4 EmailAuthForm labels admin portal as Clinic Administrator", () => {
+it("1.4 EmailAuthForm has no Practice Owner / Lead Doctor fallback", () => {
   const src = readRel("components/auth/EmailAuthForm.tsx");
-  assert.ok(src.includes("Clinic Administrator"));
+  assert.ok(src.includes("Clinic Owner Email"));
   assert.ok(!src.includes("Practice Owner / Lead Doctor"));
 });
 

@@ -277,17 +277,14 @@ await testCase("test_footer_renders_privacy_terms_and_support_mailto", async () 
   const defaultHarness = createLegalHarness(defaultBrand.BRAND_CONFIG);
   const defaultHtml = renderToStaticMarkup(React.createElement(defaultHarness.footerMod.default));
 
-  assert.ok(defaultHtml.includes("md:grid-cols-5"), "Footer grid should expand to md:grid-cols-5");
-  assert.ok(defaultHtml.includes("Legal &amp; Support"), "Footer should include Legal & Support heading");
+  assert.ok(defaultHtml.includes("md:grid-cols-12"), "Footer grid should use md:grid-cols-12");
+  assert.ok(defaultHtml.includes("Quick Links"), "Footer should include Quick Links heading");
+  assert.ok(defaultHtml.includes("Clinic Portals"), "Footer should include Clinic Portals heading");
   assert.ok(defaultHtml.includes('href="/privacy"'), "Footer must link to /privacy");
   assert.ok(defaultHtml.includes('href="/terms"'), "Footer must link to /terms");
   assert.ok(
     defaultHtml.includes('href="mailto:support@gosmartclinic.com"'),
     "Footer must include mailto:support@gosmartclinic.com"
-  );
-  assert.ok(
-    defaultHtml.includes("Support (support@gosmartclinic.com)"),
-    "Footer must show support email label"
   );
   assert.ok(defaultHtml.includes('aria-label="Footer legal links"'), "Bottom bar must include legal nav");
   assert.ok(!HARDCODED_PALETTE_RE.test(defaultHtml), "Footer leaked off-theme palette class");
@@ -300,7 +297,6 @@ await testCase("test_footer_renders_privacy_terms_and_support_mailto", async () 
   const customHarness = createLegalHarness(customBrand.BRAND_CONFIG);
   const customHtml = renderToStaticMarkup(React.createElement(customHarness.footerMod.default));
   assert.ok(customHtml.includes('href="mailto:care@careflowclinic.com"'));
-  assert.ok(customHtml.includes("Support (care@careflowclinic.com)"));
   assert.ok(customHtml.includes('href="/privacy"'));
   assert.ok(customHtml.includes('href="/terms"'));
   assert.ok(!HARDCODED_BRAND_RE.test(customHtml), "Rebranded footer leaked GoSmart literal");
@@ -414,6 +410,25 @@ await testCase("test_email_auth_form_links_to_terms_and_privacy", async () => {
       }
       throw new Error(`Unexpected import: ${id}`);
     });
+    const brandLogoMock = {
+      __esModule: true,
+      default: () => React.createElement("span", null, brandMod.BRAND_CONFIG.name),
+    };
+    const cardMod = loadComponent("components/ui/Card.tsx", {
+      "@/lib/utils": { cn: (...args) => args.filter(Boolean).join(" ") },
+    });
+    const statusBannerMod = loadComponent("components/ui/StatusBanner.tsx", {});
+    const staffResetMod = loadComponent("lib/staffReset.ts", {});
+    const pwdChecklistMod = loadComponent("components/auth/PasswordStrengthChecklist.tsx", {
+      "@/lib/staffReset": staffResetMod,
+    });
+    const authSplitShellMod = loadComponent("components/auth/AuthSplitShell.tsx", {
+      "next/link": nextLinkMock,
+      "@/components/brand/BrandLogo": brandLogoMock,
+      "@/components/ui/Card": cardMod,
+      "@/config/brand.config": brandMod,
+    });
+    const authInputMod = loadComponent("components/auth/AuthInput.tsx", {});
     const authMod = loadComponent("components/auth/EmailAuthForm.tsx", {
       "next/navigation": {
         useRouter: () => ({ replace: () => {}, push: () => {} }),
@@ -431,11 +446,12 @@ await testCase("test_email_auth_form_links_to_terms_and_privacy", async () => {
         resendVerificationEmail: async () => ({}),
       },
       "@/lib/logger": { logger: fakeLogger },
-      "@/components/brand/BrandLogo": {
-        __esModule: true,
-        default: () => React.createElement("span", null, brandMod.BRAND_CONFIG.name),
-      },
+      "@/components/brand/BrandLogo": brandLogoMock,
       "@/config/brand.config": brandMod,
+      "@/components/auth/AuthSplitShell": authSplitShellMod,
+      "@/components/auth/AuthInput": authInputMod,
+      "@/components/ui/StatusBanner": statusBannerMod,
+      "@/components/auth/PasswordStrengthChecklist": pwdChecklistMod,
     });
 
     for (const mode of ["login", "register"]) {

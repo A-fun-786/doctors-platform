@@ -41,6 +41,7 @@ const calendarUtilsRaw = fs.readFileSync(
 );
 const calendarUtilsClean = calendarUtilsRaw
   .replace(/import\s*\{\s*CalendarEvent\s*\}\s*from\s*"@\/lib\/api";/, "")
+  .replace(/import\s*\{\s*logger\s*\}\s*from\s*"@\/lib\/logger";/, "const logger = { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} };")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/types";/, "")
   .replace(
     /import\s*\{[^}]*\}\s*from\s*"\.\/constants";/,
