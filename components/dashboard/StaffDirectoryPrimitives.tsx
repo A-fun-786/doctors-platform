@@ -93,16 +93,23 @@ export function StaffDutyPill({
   return (
     <button
       type="button"
-      disabled={!canManageDuty || isToggling}
+      disabled={!canManageDuty || isToggling || isInactive}
       onClick={(e) => {
         e.stopPropagation();
-        onToggleDutyStatus(staff);
+        if (!isInactive) {
+          onToggleDutyStatus(staff);
+        }
       }}
-      aria-label={`Toggle duty status for ${staff.full_name} (currently ${
-        isInactive ? "Inactive" : isOnDuty ? "On Duty" : "Off Duty"
-      })`}
+      title={isInactive ? "Use Edit to reactivate an inactive staff member" : undefined}
+      aria-label={
+        isInactive
+          ? `Duty status for ${staff.full_name} is Inactive (edit profile to reactivate)`
+          : `Toggle duty status for ${staff.full_name} (currently ${
+              isOnDuty ? "On Duty" : "Off Duty"
+            })`
+      }
       className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${pillStyle} ${
-        canManageDuty && !isToggling ? "cursor-pointer" : "opacity-75 cursor-default"
+        canManageDuty && !isToggling && !isInactive ? "cursor-pointer" : "opacity-75 cursor-default"
       }`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${dotStyle}`} aria-hidden="true" />

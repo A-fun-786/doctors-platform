@@ -190,6 +190,7 @@ body {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .staff-mobile-portrait-accordion,
   .staff-tablet-portrait-cards,
   .staff-desktop-table {
     display: none;

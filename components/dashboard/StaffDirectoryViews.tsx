@@ -286,7 +286,7 @@ export default function StaffDirectoryViews({
       </div>
 
       {/* Mobile Portrait Expandable Accordion Rows (< sm) */}
-      <div className="flex flex-col gap-2 p-3 sm:hidden">
+      <div className="staff-mobile-portrait-accordion flex flex-col gap-2 p-3 sm:hidden">
         {filteredStaff.map((staff) => {
           const isExpanded = expandedStaffId === staff.id;
           const monoId = getMonoIdentifier(staff);

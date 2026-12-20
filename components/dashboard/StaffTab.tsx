@@ -469,9 +469,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     }
   };
 
-  // Handle quick On Duty / Off Duty toggle from StaffDirectory
+  // Handle quick On Duty / Off Duty toggle from StaffDirectory (inactive members require Edit modal)
   const handleToggleDutyStatus = async (staff: StaffMember) => {
-    if (!isOwner || togglingStaffId || submitting) return;
+    if (!isOwner || togglingStaffId || submitting || staff.status === "inactive") return;
     const nextStatus = staff.status === "active" ? "on_leave" : "active";
     try {
       setTogglingStaffId(staff.id);

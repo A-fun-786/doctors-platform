@@ -413,9 +413,13 @@ check("Stitch Manage Staff helpers & UI: initials, employment labels, off_duty f
   assert(staffViewsSrc.includes("staff-desktop-table"));
   assert(staffViewsSrc.includes("staff-tablet-portrait-cards"));
   assert(staffViewsSrc.includes("staff-mobile-landscape-cards"));
+  assert(staffViewsSrc.includes("staff-mobile-portrait-accordion"));
+  const globalsCssSrc = fs.readFileSync(path.join(root, "app/globals.css"), "utf8");
+  assert(globalsCssSrc.includes(".staff-mobile-portrait-accordion"));
   assert(staffViewsSrc.includes("aria-expanded={isExpanded}"));
   assert(staffViewsSrc.includes("onSelectStaff(staff)"));
   assert(staffPrimitivesSrc.includes('aria-label={`View profile for ${staff.full_name}`}'));
+  assert(staffPrimitivesSrc.includes("disabled={!canManageDuty || isToggling || isInactive}"));
   assert(editModalSrc.includes('id="edit-staff-modal-title"'));
   assert(editModalSrc.includes("Edit Staff Member"));
   assert(editModalSrc.includes('value: "inactive"'));
