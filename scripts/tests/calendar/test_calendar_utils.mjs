@@ -529,6 +529,45 @@ describe("format12Hour & formatCompact12Hour Robustness", () => {
 });
 
 // ============================================================================
+// SUITE 10: findDefaultOpenSlot Selection Logic
+// ============================================================================
+describe("findDefaultOpenSlot Selection Logic", () => {
+  test("selects the next non-past, conflict-free 30-minute slot for the target practitioner", () => {
+    const config = {
+      closed_days: [],
+      shifts: [{ id: "m", label: "Morning", start: "09:00", end: "12:00", enabled: true }],
+    };
+    const now = new Date(2026, 11, 20, 10, 35, 0); // 2026-12-20 10:35
+    const events = [
+      { id: "a1", type: "APPOINTMENT", status: "BOOKED", start: "10:30", end: "11:00", staff_id: "doc-1" },
+    ];
+    // 09:00..10:30 are elapsed; 10:30-11:00 is booked for doc-1 -> picks 11:00-11:30 for doc-1
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, events, "doc-1", now),
+      { start: "11:00", end: "11:30" }
+    );
+    // doc-2 has 10:30-11:00 free
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, events, "doc-2", now),
+      { start: "10:30", end: "11:00" }
+    );
+  });
+
+  test("falls back cleanly when date is invalid or no future slots remain", () => {
+    assert.deepStrictEqual(utils.findDefaultOpenSlot("invalid-date"), { start: "10:00", end: "10:30" });
+    const config = {
+      closed_days: [],
+      shifts: [{ id: "m", label: "Morning", start: "09:00", end: "10:00", enabled: true }],
+    };
+    const lateNow = new Date(2026, 11, 20, 22, 0, 0);
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, [], null, lateNow),
+      { start: "09:00", end: "09:30" }
+    );
+  });
+});
+
+// ============================================================================
 // SCORECARD & EXIT
 // ============================================================================
 console.log(`\n============================================================`);

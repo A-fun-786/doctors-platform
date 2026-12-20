@@ -5,8 +5,6 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  UserCheck,
   Plus,
   Search,
   Check,
@@ -49,18 +47,40 @@ function formatDateToYYYYMMDD(d: Date): string {
 }
 
 function parseYYYYMMDD(dateStr: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return new Date(NaN);
+  }
   const [yearStr, monthStr, dayStr] = dateStr.split("-");
-  return new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1, parseInt(dayStr, 10));
+  const y = parseInt(yearStr, 10);
+  const m = parseInt(monthStr, 10);
+  const day = parseInt(dayStr, 10);
+  const parsed = new Date(y, m - 1, day);
+  if (
+    parsed.getFullYear() !== y ||
+    parsed.getMonth() !== m - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return new Date(NaN);
+  }
+  return parsed;
 }
 
-const DAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"];
+const DAY_LABELS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+
+interface PickerDayItem {
+  dateStr: string;
+  dayNum: number;
+  isCurrentMonth: boolean;
+  isToday: boolean;
+  isSelected: boolean;
+}
 
 export default function CalendarHeader({
   weekRangeTitle,
-  viewMode,
-  onViewModeChange,
-  onPrevWeek,
-  onNextWeek,
+  viewMode: _viewMode,
+  onViewModeChange: _onViewModeChange,
+  onPrevWeek: _onPrevWeek,
+  onNextWeek: _onNextWeek,
   onToday,
   onBookAppointment,
   practitioners = [],
@@ -75,87 +95,67 @@ export default function CalendarHeader({
   onStatusFilterChange,
   statusCounts = { total: 0, booked: 0, completed: 0 },
 }: CalendarHeaderProps) {
-  // Searchable Doctor Selector Dropdown state
-  const [isDoctorDropdownOpen, setIsDoctorDropdownOpen] = useState(false);
-  const [doctorSearch, setDoctorSearch] = useState("");
-  const doctorDropdownRef = useRef<HTMLDivElement>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const filterRef = useRef<HTMLDivElement>(null);
 
-  // Mobile Status Filter Dropdown state
-  const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
-  const statusDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Date Picker Popover state
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const datePickerRef = useRef<HTMLDivElement>(null);
+
   useBackOverlay(isDatePickerOpen, () => setIsDatePickerOpen(false));
+  useBackOverlay(isFilterOpen, () => setIsFilterOpen(false));
 
   const todayStr = useMemo(() => formatDateToYYYYMMDD(new Date()), []);
 
-  // Calendar month state for the popover picker
   const [pickerMonth, setPickerMonth] = useState<Date>(() => {
     if (selectedDate) {
       try {
-        return parseYYYYMMDD(selectedDate);
+        const parsed = parseYYYYMMDD(selectedDate);
+        if (!Number.isNaN(parsed.getTime())) return parsed;
       } catch {
-        return new Date();
+        // fallback below
       }
     }
     return new Date();
   });
 
-  // Keep pickerMonth aligned when selectedDate changes externally
   useEffect(() => {
     if (selectedDate) {
       try {
         const d = parseYYYYMMDD(selectedDate);
-        setPickerMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+        if (!Number.isNaN(d.getTime())) {
+          setPickerMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+        }
       } catch {
         // ignore
       }
     }
   }, [selectedDate]);
 
-  // Close popovers on outside click
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
-      if (
-        doctorDropdownRef.current &&
-        !doctorDropdownRef.current.contains(target)
-      ) {
-        setIsDoctorDropdownOpen(false);
+      if (filterRef.current && !filterRef.current.contains(target)) {
+        setIsFilterOpen(false);
       }
-      if (
-        datePickerRef.current &&
-        !datePickerRef.current.contains(target)
-      ) {
+      if (datePickerRef.current && !datePickerRef.current.contains(target)) {
         setIsDatePickerOpen(false);
-      }
-      if (
-        statusDropdownRef.current &&
-        !statusDropdownRef.current.contains(target)
-      ) {
-        setIsStatusDropdownOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Close on Escape key
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setIsDoctorDropdownOpen(false);
+        setIsFilterOpen(false);
         setIsDatePickerOpen(false);
-        setIsStatusDropdownOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // Label for currently selected practitioner
   const currentSelectionLabel = useMemo(() => {
     if (!selectedPractitionerId || selectedPractitionerId === "ALL") {
       return practitioners.length > 0
@@ -166,51 +166,6 @@ export default function CalendarHeader({
     return staffDoc ? staffDoc.name : "Selected Doctor";
   }, [selectedPractitionerId, practitioners]);
 
-  // Filtered practitioners list based on search query
-  const filteredPractitioners = useMemo(() => {
-    if (!doctorSearch.trim()) return practitioners;
-    const q = doctorSearch.toLowerCase();
-    return practitioners.filter((p) => {
-      const name = (p.name || "").toLowerCase();
-      const spec = (p.speciality || "").toLowerCase();
-      const role = (p.role || "").toLowerCase();
-      const dept = (p.department || "").toLowerCase();
-      return name.includes(q) || spec.includes(q) || role.includes(q) || dept.includes(q);
-    });
-  }, [practitioners, doctorSearch]);
-
-  // Formatted date title for display in the header
-  const displayTitle = useMemo(() => {
-    if (viewMode === "week") {
-      return weekRangeTitle;
-    }
-    if (viewMode === "month") {
-      try {
-        const d = parseYYYYMMDD(selectedDate);
-        return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-      } catch {
-        return weekRangeTitle;
-      }
-    }
-    // "agenda" or "day"
-    if (!selectedDate) return weekRangeTitle;
-    try {
-      const d = parseYYYYMMDD(selectedDate);
-      const weekday = d.toLocaleDateString("en-US", { weekday: "short" });
-      const month = d.toLocaleDateString("en-US", { month: "short" });
-      const day = d.getDate();
-      const year = d.getFullYear();
-
-      if (selectedDate === todayStr) {
-        return `Today, ${weekday}, ${month} ${day}`;
-      }
-      return `${weekday}, ${month} ${day}, ${year}`;
-    } catch {
-      return selectedDate;
-    }
-  }, [viewMode, selectedDate, weekRangeTitle, todayStr]);
-
-  // Generate 35-42 days matrix for the interactive date picker popover
   const pickerDays = useMemo(() => {
     const year = pickerMonth.getFullYear();
     const month = pickerMonth.getMonth();
@@ -222,15 +177,8 @@ export default function CalendarHeader({
     const daysInCurrentMonth = new Date(year, month + 1, 0).getDate();
     const daysInPrevMonth = new Date(year, month, 0).getDate();
 
-    const days: {
-      dateStr: string;
-      dayNum: number;
-      isCurrentMonth: boolean;
-      isToday: boolean;
-      isSelected: boolean;
-    }[] = [];
+    const days: PickerDayItem[] = [];
 
-    // Prev month padding
     for (let i = startDayOfWeek - 1; i >= 0; i--) {
       const d = daysInPrevMonth - i;
       const prevDate = new Date(year, month - 1, d);
@@ -244,7 +192,6 @@ export default function CalendarHeader({
       });
     }
 
-    // Current month days
     for (let d = 1; d <= daysInCurrentMonth; d++) {
       const curDate = new Date(year, month, d);
       const dateStr = formatDateToYYYYMMDD(curDate);
@@ -257,8 +204,9 @@ export default function CalendarHeader({
       });
     }
 
-    // Next month padding to fill grid
-    const remaining = (7 - (days.length % 7)) % 7;
+    // Pad out to 35 (or 42 if month spans 6 rows) matching Stitch calendar matrix
+    const targetCells = days.length > 35 ? 42 : 35;
+    const remaining = targetCells - days.length;
     for (let d = 1; d <= remaining; d++) {
       const nextDate = new Date(year, month + 1, d);
       const dateStr = formatDateToYYYYMMDD(nextDate);
@@ -287,12 +235,6 @@ export default function CalendarHeader({
     setPickerMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
   };
 
-  const activeStatusLabel = useMemo(() => {
-    if (statusFilter === "BOOKED") return `Confirmed (${statusCounts.booked})`;
-    if (statusFilter === "COMPLETED") return `Completed (${statusCounts.completed})`;
-    return `All (${statusCounts.total})`;
-  }, [statusFilter, statusCounts]);
-
   const compactDateLabel = useMemo(() => {
     const active = selectedDate || todayStr;
     if (!active) return weekRangeTitle;
@@ -305,560 +247,331 @@ export default function CalendarHeader({
     }
   }, [selectedDate, todayStr, weekRangeTitle]);
 
+  const todayDisplayLabel = useMemo(() => {
+    try {
+      return parseYYYYMMDD(todayStr).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      });
+    } catch {
+      return todayStr;
+    }
+  }, [todayStr]);
+
+  const hasActiveFilter =
+    Boolean(selectedPractitionerId && selectedPractitionerId !== "ALL") ||
+    statusFilter !== "ALL";
+
+  const showDoctorFilterSection =
+    !isStaffDoctor && practitioners.length > 0 && Boolean(onPractitionerChange);
+
+  const statusOptions: { id: AgendaStatusFilter; label: string; count: number }[] = [
+    { id: "ALL", label: "All Statuses", count: statusCounts.total },
+    { id: "BOOKED", label: "Confirmed", count: statusCounts.booked },
+    { id: "COMPLETED", label: "Completed", count: statusCounts.completed },
+  ];
+
   return (
-    <>
-      {/* Mobile Header Controls (< md): Practitioner + Date Nav, Agenda Search/Filter, and View Switcher */}
-      <div className="md:hidden space-y-2.5 select-none">
-        {/* Compact Practitioner & Date Navigation Bar */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs px-2.5 py-2 flex items-center justify-between gap-2">
-          {isStaffDoctor ? (
-            <div className="flex items-center gap-1.5 bg-brand-50 border border-brand-200/80 rounded-xl px-2.5 py-1.5 min-w-0">
-              <Stethoscope className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
-              <span className="text-xs font-bold text-brand-950 truncate">My Bookings</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 min-w-0 max-w-[46%]">
-              <Stethoscope className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
-              <select
-                aria-label="Filter by practitioner"
-                value={selectedPractitionerId || "ALL"}
-                onChange={(e) => onPractitionerChange?.(e.target.value)}
-                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none truncate w-full cursor-pointer"
-              >
-                <option value="ALL">
-                  {practitioners.length > 0 ? `All Doctors (${practitioners.length})` : "All Doctors"}
-                </option>
-                {practitioners.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+    <section
+      aria-label="Schedule Controls"
+      className="flex items-center gap-2 select-none"
+    >
+      {/* Search Input with embedded Doctor & Status Filter Popover */}
+      <div className="relative flex-1 min-w-0" ref={filterRef}>
+        <Search
+          className="w-4 h-4 text-hospital-textSubtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+          aria-hidden="true"
+        />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => onSearchQueryChange?.(e.target.value)}
+          placeholder="Search patient, doctor..."
+          aria-label="Search patient, reason, or doctor"
+          className={`w-full h-11 lg:h-10 pl-9 rounded-xl bg-hospital-card border border-hospital-border shadow-xs text-xs sm:text-sm font-medium text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 ${
+            isStaffDoctor
+              ? searchQuery
+                ? "pr-20 sm:pr-44"
+                : "pr-12 sm:pr-36"
+              : searchQuery
+                ? "pr-20"
+                : "pr-12"
+          }`}
+        />
 
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-xs font-bold whitespace-nowrap">
-              {compactDateLabel}
-            </span>
-            <button
-              type="button"
-              onClick={onPrevWeek}
-              aria-label="Previous day"
-              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onToday}
-              className="px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              onClick={onNextWeek}
-              aria-label="Next day"
-              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {viewMode === "agenda" && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs flex items-center h-11 px-3 gap-2">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange?.(e.target.value)}
-            placeholder="Search patient or phone..."
-            aria-label="Search patient or phone"
-            className="flex-1 min-w-0 bg-transparent text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none"
-          />
+        <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchQueryChange?.("")}
-              className="text-slate-400 hover:text-slate-600 p-0.5 shrink-0 cursor-pointer"
               aria-label="Clear search"
+              className="w-6 h-6 rounded-md inline-flex items-center justify-center text-hospital-textSubtle hover:text-hospital-textMain cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
-          <div className="h-5 w-px bg-slate-200 shrink-0" />
-          <div className="relative shrink-0" ref={statusDropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsStatusDropdownOpen((prev) => !prev)}
-              aria-expanded={isStatusDropdownOpen}
-              aria-haspopup="listbox"
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-800 pl-1 py-1 cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
-              <span>{activeStatusLabel}</span>
-            </button>
-            {isStatusDropdownOpen && (
-              <div
-                className="absolute right-0 top-full mt-2 w-44 bg-white rounded-xl border border-slate-200 shadow-xl z-50 py-1"
-                role="listbox"
-                aria-label="Filter appointments by status"
-              >
-                {(
-                  [
-                    { id: "ALL" as const, label: `All (${statusCounts.total})` },
-                    { id: "BOOKED" as const, label: `Confirmed (${statusCounts.booked})` },
-                    { id: "COMPLETED" as const, label: `Completed (${statusCounts.completed})` },
-                  ]
-                ).map((opt) => {
-                  const selected = statusFilter === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        onStatusFilterChange?.(opt.id);
-                        setIsStatusDropdownOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                        selected
-                          ? "bg-brand-50 text-brand-700 font-bold"
-                          : "text-slate-700 hover:bg-slate-50 font-medium"
-                      }`}
-                    >
-                      <span>{opt.label}</span>
-                      {selected && <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-        )}
 
-        <div
-          className="grid grid-cols-2 p-1 bg-slate-100 border border-slate-200/80 rounded-xl shadow-2xs"
-          role="group"
-          aria-label="Calendar view switcher"
-        >
-          {(["agenda", "day"] as const).map((mode) => {
-            const label = mode.charAt(0).toUpperCase() + mode.slice(1);
-            const active = viewMode === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => onViewModeChange(mode)}
-                aria-pressed={active}
-                className={`py-1.5 text-xs rounded-lg transition-all text-center cursor-pointer ${
-                  active
-                    ? "bg-white text-brand-700 shadow-xs font-bold"
-                    : "text-slate-600 hover:text-slate-900 font-semibold"
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Desktop Header Bar (md+) */}
-      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-2xs p-2.5 sm:p-3 select-none">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3">
-        {/* Left Section: Doctor Selector & Date Navigation (Fixed single line, no row break) */}
-        <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap shrink-0">
-          {/* Searchable Doctor Selector Dropdown */}
-          <div className="relative" ref={doctorDropdownRef}>
-            {isStaffDoctor ? (
-              <div className="flex items-center gap-2 bg-brand-50 border border-brand-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
-                <Stethoscope className="w-4 h-4 text-brand-600 shrink-0" />
-                <span className="text-xs font-bold text-brand-950 max-w-[150px] sm:max-w-[200px] truncate">
-                  My Bookings
-                </span>
-              </div>
-            ) : practitioners.length > 0 && onPractitionerChange ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsDoctorDropdownOpen((prev) => !prev);
-                    setIsDatePickerOpen(false);
-                    setDoctorSearch("");
-                  }}
-                  aria-expanded={isDoctorDropdownOpen}
-                  aria-haspopup="listbox"
-                  className={`flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border rounded-xl px-3 py-1.5 shadow-2xs transition-all cursor-pointer ${
-                    isDoctorDropdownOpen
-                      ? "border-brand-500 ring-2 ring-brand-500/20 text-brand-900 bg-white"
-                      : "border-slate-200 text-slate-800"
-                  }`}
-                >
-                  <Stethoscope className="w-4 h-4 text-brand-600 shrink-0" />
-                  <span className="text-xs font-bold max-w-[150px] sm:max-w-[200px] truncate">
-                    {currentSelectionLabel}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${
-                      isDoctorDropdownOpen ? "rotate-180 text-brand-600" : ""
-                    }`}
-                  />
-                </button>
-
-                {/* Searchable Dropdown Popover */}
-                {isDoctorDropdownOpen && (
-                  <div className="absolute left-0 top-full mt-1.5 w-72 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100">
-                    {/* Search Input Box */}
-                    <div className="p-2.5 border-b border-slate-100 bg-slate-50/70">
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={doctorSearch}
-                          onChange={(e) => setDoctorSearch(e.target.value)}
-                          placeholder="Search doctor or speciality..."
-                          autoFocus
-                          className="w-full pl-9 pr-7 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-                        />
-                        {doctorSearch && (
-                          <button
-                            type="button"
-                            onClick={() => setDoctorSearch("")}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold p-0.5"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Doctors List */}
-                    <div className="max-h-60 overflow-y-auto py-1 divide-y divide-slate-50 custom-scrollbar">
-                      {/* All Doctors option */}
-                      {(!doctorSearch.trim() || "all doctors".includes(doctorSearch.toLowerCase())) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onPractitionerChange(null);
-                            setIsDoctorDropdownOpen(false);
-                          }}
-                          className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                            !selectedPractitionerId || selectedPractitionerId === "ALL"
-                              ? "bg-brand-50 text-brand-700 font-bold"
-                              : "text-slate-700 hover:bg-slate-50 font-medium"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <div className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center shrink-0">
-                              <UserCheck className="w-3.5 h-3.5" />
-                            </div>
-                            <div>
-                              <div className="text-xs">All Doctors</div>
-                              <div className="text-[10px] text-slate-400 font-normal">
-                                {practitioners.length} clinic practitioners
-                              </div>
-                            </div>
-                          </div>
-                          {(!selectedPractitionerId || selectedPractitionerId === "ALL") && (
-                            <Check className="w-4 h-4 text-brand-600 shrink-0" />
-                          )}
-                        </button>
-                      )}
-
-                      {/* Filtered Individual Doctors */}
-                      {filteredPractitioners.map((p) => {
-                        const val = p.id;
-                        const isSelected = selectedPractitionerId === val;
-
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              onPractitionerChange(val);
-                              setIsDoctorDropdownOpen(false);
-                            }}
-                            className={`w-full text-left px-3.5 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                              isSelected
-                                ? "bg-brand-50 text-brand-700 font-bold"
-                                : "text-slate-700 hover:bg-slate-50 font-medium"
-                            }`}
-                          >
-                            <div className="min-w-0 pr-2">
-                              <div className="text-xs font-semibold text-slate-900 truncate">
-                                {p.name}
-                              </div>
-                              <div className="text-[10px] text-slate-500 font-normal truncate flex items-center gap-1.5 mt-0.5">
-                                <span className="font-medium text-slate-600">
-                                  {p.role || "Staff Doctor"}
-                                </span>
-                                {p.speciality && (
-                                  <>
-                                    <span>•</span>
-                                    <span className="truncate">{p.speciality}</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                            {isSelected && (
-                              <Check className="w-4 h-4 text-brand-600 shrink-0" />
-                            )}
-                          </button>
-                        );
-                      })}
-
-                      {/* Empty Search Result */}
-                      {filteredPractitioners.length === 0 && doctorSearch.trim() && (
-                        <div className="py-6 px-4 text-center text-xs text-slate-400 space-y-1">
-                          <p className="font-semibold text-slate-600">No doctors found</p>
-                          <p className="text-[11px]">No doctors match &quot;{doctorSearch}&quot;</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : null}
-          </div>
-
-          {/* Vertical Divider */}
-          <div className="h-6 w-px bg-slate-200 hidden sm:block" />
-
-          {/* Date Display & Navigation Capsule (Click opens Interactive Calendar) */}
-          <div className="relative" ref={datePickerRef}>
-            <div className="inline-flex items-center gap-1 sm:gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1 shadow-2xs">
-              {onToday && (
-                <button
-                  type="button"
-                  onClick={onToday}
-                  className="px-2.5 py-1 text-xs font-bold rounded-lg bg-white hover:bg-slate-100 text-slate-700 transition-colors shadow-2xs cursor-pointer border border-slate-200/80 mr-0.5"
-                >
-                  Today
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onPrevWeek}
-                className="p-1 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-                title="Previous"
-                aria-label="Previous"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              {/* Clickable Date Button that opens Calendar Picker */}
+          {isStaffDoctor ? (
+            <>
+              <span className="hidden sm:inline-flex items-center gap-1 bg-brand-50 border border-brand-200/80 rounded-lg px-2 py-1 text-[11px] font-bold text-brand-800">
+                <Stethoscope className="w-3 h-3 text-brand-600 shrink-0" aria-hidden="true" />
+                <span>My Bookings</span>
+              </span>
               <button
                 type="button"
                 onClick={() => {
-                  setIsDatePickerOpen((prev) => !prev);
-                  setIsDoctorDropdownOpen(false);
+                  setIsFilterOpen((prev) => !prev);
+                  setIsDatePickerOpen(false);
                 }}
-                className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition-all cursor-pointer ${
-                  isDatePickerOpen
-                    ? "bg-white shadow-2xs border border-brand-300 text-brand-700 font-extrabold"
-                    : "hover:bg-white hover:shadow-2xs border border-transparent text-slate-900 font-bold"
+                aria-expanded={isFilterOpen}
+                aria-haspopup="menu"
+                aria-label="Filter by status"
+                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer relative ${
+                  isFilterOpen || statusFilter !== "ALL"
+                    ? "bg-brand-50 text-brand-700"
+                    : "text-hospital-textMuted hover:bg-hospital-surface hover:text-brand-700"
                 }`}
-                title="Click to choose a date from calendar"
-                aria-expanded={isDatePickerOpen}
-                aria-haspopup="dialog"
               >
-                <CalendarIcon className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
-                <h2 className="text-xs sm:text-sm tracking-tight text-center truncate">
-                  {displayTitle}
-                </h2>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                    isDatePickerOpen ? "rotate-180 text-brand-600" : ""
-                  }`}
-                />
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                {statusFilter !== "ALL" && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-brand-600" />
+                )}
               </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setIsFilterOpen((prev) => !prev);
+                setIsDatePickerOpen(false);
+              }}
+              aria-expanded={isFilterOpen}
+              aria-haspopup="menu"
+              aria-label="Filter by doctor or status"
+              title={currentSelectionLabel}
+              className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer relative ${
+                isFilterOpen || hasActiveFilter
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-hospital-textMuted hover:bg-hospital-surface hover:text-brand-700"
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              {hasActiveFilter && (
+                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-brand-600" />
+              )}
+            </button>
+          )}
+        </div>
 
-              <button
-                type="button"
-                onClick={onNextWeek}
-                className="p-1 rounded-lg hover:bg-white text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-                title="Next"
-                aria-label="Next"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Interactive Calendar Popover */}
-            {isDatePickerOpen && (
-              <div className="absolute left-0 top-full mt-2 w-72 sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 p-3.5 animate-in fade-in-50 zoom-in-95 duration-100 select-none">
-                {/* Month Navigation Header */}
-                <div className="flex items-center justify-between mb-3 px-1">
-                  <h3 className="text-xs font-bold text-slate-800">
-                    {pickerMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
-                  </h3>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={handlePickerPrevMonth}
-                      className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                      title="Previous month"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePickerNextMonth}
-                      className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                      title="Next month"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Quick Date Jump Pills */}
-                <div className="flex items-center gap-1.5 mb-2.5 pb-2.5 border-b border-slate-100 text-[11px]">
+        {/* Unified Doctor + Status Filter Popover matching Stitch Screens */}
+        {isFilterOpen && (
+          <div
+            role="menu"
+            aria-label="Filter by doctor or status"
+            className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-hospital-card border border-hospital-border shadow-xl p-1.5 z-50 flex flex-col gap-0.5 animate-in fade-in-50 zoom-in-95 duration-100"
+          >
+            {showDoctorFilterSection && (
+              <>
+                <span className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+                  Doctor
+                </span>
+                <div className="max-h-48 overflow-y-auto custom-scrollbar flex flex-col gap-0.5">
                   <button
                     type="button"
+                    role="menuitemradio"
+                    aria-checked={!selectedPractitionerId || selectedPractitionerId === "ALL"}
                     onClick={() => {
-                      onToday?.();
-                      setIsDatePickerOpen(false);
+                      onPractitionerChange?.(null);
+                      setIsFilterOpen(false);
                     }}
-                    className="flex-1 py-1 rounded-lg bg-slate-50 hover:bg-brand-50 hover:text-brand-700 text-slate-700 font-semibold border border-slate-200 transition-colors cursor-pointer text-center"
+                    className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                      !selectedPractitionerId || selectedPractitionerId === "ALL"
+                        ? "bg-brand-50 text-brand-700 font-semibold"
+                        : "text-hospital-textMain hover:bg-hospital-surface font-medium"
+                    }`}
                   >
-                    Today
+                    <span>All Doctors</span>
+                    {(!selectedPractitionerId || selectedPractitionerId === "ALL") && (
+                      <Check className="w-4 h-4 text-brand-600 shrink-0" />
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const tm = new Date();
-                      tm.setDate(tm.getDate() + 1);
-                      handlePickDate(formatDateToYYYYMMDD(tm));
-                    }}
-                    className="flex-1 py-1 rounded-lg bg-slate-50 hover:bg-brand-50 hover:text-brand-700 text-slate-700 font-semibold border border-slate-200 transition-colors cursor-pointer text-center"
-                  >
-                    Tomorrow
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextW = new Date();
-                      nextW.setDate(nextW.getDate() + 7);
-                      handlePickDate(formatDateToYYYYMMDD(nextW));
-                    }}
-                    className="flex-1 py-1 rounded-lg bg-slate-50 hover:bg-brand-50 hover:text-brand-700 text-slate-700 font-semibold border border-slate-200 transition-colors cursor-pointer text-center"
-                  >
-                    +7 Days
-                  </button>
-                </div>
 
-                {/* Day of Week Labels (M T W T F S S) */}
-                <div className="grid grid-cols-7 text-center mb-1">
-                  {DAY_LABELS.map((lbl, idx) => (
-                    <span key={`lbl-${idx}`} className="text-[10px] font-bold text-slate-400 py-0.5">
-                      {lbl}
-                    </span>
-                  ))}
-                </div>
-
-                {/* Month Days Matrix */}
-                <div className="grid grid-cols-7 gap-1 text-center">
-                  {pickerDays.map((item, idx) => {
-                    let cellStyle = "text-slate-700 hover:bg-slate-100 font-medium";
-                    if (item.isSelected) {
-                      cellStyle = "bg-brand-600 text-white font-bold shadow-xs";
-                    } else if (item.isToday) {
-                      cellStyle = "border border-brand-500 text-brand-600 font-bold bg-brand-50/50";
-                    } else if (!item.isCurrentMonth) {
-                      cellStyle = "text-slate-300 hover:bg-slate-50 hover:text-slate-500 font-normal";
-                    }
-
+                  {practitioners.map((p) => {
+                    const isSelected = selectedPractitionerId === p.id;
                     return (
                       <button
-                        key={`${item.dateStr}-${idx}`}
+                        key={p.id}
                         type="button"
-                        onClick={() => handlePickDate(item.dateStr)}
-                        className={`h-7 w-7 mx-auto rounded-lg text-xs flex items-center justify-center transition-all cursor-pointer ${cellStyle}`}
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        onClick={() => {
+                          onPractitionerChange?.(p.id);
+                          setIsFilterOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-brand-50 text-brand-700 font-semibold"
+                            : "text-hospital-textMain hover:bg-hospital-surface font-medium"
+                        }`}
                       >
-                        {item.dayNum}
+                        <span className="truncate">{p.name}</span>
+                        {isSelected && <Check className="w-4 h-4 text-brand-600 shrink-0" />}
                       </button>
                     );
                   })}
                 </div>
-              </div>
+                <div className="my-1 border-t border-hospital-border" />
+              </>
             )}
-          </div>
-        </div>
 
-        {/* Right Section: View Switcher & Primary Action (Fixed single line, no row break) */}
-        <div className="flex items-center justify-between md:justify-end gap-2 sm:gap-3 shrink-0 flex-nowrap">
-          {/* Agenda / Day / Week / Month Switcher */}
-          <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-xl shadow-2xs" role="group" aria-label="Calendar view switcher">
-            <button
-              type="button"
-              onClick={() => onViewModeChange("agenda")}
-              aria-pressed={viewMode === "agenda"}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
-                viewMode === "agenda"
-                  ? "bg-white text-brand-700 shadow-xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
-              }`}
-            >
-              Agenda
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange("day")}
-              aria-pressed={viewMode === "day"}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
-                viewMode === "day"
-                  ? "bg-white text-brand-700 shadow-xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
-              }`}
-            >
-              Day
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange("week")}
-              aria-pressed={viewMode === "week"}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
-                viewMode === "week"
-                  ? "bg-white text-brand-700 shadow-xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
-              }`}
-            >
-              Week
-            </button>
-            <button
-              type="button"
-              onClick={() => onViewModeChange("month")}
-              aria-pressed={viewMode === "month"}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all text-center cursor-pointer ${
-                viewMode === "month"
-                  ? "bg-white text-brand-700 shadow-xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
-              }`}
-            >
-              Month
-            </button>
+            <span className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+              Status
+            </span>
+            {statusOptions.map((opt) => {
+              const active = statusFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => {
+                    onStatusFilterChange?.(opt.id);
+                    setIsFilterOpen(false);
+                  }}
+                  className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    active
+                      ? "bg-brand-50 text-brand-700 font-semibold"
+                      : "text-hospital-textMain hover:bg-hospital-surface font-medium"
+                  }`}
+                >
+                  <span>
+                    {opt.label}
+                    {opt.count > 0 && (
+                      <span className="ml-1 text-[11px] opacity-75 tabular-nums">
+                        ({opt.count})
+                      </span>
+                    )}
+                  </span>
+                  {active && <Check className="w-4 h-4 text-brand-600 shrink-0" />}
+                </button>
+              );
+            })}
           </div>
+        )}
+      </div>
 
-          {/* Primary Action: Book Appointment */}
-          {onBookAppointment && (
-            <button
-              type="button"
-              onClick={onBookAppointment}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Book Appointment</span>
-            </button>
-          )}
-        </div>
+      {/* Single Clean Date Picker Pill Button matching Stitch Screens */}
+      <div className="relative shrink-0" ref={datePickerRef}>
+        <button
+          type="button"
+          onClick={() => {
+            setIsDatePickerOpen((prev) => !prev);
+            setIsFilterOpen(false);
+          }}
+          aria-haspopup="dialog"
+          aria-expanded={isDatePickerOpen}
+          aria-label="Choose date"
+          className="h-11 lg:h-10 px-2.5 sm:px-3 rounded-xl bg-hospital-card border border-hospital-border shadow-xs inline-flex items-center gap-1.5 hover:bg-hospital-surface transition-colors cursor-pointer"
+        >
+          <span className="w-6 h-6 rounded-md bg-brand-50 text-brand-700 inline-flex items-center justify-center shrink-0">
+            <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
+          </span>
+          <span className="text-xs font-semibold text-hospital-textMain tabular-nums whitespace-nowrap">
+            {compactDateLabel}
+          </span>
+        </button>
+
+        {isDatePickerOpen && (
+          <div
+            role="dialog"
+            aria-label="Choose appointment date"
+            className="absolute right-0 mt-1.5 w-72 rounded-xl bg-hospital-card border border-hospital-border shadow-xl p-3.5 z-50 animate-in fade-in-50 zoom-in-95 duration-100 select-none"
+          >
+            <div className="flex items-center justify-between gap-1 mb-2.5">
+              <button
+                type="button"
+                onClick={handlePickerPrevMonth}
+                aria-label="Previous month"
+                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <span className="text-xs font-bold text-hospital-textMain">
+                {pickerMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+              </span>
+              <button
+                type="button"
+                onClick={handlePickerNextMonth}
+                aria-label="Next month"
+                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-hospital-textMuted mb-1.5 text-[11px] font-semibold">
+              {DAY_LABELS.map((lbl) => (
+                <span key={lbl}>{lbl}</span>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center">
+              {pickerDays.map((item) => {
+                let cls =
+                  "text-hospital-textMain hover:bg-hospital-surface font-medium";
+                if (item.isSelected) {
+                  cls = "bg-brand-600 text-white font-semibold shadow-xs";
+                } else if (item.isToday) {
+                  cls =
+                    "bg-brand-50 text-brand-700 ring-1 ring-brand-300 font-semibold";
+                } else if (!item.isCurrentMonth) {
+                  cls =
+                    "text-hospital-textSubtle/60 hover:bg-hospital-surface";
+                }
+                return (
+                  <button
+                    key={item.dateStr}
+                    type="button"
+                    onClick={() => handlePickDate(item.dateStr)}
+                    className={`h-8 rounded-lg text-xs tabular-nums transition-colors cursor-pointer ${cls}`}
+                  >
+                    {item.dayNum}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-2.5 pt-2.5 border-t border-hospital-border flex items-center justify-between">
+              <span className="text-[11px] text-hospital-textMuted">
+                Today: {todayDisplayLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onToday?.();
+                  setIsDatePickerOpen(false);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 text-[11px] font-semibold transition-colors cursor-pointer"
+              >
+                Jump to Today
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-      </div>
-    </>
+
+      {/* Primary Action: + New Appointment (sm+ inline; Mobile Portrait < sm uses FAB) */}
+      {onBookAppointment && (
+        <button
+          type="button"
+          onClick={onBookAppointment}
+          className="hidden sm:inline-flex items-center justify-center gap-1.5 h-11 lg:h-10 px-3.5 lg:px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-xs shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>New Appointment</span>
+        </button>
+      )}
+    </section>
   );
 }

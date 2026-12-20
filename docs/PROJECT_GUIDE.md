@@ -472,7 +472,7 @@ Tenant (app/models/tenant.py)
 - `@tailwind base; @tailwind components; @tailwind utilities;`
 - `:root` custom properties for `--brand-50`–`--brand-950`, `--hospital-*` surface/text tokens, and safe-area inset variables (`--sat`, `--sab`, `--sal`, `--sar`).
 - `html, body` use `scroll-behavior: smooth` and `overflow-x: clip` (preserving `position: sticky` in WebKit/Blink) with legacy `@supports not (overflow-x: clip)` fallback.
-- Utility classes: `.pb-safe`, `.pt-safe`, `.custom-scrollbar`, `.auto-hide-scrollbar` (zero-rerender `.is-scrolling` support), `.no-scrollbar`, `.animate-stat-lr`, and `.animate-stat-row` (respecting `prefers-reduced-motion: reduce`).
+- Utility classes: `.pb-safe`, `.pt-safe`, `.custom-scrollbar`, `.auto-hide-scrollbar` (zero-rerender `.is-scrolling` support), `.no-scrollbar`, `.animate-stat-lr`, `.animate-stat-row` (respecting `prefers-reduced-motion: reduce`), and mobile landscape compact summary grid rules (`@media (orientation: landscape) and (max-height: 520px)` for `.appt-summary-grid` / `.appt-summary-card`).
 
 ---
 
@@ -560,7 +560,11 @@ export default function Home() {
   - Passes `navBadges={{ appointment: todayBookedCount }}` to the shell; the count comes from `getDoctorAppointments({ from: today, to: today, status: "BOOKED", page_size: 1 }).total`, refreshed on tab change and skipped while `must_change_password` is true.
   - `overview`: `OverviewTab` orchestrator rendering `overview/OverviewKpiGrid`, `OverviewAnalyticsRow`, `OverviewOperationsRow`, and `OverviewTodayAppointments` (see [`DESKTOP_DASHBOARD_REDESIGN.md`](./ui-progress/DESKTOP_DASHBOARD_REDESIGN.md)); staff and inventory metrics are gated by `can_manage_staff` / `hasInventoryAccess`.
   - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
-  - `CalendarTab` (`components/dashboard/CalendarTab.tsx`) coordinates `CalendarHeader` (dedicated mobile header with practitioner selector, `MMM d` date pill, unified patient/phone search + status filter dropdown, and `Agenda | Day` segmented switcher; full desktop header on `md+`), `AgendaView` (synced search/status filters, mobile duplicate controls hidden), `DayView` & `WeekView` (responsive compact shift legend pills via `formatCompact12Hour`), `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, mobile bottom sheets, and mobile-only `FloatingActionButton` for quick slot actions. On mobile (`max-width: 767px`), `week` and `month` views automatically normalize to `agenda`.
+  - `CalendarTab` (`components/dashboard/CalendarTab.tsx`) coordinates a 3-band Stitch-aligned Appointments workspace:
+    1. Sticky `CalendarHeader` with unified patient/doctor/reason search, embedded Doctor & Status filter popover (or read-only `My Bookings` pill + status filter for staff doctors), compact date picker pill with month matrix + "Jump to Today", and inline `+ New Appointment` CTA on `sm+` (opening `SlotActionModal` via `handleNewAppointmentClick` and `findDefaultOpenSlot`).
+    2. Collapsible 4-metric `AppointmentsSummaryStrip` (`Booked`, `Completed`, `Upcoming`, `Open Slots`) with interactive status filtering, mobile portrait horizontal snap-scroll carousel + 4 indicator dots, mobile landscape 4-column compact grid, tablet portrait 2-column grid, and desktop 4-column grid.
+    3. Main schedule card featuring 5-state `AgendaView` (Loading skeleton, Error retry, Clinic Closed / Holiday, Filtered/Unfiltered Empty with `Book Appointment` -> `SlotActionModal`, Active Schedule with 3-column mobile portrait touch rows and `table-fixed overflow-x-hidden` `sm+` table with full RBAC parity omitting `+ Book` for staff doctors), `SlotActionModal` (editable Date & 30-min slot picker + `Patient Details` doctor selector refreshing `getClinicPractitioners()` with single-doctor auto-select or multi-doctor `Select Doctor` prompt), `CalendarDrawer` (3/4 mobile bottom sheet with drag handle / slide-in right drawer on `sm+`), `AppointmentDetailsPanel`, and `sm:hidden` mobile-only `FloatingActionButton` (`handleNewAppointmentClick` -> `SlotActionModal`, hidden for staff doctors). On mobile (`max-width: 767px`), `week` and `month` views automatically normalize to `agenda`.
+  - `DashboardShell` passes `rightAction={activeTab === "appointment" ? mobileProfileMenu : undefined}` to `MobileTopBar` so the mobile Appointments header retains quick profile/session access.
 - Enforces owner/staff RBAC boundaries (e.g., blocking non-owner staff from `settings` and `android` tabs).
 
 ---
@@ -927,15 +931,11 @@ Components in this directory are **server components by default**, except `Navba
 
 #### [`backend/tests/`](../backend/tests/)
 
-**Purpose:** Automated test suites using SQLite in-memory engine with `StaticPool`.
-- `test_health_and_models.py`: Verifies root health, v1 health, database connectivity check, CORS headers, and OpenAPI schema routes.
-- `test_auth.py`: Verifies email and Google authentication, password hashing, JWT tokens, and slug collisions.
-- `test_profile_and_public.py`: Comprehensive test suite verifying:
-  - Doctor profile retrieval and update (`GET/PUT /api/v1/doctor/profile`).
-  - Live synchronization between doctor profile updates and public tenant responses (`GET /api/v1/public/tenants/{slug}`).
-  - Public booking, report upload, and medicine order endpoints.
-  - 404 handling for non-existent doctor slugs.
-  - Strict 400 rejection when patients attempt actions on disabled services.
+**Purpose:** Automated pytest suites (670+ tests) using SQLite in-memory engine with `StaticPool` plus optional PostgreSQL 16 RLS verification (`test_rls_postgres.py`).
+- `test_health_and_models.py`, `test_auth.py`, `test_profile_and_public.py`: Core API health, email/Google auth, JWT & refresh tokens, profile sync, and public service toggle enforcement.
+- `appointments/*`, `test_appointment_overlap.py`, `test_multi_doctor_appointments.py`, `test_staff_doctor_appointment_restrictions.py`: Slot generation, overlap triggers/constraints, multi-doctor capacity, and staff doctor RBAC.
+- `test_overview_dashboard_edge_cases.py`, `test_calendar_and_database_edge_cases.py`, `test_edge_cases.py`, `test_scalability_and_best_practices.py`: Dashboard KPI pagination, calendar date/leap-year/RBAC/idempotency/per-day schedule edge cases, database partial unique indexes, `ON DELETE RESTRICT` foreign keys, case-insensitive staff identity indexes, and rollback atomicity.
+- `test_inventory_*.py`, `test_migrations_populated.py`, `test_rls_*.py`, `test_owner_*.py`, `test_staff*.py`: Inventory FEFO dispatch & reversals, populated Alembic migration drift checks (`001`–`033`), PostgreSQL RLS isolation, Owner Portal handoff, and staff identity security.
 
 ---
 
@@ -1197,7 +1197,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Dashboard APK Builder UI** | [`AndroidAppTab.tsx`](../components/dashboard/AndroidAppTab.tsx) | Build trigger button, progress bar, terminal log console, APK download section |
 | **Clinic Settings Tab & Cards** | [`SettingsTab.tsx`](../components/dashboard/SettingsTab.tsx) | Owner-only clinic settings view/edit (`ClinicViewCard`, `ClinicEditForm`) and responsive working hours (`WorkingHoursSection`, `WorkingHoursForm` with per-shift enable/disable toggles, editable labels, and preserved disabled shifts) |
 | **Staff Helper Utilities** | [`lib/staffUtils.ts`](../lib/staffUtils.ts) | Role/speciality options, INR formatting, User ID preview, email/phone validation, and O(N) roster filtering |
-| **Calendar Views & Working Hours UI** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (mobile/desktop headers, search & status filter), `AgendaView`, `DayView`, `WeekView`, `MonthView`, `WorkingHoursCard`, `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, `calendarUtils` (`formatCompact12Hour`, SSOT `SHIFT_THEME_PALETTES`, `@/lib/logger`) |
+| **Calendar Views & Appointments Workspace** | [`CalendarTab.tsx`](../components/dashboard/CalendarTab.tsx) | `CalendarHeader` (unified search + doctor/status filter popover + date picker pill + `+ New Appointment`), `AppointmentsSummaryStrip` (collapsible 4-metric strip + mobile carousel), 5-state `AgendaView`, `DayView`, `WeekView`, `MonthView`, `SlotActionModal` (unified slot/new-appointment booking & leave modal with date/time picker + Patient Details doctor selector), `CalendarDrawer`, `AppointmentDetailsPanel`, `calendarUtils` (`findDefaultOpenSlot`, `formatCompact12Hour`, SSOT `SHIFT_THEME_PALETTES`, `@/lib/logger`) |
 | **Buffered Image Upload & Picker** | [`ImageUploader.tsx`](../components/ui/ImageUploader.tsx) | Reusable MIME/size-validated image picker paired with `hooks/useBufferedImageUpload.ts` |
 
 ### Backend & Database

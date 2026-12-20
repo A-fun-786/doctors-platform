@@ -88,8 +88,8 @@ export default function GlobalError({
         >
           {copied ? (
             <>
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="text-emerald-700 font-medium">Copied diagnostic report</span>
+              <Check className="w-3.5 h-3.5 text-brand-600" />
+              <span className="text-brand-700 font-medium">Copied diagnostic report</span>
             </>
           ) : (
             <>

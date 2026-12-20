@@ -1,7 +1,7 @@
 # Desktop Dashboard Redesign — Full-Height Sidebar, Analytics Overview & Typography
 
 **Date:** December 2026
-**Status:** Implemented (pending commit on `mobile-redesign`)
+**Status:** Implemented (committed on `mobile-redesign`; follow-up Stitch Appointments Workspace redesign & global UI palette SSOT pass documented in [`RESPONSIVE_UI_TRANSFORMATION.md`](./RESPONSIVE_UI_TRANSFORMATION.md) §19)
 **Target Files:**
 - [`components/dashboard/DashboardSidebar.tsx`](../../components/dashboard/DashboardSidebar.tsx) (new)
 - [`components/dashboard/DashboardShell.tsx`](../../components/dashboard/DashboardShell.tsx)

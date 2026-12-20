@@ -68,7 +68,7 @@ export default function PortalLoginAccessCard({
           <div
             className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
               canLogin
-                ? "bg-emerald-50 text-emerald-700 border-emerald-100"
+                ? "bg-brand-50 text-brand-700 border-brand-100"
                 : "bg-slate-50 text-slate-500 border-slate-200/80"
             }`}
           >
@@ -87,13 +87,13 @@ export default function PortalLoginAccessCard({
         <span
           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold border shrink-0 transition-colors ${
             canLogin
-              ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+              ? "bg-brand-50 text-brand-700 border-brand-200/80"
               : "bg-slate-100 text-slate-500 border-slate-200/80"
           }`}
         >
           {canLogin ? (
             <>
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-brand-600 shrink-0" />
               <span>Configured</span>
             </>
           ) : (
@@ -109,7 +109,7 @@ export default function PortalLoginAccessCard({
       <div
         className={`p-4 rounded-xl border flex items-center justify-between gap-4 transition-colors ${
           canLogin
-            ? "bg-emerald-50/55 border-emerald-200/70"
+            ? "bg-brand-50/55 border-brand-200/70"
             : "bg-slate-50/80 border-slate-200/80"
         }`}
       >
@@ -117,7 +117,7 @@ export default function PortalLoginAccessCard({
           <div
             className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
               canLogin
-                ? "bg-emerald-100 text-emerald-700"
+                ? "bg-brand-100 text-brand-700"
                 : "bg-slate-200/75 text-slate-500"
             }`}
           >
@@ -152,7 +152,7 @@ export default function PortalLoginAccessCard({
           </button>
           <span
             className={`text-xs font-bold min-w-[52px] ${
-              canLogin ? "text-emerald-700" : "text-slate-500"
+              canLogin ? "text-brand-700" : "text-slate-500"
             }`}
           >
             {canLogin ? "Enabled" : "Disabled"}
@@ -246,7 +246,7 @@ export default function PortalLoginAccessCard({
           <div className="p-4 sm:p-5 rounded-xl bg-white border border-slate-200/90 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <IdCard className="w-4 h-4 text-emerald-700 shrink-0" />
+                <IdCard className="w-4 h-4 text-brand-700 shrink-0" />
                 <label
                   htmlFor={inputId}
                   className="text-xs sm:text-sm font-bold text-slate-900"
@@ -265,8 +265,8 @@ export default function PortalLoginAccessCard({
                 onClick={() => setShowPreview((prev) => !prev)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                   showPreview
-                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                    : "bg-white hover:bg-emerald-50/60 border-emerald-600/35 text-emerald-700"
+                    ? "bg-brand-50 border-brand-300 text-brand-800"
+                    : "bg-white hover:bg-brand-50/60 border-brand-600/35 text-brand-700"
                 }`}
               >
                 {showPreview ? (
@@ -322,11 +322,11 @@ export default function PortalLoginAccessCard({
             )}
 
             {showPreview && (
-              <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
-                <span className="text-emerald-900 font-medium">
+              <div className="px-3.5 py-2.5 rounded-lg bg-brand-50/70 border border-brand-200/80 flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
+                <span className="text-brand-900 font-medium">
                   Login Staff User ID preview:
                 </span>
-                <span className="font-mono font-bold text-emerald-800 bg-white px-2.5 py-0.5 rounded-md border border-emerald-200">
+                <span className="font-mono font-bold text-brand-800 bg-white px-2.5 py-0.5 rounded-md border border-brand-200">
                   {resolvedPreview}
                 </span>
               </div>
@@ -337,7 +337,7 @@ export default function PortalLoginAccessCard({
               {mode === "add" ? (
                 <p className="leading-relaxed">
                   Leave blank to auto-generate from name (e.g.{" "}
-                  <span className="inline-block font-mono text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
+                  <span className="inline-block font-mono text-[11px] font-semibold text-brand-800 bg-brand-50 border border-brand-200/80 px-2 py-0.5 rounded-md">
                     {autoGeneratedUsername}
                   </span>
                   ).
@@ -351,7 +351,7 @@ export default function PortalLoginAccessCard({
                       : "/login"}
                   </code>{" "}
                   (e.g.{" "}
-                  <span className="inline-block font-mono text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
+                  <span className="inline-block font-mono text-[11px] font-semibold text-brand-800 bg-brand-50 border border-brand-200/80 px-2 py-0.5 rounded-md">
                     {resolvedPreview}
                   </span>
                   ).
@@ -369,7 +369,7 @@ export default function PortalLoginAccessCard({
               className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center shrink-0">
                   <Code2 className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">

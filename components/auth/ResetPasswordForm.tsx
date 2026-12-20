@@ -126,8 +126,8 @@ export default function ResetPasswordForm({
         </div>
 
         {success && (
-          <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+          <div className="p-3.5 rounded-lg bg-brand-50 border border-brand-200 text-brand-800 text-sm flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-brand-600" />
             <p className="leading-tight">
               Password reset successfully! Redirecting you to your practice dashboard...
             </p>
@@ -276,43 +276,43 @@ export default function ResetPasswordForm({
             <div className="p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-2 text-xs">
               <p className="font-semibold text-slate-700">Password requirements:</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-600">
-                <div className={`flex items-center gap-1.5 ${pwdValidation.hasMinLength ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
+                <div className={`flex items-center gap-1.5 ${pwdValidation.hasMinLength ? "text-brand-700 font-medium" : "text-hospital-textSubtle"}`}>
                   {pwdValidation.hasMinLength ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                   ) : (
-                    <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-hospital-borderDark mx-1 shrink-0" />
                   )}
                   <span>8+ characters</span>
                 </div>
-                <div className={`flex items-center gap-1.5 ${pwdValidation.hasUppercase ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
+                <div className={`flex items-center gap-1.5 ${pwdValidation.hasUppercase ? "text-brand-700 font-medium" : "text-hospital-textSubtle"}`}>
                   {pwdValidation.hasUppercase ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                   ) : (
-                    <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-hospital-borderDark mx-1 shrink-0" />
                   )}
                   <span>Uppercase letter (A-Z)</span>
                 </div>
-                <div className={`flex items-center gap-1.5 ${pwdValidation.hasLowercase ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
+                <div className={`flex items-center gap-1.5 ${pwdValidation.hasLowercase ? "text-brand-700 font-medium" : "text-hospital-textSubtle"}`}>
                   {pwdValidation.hasLowercase ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                   ) : (
-                    <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-hospital-borderDark mx-1 shrink-0" />
                   )}
                   <span>Lowercase letter (a-z)</span>
                 </div>
-                <div className={`flex items-center gap-1.5 ${pwdValidation.hasDigit ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
+                <div className={`flex items-center gap-1.5 ${pwdValidation.hasDigit ? "text-brand-700 font-medium" : "text-hospital-textSubtle"}`}>
                   {pwdValidation.hasDigit ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                   ) : (
-                    <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-hospital-borderDark mx-1 shrink-0" />
                   )}
                   <span>At least one number (0-9)</span>
                 </div>
-                <div className={`flex items-center gap-1.5 ${pwdValidation.hasSpecial ? "text-emerald-700 font-medium" : "text-slate-500"}`}>
+                <div className={`flex items-center gap-1.5 ${pwdValidation.hasSpecial ? "text-brand-700 font-medium" : "text-hospital-textSubtle"}`}>
                   {pwdValidation.hasSpecial ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />
                   ) : (
-                    <div className="w-1.5 h-1.5 rounded-full bg-slate-400 mx-1 shrink-0" />
+                    <div className="w-1.5 h-1.5 rounded-full bg-hospital-borderDark mx-1 shrink-0" />
                   )}
                   <span>Special symbol (!@#$...)</span>
                 </div>

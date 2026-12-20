@@ -19,6 +19,7 @@ export function useCalendarData() {
   });
   const [viewMode, setViewMode] = useState<CalendarViewMode>("agenda");
   const [loading, setLoading] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
   const [apiCalendarData, setApiCalendarData] = useState<Record<string, CalendarEvent[]>>({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [practitionerFilter, setPractitionerFilter] = useState<string | null>(null);
@@ -93,6 +94,7 @@ export function useCalendarData() {
     const seq = ++fetchSeqRef.current;
     try {
       setLoading(true);
+      setCalendarError(null);
       const res = await getDoctorCalendar(startIso, endIso, practitionerFilter);
       if (seq !== fetchSeqRef.current) return;
       const map: Record<string, CalendarEvent[]> = {};
@@ -111,8 +113,10 @@ export function useCalendarData() {
       });
     } catch (err: unknown) {
       if (seq !== fetchSeqRef.current) return;
+      const msg = err instanceof Error ? err.message : "Unable to load schedule";
+      setCalendarError(msg);
       logger.warn("Calendar", "Backend calendar fetch notice, defaulting to empty calendar view", {
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
       showToast("Unable to load calendar events. Please try again.");
     } finally {
@@ -210,6 +214,7 @@ export function useCalendarData() {
     viewMode,
     setViewMode,
     loading,
+    calendarError,
     toastMessage,
     showToast,
     miniCalMonth,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import { useOverlayBehavior } from "@/hooks/useOverlayBehavior";
 
@@ -22,6 +22,7 @@ export default function CalendarDrawer({
   children,
 }: CalendarDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useOverlayBehavior({ isOpen, onClose, lockBodyScroll: false });
 
@@ -44,33 +45,42 @@ export default function CalendarDrawer({
       className="fixed inset-0 z-50 overflow-hidden"
       role="dialog"
       aria-modal="true"
+      aria-labelledby={title ? titleId : undefined}
     >
       {/* Subtle backdrop: keeps calendar visible behind panel on desktop while providing focus */}
       <div
-        className="fixed inset-0 bg-slate-900/30 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-hospital-textMain/40 backdrop-blur-[2px] transition-opacity animate-in fade-in duration-200"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Slide-in Panel from the Right */}
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10 pointer-events-none w-full justify-end">
+      {/* Mobile Portrait: 3/4 Bottom Sheet; Tablet & Desktop (sm+): Slide-in Right Drawer */}
+      <div className="fixed inset-0 sm:inset-y-0 sm:right-0 sm:left-auto max-w-full flex items-end sm:items-stretch sm:pl-10 pointer-events-none w-full justify-center sm:justify-end">
         <div
           ref={drawerRef}
-          className="w-full sm:w-auto sm:max-w-md md:max-w-lg lg:w-[480px] pointer-events-auto bg-white border-l border-slate-200 shadow-2xl flex flex-col h-full animate-in slide-in-from-right duration-300 ease-out"
+          className="w-full h-[82vh] sm:h-full sm:w-auto sm:max-w-md md:max-w-lg lg:w-[480px] pointer-events-auto bg-hospital-card border-t sm:border-t-0 sm:border-l border-hospital-border rounded-t-2xl sm:rounded-none shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom sm:slide-in-from-right duration-300 ease-out"
         >
+          {/* Mobile Drag Handle Pill */}
+          <div className="sm:hidden pt-2 pb-1 flex justify-center shrink-0" aria-hidden="true">
+            <span className="w-10 h-1 rounded-full bg-hospital-borderDark" />
+          </div>
+
           {/* Sticky Panel Header */}
-          <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3.5 sm:py-4.5 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+          <div className="sticky top-0 z-10 bg-hospital-card/95 backdrop-blur-md px-4 sm:px-6 py-3 sm:py-4 border-b border-hospital-border flex items-start justify-between gap-3 shrink-0">
             <div className="min-w-0 space-y-1">
               {categoryBadge && <div className="flex items-center">{categoryBadge}</div>}
               {typeof title === "string" ? (
-                <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                <h2
+                  id={titleId}
+                  className="font-display text-base sm:text-lg font-bold text-hospital-textMain tracking-tight truncate"
+                >
                   {title}
                 </h2>
               ) : (
-                title
+                <div id={titleId}>{title}</div>
               )}
               {subtitle && (
-                <div className="text-xs text-slate-500 font-medium">
+                <div className="text-xs text-hospital-textMuted font-medium tabular-nums">
                   {subtitle}
                 </div>
               )}
@@ -79,10 +89,10 @@ export default function CalendarDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors shrink-0 cursor-pointer"
+              className="w-11 h-11 inline-flex items-center justify-center text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface border border-hospital-border rounded-xl transition-colors shrink-0 cursor-pointer"
               aria-label="Close panel"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
 

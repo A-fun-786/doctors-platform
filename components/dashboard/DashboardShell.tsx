@@ -490,6 +490,62 @@ export default function DashboardShell({
     setIsMobileMenuOpen(false);
   };
 
+  const mobileProfileMenu = (
+    <div className="relative shrink-0" ref={mobileProfileMenuRef}>
+      <button
+        type="button"
+        onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+        className={`flex items-center gap-1.5 p-1 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs cursor-pointer ${
+          isProfileMenuOpen
+            ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
+            : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
+        }`}
+        aria-expanded={isProfileMenuOpen}
+        aria-haspopup="true"
+        aria-label="Personal profile and clinic session menu"
+      >
+        <div className="relative shrink-0">
+          <UserAvatar
+            src={avatarUrl}
+            alt={formattedDoctorName}
+            initials={initials}
+            sizeClass="w-8 h-8"
+            textSizeClass="text-xs"
+            className="border-2 border-white ring-1 ring-slate-200 shadow-xs"
+          />
+          <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
+        </div>
+      </button>
+
+      {/* Mobile Dropdown Popover */}
+      {isProfileMenuOpen && (
+        <ProfileDropdownMenu
+          clinicLogo={clinicLogo}
+          clinicName={clinicName}
+          formattedDoctorName={formattedDoctorName}
+          designation={designation}
+          secondaryIdentifier={secondaryIdentifier}
+          avatarUrl={avatarUrl}
+          initials={initials}
+          isStaff={isStaff}
+          onNavigateProfile={() => {
+            setIsProfileMenuOpen(false);
+            onTabChange("profile");
+          }}
+          onOpenPortal={() => {
+            setIsProfileMenuOpen(false);
+            void handleOpenOwnerPortal();
+          }}
+          onLogout={() => {
+            setIsProfileMenuOpen(false);
+            onLogout();
+          }}
+          className="mt-2 w-[264px]"
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="h-screen w-full bg-hospital-surface flex text-hospital-textMain selection:bg-brand-100 selection:text-brand-900 overflow-hidden overscroll-none">
       {/* =========================================================================
@@ -527,6 +583,7 @@ export default function DashboardShell({
             onMenuClick={() => setIsMobileMenuOpen(true)}
             menuAriaLabel="Open navigation menu"
             menuExpanded={isMobileMenuOpen}
+            rightAction={activeTab === "appointment" ? mobileProfileMenu : undefined}
           />
         ) : (
         <div className="px-4 h-14 flex items-center justify-between gap-2">
@@ -549,64 +606,7 @@ export default function DashboardShell({
           </div>
 
           {/* Mobile Profile Avatar Trigger & Dropdown */}
-          <div className="relative shrink-0" ref={mobileProfileMenuRef}>
-            <button
-              type="button"
-              onClick={() => setIsProfileMenuOpen((prev) => !prev)}
-              className={`flex items-center gap-1.5 p-1 pr-2 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs cursor-pointer ${
-                isProfileMenuOpen
-                  ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
-                  : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
-              }`}
-              aria-expanded={isProfileMenuOpen}
-              aria-haspopup="true"
-              aria-label="Personal profile and clinic session menu"
-            >
-              <div className="relative shrink-0">
-                <UserAvatar
-                  src={avatarUrl}
-                  alt={formattedDoctorName}
-                  initials={initials}
-                  sizeClass="w-8 h-8"
-                  textSizeClass="text-xs"
-                  className="border-2 border-white ring-2 ring-slate-300 shadow-xs"
-                />
-                <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-brand-500 ring-2 ring-white" />
-              </div>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                  isProfileMenuOpen ? "rotate-180 text-brand-600" : ""
-                }`}
-              />
-            </button>
-
-            {/* Mobile Dropdown Popover */}
-            {isProfileMenuOpen && (
-              <ProfileDropdownMenu
-                clinicLogo={clinicLogo}
-                clinicName={clinicName}
-                formattedDoctorName={formattedDoctorName}
-                designation={designation}
-                secondaryIdentifier={secondaryIdentifier}
-                avatarUrl={avatarUrl}
-                initials={initials}
-                isStaff={isStaff}
-                onNavigateProfile={() => {
-                  setIsProfileMenuOpen(false);
-                  onTabChange("profile");
-                }}
-                onOpenPortal={() => {
-                  setIsProfileMenuOpen(false);
-                  void handleOpenOwnerPortal();
-                }}
-                onLogout={() => {
-                  setIsProfileMenuOpen(false);
-                  onLogout();
-                }}
-                className="mt-2 w-[264px]"
-              />
-            )}
-          </div>
+          {mobileProfileMenu}
         </div>
         )}
       </header>

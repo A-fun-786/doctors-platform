@@ -126,7 +126,7 @@ export default function MandatoryChangePasswordModal({
                 <span
                   className={`text-[10px] font-bold uppercase tracking-wider ${
                     isStrong
-                      ? "text-emerald-700"
+                      ? "text-brand-700"
                       : passedCount >= 3
                       ? "text-amber-700"
                       : "text-rose-600"

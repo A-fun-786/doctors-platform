@@ -5,13 +5,27 @@ import {
   Clock,
   Stethoscope,
   Search,
+  SearchX,
   CheckCircle2,
   CalendarCheck,
+  CalendarOff,
   ChevronRight,
+  CloudOff,
   Plus,
+  XCircle,
 } from "lucide-react";
 import { CalendarEvent, Practitioner } from "@/lib/api";
-import { format12Hour, parseYYYYMMDD } from "../calendarUtils";
+import {
+  format12Hour,
+  parseYYYYMMDD,
+  getWorkingHoursTimeRows,
+  getTimeRowRange,
+  getShiftsForDay,
+  doesEventOverlapSlot,
+  isSlotWithinWorkingHours,
+  timeToMinutes,
+  WorkingHoursConfig,
+} from "../calendarUtils";
 import { WeekDayItem } from "../types";
 
 interface AgendaViewProps {
@@ -21,6 +35,8 @@ interface AgendaViewProps {
   getEventsForDate: (dateStr: string) => CalendarEvent[];
   onEventClick: (event: CalendarEvent, date: string) => void;
   onBookAppointment?: () => void;
+  onEmptySlotClick?: (date: string, start: string, end: string, staffId?: string) => void;
+  workingHoursConfig?: WorkingHoursConfig;
   practitioners?: Practitioner[];
   selectedPractitionerId?: string | null;
   onPractitionerChange?: (staffId: string | null) => void;
@@ -29,9 +45,64 @@ interface AgendaViewProps {
   onSearchQueryChange?: (query: string) => void;
   statusFilter?: "ALL" | "BOOKED" | "COMPLETED";
   onStatusFilterChange?: (filter: "ALL" | "BOOKED" | "COMPLETED") => void;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  onJumpToNextOpenDay?: () => void;
+  onClearFilters?: () => void;
 }
 
 type StatusFilter = "ALL" | "BOOKED" | "COMPLETED";
+
+type AgendaSlotRow =
+  | { kind: "event"; date: string; event: CalendarEvent }
+  | { kind: "open"; date: string; start: string; end: string };
+
+function renderStatusPill(status?: string) {
+  const normalized = (status || "BOOKED").toUpperCase();
+  if (normalized === "COMPLETED") {
+    return (
+      <span
+        role="status"
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-hospital-surface text-hospital-textMain border border-hospital-border whitespace-nowrap"
+      >
+        <CheckCircle2 className="w-3.5 h-3.5 text-brand-700 shrink-0" aria-hidden="true" />
+        <span>Completed</span>
+      </span>
+    );
+  }
+  if (normalized === "CANCELLED") {
+    return (
+      <span
+        role="status"
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
+      >
+        <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>Cancelled</span>
+      </span>
+    );
+  }
+  return (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-brand-50 text-brand-700 border border-brand-200 whitespace-nowrap"
+    >
+      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span>Confirmed</span>
+    </span>
+  );
+}
+
+function handleKeyboardActivate(
+  e: React.KeyboardEvent,
+  callback?: () => void
+) {
+  if (!callback) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    callback();
+  }
+}
 
 export default function AgendaView({
   selectedDate,
@@ -40,18 +111,27 @@ export default function AgendaView({
   getEventsForDate,
   onEventClick,
   onBookAppointment,
+  onEmptySlotClick,
+  workingHoursConfig,
   selectedPractitionerId = null,
   searchQuery: controlledSearchQuery,
   onSearchQueryChange,
   statusFilter: controlledStatusFilter,
   onStatusFilterChange,
+  loading = false,
+  error = null,
+  onRetry,
+  onJumpToNextOpenDay,
+  onClearFilters,
 }: AgendaViewProps) {
   const [internalSearchQuery, setInternalSearchQuery] = useState("");
   const [internalStatusFilter, setInternalStatusFilter] = useState<StatusFilter>("ALL");
 
-  const searchQuery = controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
+  const searchQuery =
+    controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
   const setSearchQuery = onSearchQueryChange ?? setInternalSearchQuery;
-  const statusFilter = controlledStatusFilter !== undefined ? controlledStatusFilter : internalStatusFilter;
+  const statusFilter =
+    controlledStatusFilter !== undefined ? controlledStatusFilter : internalStatusFilter;
   const setStatusFilter = onStatusFilterChange ?? setInternalStatusFilter;
 
   const todayStr = useMemo(() => {
@@ -62,13 +142,12 @@ export default function AgendaView({
     return `${y}-${m}-${d}`;
   }, []);
 
-  // Collect appointment events for the active date (driven by top date picker)
-  const relevantEvents = useMemo(() => {
-    const activeDate = selectedDate || todayStr;
-    const evs = getEventsForDate(activeDate);
-    const raw = evs.map((e) => ({ date: activeDate, event: e }));
+  const activeDateStr = selectedDate || todayStr;
 
-    // Filter to real appointments for the active practitioner (exclude LEAVE, HOLIDAY, BLOCKED)
+  const relevantEvents = useMemo(() => {
+    const evs = getEventsForDate(activeDateStr);
+    const raw = evs.map((e) => ({ date: activeDateStr, event: e }));
+
     return raw.filter((item) => {
       if (item.event.type !== "APPOINTMENT") return false;
       if (selectedPractitionerId && selectedPractitionerId !== "ALL") {
@@ -76,26 +155,27 @@ export default function AgendaView({
       }
       return true;
     });
-  }, [selectedDate, todayStr, getEventsForDate, selectedPractitionerId]);
+  }, [activeDateStr, getEventsForDate, selectedPractitionerId]);
 
-  // Apply filters (search, status)
   const filteredEvents = useMemo(() => {
     return relevantEvents.filter(({ event }) => {
-
-      // Status filter
       if (statusFilter !== "ALL") {
         const s = (event.status || "BOOKED").toUpperCase();
         if (s !== statusFilter) return false;
       }
 
-      // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const pName = (event.patient_name || "").toLowerCase();
         const contact = (event.patient_contact || "").toLowerCase();
         const reason = (event.reason || "").toLowerCase();
-        const doc = (event.doctor_name || "").toLowerCase();
-        if (!pName.includes(q) && !contact.includes(q) && !reason.includes(q) && !doc.includes(q)) {
+        const doc = (event.doctor_name || event.staff_name || "").toLowerCase();
+        if (
+          !pName.includes(q) &&
+          !contact.includes(q) &&
+          !reason.includes(q) &&
+          !doc.includes(q)
+        ) {
           return false;
         }
       }
@@ -104,14 +184,117 @@ export default function AgendaView({
     });
   }, [relevantEvents, statusFilter, searchQuery]);
 
-  // Sort chronologically by start_time
   const sortedEvents = useMemo(() => {
-    return [...filteredEvents].sort((a, b) => {
-      return (a.event.start || "").localeCompare(b.event.start || "");
-    });
+    return [...filteredEvents].sort((a, b) =>
+      (a.event.start || "").localeCompare(b.event.start || "")
+    );
   }, [filteredEvents]);
 
-  // Quick statistics counters
+  const isFiltering =
+    searchQuery.trim() !== "" ||
+    statusFilter !== "ALL" ||
+    Boolean(selectedPractitionerId && selectedPractitionerId !== "ALL");
+
+  const showOpenSlots =
+    Boolean(workingHoursConfig) && statusFilter === "ALL" && !searchQuery.trim();
+  const dayEventsForSlots = useMemo(
+    () => getEventsForDate(activeDateStr),
+    [getEventsForDate, activeDateStr]
+  );
+
+  const parsedActiveDate = useMemo(() => {
+    const d = parseYYYYMMDD(activeDateStr);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }, [activeDateStr]);
+
+  const dayIndex = parsedActiveDate ? parsedActiveDate.getDay() : new Date().getDay();
+  const holidayEvent = dayEventsForSlots.find(
+    (ev) => ev.type === "HOLIDAY" && (ev.status || "").toUpperCase() !== "CANCELLED"
+  );
+  const hasEnabledShift = workingHoursConfig
+    ? getShiftsForDay(workingHoursConfig, dayIndex).some((s) => s.enabled)
+    : true;
+  const isConfiguredClosedDay = Boolean(
+    workingHoursConfig &&
+      (workingHoursConfig.closed_days?.includes(dayIndex) ||
+        Boolean(holidayEvent) ||
+        !hasEnabledShift)
+  );
+
+  const combinedSlotRows = useMemo<AgendaSlotRow[]>(() => {
+    if (!showOpenSlots || !workingHoursConfig) return [];
+    if (isConfiguredClosedDay) {
+      return sortedEvents.map(({ date, event }) => ({ kind: "event", date, event }));
+    }
+    const timeRows = getWorkingHoursTimeRows(
+      workingHoursConfig,
+      dayEventsForSlots,
+      dayIndex
+    );
+    const rows: AgendaSlotRow[] = [];
+    const seenEventIds = new Set<string>();
+
+    for (const timeRow of timeRows) {
+      const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
+      const matchingAppts = sortedEvents.filter(
+        ({ event }) =>
+          (event.status || "BOOKED").toUpperCase() !== "CANCELLED" &&
+          doesEventOverlapSlot(event, slotStart, slotEnd)
+      );
+      if (matchingAppts.length > 0) {
+        for (const item of matchingAppts) {
+          const key =
+            item.event.appointment_id ||
+            `${item.event.start}-${item.event.patient_name}`;
+          if (!seenEventIds.has(key)) {
+            seenEventIds.add(key);
+            rows.push({ kind: "event", date: item.date, event: item.event });
+          }
+        }
+      } else if (
+        isSlotWithinWorkingHours(
+          activeDateStr,
+          slotStart,
+          slotEnd,
+          workingHoursConfig
+        ) &&
+        !dayEventsForSlots.some(
+          (ev) =>
+            ev.type !== "APPOINTMENT" &&
+            (ev.status || "").toUpperCase() !== "CANCELLED" &&
+            doesEventOverlapSlot(ev, slotStart, slotEnd)
+        )
+      ) {
+        rows.push({
+          kind: "open",
+          date: activeDateStr,
+          start: slotStart,
+          end: slotEnd,
+        });
+      }
+    }
+
+    for (const item of sortedEvents) {
+      const key =
+        item.event.appointment_id ||
+        `${item.event.start}-${item.event.patient_name}`;
+      if (!seenEventIds.has(key)) {
+        seenEventIds.add(key);
+        rows.push({ kind: "event", date: item.date, event: item.event });
+      }
+    }
+
+    return rows;
+  }, [
+    showOpenSlots,
+    isConfiguredClosedDay,
+    workingHoursConfig,
+    dayEventsForSlots,
+    dayIndex,
+    sortedEvents,
+    activeDateStr,
+  ]);
+
   const totalCount = relevantEvents.length;
   const bookedCount = relevantEvents.filter(
     (i) => (i.event.status || "BOOKED").toUpperCase() === "BOOKED"
@@ -121,218 +304,556 @@ export default function AgendaView({
   ).length;
 
   const formattedSelectedDate = useMemo(() => {
-    const active = selectedDate || todayStr;
-    try {
-      const d = parseYYYYMMDD(active);
-      if (Number.isNaN(d.getTime())) return active;
-      return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-    } catch {
-      return active;
-    }
-  }, [selectedDate, todayStr]);
+    if (!parsedActiveDate) return activeDateStr;
+    return parsedActiveDate.toLocaleDateString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+  }, [parsedActiveDate, activeDateStr]);
+
+  const closedWeekdayName = useMemo(() => {
+    if (!parsedActiveDate) return "this day";
+    return parsedActiveDate.toLocaleDateString("en-US", { weekday: "long" });
+  }, [parsedActiveDate]);
+
+  const handleResetFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("ALL");
+    onClearFilters?.();
+  };
+
+  const renderRows: AgendaSlotRow[] = showOpenSlots
+    ? combinedSlotRows
+    : sortedEvents.map(({ date, event }) => ({ kind: "event", date, event }));
+
+  const showLoadingState = loading && relevantEvents.length === 0;
+  const showErrorState = !loading && Boolean(error) && relevantEvents.length === 0;
+  const showClosedState =
+    !loading &&
+    !error &&
+    !isFiltering &&
+    isConfiguredClosedDay &&
+    relevantEvents.length === 0;
+  const showEmptyOrFilteredState =
+    !showLoadingState &&
+    !showErrorState &&
+    !showClosedState &&
+    renderRows.length === 0;
 
   return (
-    <div className="w-full bg-white select-none">
-      {/* Mobile Card Header (< md): APPOINTMENTS + results count */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 border-b border-slate-100">
-        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-          Appointments
-        </span>
-        <span className="text-xs font-medium text-slate-500">
-          {sortedEvents.length} {sortedEvents.length === 1 ? "result" : "results"}
-        </span>
-      </div>
-
-      {/* Streamlined Clinic Filter Toolbar (Desktop md+: Status tabs & Search) */}
-      <div className="hidden md:flex p-3 sm:p-4 border-b border-slate-200 bg-slate-50/70 flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-        {/* Left: Status Filter Tabs */}
-        <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-xl shadow-2xs shrink-0">
-          <button
-            type="button"
-            onClick={() => setStatusFilter("ALL")}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
-              statusFilter === "ALL"
-                ? "bg-brand-50 text-brand-700 font-bold border border-brand-200/80"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-            }`}
-          >
-            All ({totalCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter("BOOKED")}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
-              statusFilter === "BOOKED"
-                ? "bg-brand-50 text-brand-700 font-bold border border-brand-200/80"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-            }`}
-          >
-            Confirmed ({bookedCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter("COMPLETED")}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
-              statusFilter === "COMPLETED"
-                ? "bg-slate-200 text-slate-800 font-bold border border-slate-300"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-            }`}
-          >
-            Completed ({completedCount})
-          </button>
-        </div>
-
-        {/* Right: Search Input & Count Badge */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="relative flex-1 sm:w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search patient or phone..."
-              className="w-full pl-9 pr-7 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
-              >
-                ✕
-              </button>
-            )}
+    <div className="w-full bg-hospital-card select-none">
+      {/* Standalone Filter Toolbar (shown when standalone without workingHoursConfig) */}
+      {!workingHoursConfig && (
+        <div className="hidden md:flex p-3 sm:p-4 border-b border-hospital-border bg-hospital-surface/70 flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+          <div className="inline-flex items-center p-0.5 bg-hospital-card border border-hospital-border rounded-xl shadow-2xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("ALL")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
+                statusFilter === "ALL"
+                  ? "bg-brand-50 text-brand-700 font-bold border border-brand-200/80"
+                  : "text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface"
+              }`}
+            >
+              All ({totalCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("BOOKED")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
+                statusFilter === "BOOKED"
+                  ? "bg-brand-50 text-brand-700 font-bold border border-brand-200/80"
+                  : "text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface"
+              }`}
+            >
+              Confirmed ({bookedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("COMPLETED")}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer shrink-0 ${
+                statusFilter === "COMPLETED"
+                  ? "bg-hospital-surface text-hospital-textMain font-bold border border-hospital-borderDark"
+                  : "text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface"
+              }`}
+            >
+              Completed ({completedCount})
+            </button>
           </div>
 
-          <span className="hidden sm:inline-flex text-[11px] font-bold text-slate-600 bg-white border border-slate-200 px-2.5 py-1.5 rounded-xl shadow-2xs whitespace-nowrap shrink-0">
-            {sortedEvents.length} {sortedEvents.length === 1 ? "Appointment" : "Appointments"}
-          </span>
-        </div>
-      </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-hospital-textSubtle absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search patient or phone..."
+                className="w-full pl-9 pr-7 py-1.5 bg-hospital-card border border-hospital-border rounded-xl text-xs font-medium text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 shadow-2xs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-hospital-textSubtle hover:text-hospital-textMain text-xs font-bold"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
 
-      {/* Appointment Table (Strictly No Horizontal Scrolling) */}
-      {sortedEvents.length === 0 ? (
-        <div className="py-12 md:py-16 px-4 text-center space-y-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-600 mx-auto flex items-center justify-center">
-            <CalendarCheck className="w-6 h-6" />
+            <span className="hidden sm:inline-flex text-[11px] font-bold text-hospital-textMuted bg-hospital-card border border-hospital-border px-2.5 py-1.5 rounded-xl shadow-2xs whitespace-nowrap shrink-0 tabular-nums">
+              {sortedEvents.length}{" "}
+              {sortedEvents.length === 1 ? "Appointment" : "Appointments"}
+            </span>
           </div>
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-slate-900">No appointments found</h4>
-            <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-              {searchQuery
-                ? `No patients match "${searchQuery}". Try adjusting your search query.`
-                : `No visits scheduled for ${formattedSelectedDate}. Tap + to book a patient slot.`}
-            </p>
-          </div>
-          {onBookAppointment && (
-            <>
-              <button
-                type="button"
-                onClick={onBookAppointment}
-                className="md:hidden inline-flex items-center gap-1.5 px-5 py-2.5 bg-white hover:bg-brand-50 text-brand-700 border border-brand-500/60 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Book appointment</span>
-              </button>
-              <button
-                type="button"
-                onClick={onBookAppointment}
-                className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Book Appointment</span>
-              </button>
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="overflow-x-hidden overflow-y-auto max-h-[calc(100vh-320px)] sm:max-h-[calc(100vh-335px)] min-h-[380px] custom-scrollbar w-full">
-          <table className="w-full table-fixed text-left text-xs border-collapse">
-            <thead className="sticky top-0 z-10 shadow-2xs">
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th className="py-3 px-3 sm:px-4 bg-slate-50 w-28 sm:w-36">Time</th>
-                <th className="py-3 px-3 sm:px-4 bg-slate-50">Patient</th>
-                <th className="py-3 px-3 sm:px-4 bg-slate-50 hidden md:table-cell w-36 lg:w-44">Doctor</th>
-                <th className="py-3 px-2 sm:px-3 bg-slate-50 text-center w-24 sm:w-28">Status</th>
-                <th className="py-3 px-3 sm:px-4 bg-slate-50 text-right w-16 sm:w-20"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {sortedEvents.map(({ date, event }, idx) => {
-                const patientName = event.patient_name || "Patient";
-                const docName = event.doctor_name || event.staff_name || "Assigned Doctor";
-                const isCompleted = (event.status || "").toUpperCase() === "COMPLETED";
-
-                return (
-                  <tr
-                    key={event.appointment_id || idx}
-                    onClick={() => onEventClick(event, date)}
-                    className="hover:bg-brand-50/40 transition-colors cursor-pointer group"
-                  >
-                    {/* Time */}
-                    <td className="py-3.5 px-3 sm:px-4 align-middle">
-                      <div className="font-bold text-slate-900 text-xs flex items-center gap-1.5 whitespace-nowrap">
-                        <Clock className="w-3.5 h-3.5 text-brand-600 shrink-0 hidden xs:inline" />
-                        <span>{format12Hour(event.start)}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-400 font-normal truncate mt-0.5">
-                        30 mins
-                      </div>
-                    </td>
-
-                    {/* Patient */}
-                    <td className="py-3.5 px-3 sm:px-4 align-middle min-w-0">
-                      <div className="font-bold text-slate-900 text-xs group-hover:text-brand-700 transition-colors truncate">
-                        {patientName}
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate flex items-center gap-1.5 mt-0.5">
-                        {event.patient_contact && (
-                          <span className="truncate">{event.patient_contact}</span>
-                        )}
-                        {/* On screens where Doctor column is hidden, display doctor inline */}
-                        <span className="md:hidden text-slate-400 truncate">
-                          {event.patient_contact ? "• " : ""}{docName}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* Doctor (hidden on mobile, visible on md+) */}
-                    <td className="py-3.5 px-3 sm:px-4 align-middle hidden md:table-cell min-w-0">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-brand-50 text-brand-700 border border-brand-200/70 max-w-full truncate">
-                        <Stethoscope className="w-3 h-3 text-brand-600 shrink-0" />
-                        <span className="truncate">{docName}</span>
-                      </span>
-                    </td>
-
-                    {/* Status */}
-                    <td className="py-3.5 px-2 sm:px-3 text-center align-middle whitespace-nowrap">
-                      {isCompleted ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span className="hidden xs:inline">Completed</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-brand-50 text-brand-700 border border-brand-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" />
-                          <span className="hidden xs:inline">Confirmed</span>
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Action */}
-                    <td className="py-3.5 px-3 sm:px-4 text-right align-middle whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 group-hover:text-brand-600 transition-colors">
-                        <span className="hidden sm:inline">View</span>
-                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform text-slate-400 group-hover:text-brand-600" />
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         </div>
       )}
+
+      {/* State 1: Loading Skeleton */}
+      {showLoadingState && (
+        <div
+          className="p-6 sm:p-8 max-w-md mx-auto flex flex-col gap-3"
+          aria-busy="true"
+          aria-label="Loading schedule"
+        >
+          <div className="h-11 rounded-xl bg-hospital-surface animate-pulse" />
+          <div className="h-11 rounded-xl bg-hospital-surface animate-pulse" />
+          <div className="h-11 rounded-xl bg-hospital-surface animate-pulse" />
+        </div>
+      )}
+
+      {/* State 2: Error Retry */}
+      {showErrorState && (
+        <div className="py-12 px-4 text-center max-w-sm mx-auto flex flex-col items-center gap-3">
+          <span className="w-12 h-12 rounded-full bg-rose-50 text-rose-700 inline-flex items-center justify-center border border-rose-200">
+            <CloudOff className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <h4 className="text-sm font-bold text-hospital-textMain">
+              Unable to load schedule
+            </h4>
+            <p className="text-xs text-hospital-textMuted leading-relaxed">
+              Please check your connection and try again.
+            </p>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* State 3: Clinic Closed / Holiday */}
+      {showClosedState && (
+        <div className="py-12 px-4 text-center max-w-sm mx-auto flex flex-col items-center gap-3">
+          <span className="w-12 h-12 rounded-full bg-amber-50 text-amber-800 inline-flex items-center justify-center border border-amber-200">
+            <CalendarOff className="w-5 h-5" aria-hidden="true" />
+          </span>
+          <div className="space-y-1">
+            <h4 className="text-sm font-bold text-hospital-textMain">
+              {holidayEvent
+                ? `Clinic Holiday${holidayEvent.reason ? `: ${holidayEvent.reason}` : ""}`
+                : `Clinic Closed on ${closedWeekdayName}s`}
+            </h4>
+            <p className="text-xs text-hospital-textMuted leading-relaxed">
+              Regular clinic hours resume on the next open day.
+            </p>
+          </div>
+          {onJumpToNextOpenDay && (
+            <button
+              type="button"
+              onClick={onJumpToNextOpenDay}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 text-xs font-bold transition-colors cursor-pointer"
+            >
+              Jump to Next Open Day
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* State 4: Filtered-Empty or Unfiltered-Empty */}
+      {showEmptyOrFilteredState &&
+        (isFiltering ? (
+          <div className="py-12 px-4 text-center max-w-sm mx-auto flex flex-col items-center gap-3">
+            <span className="w-12 h-12 rounded-full bg-hospital-surface text-hospital-textMuted inline-flex items-center justify-center border border-hospital-border">
+              <SearchX className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-hospital-textMain">
+                No matching appointments
+              </h4>
+              <p className="text-xs text-hospital-textMuted leading-relaxed">
+                Try adjusting your search query, status, or doctor filter.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 text-xs font-bold transition-colors cursor-pointer"
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <div className="py-12 md:py-16 px-4 text-center space-y-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-hospital-surface text-hospital-textMuted mx-auto flex items-center justify-center">
+              <CalendarCheck className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-hospital-textMain">
+                No appointments found
+              </h4>
+              <p className="text-xs text-hospital-textMuted max-w-xs mx-auto leading-relaxed">
+                {searchQuery
+                  ? `No patients match "${searchQuery}". Try adjusting your search query.`
+                  : `No visits scheduled for ${formattedSelectedDate}. Tap + to book a patient slot.`}
+              </p>
+            </div>
+            {onBookAppointment && (
+              <>
+                <button
+                  type="button"
+                  onClick={onBookAppointment}
+                  className="md:hidden inline-flex items-center gap-1.5 px-5 py-2.5 bg-hospital-card hover:bg-brand-50 text-brand-700 border border-brand-500/60 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Book appointment</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onBookAppointment}
+                  className="hidden md:inline-flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold transition-colors shadow-2xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Book Appointment</span>
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+
+      {/* Active Schedule Surface */}
+      {!showLoadingState &&
+        !showErrorState &&
+        !showClosedState &&
+        renderRows.length > 0 && (
+          <>
+            {/* Mobile Portrait (< sm): 3-Column Touch Grid Cards matching Stitch Mobile Portrait */}
+            <div className="sm:hidden">
+              <div className="grid grid-cols-[78px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 bg-hospital-surface border-b border-hospital-border text-[11px] font-bold text-hospital-textMuted uppercase tracking-wider">
+                <span>Time</span>
+                <span>Patient &amp; Doctor</span>
+                <span className="text-right">Status</span>
+              </div>
+              <div className="divide-y divide-hospital-border/70">
+                {renderRows.map((row, idx) => {
+                  const prevRow = idx > 0 ? renderRows[idx - 1] : null;
+                  const currStart =
+                    row.kind === "open" ? row.start : row.event.start;
+                  const prevEnd = prevRow
+                    ? prevRow.kind === "open"
+                      ? prevRow.end
+                      : prevRow.event.end || prevRow.event.start
+                    : null;
+                  const isShiftBreak = Boolean(
+                    prevEnd &&
+                      currStart &&
+                      timeToMinutes(currStart) - timeToMinutes(prevEnd) > 60
+                  );
+                  const shiftBreakClass = isShiftBreak
+                    ? "border-t-2 border-hospital-border"
+                    : "";
+
+                  if (row.kind === "open") {
+                    if (!onEmptySlotClick) {
+                      return (
+                        <div
+                          key={`m-open-${row.start}-${idx}`}
+                          className={`w-full min-h-[52px] px-3 py-2.5 grid grid-cols-[78px_minmax(0,1fr)_auto] items-center gap-2 text-left ${shiftBreakClass}`}
+                        >
+                          <span className="font-mono text-xs text-hospital-textMuted tabular-nums truncate">
+                            {format12Hour(row.start)}
+                          </span>
+                          <span className="text-xs text-hospital-textSubtle truncate">
+                            Open slot
+                          </span>
+                          <span className="text-xs text-hospital-textSubtle whitespace-nowrap">
+                            —
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={`m-open-${row.start}-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          onEmptySlotClick(row.date, row.start, row.end)
+                        }
+                        aria-label={`Book open slot ${format12Hour(row.start)}`}
+                        className={`w-full min-h-[52px] px-3 py-2.5 grid grid-cols-[78px_minmax(0,1fr)_auto] items-center gap-2 text-left hover:bg-hospital-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 cursor-pointer ${shiftBreakClass}`}
+                      >
+                        <span className="font-mono text-xs text-hospital-textMuted tabular-nums truncate">
+                          {format12Hour(row.start)}
+                        </span>
+                        <span className="text-xs text-hospital-textSubtle truncate">
+                          Open slot
+                        </span>
+                        <span className="text-xs text-brand-700 font-semibold whitespace-nowrap">
+                          + Book
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  const { date, event } = row;
+                  const patientName = event.patient_name || "Patient";
+                  const docName =
+                    event.doctor_name || event.staff_name || "Assigned Doctor";
+
+                  return (
+                    <div
+                      key={`m-${event.appointment_id || idx}`}
+                      tabIndex={0}
+                      role="button"
+                      onClick={() => onEventClick(event, date)}
+                      onKeyDown={(e) =>
+                        handleKeyboardActivate(e, () =>
+                          onEventClick(event, date)
+                        )
+                      }
+                      aria-label={`Inspect ${patientName} at ${format12Hour(
+                        event.start
+                      )}`}
+                      className={`cursor-pointer hover:bg-hospital-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 transition-colors px-3 py-2 grid grid-cols-[78px_minmax(0,1fr)_auto] items-center gap-2 ${shiftBreakClass}`}
+                    >
+                      <span className="font-mono text-xs font-medium text-hospital-textMain tabular-nums truncate">
+                        {format12Hour(event.start)}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-xs text-hospital-textMain truncate">
+                          {patientName}
+                        </p>
+                        <p className="text-[11px] text-hospital-textMuted truncate mt-0.5">
+                          {docName}
+                        </p>
+                      </div>
+                      <div className="inline-flex items-center gap-0.5">
+                        {renderStatusPill(event.status)}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEventClick(event, date);
+                          }}
+                          aria-label={`View ${patientName}`}
+                          className="w-11 h-11 -mr-2 rounded-lg inline-flex items-center justify-center text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Mobile Landscape, Tablet Portrait, Tablet Landscape & Desktop (sm+): Locked-Width Table */}
+            <div className="hidden sm:block overflow-x-hidden overflow-y-auto sm:max-h-none md:max-h-[calc(100vh-300px)] min-h-[300px] custom-scrollbar w-full">
+              <table className="w-full table-fixed text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10 shadow-2xs">
+                  <tr className="border-b border-hospital-border bg-hospital-surface text-[11px] font-bold text-hospital-textMuted uppercase tracking-wider">
+                    <th className="py-3 px-3 sm:px-4 bg-hospital-surface sm:w-[88px] md:w-[96px] xl:w-[168px]">
+                      Time
+                    </th>
+                    <th className="py-3 px-3 sm:px-4 bg-hospital-surface">
+                      Patient Name
+                    </th>
+                    <th className="py-3 px-3 sm:px-4 bg-hospital-surface sm:w-[22%] md:w-[22%]">
+                      Reason
+                    </th>
+                    <th className="py-3 px-3 sm:px-4 bg-hospital-surface sm:w-[21%] md:w-[21%]">
+                      Doctor Name
+                    </th>
+                    <th className="py-3 px-3 sm:px-4 bg-hospital-surface text-right sm:w-[136px] md:w-[144px] lg:w-[152px]">
+                      Status
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hospital-border/70">
+                  {renderRows.map((row, idx) => {
+                    const prevRow = idx > 0 ? renderRows[idx - 1] : null;
+                    const currStart =
+                      row.kind === "open" ? row.start : row.event.start;
+                    const prevEnd = prevRow
+                      ? prevRow.kind === "open"
+                        ? prevRow.end
+                        : prevRow.event.end || prevRow.event.start
+                      : null;
+                    const isShiftBreak = Boolean(
+                      prevEnd &&
+                        currStart &&
+                        timeToMinutes(currStart) - timeToMinutes(prevEnd) > 60
+                    );
+                    const shiftBreakClass = isShiftBreak
+                      ? "border-t-2 border-hospital-border"
+                      : "";
+
+                    if (row.kind === "open") {
+                      return (
+                        <tr
+                          key={`open-${row.start}-${idx}`}
+                          tabIndex={onEmptySlotClick ? 0 : undefined}
+                          role={onEmptySlotClick ? "button" : undefined}
+                          aria-label={
+                            onEmptySlotClick
+                              ? `Book open slot ${format12Hour(
+                                  row.start
+                                )} – ${format12Hour(row.end)}`
+                              : undefined
+                          }
+                          onClick={() =>
+                            onEmptySlotClick?.(row.date, row.start, row.end)
+                          }
+                          onKeyDown={(e) =>
+                            handleKeyboardActivate(e, () =>
+                              onEmptySlotClick?.(row.date, row.start, row.end)
+                            )
+                          }
+                          className={`hover:bg-hospital-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 transition-colors ${shiftBreakClass} ${
+                            onEmptySlotClick ? "cursor-pointer group" : ""
+                          }`}
+                        >
+                          <td className="py-3 px-3 sm:px-4 align-middle">
+                            <div className="font-mono text-hospital-textMuted text-xs whitespace-nowrap tabular-nums">
+                              <span className="xl:hidden">
+                                {format12Hour(row.start)}
+                              </span>
+                              <span className="hidden xl:inline">
+                                {format12Hour(row.start)} –{" "}
+                                {format12Hour(row.end)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 sm:px-4 align-middle text-xs text-hospital-textSubtle truncate">
+                            —
+                          </td>
+                          <td className="py-3 px-3 sm:px-4 align-middle text-xs text-hospital-textSubtle truncate">
+                            Open slot
+                          </td>
+                          <td className="py-3 px-3 sm:px-4 align-middle text-xs text-hospital-textSubtle">
+                            —
+                          </td>
+                          <td className="py-3 px-3 sm:px-4 text-right align-middle whitespace-nowrap">
+                            {onEmptySlotClick && (
+                              <span className="text-xs font-semibold text-brand-700 opacity-90 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 transition-opacity">
+                                + Book
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    const { date, event } = row;
+                    const patientName = event.patient_name || "Patient";
+                    const docName =
+                      event.doctor_name ||
+                      event.staff_name ||
+                      "Assigned Doctor";
+                    const reasonText = event.reason?.trim() || "Consultation";
+
+                    return (
+                      <tr
+                        key={event.appointment_id || idx}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Inspect ${patientName} at ${format12Hour(
+                          event.start
+                        )}`}
+                        onClick={() => onEventClick(event, date)}
+                        onKeyDown={(e) =>
+                          handleKeyboardActivate(e, () =>
+                            onEventClick(event, date)
+                          )
+                        }
+                        className={`hover:bg-hospital-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 transition-colors cursor-pointer group ${shiftBreakClass}`}
+                      >
+                        <td className="py-3 px-3 sm:px-4 align-middle">
+                          <div className="font-mono font-medium text-hospital-textMain text-xs flex items-center gap-1.5 whitespace-nowrap tabular-nums">
+                            <Clock
+                              className="w-3.5 h-3.5 text-brand-600 shrink-0 hidden lg:inline"
+                              aria-hidden="true"
+                            />
+                            <span className="xl:hidden">
+                              {format12Hour(event.start)}
+                            </span>
+                            <span className="hidden xl:inline">
+                              {format12Hour(event.start)}
+                              {event.end
+                                ? ` – ${format12Hour(event.end)}`
+                                : ""}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 sm:px-4 align-middle min-w-0">
+                          <div className="font-semibold text-hospital-textMain text-xs sm:text-[13px] group-hover:text-brand-700 transition-colors truncate">
+                            {patientName}
+                          </div>
+                          {event.patient_contact && (
+                            <div className="text-[11px] text-hospital-textMuted truncate mt-0.5 md:hidden">
+                              {event.patient_contact}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 sm:px-4 align-middle min-w-0">
+                          <span className="text-xs text-hospital-textMuted truncate block">
+                            {reasonText}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 sm:px-4 align-middle min-w-0">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-hospital-textMain max-w-full truncate">
+                            <Stethoscope
+                              className="w-3 h-3 text-brand-600 shrink-0 hidden lg:inline"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{docName}</span>
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 sm:px-4 text-right align-middle whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {renderStatusPill(event.status)}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onEventClick(event, date);
+                              }}
+                              aria-label={`View ${patientName}`}
+                              className="w-11 h-11 rounded-lg inline-flex items-center justify-center text-brand-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer shrink-0"
+                            >
+                              <ChevronRight
+                                className="w-4 h-4 group-hover:translate-x-0.5 transition-transform"
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
     </div>
   );
 }

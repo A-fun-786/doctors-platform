@@ -764,6 +764,58 @@ export interface ResolvedCellEvents {
 }
 
 /**
+ * Pick the next open 30-minute slot for a given date that is within working hours,
+ * not in the past, and conflict-free for the target staff member (if provided).
+ * Falls back to the next future shift slot, first shift slot, or 10:00-10:30.
+ */
+export function findDefaultOpenSlot(
+  dateStr: string,
+  config?: WorkingHoursConfig,
+  events: CalendarEvent[] = [],
+  targetStaffId?: string | null,
+  now: Date = new Date()
+): { start: string; end: string } {
+  const fallback = { start: "10:00", end: "10:30" };
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return fallback;
+  }
+
+  const parsed = parseYYYYMMDD(dateStr);
+  const dayIndex = Number.isNaN(parsed.getTime()) ? now.getDay() : parsed.getDay();
+  const activeConfig = config || DEFAULT_WORKING_HOURS;
+  const dayShifts = getShiftsForDay(activeConfig, dayIndex).filter((s) => s.enabled);
+
+  const candidateSlots: { start: string; end: string }[] = [];
+  for (const shift of dayShifts) {
+    const startM = timeToMinutes(shift.start);
+    const endM = timeToMinutes(shift.end);
+    for (let m = startM; m + 30 <= endM; m += 30) {
+      candidateSlots.push({
+        start: minutesToTime24(m),
+        end: minutesToTime24(m + 30),
+      });
+    }
+  }
+
+  if (candidateSlots.length === 0) {
+    return fallback;
+  }
+
+  const staffFilter = targetStaffId ? targetStaffId : undefined;
+  const nextOpen = candidateSlots.find(({ start, end }) => {
+    if (isSlotInPast(dateStr, end, now).isPast) return false;
+    return findConflictingEvents(start, end, events, staffFilter).length === 0;
+  });
+
+  if (nextOpen) return nextOpen;
+
+  const nextFuture = candidateSlots.find(
+    ({ end }) => !isSlotInPast(dateStr, end, now).isPast
+  );
+  return nextFuture || candidateSlots[0] || fallback;
+}
+
+/**
  * Resolves overlapping cell events for a given calendar slot.
  * Identifies appointment(s), leave/holiday, or blocked periods cleanly.
  * Preserves all concurrent appointments in multi-practitioner clinics via apptEvents

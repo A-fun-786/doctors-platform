@@ -224,7 +224,11 @@ export function useCalendarModals() {
       showToast: (msg: string) => void,
       existingEvents: CalendarEvent[] = []
     ) => {
-      const pastStatus = isSlotInPast(modalDate, modalEndTime);
+      const targetDate = data.date || modalDate;
+      const targetStartTime = data.startTime || modalStartTime;
+      const targetEndTime = data.endTime || modalEndTime;
+
+      const pastStatus = isSlotInPast(targetDate, targetEndTime);
       if (pastStatus.isPastDate) {
         showToast("Cannot create an appointment on a past date.");
         return;
@@ -234,7 +238,7 @@ export function useCalendarModals() {
         return;
       }
 
-      const conflicts = findConflictingEvents(modalStartTime, modalEndTime, existingEvents, data.staffId);
+      const conflicts = findConflictingEvents(targetStartTime, targetEndTime, existingEvents, data.staffId);
       if (conflicts.length > 0) {
         const first = conflicts[0];
         const conflictLabel = first.patient_name || first.reason || first.type;
@@ -259,13 +263,13 @@ export function useCalendarModals() {
           patient_weight: data.patientWeight,
           patient_blood_group: data.patientBloodGroup,
           patient_address: data.patientAddress,
-          date: modalDate,
-          start_time: modalStartTime,
-          end_time: modalEndTime,
+          date: targetDate,
+          start_time: targetStartTime,
+          end_time: targetEndTime,
           reason: data.reason,
           notes: data.notes,
         });
-        showToast(`Appointment booked for ${data.patientName} (${modalStartTime} – ${modalEndTime})!`);
+        showToast(`Appointment booked for ${data.patientName} (${targetStartTime} – ${targetEndTime})!`);
         setShowSlotActionModal(false);
         onSuccess();
       } catch (err: unknown) {
@@ -284,9 +288,13 @@ export function useCalendarModals() {
       showToast: (msg: string) => void,
       existingEvents: CalendarEvent[] = []
     ) => {
+      const targetDate = data.date || modalDate;
+      const targetStartTime = data.startTime || modalStartTime;
+      const targetEndTime = data.endTime || modalEndTime;
+
       const conflictingAppointments = existingEvents.filter((ev) => {
         if (ev.type !== "APPOINTMENT" || ev.status === "CANCELLED") return false;
-        return isIntervalOverlapping(modalStartTime, modalEndTime, ev.start, ev.end);
+        return isIntervalOverlapping(targetStartTime, targetEndTime, ev.start, ev.end);
       });
       if (conflictingAppointments.length > 0) {
         showToast(`Cannot mark leave: ${conflictingAppointments.length} appointment(s) already booked during this time.`);
@@ -296,13 +304,13 @@ export function useCalendarModals() {
       setModalSubmitting(true);
       try {
         await createDoctorSchedule({
-          date: modalDate,
-          start_time: modalStartTime,
-          end_time: modalEndTime,
+          date: targetDate,
+          start_time: targetStartTime,
+          end_time: targetEndTime,
           type: "LEAVE",
           reason: data.reason,
         });
-        showToast(`Doctor leave recorded for ${modalDate} (${modalStartTime} – ${modalEndTime})!`);
+        showToast(`Doctor leave recorded for ${targetDate} (${targetStartTime} – ${targetEndTime})!`);
         setShowSlotActionModal(false);
         onSuccess();
       } catch (err: unknown) {

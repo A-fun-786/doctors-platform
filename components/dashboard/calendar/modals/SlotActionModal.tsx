@@ -17,9 +17,19 @@ import {
 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
 import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
-import { format12Hour, findConflictingEvents, isSlotInPast } from "../calendarUtils";
+import { TIME_OPTIONS_30M } from "../constants";
+import {
+  format12Hour,
+  findConflictingEvents,
+  isSlotInPast,
+  addMinutesToTime,
+  formatDateToYYYYMMDD,
+} from "../calendarUtils";
 
 export interface SlotBookingFormData {
+  date?: string;
+  startTime?: string;
+  endTime?: string;
   staffId?: string;
   patientName: string;
   patientContact: string;
@@ -34,6 +44,9 @@ export interface SlotBookingFormData {
 }
 
 export interface SlotLeaveFormData {
+  date?: string;
+  startTime?: string;
+  endTime?: string;
   reason: string;
 }
 
@@ -48,6 +61,7 @@ interface SlotActionModalProps {
   onBookPatient: (data: SlotBookingFormData) => Promise<void> | void;
   onMarkLeave: (data: SlotLeaveFormData) => Promise<void> | void;
   existingEvents?: CalendarEvent[];
+  getEventsForDate?: (dateStr: string) => CalendarEvent[];
   practitioners?: Practitioner[];
   selectedStaffId?: string;
   setSelectedStaffId?: (id: string) => void;
@@ -84,40 +98,20 @@ export default function SlotActionModal({
   onBookPatient,
   onMarkLeave,
   existingEvents = [],
+  getEventsForDate,
   practitioners: initialPractitioners,
   selectedStaffId,
   setSelectedStaffId,
 }: SlotActionModalProps) {
   const [activeTab, setActiveTab] = useState<"booking" | "leave">(initialTab);
+  const [slotDate, setSlotDate] = useState<string>(date);
+  const [slotStartTime, setSlotStartTime] = useState<string>(startTime);
+  const [slotEndTime, setSlotEndTime] = useState<string>(endTime);
   const [internalStaffId, setInternalStaffId] = useState<string>("");
   const [practitioners, setPractitioners] = useState<Practitioner[]>(initialPractitioners || []);
 
   const staffId = selectedStaffId !== undefined ? selectedStaffId : internalStaffId;
   const setStaffId = setSelectedStaffId || setInternalStaffId;
-
-  // Load clinic practitioners when modal is opened
-  useEffect(() => {
-    if (isOpen) {
-      if (initialPractitioners && initialPractitioners.length > 0) {
-        setPractitioners(initialPractitioners);
-        if (!staffId) {
-          setStaffId(initialPractitioners[0].id);
-        }
-      } else {
-        getClinicPractitioners()
-          .then((list) => {
-            if (list && list.length > 0) {
-              setPractitioners(list);
-              if (!staffId) {
-                setStaffId(list[0].id);
-              }
-            }
-          })
-          .catch(() => {});
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialPractitioners]);
 
   // Sync activeTab when modal opens with initialTab
   useEffect(() => {
@@ -144,6 +138,9 @@ export default function SlotActionModal({
   const [customLeaveReason, setCustomLeaveReason] = useState("");
 
   const resetForm = useCallback(() => {
+    setSlotDate(date);
+    setSlotStartTime(startTime);
+    setSlotEndTime(endTime);
     setInternalStaffId("");
     setPatientName("");
     setPatientContact("");
@@ -158,7 +155,7 @@ export default function SlotActionModal({
     setNotes("");
     setLeaveReason("Personal Leave");
     setCustomLeaveReason("");
-  }, []);
+  }, [date, startTime, endTime]);
 
   // Reset form state whenever the modal opens or target slot changes so prior patient info never persists
   useEffect(() => {
@@ -167,12 +164,58 @@ export default function SlotActionModal({
     }
   }, [isOpen, date, startTime, endTime, resetForm]);
 
+  // Load latest clinic practitioners when modal opens (seeded with initialPractitioners)
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    if (initialPractitioners && initialPractitioners.length > 0) {
+      setPractitioners(initialPractitioners);
+    }
+
+    getClinicPractitioners()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setPractitioners(list);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, initialPractitioners]);
+
+  // Auto-select single doctor; require explicit doctor selection when multiple doctors exist and none is filtered
+  useEffect(() => {
+    if (!isOpen || practitioners.length === 0) return;
+    if (practitioners.length === 1 && !staffId) {
+      setStaffId(practitioners[0].id);
+    }
+  }, [isOpen, practitioners, staffId, setStaffId]);
+
+  const handleStartTimeChange = (newStart: string) => {
+    setSlotStartTime(newStart);
+    setSlotEndTime(addMinutesToTime(newStart, 30));
+  };
+
+  const todayStr = formatDateToYYYYMMDD(new Date());
+
+  const startTimeOptions = useMemo(() => {
+    if (!slotStartTime || TIME_OPTIONS_30M.some((opt) => opt.value === slotStartTime)) {
+      return TIME_OPTIONS_30M;
+    }
+    return [
+      { value: slotStartTime, label: format12Hour(slotStartTime) || slotStartTime },
+      ...TIME_OPTIONS_30M,
+    ];
+  }, [slotStartTime]);
 
   // Formatted date and time strings
   const formattedDateStr = useMemo(() => {
-    if (!date) return "";
+    if (!slotDate) return "";
     try {
-      const d = new Date(date + "T00:00:00");
+      const d = new Date(slotDate + "T00:00:00");
       return d.toLocaleDateString("en-US", {
         weekday: "short",
         month: "short",
@@ -180,23 +223,35 @@ export default function SlotActionModal({
         year: "numeric",
       });
     } catch {
-      return date;
+      return slotDate;
     }
-  }, [date]);
+  }, [slotDate]);
 
   const formattedTimeWindow = useMemo(() => {
-    if (!startTime || !endTime) return "";
-    return `${format12Hour(startTime)} – ${format12Hour(endTime)} (30 min)`;
-  }, [startTime, endTime]);
+    if (!slotStartTime || !slotEndTime) return "";
+    return `${format12Hour(slotStartTime)} – ${format12Hour(slotEndTime)} (30 min)`;
+  }, [slotStartTime, slotEndTime]);
+
+  const activeExistingEvents = useMemo(() => {
+    if (getEventsForDate && slotDate) {
+      return getEventsForDate(slotDate);
+    }
+    return existingEvents;
+  }, [getEventsForDate, slotDate, existingEvents]);
 
   // Conflict detection with existing events
   const conflicts = useMemo(() => {
-    if (!startTime || !endTime) return [];
-    return findConflictingEvents(startTime, endTime, existingEvents, activeTab === "booking" ? staffId : undefined);
-  }, [startTime, endTime, existingEvents, activeTab, staffId]);
+    if (!slotStartTime || !slotEndTime) return [];
+    return findConflictingEvents(
+      slotStartTime,
+      slotEndTime,
+      activeExistingEvents,
+      activeTab === "booking" ? staffId : undefined
+    );
+  }, [slotStartTime, slotEndTime, activeExistingEvents, activeTab, staffId]);
 
   const hasConflict = conflicts.length > 0;
-  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime);
+  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(slotDate, slotEndTime);
 
   // Validation: 5 mandatory fields for booking
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
@@ -236,6 +291,9 @@ export default function SlotActionModal({
     if (!isBookingValid || submitting) return;
 
     await onBookPatient({
+      date: slotDate,
+      startTime: slotStartTime,
+      endTime: slotEndTime,
       staffId: staffId || undefined,
       patientName: patientName.trim(),
       patientContact: patientContact.trim(),
@@ -255,6 +313,9 @@ export default function SlotActionModal({
     if (!isLeaveValid || submitting) return;
 
     await onMarkLeave({
+      date: slotDate,
+      startTime: slotStartTime,
+      endTime: slotEndTime,
       reason: effectiveLeaveReason,
     });
   };
@@ -274,17 +335,73 @@ export default function SlotActionModal({
       maxWidth="xl"
     >
       <div className="space-y-5">
-        {/* Slot Info Header Card */}
-        <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="flex items-center gap-2.5 text-xs text-slate-700 font-semibold">
-            <Clock className="w-4 h-4 text-brand-600 shrink-0" aria-hidden="true" />
-            <span>
-              {formattedDateStr} • {formattedTimeWindow}
+        {/* Slot Info & Date/Time Selection Card */}
+        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-slate-700 font-semibold min-w-0">
+              <Clock className="w-4 h-4 text-brand-600 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {formattedDateStr} • {formattedTimeWindow}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase border shrink-0 ${
+                hasConflict || (activeTab === "booking" && isPast)
+                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                  : "bg-brand-50 text-brand-800 border-brand-200"
+              }`}
+            >
+              {hasConflict
+                ? "Conflict"
+                : activeTab === "booking" && isPast
+                  ? "Past Slot"
+                  : "Open Slot"}
             </span>
           </div>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-brand-50 text-brand-800 border border-brand-200">
-            Open Slot
-          </span>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2.5 border-t border-slate-200/80">
+            <div>
+              <label htmlFor="slot-action-date" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Date
+              </label>
+              <input
+                id="slot-action-date"
+                type="date"
+                min={todayStr}
+                value={slotDate}
+                onChange={(e) => setSlotDate(e.target.value)}
+                className="w-full h-9 px-2.5 text-xs border border-slate-200 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium text-slate-800"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="slot-action-start-time" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Start Time
+              </label>
+              <select
+                id="slot-action-start-time"
+                value={slotStartTime}
+                onChange={(e) => handleStartTimeChange(e.target.value)}
+                className="w-full h-9 px-2.5 text-xs border border-slate-200 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 font-medium text-slate-800 cursor-pointer"
+              >
+                {startTimeOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <span className="block text-[11px] font-semibold text-slate-600 mb-1">
+                End Time (30 min)
+              </span>
+              <div className="h-9 px-2.5 text-xs border border-slate-200 bg-slate-100 text-slate-700 rounded-lg font-semibold flex items-center justify-between">
+                <span>{format12Hour(slotEndTime) || "End Time"}</span>
+                <span className="text-[10px] text-slate-400 font-normal">+30m</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Tab Switcher */}
@@ -355,30 +472,42 @@ export default function SlotActionModal({
         {/* TAB 1: BOOK PATIENT */}
         {activeTab === "booking" && (
           <form onSubmit={handleBookingSubmit} className="space-y-4">
-            {/* Attending Doctor / Specialist Selection */}
+            {/* Mandatory Fields Notice */}
+            <div className="flex items-center justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+              <span className="font-semibold text-slate-700">Patient Details</span>
+              <span className="text-rose-500 font-medium">* Required fields</span>
+            </div>
+
+            {/* Attending Doctor / Specialist Selection (inside Patient Details) */}
             {practitioners.length > 0 ? (
-              <div className="p-3 bg-blue-50/50 border border-blue-100 rounded-xl">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                    <Stethoscope className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Attending Doctor / Specialist *</span>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="slot-attending-doctor" className="block text-xs font-semibold text-slate-700">
+                    Attending Doctor / Specialist <span className="text-rose-500">*</span>
                   </label>
-                  <span className="text-[10px] text-blue-600 font-medium">
+                  <span className="text-[10px] text-brand-700 font-medium">
                     Multiple doctors can book same slot
                   </span>
                 </div>
-                <select
-                  value={staffId}
-                  onChange={(e) => setStaffId(e.target.value)}
-                  required
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 bg-white rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
-                >
-                  {practitioners.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {p.role}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative flex items-center group">
+                  <Stethoscope className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
+                  <select
+                    id="slot-attending-doctor"
+                    value={staffId}
+                    onChange={(e) => setStaffId(e.target.value)}
+                    required
+                    className="w-full h-10 text-xs font-semibold pl-11 pr-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all cursor-pointer shadow-2xs text-hospital-textMain"
+                  >
+                    {(practitioners.length > 1 || !staffId) && (
+                      <option value="">Select Doctor</option>
+                    )}
+                    {practitioners.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — {p.speciality || p.role}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ) : (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
@@ -388,12 +517,6 @@ export default function SlotActionModal({
                 </p>
               </div>
             )}
-
-            {/* Mandatory Fields Notice */}
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">
-              <span className="font-semibold text-slate-700">Patient Details</span>
-              <span className="text-rose-500 font-medium">* Required fields</span>
-            </div>
 
             {/* Row 1: Name & Mobile */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

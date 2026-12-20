@@ -32,7 +32,7 @@ export function AdaptiveDataView<T>({
   if (!data || data.length === 0) {
     return (
       emptyState || (
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">
+        <div className="bg-hospital-card rounded-2xl border border-hospital-border p-8 text-center text-hospital-textSubtle">
           No records found.
         </div>
       )
@@ -51,7 +51,7 @@ export function AdaptiveDataView<T>({
         </div>
 
         {/* Desktop / Laptop Table (>= md) */}
-        <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="hidden md:block overflow-x-auto rounded-2xl border border-hospital-border bg-hospital-card shadow-xs">
           {renderDesktopTable()}
         </div>
       </div>
@@ -60,7 +60,7 @@ export function AdaptiveDataView<T>({
 
   // Fallback: Isolated horizontal scroll wrapper with subtle indicator
   return (
-    <div className={`w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs ${className}`}>
+    <div className={`w-full overflow-hidden rounded-2xl border border-hospital-border bg-hospital-card shadow-xs ${className}`}>
       <div className="overflow-x-auto custom-scrollbar w-full">
         <div className="min-w-full inline-block align-middle">
           {renderDesktopTable()}

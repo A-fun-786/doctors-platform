@@ -113,10 +113,10 @@ export function CountryPhoneInput({
   return (
     <div ref={containerRef} className="relative">
       <div
-        className={`flex items-center w-full h-10 bg-white border rounded-xl text-xs font-medium transition-all shadow-2xs ${
+        className={`flex items-center w-full h-10 bg-hospital-card border rounded-xl text-xs font-medium transition-all shadow-2xs ${
           warning
             ? "border-rose-400 focus-within:border-rose-500 focus-within:ring-4 focus-within:ring-rose-400/20 bg-rose-50/20"
-            : "border-slate-200 hover:border-slate-300 focus-within:border-brand-600 focus-within:ring-4 focus-within:ring-brand-500/10"
+            : "border-hospital-border hover:border-hospital-borderDark focus-within:border-brand-600 focus-within:ring-4 focus-within:ring-brand-500/10"
         }`}
       >
         {/* Country Flag + Dial Code Selector */}
@@ -127,11 +127,11 @@ export function CountryPhoneInput({
           aria-haspopup="listbox"
           aria-expanded={dropdownOpen}
           aria-label={`Country code ${selectedCountry.name} ${selectedCountry.dialCode}`}
-          className="h-full px-2.5 flex items-center gap-1.5 border-r border-slate-200 bg-slate-50/70 hover:bg-slate-100/80 rounded-l-xl text-slate-700 font-semibold shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+          className="h-full px-2.5 flex items-center gap-1.5 border-r border-hospital-border bg-hospital-surface/70 hover:bg-hospital-surface rounded-l-xl text-hospital-textMain font-semibold shrink-0 transition-colors cursor-pointer disabled:opacity-60"
         >
           <CountryFlag iso={selectedCountry.iso} />
-          <span className="text-xs font-semibold text-slate-700">{selectedCountry.dialCode}</span>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          <span className="text-xs font-semibold text-hospital-textMain">{selectedCountry.dialCode}</span>
+          <ChevronDown className="w-3.5 h-3.5 text-hospital-textSubtle" />
         </button>
 
         {/* Strict Numeric Local Mobile Input */}
@@ -149,7 +149,7 @@ export function CountryPhoneInput({
           onBlur={onBlur}
           onChange={(e) => handleDigitsChange(e.target.value)}
           className={`w-full h-full px-3 bg-transparent rounded-r-xl text-xs font-medium focus:outline-none ${
-            warning ? "text-rose-900 placeholder:text-rose-300" : "text-slate-900 placeholder:text-slate-400"
+            warning ? "text-rose-900 placeholder:text-rose-300" : "text-hospital-textMain placeholder:text-hospital-textSubtle"
           }`}
         />
       </div>
@@ -159,24 +159,24 @@ export function CountryPhoneInput({
         <div
           role="listbox"
           aria-label="Select country code (A-Z)"
-          className="absolute z-50 left-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden animate-in fade-in duration-100"
+          className="absolute z-50 left-0 mt-1.5 w-72 bg-hospital-card border border-hospital-border rounded-xl shadow-xl overflow-hidden animate-in fade-in duration-100"
         >
-          <div className="p-2 border-b border-slate-100 bg-slate-50/60">
+          <div className="p-2 border-b border-hospital-border/70 bg-hospital-surface/60">
             <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-hospital-textSubtle absolute left-2.5 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={countrySearch}
                 onChange={(e) => setCountrySearch(e.target.value)}
                 placeholder="Search country A-Z or code..."
-                className="w-full h-8 pl-8 pr-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600"
+                className="w-full h-8 pl-8 pr-2.5 text-xs bg-hospital-card border border-hospital-border rounded-lg focus:outline-none focus:border-brand-600"
               />
             </div>
           </div>
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-50">
+          <div className="max-h-56 overflow-y-auto divide-y divide-hospital-border/50">
             {filteredCountries.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-slate-400">No country found</div>
+              <div className="px-3 py-4 text-center text-xs text-hospital-textSubtle">No country found</div>
             ) : (
               filteredCountries.map((country) => {
                 const isSelected = country.iso === selectedCountry.iso;
@@ -190,7 +190,7 @@ export function CountryPhoneInput({
                     className={`w-full px-3 py-2 flex items-center justify-between text-left text-xs transition-colors cursor-pointer ${
                       isSelected
                         ? "bg-brand-50 text-brand-700 font-semibold"
-                        : "text-slate-700 hover:bg-slate-50"
+                        : "text-hospital-textMain hover:bg-hospital-surface"
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -198,7 +198,7 @@ export function CountryPhoneInput({
                       <span className="truncate">{country.name}</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0 ml-2">
-                      <span className="text-slate-500 font-mono text-[11px]">{country.dialCode}</span>
+                      <span className="text-hospital-textSubtle font-mono text-[11px]">{country.dialCode}</span>
                       {isSelected && <Check className="w-3.5 h-3.5 text-brand-600" />}
                     </span>
                   </button>

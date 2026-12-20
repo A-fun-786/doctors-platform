@@ -84,7 +84,7 @@ export default function ImageUploader({
   };
 
   return (
-    <div className="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200">
+    <div className="p-4 sm:p-5 rounded-xl bg-hospital-surface border border-hospital-border">
       <input
         id={inputId}
         ref={fileInputRef}
@@ -98,7 +98,7 @@ export default function ImageUploader({
 
       <label
         htmlFor={inputId}
-        className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-3"
+        className="block text-xs font-semibold text-hospital-textMain uppercase tracking-wider mb-3"
       >
         {label}
       </label>
@@ -106,7 +106,7 @@ export default function ImageUploader({
       <div className="flex flex-col sm:flex-row items-center gap-4">
         <div
           className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-brand-200 shadow-xs shrink-0 flex items-center justify-center ${
-            imageFit === "contain" ? "bg-white p-1" : "bg-brand-50"
+            imageFit === "contain" ? "bg-hospital-card p-1" : "bg-brand-50"
           }`}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -126,7 +126,7 @@ export default function ImageUploader({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 shadow-2xs cursor-pointer transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-hospital-card hover:bg-hospital-surface text-hospital-textMain text-xs font-semibold rounded-lg border border-hospital-border shadow-2xs cursor-pointer transition-colors disabled:opacity-50"
             >
               <Camera className="w-3.5 h-3.5 text-brand-600" />
               <span>{uploadLabel}</span>
@@ -137,14 +137,14 @@ export default function ImageUploader({
                 type="button"
                 onClick={onReset}
                 disabled={disabled}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-500 hover:text-slate-700 font-medium transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-hospital-textSubtle hover:text-hospital-textMain font-medium transition-colors disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>{resetLabel}</span>
               </button>
             )}
           </div>
-          <p className="text-[11px] text-slate-500">{helperText}</p>
+          <p className="text-[11px] text-hospital-textSubtle">{helperText}</p>
         </div>
       </div>
     </div>

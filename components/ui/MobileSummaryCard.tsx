@@ -73,7 +73,7 @@ export function MobileSummaryCard({
                   </span>
                   <span
                     className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                      item.iconBgClass || "bg-slate-100 text-slate-600"
+                      item.iconBgClass || "bg-hospital-surface text-hospital-textMuted"
                     }`}
                   >
                     {item.icon}
