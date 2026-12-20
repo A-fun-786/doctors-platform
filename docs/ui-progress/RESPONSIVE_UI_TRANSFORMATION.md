@@ -554,3 +554,22 @@ export default function AnyNewFeatureScreen() {
 - `SlotActionModal.tsx` enforces integer-only `patientAge` validation and active practitioner membership checks; backend `appointment_service.py` validates active practitioner status on reschedule, and `staff_service.py` guards non-nullable update fields and doctor default speciality.
 - `selectedStaff` profile view (`StaffResetCodeCard`) remains accessible from directory row click on `sm+` or via `Show setup code` in the `Login enabled` confirmation modal.
 - **Verification**: Updated [`scripts/test_staff_tab_suite.mjs`](../../scripts/test_staff_tab_suite.mjs), [`scripts/test_issue21_staff_filter_empty_slot.mjs`](../../scripts/test_issue21_staff_filter_empty_slot.mjs), [`scripts/test_issue75_staff_phone_validation.mjs`](../../scripts/test_issue75_staff_phone_validation.mjs), and [`backend/tests/test_calendar_and_database_edge_cases.py`](../../backend/tests/test_calendar_and_database_edge_cases.py); verified with `npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and `pytest backend/tests`.
+
+---
+
+## 📱 21. Stitch-Aligned Settings 5-Viewport Redesign (Dec 20, 2026)
+
+Updated the clinic Settings workspace across Desktop, Tablet Portrait, Tablet Landscape, Mobile Portrait, and Mobile Landscape to match the Stitch Settings design 1:1:
+
+- **Compact Clinic Identity Card ([`ClinicViewCard.tsx`](../../components/dashboard/settings/ClinicViewCard.tsx))**:
+  - Streamlined to the circular clinic avatar (falling back to clinic initials via `getClinicInitials` when no custom logo is uploaded or on load error, with active green dot), clinic name, `mailto:` email, monospace subdomain host, and owner-only `Edit` button.
+  - Removed the redundant 3-column contact strip and bio row from the view card.
+- **Inline Clinic Profile Edit Card ([`ClinicEditForm.tsx`](../../components/dashboard/settings/ClinicEditForm.tsx))**:
+  - Uses the left-accent `Clinic Profile` section header and horizontal `Clinic Image` uploader card (`rounded-2xl bg-slate-50`) featuring a circular initials/logo preview, `Upload Image` trigger (`ALLOWED_IMAGE_MIME_TYPES`, 2 MB cap, unconditional input reset), `PNG, JPG` hint, and `Reset` action.
+  - Uses the clean 4-field icon-free grid (`Clinic Name`, `Location`, `Mobile`, `Email`) with `rounded-2xl` inputs and `Cancel` / `Save Profile` actions.
+- **Collapsible Subdomain Accordion ([`ClinicSubdomainSection.tsx`](../../components/dashboard/settings/ClinicSubdomainSection.tsx))**:
+  - Converted into a collapsible accordion (`acc-card-subdomain`, `acc-btn-subdomain`, `acc-body-subdomain`) matching `WorkingHoursSection`, displaying the left vertical `brand-700` accent bar, `Clinic Address & Subdomain` title, live subdomain host subtitle, and rotating chevron when collapsed, while keeping the SSR body mounted via `hidden={!isExpanded}` and `hidden`/`block` visibility classes.
+  - Preserves live availability checking, suggestions, 90-day rename redirect modal, and post-rename staff User ID summary.
+- **Mobile Sign Out Action ([`SettingsTab.tsx`](../../components/dashboard/SettingsTab.tsx) & [`app/dashboard/page.tsx`](../../app/dashboard/page.tsx))**:
+  - Passed `onLogout` from `DashboardPage` to `SettingsTab`, rendering a mobile-only (`md:hidden`) full-width `Sign Out` button below the accordion stack for Mobile Portrait and Mobile Landscape viewports.
+- **Verification**: Updated [`scripts/test_settings_tab.mjs`](../../scripts/test_settings_tab.mjs) (`22/22` passing); verified `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`.

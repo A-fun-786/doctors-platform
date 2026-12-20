@@ -32,7 +32,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 
 | Directory | Scope |
 | :--- | :--- |
-| [`docs/ui-progress/`](./ui-progress/) | Desktop dashboard redesign — full-height sidebar, analytics Overview & typography (`DESKTOP_DASHBOARD_REDESIGN.md`), Stitch-aligned Appointments & Manage Staff 5-viewport redesigns (`RESPONSIVE_UI_TRANSFORMATION.md`), landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme SSOT progress (`theme_ui_progress.md`), and responsive QA. |
+| [`docs/ui-progress/`](./ui-progress/) | Desktop dashboard redesign — full-height sidebar, analytics Overview & typography (`DESKTOP_DASHBOARD_REDESIGN.md`), Stitch-aligned Appointments, Manage Staff & Settings 5-viewport redesigns (`RESPONSIVE_UI_TRANSFORMATION.md`), landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme SSOT progress (`theme_ui_progress.md`), and responsive QA. |
 | [`docs/refactor/`](./refactor/) | Refactoring implementation plan and progress logs. |
 | [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`, `inventory/ADD_ITEM_CATALOGUE_SEARCH_FLINCH.md`). |
 

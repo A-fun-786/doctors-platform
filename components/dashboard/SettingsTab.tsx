@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { LogOut } from "lucide-react";
 import {
   ClinicSettingsResponse,
   ClinicSettingsUpdateRequest,
@@ -49,6 +50,7 @@ interface SettingsTabProps {
   doctor: DoctorMeResponse;
   profile: DoctorProfileResponse | null;
   onClinicSettingsUpdated?: (updated: ClinicSettingsResponse) => void;
+  onLogout?: () => void;
 }
 
 /**
@@ -60,6 +62,7 @@ export default function SettingsTab({
   doctor,
   profile,
   onClinicSettingsUpdated,
+  onLogout,
 }: SettingsTabProps) {
   const isStaff = doctor.user_type === "staff";
   const [isEditing, setIsEditing] = useState(false);
@@ -442,6 +445,17 @@ export default function SettingsTab({
           onSuccess={showSaveSuccess}
           onError={(msg) => setSaveError(msg || null)}
         />
+      )}
+
+      {onLogout && (
+        <button
+          type="button"
+          onClick={onLogout}
+          className="md:hidden w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 shadow-2xs inline-flex items-center justify-center gap-2 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+        >
+          <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Sign Out</span>
+        </button>
       )}
     </div>
   );

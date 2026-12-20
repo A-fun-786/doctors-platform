@@ -106,21 +106,22 @@ describe("SettingsTab & ClinicViewCard Accessibility and Validation", () => {
     );
   });
 
-  test("ClinicViewCard handles broken logo fallback cleanly", () => {
+  test("ClinicViewCard handles broken logo fallback cleanly via initials", () => {
     assert.ok(
       clinicViewCardSrc.includes("setImgFailed(true)") &&
-        clinicViewCardSrc.includes("DEFAULT_CLINIC_LOGO"),
-      "ClinicViewCard must fall back to DEFAULT_CLINIC_LOGO via imgFailed state"
+        clinicViewCardSrc.includes("getClinicInitials"),
+      "ClinicViewCard must fall back to clinic initials via imgFailed state"
     );
   });
 });
 
 describe("ClinicEditForm & ImageUploader Hardening", () => {
-  test("ClinicEditForm delegates logo upload to ImageUploader with DEFAULT_CLINIC_LOGO fallback", () => {
+  test("ClinicEditForm uses ALLOWED_IMAGE_MIME_TYPES, resets input, and enforces 2MB cap", () => {
     assert.ok(
-      clinicEditFormSrc.includes("<ImageUploader") &&
-        clinicEditFormSrc.includes("fallbackSrc={DEFAULT_CLINIC_LOGO}"),
-      "ClinicEditForm must render ImageUploader with DEFAULT_CLINIC_LOGO fallback"
+      clinicEditFormSrc.includes("ALLOWED_IMAGE_MIME_TYPES") &&
+        clinicEditFormSrc.includes("fileInputRef.current.value = \"\"") &&
+        clinicEditFormSrc.includes("MAX_LOGO_BYTES"),
+      "ClinicEditForm must reuse ALLOWED_IMAGE_MIME_TYPES, reset file input value, and enforce MAX_LOGO_BYTES"
     );
   });
 
@@ -194,57 +195,78 @@ function loadTsxComponent(tsSource, extraMocks = {}) {
   return mod.exports.default;
 }
 
-const ImageUploader = loadTsxComponent(imageUploaderSrc);
-const ClinicViewCard = loadTsxComponent(clinicViewCardSrc);
+const clinicViewCardExports = (() => {
+  const js = ts.transpileModule(clinicViewCardSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", js);
+  fn(mod.exports, (s) => (s === "lucide-react" ? lucideReact : nodeRequire(s)), mod);
+  return mod.exports;
+})();
+const ClinicViewCard = clinicViewCardExports.default;
+const { getClinicInitials } = clinicViewCardExports;
+const ImageUploaderMod = (() => {
+  const js = ts.transpileModule(imageUploaderSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", js);
+  fn(mod.exports, (s) => (s === "lucide-react" ? lucideReact : nodeRequire(s)), mod);
+  return mod.exports;
+})();
 const ClinicEditForm = loadTsxComponent(clinicEditFormSrc, {
-  "@/components/ui/ImageUploader": { __esModule: true, default: ImageUploader },
+  "@/components/ui/ImageUploader": ImageUploaderMod,
+  "./ClinicViewCard": { getClinicInitials },
 });
 
 const noop = () => {};
 
 describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
-  test("Renders full owner clinic profile with sanitized tel/mailto links and edit controls", () => {
+  test("Renders compact owner clinic identity with mailto link, subdomain, logo, and Edit control", () => {
     const html = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "Apex Polyclinic",
-        location: "Indiranagar, Bangalore",
-        phone: "+91 98765 43210",
         email: "care@apexpolyclinic.com",
-        bio: "Comprehensive outpatient care.",
+        subdomainHost: "apex.gosmartclinic.com",
         clinicLogoUrl: "/uploads/clinic_logos/logo.png",
         onEditClick: noop,
       })
     );
     assert.ok(html.includes("Apex Polyclinic"));
-    assert.ok(html.includes("Indiranagar, Bangalore"));
-    assert.ok(html.includes('href="tel:+919876543210"'));
     assert.ok(html.includes('href="mailto:care@apexpolyclinic.com"'));
-    assert.ok(html.includes("Comprehensive outpatient care."));
+    assert.ok(html.includes("apex.gosmartclinic.com"));
     assert.ok(html.includes('src="/uploads/clinic_logos/logo.png"'));
     assert.ok(html.includes("Edit Clinic Profile"));
     assert.ok(html.includes('aria-label="Edit clinic logo"'));
   });
 
-  test("Staff read-only mode omits all owner edit triggers and add-description CTA", () => {
+  test("Staff read-only mode omits all owner edit triggers and falls back to clinic initials", () => {
     const html = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: true,
         loading: false,
-        clinicName: "Apex Polyclinic",
-        location: "",
-        phone: "",
+        clinicName: "CareWell Heart Clinic",
         email: "",
-        bio: "",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(!html.includes("Edit Clinic Profile"));
     assert.ok(!html.includes('aria-label="Edit clinic logo"'));
-    assert.ok(!html.includes("+ Add Description"));
-    assert.ok(html.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
+    assert.ok(html.includes(">CH<"));
   });
 
   test("Loading state shows skeletons when empty, disables edit buttons, and preserves cached data", () => {
@@ -253,17 +275,13 @@ describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
         isStaff: false,
         loading: true,
         clinicName: "",
-        location: "",
-        phone: "",
         email: "",
-        bio: "",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(emptyLoadingHtml.includes("Loading..."));
     assert.ok(emptyLoadingHtml.includes("animate-pulse"));
-    assert.ok(!emptyLoadingHtml.includes("+ Add Description"));
     assert.ok(!emptyLoadingHtml.includes("Not specified"));
 
     const cachedLoadingHtml = renderToStaticMarkup(
@@ -271,77 +289,61 @@ describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
         isStaff: false,
         loading: true,
         clinicName: "Cached Clinic",
-        location: "Delhi",
-        phone: "+91 11223 34455",
         email: "info@cached.com",
-        bio: "Cached bio",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(cachedLoadingHtml.includes("Cached Clinic"));
-    assert.ok(cachedLoadingHtml.includes("Delhi"));
-    assert.ok(cachedLoadingHtml.includes("Cached bio"));
+    assert.ok(cachedLoadingHtml.includes("info@cached.com"));
+    assert.ok(cachedLoadingHtml.includes(">CC<"));
   });
 
-  test("Normalizes whitespace-only inputs, guards non-dialable phone, and escapes XSS strings", () => {
+  test("Normalizes whitespace-only inputs and escapes XSS strings", () => {
     const whitespaceHtml = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "   ",
-        location: "   ",
-        phone: "   ",
         email: "   ",
-        bio: "   ",
         clinicLogoUrl: "   ",
         onEditClick: noop,
       })
     );
     assert.ok(whitespaceHtml.includes("Clinic Name"));
     assert.ok(whitespaceHtml.includes("Not specified"));
-    assert.ok(!whitespaceHtml.includes('href="tel:'));
     assert.ok(!whitespaceHtml.includes('href="mailto:'));
-    assert.ok(whitespaceHtml.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
-    assert.ok(whitespaceHtml.includes("+ Add Description"));
+    assert.ok(whitespaceHtml.includes(">CL<"));
 
     const edgeHtml = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "<script>alert(1)</script>",
-        location: "SuperLongUnbrokenLocationToken".repeat(4),
-        phone: "---",
         email: "clinic@example.com",
-        bio: "https://example.com/" + "a".repeat(120),
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(!edgeHtml.includes("<script>alert(1)</script>"));
     assert.ok(edgeHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
-    assert.ok(!edgeHtml.includes('href="tel:'));
-    assert.ok(edgeHtml.includes("w-full sm:w-auto"));
-    assert.ok(edgeHtml.includes("break-words"));
   });
 });
 
 describe("ClinicEditForm Runtime Rendering & Controls", () => {
-  test("Renders ImageUploader with fallback, character counter warning, and saving disabled states", () => {
+  test("Renders circular initials uploader, 4 core inputs, and saving disabled states", () => {
     const idleHtml = renderToStaticMarkup(
       React.createElement(ClinicEditForm, {
-        clinicName: "Apex Clinic",
-        location: "Bangalore",
+        clinicName: "CareWell Heart Clinic",
+        location: "42 MG Road, Indiranagar, Bengaluru",
         phone: "+91 98765 43210",
-        email: "care@apex.com",
-        bio: "a".repeat(485),
+        email: "admin@carewellheart.com",
         displayLogoUrl: null,
         saving: false,
         onClinicNameChange: noop,
         onLocationChange: noop,
         onPhoneChange: noop,
         onEmailChange: noop,
-        onBioChange: noop,
         onSelectLogoFile: noop,
         onResetLogo: noop,
         onCancel: noop,
@@ -349,11 +351,12 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         onLogoError: noop,
       })
     );
-    assert.ok(idleHtml.includes("Upload Logo"));
-    assert.ok(!idleHtml.includes("Use Default Icon"));
-    assert.ok(idleHtml.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
-    assert.ok(idleHtml.includes("485 / 500 characters"));
-    assert.ok(idleHtml.includes("text-amber-600"));
+    assert.ok(idleHtml.includes("Clinic Image"));
+    assert.ok(idleHtml.includes("Upload Image"));
+    assert.ok(idleHtml.includes("PNG, JPG"));
+    assert.ok(idleHtml.includes(">CH<"));
+    assert.ok(!idleHtml.includes("Reset"));
+    assert.ok(idleHtml.includes("Save Profile"));
 
     const savingHtml = renderToStaticMarkup(
       React.createElement(ClinicEditForm, {
@@ -361,14 +364,12 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         location: "Bangalore",
         phone: "+91 98765 43210",
         email: "care@apex.com",
-        bio: "Bio",
         displayLogoUrl: "/uploads/clinic_logos/custom.png",
         saving: true,
         onClinicNameChange: noop,
         onLocationChange: noop,
         onPhoneChange: noop,
         onEmailChange: noop,
-        onBioChange: noop,
         onSelectLogoFile: noop,
         onResetLogo: noop,
         onCancel: noop,
@@ -376,9 +377,23 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         onLogoError: noop,
       })
     );
-    assert.ok(savingHtml.includes("Change Logo"));
-    assert.ok(savingHtml.includes("Use Default Icon"));
+    assert.ok(savingHtml.includes('src="/uploads/clinic_logos/custom.png"'));
+    assert.ok(savingHtml.includes("Reset"));
     assert.ok(savingHtml.includes("Saving..."));
+  });
+});
+
+describe("Settings Subdomain Accordion & Mobile Sign Out", () => {
+  test("ClinicSubdomainSection renders as a collapsible accordion matching WorkingHoursSection", () => {
+    const subdomainSrc = readRel("components/dashboard/settings/ClinicSubdomainSection.tsx");
+    assert.ok(subdomainSrc.includes('id="acc-card-subdomain"'));
+    assert.ok(subdomainSrc.includes('id="acc-btn-subdomain"'));
+    assert.ok(subdomainSrc.includes('id="acc-body-subdomain"'));
+    assert.ok(subdomainSrc.includes("aria-expanded={isExpanded}"));
+  });
+
+  test("SettingsTab renders mobile-only Sign Out button when onLogout is provided", () => {
+    assert.ok(settingsTabSrc.includes("md:hidden") && settingsTabSrc.includes("onLogout"));
   });
 });
 

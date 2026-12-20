@@ -509,6 +509,7 @@ export default function DashboardPage() {
               doctor={doctor}
               profile={profile}
               onClinicSettingsUpdated={handleClinicSettingsUpdated}
+              onLogout={handleLogout}
             />
           )}
 
