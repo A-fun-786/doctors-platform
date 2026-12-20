@@ -62,10 +62,11 @@ def _make_staff_doctor(db, owner: Doctor, name: str, can_login: bool = False) ->
 
 def _add_appt(db, owner, *, staff, day=TODAY, start=time(10, 0), status="BOOKED", minutes=30):
     """Every appointment is attended by a staff practitioner (staff_id is NOT NULL, Issue #99)."""
-    end_dt = (
-        timedelta(hours=start.hour, minutes=start.minute) + timedelta(minutes=minutes)
+    end_dt = min(
+        timedelta(hours=start.hour, minutes=start.minute) + timedelta(minutes=minutes),
+        timedelta(hours=23, minutes=59),
     )
-    end = time(int(end_dt.total_seconds() // 3600) % 24, int(end_dt.total_seconds() % 3600 // 60))
+    end = time(int(end_dt.total_seconds() // 3600), int(end_dt.total_seconds() % 3600 // 60))
     appt = Appointment(
         doctor_id=owner.id,
         staff_id=staff.id,
