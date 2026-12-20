@@ -580,10 +580,7 @@ export default function DashboardShell({
             title={MOBILE_TAB_TITLES[activeTab]}
             onBack={() => onTabChange("overview")}
             backAriaLabel="Back to Overview"
-            onMenuClick={() => setIsMobileMenuOpen(true)}
-            menuAriaLabel="Open navigation menu"
-            menuExpanded={isMobileMenuOpen}
-            rightAction={activeTab === "appointment" ? mobileProfileMenu : undefined}
+            rightAction={mobileProfileMenu}
           />
         ) : (
         <div className="px-4 h-14 flex items-center justify-between gap-2">

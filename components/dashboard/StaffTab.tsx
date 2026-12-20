@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
-import Badge from "@/components/ui/Badge";
 import StaffMemberForm from "@/components/dashboard/StaffMemberForm";
+import EditStaffModal from "@/components/dashboard/EditStaffModal";
 import {
   CheckCircle2,
   AlertCircle,
@@ -13,7 +13,6 @@ import {
   Trash2,
   X,
   Stethoscope,
-  ChevronDown,
   UserCheck,
   Calendar,
   ShieldAlert,
@@ -24,16 +23,16 @@ import {
   Check,
   ArrowLeft,
   User,
-  Save,
   Briefcase,
   CreditCard,
   FileText,
-  UserPlus,
   Package,
 } from "lucide-react";
 import {
   DoctorMeResponse,
+  ScheduleEntry,
   StaffMember,
+  getDoctorSchedule,
   listStaff,
   createStaffMember,
   updateStaffMember,
@@ -44,11 +43,8 @@ import {
   getClientTenantBaseDomain,
 } from "@/lib/api";
 import StaffResetCodeCard from "./StaffResetCodeCard";
-import PortalLoginAccessCard from "./PortalLoginAccessCard";
 import StaffDirectory from "./StaffDirectory";
 import { DashboardTabId } from "./DashboardShell";
-import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
-import { validateStaffPhoneValue } from "@/lib/phone";
 import {
   STAFF_ROLE_OPTIONS as ROLE_OPTIONS,
   STAFF_SPECIALITY_OPTIONS as SPECIALITY_OPTIONS,
@@ -63,6 +59,8 @@ import {
   isStaffMemberDirty,
 } from "@/lib/staffUtils";
 
+import { validateStaffPhoneValue } from "@/lib/phone";
+
 interface StaffTabProps {
   doctor: DoctorMeResponse;
   onNavigateTab?: (tab: DashboardTabId) => void;
@@ -76,14 +74,20 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   // Staff roster
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
 
-  // Filtering states
+  // Filtering & schedule date states
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<StaffQuickFilter>("all");
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  });
+  const [daySchedules, setDaySchedules] = useState<ScheduleEntry[]>([]);
 
   // Modals state
   const [isAddStaffOpen, setIsAddStaffOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [openedEditFromProfile, setOpenedEditFromProfile] = useState(false);
   const [autoOpenCodeCardForStaffId, setAutoOpenCodeCardForStaffId] = useState<string | null>(null);
 
   // Login enabled confirmation modal
@@ -91,11 +95,11 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     staff: StaffMember;
   } | null>(null);
   const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null);
-  const [editModeEnteredAt, setEditModeEnteredAt] = useState<number>(0);
   const [editCustomRole, setEditCustomRole] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [togglingStaffId, setTogglingStaffId] = useState<string | null>(null);
 
-  const startEditingStaff = (staff: StaffMember) => {
+  const startEditingStaff = (staff: StaffMember, fromProfile = false) => {
     setSuccessMsg(null);
     setErrorMsg(null);
     const isDoc = isDoctorRole(staff.role);
@@ -106,9 +110,9 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       speciality: isDoc ? (staff.speciality || "General Physician") : (staff.speciality || ""),
     });
     setEditCustomRole(isPresetRole ? "" : (staff.role || ""));
+    setOpenedEditFromProfile(fromProfile);
     setSelectedStaff(null);
     setAutoOpenCodeCardForStaffId(null);
-    setEditModeEnteredAt(Date.now());
   };
 
   const isStaffFormDirty = (editing: StaffMember | null): boolean => {
@@ -118,12 +122,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   };
 
   const cancelEditingStaff = () => {
-    if (editingStaff) {
+    if (editingStaff && openedEditFromProfile) {
       const original = staffList.find((s) => s.id === editingStaff.id) || null;
       setSelectedStaff(original);
     }
     setEditingStaff(null);
     setEditCustomRole("");
+    setOpenedEditFromProfile(false);
   };
 
   useBackOverlay(Boolean(selectedStaff || editingStaff), () => {
@@ -221,20 +226,46 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   }, [successMsg]);
 
   // Load staff list
-  const loadData = async () => {
-    setErrorMsg(null);
+  const loadData = async (clearOnError = true) => {
+    if (clearOnError) {
+      setErrorMsg(null);
+    }
     try {
       const data = await listStaff();
       setStaffList(data || []);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to load staff roster.");
-      setStaffList([]);
+      if (clearOnError) {
+        setErrorMsg(err instanceof Error ? err.message : "Failed to load staff roster.");
+        setStaffList([]);
+      }
     }
   };
 
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const yyyy = selectedDate.getFullYear();
+    const mm = String(selectedDate.getMonth() + 1).padStart(2, "0");
+    const dd = String(selectedDate.getDate()).padStart(2, "0");
+    const dateStr = `${yyyy}-${mm}-${dd}`;
+
+    getDoctorSchedule({ from: dateStr, to: dateStr, page: 1, page_size: 20 })
+      .then((res) => {
+        if (!cancelled) {
+          setDaySchedules(Array.isArray(res?.items) ? res.items : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDaySchedules([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedDate]);
 
   // Single-pass memoized KPI & quick-filter counts
   const filterCounts = useMemo(
@@ -325,7 +356,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         can_manage_inventory: false,
       });
       setStaffFormTouched({});
-      loadData();
+      loadData(false);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to add staff member.");
     } finally {
@@ -337,10 +368,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const handleUpdateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || !editingStaff) return;
-    if (Date.now() - editModeEnteredAt < 500) {
-      // Discard accidental click-through / double-click when entering edit mode
-      return;
-    }
 
     const originalStaff = staffList.find((s) => s.id === editingStaff.id);
 
@@ -387,20 +414,20 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       const updated = await updateStaffMember(editingStaff.id, {
         full_name: editingStaff.full_name,
         username: editingStaff.username ? editingStaff.username.trim() : undefined,
-        email: editingStaff.email ? editingStaff.email.trim() : undefined,
+        email: editingStaff.email?.trim() || null,
         phone: editingStaff.phone?.trim() || null,
         role: effectiveRole,
         speciality: isDoc ? (editingStaff.speciality || "General Physician") : null,
         employment_type: editingStaff.employment_type,
         status: editingStaff.status,
         base_salary_paise: editingStaff.base_salary_paise,
-        emergency_contact: editingStaff.emergency_contact || undefined,
-        notes: editingStaff.notes || undefined,
+        emergency_contact: editingStaff.emergency_contact?.trim() || null,
+        notes: editingStaff.notes?.trim() || null,
         can_login: editingStaff.can_login,
         can_manage_inventory: Boolean(editingStaff.can_manage_inventory),
       });
       setStaffList((prev) => prev.map((s) => (s.id === editingStaff.id ? updated : s)));
-      setSelectedStaff(updated);
+      setSelectedStaff(openedEditFromProfile ? updated : null);
       setSuccessMsg(`Details updated for ${updated.full_name}.`);
 
       if (!originalStaff?.can_login && updated.can_login) {
@@ -409,7 +436,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
       setEditingStaff(null);
       setEditCustomRole("");
-      loadData();
+      setOpenedEditFromProfile(false);
+      loadData(false);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to update staff member.");
     } finally {
@@ -428,12 +456,39 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       if (selectedStaff?.id === staffId) {
         setSelectedStaff(null);
       }
+      if (editingStaff?.id === staffId) {
+        setEditingStaff(null);
+        setEditCustomRole("");
+      }
       setSuccessMsg(`${name} removed from roster.`);
-      loadData();
+      loadData(false);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to remove staff member.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Handle quick On Duty / Off Duty toggle from StaffDirectory
+  const handleToggleDutyStatus = async (staff: StaffMember) => {
+    if (!isOwner || togglingStaffId || submitting) return;
+    const nextStatus = staff.status === "active" ? "on_leave" : "active";
+    try {
+      setTogglingStaffId(staff.id);
+      setErrorMsg(null);
+      const updated = await updateStaffMember(staff.id, { status: nextStatus });
+      setStaffList((prev) => prev.map((s) => (s.id === staff.id ? updated : s)));
+      if (selectedStaff?.id === staff.id) {
+        setSelectedStaff(updated);
+      }
+      setSuccessMsg(
+        `${updated.full_name} marked as ${nextStatus === "active" ? "On Duty" : "Off Duty"}.`
+      );
+      loadData(false);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to update duty status.");
+    } finally {
+      setTogglingStaffId(null);
     }
   };
 
@@ -467,454 +522,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         </div>
       )}
 
-      {isAddStaffOpen ? (
-        <StaffMemberForm
-          form={staffForm}
-          setForm={setStaffForm}
-          touched={staffFormTouched}
-          setTouched={setStaffFormTouched}
-          emailWarning={addEmailWarning}
-          onUsernameManualChange={setAddUsernameManual}
-          clinicName={doctor.tenant?.clinic_name}
-          clinicSlug={doctor.tenant?.slug}
-          roleOptions={ROLE_OPTIONS}
-          specialityOptions={SPECIALITY_OPTIONS}
-          errorMsg={errorMsg}
-          onDismissError={() => setErrorMsg(null)}
-          onBack={closeAddStaffForm}
-          onSubmit={handleCreateStaff}
-        />
-      ) : editingStaff ? (
-        /* =========================================================================
-            FULL-SCREEN / FULL-VIEW: EDIT STAFF MEMBER
-           ========================================================================= */
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden animate-in fade-in duration-150">
-          {/* Header Bar */}
-          <div className="p-4 sm:p-5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-slate-50/90 via-white to-brand-50/30">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={cancelEditingStaff}
-                className="p-2 text-slate-500 hover:text-slate-800 hover:bg-white rounded-xl border border-slate-200 shadow-2xs transition-colors cursor-pointer"
-                title="Back to Staff Profile"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-              <div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedStaff(null);
-                      setEditingStaff(null);
-                    }}
-                    className="text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                  >
-                    Staff Directory
-                  </button>
-                  <span className="text-xs text-slate-300">/</span>
-                  <button
-                    type="button"
-                    onClick={cancelEditingStaff}
-                    className="text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                  >
-                    Staff Profile
-                  </button>
-                  <span className="text-xs text-slate-300">/</span>
-                  <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-100">
-                    Edit Staff Details
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <h2 className="text-lg font-bold text-slate-900 tracking-tight">Edit Staff: {editingStaff.full_name}</h2>
-                  {editingStaff.username && (
-                    <span className="text-[11px] font-mono text-brand-800 bg-brand-50 px-2 py-0.5 rounded border border-brand-200 font-semibold">
-                      {editingStaff.username}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5 self-end sm:self-auto">
-              <button
-                type="button"
-                onClick={cancelEditingStaff}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl border border-slate-200/80 bg-white shadow-2xs transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="edit-staff-form"
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Save Changes</span>
-              </button>
-            </div>
-          </div>
-
-          {errorMsg && (
-            <div className="m-4 sm:m-5 mb-0 p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                <span>{errorMsg}</span>
-              </div>
-              <button type="button" onClick={() => setErrorMsg(null)} className="text-rose-500 hover:text-rose-800">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
-          {/* Unified Form Body */}
-          <form id="edit-staff-form" onSubmit={handleUpdateStaff} className="p-4 sm:p-6 space-y-5 text-xs">
-            {/* Card 1: Staff Profile & Contact */}
-            <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
-                <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold shrink-0">
-                  <User className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Staff Profile & Contact</h3>
-                  <p className="text-[11px] text-slate-500">Update basic roster information and primary communication channels</p>
-                </div>
-              </div>
-
-              {/* Row 1: Full Name, Role, Specialist (Doctor Only) */}
-              {(() => {
-                const effectiveEditRole = editingStaff.role === "Other" ? editCustomRole : editingStaff.role;
-                const isEditDoctor = isDoctorRole(effectiveEditRole);
-                return (
-                  <div
-                    className={`grid grid-cols-1 ${isEditDoctor ? "md:grid-cols-3" : "md:grid-cols-2"
-                      } gap-4 sm:gap-5`}
-                  >
-                    {/* Full Name */}
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Full Name <span className="text-brand-600">*</span>
-                        </label>
-                      </div>
-                      <div className="relative flex items-center group">
-                        <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                        <input
-                          type="text"
-                          required
-                          value={editingStaff.full_name}
-                          onChange={(e) => setEditingStaff({ ...editingStaff, full_name: e.target.value })}
-                          className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 transition-all shadow-2xs font-medium"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Role */}
-                    <div>
-                      <div className="h-5 flex items-center justify-between mb-1.5">
-                        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          Role / Designation <span className="text-brand-600">*</span>
-                        </label>
-                      </div>
-                      <div className="relative flex items-center group">
-                        <Stethoscope className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                        <select
-                          value={editingStaff.role}
-                          onChange={(e) => {
-                            const newRole = e.target.value;
-                            const resolved = newRole === "Other" ? editCustomRole : newRole;
-                            const isDoc = isDoctorRole(resolved);
-                            if (newRole !== "Other") {
-                              setEditCustomRole("");
-                            }
-                            setEditingStaff({
-                              ...editingStaff,
-                              role: newRole,
-                              speciality: isDoc ? (editingStaff.speciality || "General Physician") : undefined,
-                            });
-                          }}
-                          className="w-full h-10 pl-11 pr-9 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-semibold transition-all shadow-2xs appearance-none cursor-pointer"
-                        >
-                          {ROLE_OPTIONS.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                      </div>
-                      {editingStaff.role === "Other" && (
-                        <div className="relative flex items-center group mt-2 animate-in fade-in duration-150">
-                          <Briefcase className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                          <input
-                            type="text"
-                            required
-                            maxLength={50}
-                            placeholder="Enter role / designation (e.g. Physiotherapist)"
-                            value={editCustomRole}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const isDoc = isDoctorRole(val);
-                              setEditCustomRole(val);
-                              setEditingStaff({
-                                ...editingStaff,
-                                speciality: isDoc ? (editingStaff.speciality || "General Physician") : undefined,
-                              });
-                            }}
-                            className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 transition-all shadow-2xs font-medium"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Specialist / Medical Speciality (Doctor Only) */}
-                    {isEditDoctor && (
-                      <div className="animate-in fade-in duration-150">
-                        <div className="h-5 flex items-center justify-between mb-1.5">
-                          <label className="text-[11px] font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1">
-                            <span>Specialist</span>
-                            <span className="text-brand-600">*</span>
-                          </label>
-                          <Badge variant="purple" className="text-[10px] font-semibold px-1.5 py-0.5">
-                            Required
-                          </Badge>
-                        </div>
-                        <div className="relative flex items-center group">
-                          <Stethoscope className="w-4 h-4 text-purple-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                          <select
-                            required
-                            value={editingStaff.speciality || "General Physician"}
-                            onChange={(e) => setEditingStaff({ ...editingStaff, speciality: e.target.value })}
-                            className="w-full h-10 pl-11 pr-9 bg-purple-50/20 hover:bg-white focus:bg-white border border-purple-200 hover:border-purple-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-semibold transition-all shadow-2xs appearance-none cursor-pointer"
-                          >
-                            {SPECIALITY_OPTIONS.map((spec) => (
-                              <option key={spec} value={spec}>
-                                {spec}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Row 2: Phone & Email */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 pt-1">
-                {/* Phone Number */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Phone Number <span className="text-slate-400 font-normal lowercase">(optional)</span>
-                    </label>
-                  </div>
-                  <CountryPhoneInput
-                    value={editingStaff.phone || ""}
-                    required={false}
-                    touched={true}
-                    onChange={(formatted) => setEditingStaff((prev) => (prev ? { ...prev, phone: formatted } : prev))}
-                  />
-                </div>
-
-                {/* Email Address */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Email Address <span className="text-slate-400 font-normal lowercase">(optional)</span>
-                    </label>
-                  </div>
-                  <div className="relative flex items-center group">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                    <input
-                      type="email"
-                      value={editingStaff.email || ""}
-                      onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })}
-                      className={`w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border rounded-xl text-xs font-medium transition-all shadow-2xs ${editEmailWarning
-                          ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-400/20 bg-rose-50/20 text-rose-900"
-                          : "border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 text-slate-900"
-                        }`}
-                    />
-                  </div>
-                  {editEmailWarning && (
-                    <p className="mt-1 text-[11px] text-rose-600 flex items-center gap-1 font-medium animate-in fade-in">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
-                      <span>{editEmailWarning}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Card 2: Employment & Roster Terms */}
-            <div className="bg-slate-50/50 rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-200/70">
-                <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center font-bold shrink-0">
-                  <Briefcase className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Employment & Roster Terms</h3>
-                  <p className="text-[11px] text-slate-500">Working status, shift terms, compensation, and emergency point of contact</p>
-                </div>
-              </div>
-
-              {/* Row 1: Status, Type, Salary, Emergency Contact */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                {/* Status */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Roster Status
-                    </label>
-                  </div>
-                  <div className="relative flex items-center group">
-                    <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                    <select
-                      value={editingStaff.status}
-                      onChange={(e) => setEditingStaff({ ...editingStaff, status: e.target.value })}
-                      className="w-full h-10 pl-11 pr-9 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-semibold capitalize transition-all shadow-2xs appearance-none cursor-pointer"
-                    >
-                      <option value="active">Active</option>
-                      <option value="on_leave">On Leave</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                  </div>
-                </div>
-
-                {/* Employment Type */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Employment Type
-                    </label>
-                  </div>
-                  <div className="relative flex items-center group">
-                    <Briefcase className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                    <select
-                      value={editingStaff.employment_type}
-                      onChange={(e) => setEditingStaff({ ...editingStaff, employment_type: e.target.value })}
-                      className="w-full h-10 pl-11 pr-9 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-medium transition-all shadow-2xs appearance-none cursor-pointer"
-                    >
-                      <option value="full_time">Full Time</option>
-                      <option value="part_time">Part Time</option>
-                      <option value="contract">Contract</option>
-                      <option value="shift">Shift Based</option>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                  </div>
-                </div>
-
-                {/* Monthly Salary */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Monthly Salary (₹)
-                    </label>
-                  </div>
-                  <div className="relative flex items-center group">
-                    <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                    <input
-                      type="number"
-                      min="0"
-                      step="500"
-                      value={Math.round((editingStaff.base_salary_paise ?? 0) / 100)}
-                      onChange={(e) =>
-                        setEditingStaff({
-                          ...editingStaff,
-                          base_salary_paise: Math.round(parseFloat(e.target.value || "0") * 100),
-                        })
-                      }
-                      className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-medium transition-all shadow-2xs"
-                    />
-                  </div>
-                </div>
-
-                {/* Emergency Contact */}
-                <div>
-                  <div className="h-5 flex items-center justify-between mb-1.5">
-                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      Emergency Contact
-                    </label>
-                  </div>
-                  <div className="relative flex items-center group">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                    <input
-                      type="text"
-                      value={editingStaff.emergency_contact || ""}
-                      onChange={(e) => setEditingStaff({ ...editingStaff, emergency_contact: e.target.value })}
-                      className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-medium transition-all shadow-2xs"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Notes / Specialization */}
-              <div className="pt-1">
-                <div className="h-5 flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    Notes / Specialization <span className="text-slate-400 font-normal lowercase">(optional)</span>
-                  </label>
-                </div>
-                <div className="relative flex items-center group">
-                  <FileText className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-                  <input
-                    type="text"
-                    value={editingStaff.notes || ""}
-                    onChange={(e) => setEditingStaff({ ...editingStaff, notes: e.target.value })}
-                    className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-medium transition-all shadow-2xs"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Card 3: Portal Login Access & Credentials */}
-            <PortalLoginAccessCard
-              mode="edit"
-              canLogin={Boolean(editingStaff.can_login)}
-              onToggleCanLogin={(next) =>
-                setEditingStaff((prev) =>
-                  prev ? { ...prev, can_login: next } : prev
-                )
-              }
-              canManageInventory={Boolean(editingStaff.can_manage_inventory)}
-              onToggleCanManageInventory={(next) =>
-                setEditingStaff((prev) =>
-                  prev ? { ...prev, can_manage_inventory: next } : prev
-                )
-              }
-              username={editingStaff.username || ""}
-              onUsernameChange={(value) =>
-                setEditingStaff((prev) =>
-                  prev ? { ...prev, username: value } : prev
-                )
-              }
-              fullName={editingStaff.full_name}
-              clinicName={doctor.tenant?.clinic_name}
-              clinicSlug={doctor.tenant?.slug}
-            />
-
-            {/* Bottom Unified Actions */}
-            <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-3 bg-slate-50/50 p-4 sm:p-5 -mx-4 -mb-4 sm:-mx-6 sm:-mb-6 rounded-b-2xl">
-              <button
-                type="button"
-                onClick={cancelEditingStaff}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer border border-slate-200/80 bg-white shadow-2xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-brand-700 hover:bg-brand-800 active:scale-[0.99] rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Save Changes</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      ) : selectedStaff ? (
+      {selectedStaff ? (
         /* =========================================================================
             FULL-SCREEN / FULL-VIEW: VIEW STAFF PROFILE (SINGLE UNIFIED PAGE)
            ========================================================================= */
@@ -933,7 +541,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
               <div className="flex items-center gap-3.5">
                 <div
                   className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-base border shadow-2xs ring-4 ${isDoctorRole(selectedStaff.role)
-                      ? "bg-purple-100 text-purple-700 border-purple-200 ring-purple-500/10"
+                      ? "bg-brand-100 text-brand-800 border-brand-200 ring-brand-500/10"
                       : "bg-brand-50 text-brand-700 border-brand-100 ring-brand-500/10"
                     }`}
                 >
@@ -944,22 +552,22 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   )}
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => setSelectedStaff(null)}
-                      className="text-xs font-semibold text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      className="text-xs font-semibold text-hospital-textSubtle hover:text-hospital-textMain transition-colors cursor-pointer"
                     >
                       Staff Directory
                     </button>
-                    <span className="text-xs text-slate-300">/</span>
-                    <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-100">
+                    <span className="text-xs text-hospital-border">/</span>
+                    <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
                       {selectedStaff.role}
                     </span>
                     {selectedStaff.speciality && (
                       <>
-                        <span className="text-xs text-slate-300">/</span>
-                        <span className="text-xs font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-md border border-purple-200">
+                        <span className="text-xs text-hospital-border">/</span>
+                        <span className="text-xs font-semibold text-brand-800 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
                           {selectedStaff.speciality}
                         </span>
                       </>
@@ -999,7 +607,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
               </button>
               <button
                 type="button"
-                onClick={() => startEditingStaff(selectedStaff)}
+                onClick={() => startEditingStaff(selectedStaff, true)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5" />
@@ -1225,7 +833,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => startEditingStaff(selectedStaff)}
+                    onClick={() => startEditingStaff(selectedStaff, true)}
                     className="px-3.5 py-1.5 text-xs font-semibold text-brand-700 bg-white border border-brand-200 hover:bg-brand-50 rounded-xl shadow-2xs transition-colors cursor-pointer self-start sm:self-auto"
                   >
                     Grant Login Access
@@ -1256,7 +864,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => startEditingStaff(selectedStaff)}
+                  onClick={() => startEditingStaff(selectedStaff, true)}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
@@ -1282,11 +890,64 @@ export default function StaffTab({ doctor }: StaffTabProps) {
             setAutoOpenCodeCardForStaffId(null);
             setSelectedStaff(staff);
           }}
+          onEditStaff={(staff) => startEditingStaff(staff, false)}
+          onToggleDutyStatus={handleToggleDutyStatus}
+          togglingStaffId={togglingStaffId}
+          canManageDuty={isOwner}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          daySchedules={daySchedules}
           onOpenAddStaff={() => {
             setStaffFormTouched({});
             setAddUsernameManual(false);
             setIsAddStaffOpen(true);
           }}
+        />
+      )}
+
+      {/* =========================================================================
+          ADD STAFF MODAL (STITCH #staff-modal)
+         ========================================================================= */}
+      {isAddStaffOpen && (
+        <StaffMemberForm
+          form={staffForm}
+          setForm={setStaffForm}
+          touched={staffFormTouched}
+          setTouched={setStaffFormTouched}
+          emailWarning={addEmailWarning}
+          onUsernameManualChange={setAddUsernameManual}
+          clinicName={doctor.tenant?.clinic_name}
+          clinicSlug={doctor.tenant?.slug}
+          roleOptions={ROLE_OPTIONS}
+          specialityOptions={SPECIALITY_OPTIONS}
+          errorMsg={errorMsg}
+          onDismissError={() => setErrorMsg(null)}
+          onBack={closeAddStaffForm}
+          onSubmit={handleCreateStaff}
+          submitting={submitting}
+        />
+      )}
+
+      {/* =========================================================================
+          EDIT STAFF MODAL (STITCH #staff-modal)
+         ========================================================================= */}
+      {editingStaff && (
+        <EditStaffModal
+          staff={editingStaff}
+          setStaff={setEditingStaff}
+          customRole={editCustomRole}
+          setCustomRole={setEditCustomRole}
+          emailWarning={editEmailWarning}
+          clinicName={doctor.tenant?.clinic_name}
+          clinicSlug={doctor.tenant?.slug}
+          roleOptions={ROLE_OPTIONS}
+          specialityOptions={SPECIALITY_OPTIONS}
+          errorMsg={errorMsg}
+          onDismissError={() => setErrorMsg(null)}
+          onCancel={cancelEditingStaff}
+          onDelete={handleDeleteStaff}
+          onSubmit={handleUpdateStaff}
+          submitting={submitting}
         />
       )}
 

@@ -80,18 +80,28 @@ check("CountryPhoneInput provides SVG flag (flag-icons), syncs external state, a
   }
 });
 
-check("StaffTab.tsx and StaffMemberForm.tsx use CountryPhoneInput and validateStaffPhoneValue", () => {
+check("StaffProfileContactCard.tsx (shared by StaffMemberForm and EditStaffModal) uses CountryPhoneInput and StaffTab uses validateStaffPhoneValue", () => {
   const staffMemberForm = fs.readFileSync(
     path.join(root, "components/dashboard/StaffMemberForm.tsx"),
     "utf8"
   );
-  assert(staffTab.includes('from "@/components/ui/CountryPhoneInput"'));
-  assert(staffMemberForm.includes('from "@/components/ui/CountryPhoneInput"'));
+  const editStaffModal = fs.readFileSync(
+    path.join(root, "components/dashboard/EditStaffModal.tsx"),
+    "utf8"
+  );
+  const profileContactCard = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffProfileContactCard.tsx"),
+    "utf8"
+  );
+  assert(profileContactCard.includes('from "@/components/ui/CountryPhoneInput"'));
+  assert(staffMemberForm.includes('from "@/components/dashboard/StaffProfileContactCard"'));
+  assert(editStaffModal.includes('from "@/components/dashboard/StaffProfileContactCard"'));
   assert(staffTab.includes('from "@/lib/phone"'));
-  const occurrences =
-    (staffTab.match(/<CountryPhoneInput/g) || []).length +
-    (staffMemberForm.match(/<CountryPhoneInput/g) || []).length;
-  assert.strictEqual(occurrences, 2, "Expected CountryPhoneInput in both Add and Edit staff forms");
+  assert.strictEqual(
+    (profileContactCard.match(/<CountryPhoneInput/g) || []).length,
+    1,
+    "Expected shared CountryPhoneInput inside StaffProfileContactCard"
+  );
 });
 
 check("backend/app/schemas/staff.py enforces strict +91 prefix and international repeated-digit checks", () => {

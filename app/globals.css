@@ -180,4 +180,18 @@ body {
     padding: 0.5rem 0.625rem;
     gap: 0.25rem;
   }
+  .staff-summary-carousel {
+    display: block;
+  }
+  .staff-summary-grid {
+    display: none;
+  }
+  .staff-mobile-landscape-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .staff-tablet-portrait-cards,
+  .staff-desktop-table {
+    display: none;
+  }
 }

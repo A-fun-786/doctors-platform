@@ -255,29 +255,32 @@ export default function SlotActionModal({
 
   // Validation: 5 mandatory fields for booking
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
+  const trimmedAge = patientAge.trim();
+  const isValidIntegerAge =
+    /^\d+$/.test(trimmedAge) &&
+    Number.isInteger(Number(trimmedAge)) &&
+    Number(trimmedAge) >= 0 &&
+    Number(trimmedAge) <= 130;
+  const isSelectedPractitionerValid =
+    Boolean(staffId) && practitioners.some((p) => p.id === staffId);
   const isBookingValid = useMemo(() => {
     return (
       !isPast &&
-      Boolean(staffId) &&
-      practitioners.length > 0 &&
+      isSelectedPractitionerValid &&
       patientName.trim().length >= 1 &&
       patientContact.trim().length >= 5 &&
       (patientGender === "Male" || patientGender === "Female" || patientGender === "Other") &&
-      patientAge.trim().length > 0 &&
-      !isNaN(Number(patientAge)) &&
-      Number(patientAge) >= 0 &&
-      Number(patientAge) <= 130 &&
+      isValidIntegerAge &&
       effectiveReason.length >= 1 &&
       !hasConflict
     );
   }, [
     isPast,
-    staffId,
-    practitioners.length,
+    isSelectedPractitionerValid,
     patientName,
     patientContact,
     patientGender,
-    patientAge,
+    isValidIntegerAge,
     effectiveReason,
     hasConflict,
   ]);
@@ -587,6 +590,7 @@ export default function SlotActionModal({
                   required
                   min="0"
                   max="130"
+                  step="1"
                   value={patientAge}
                   onChange={(e) => setPatientAge(e.target.value)}
                   placeholder="e.g. 28"

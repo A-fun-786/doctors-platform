@@ -200,6 +200,23 @@ it("3.3 Appointment creation requires non-empty staff_id (no Primary Doctor fall
   assert.equal(Boolean(formData.staffId), false);
 });
 
+it("3.4 SlotActionModal enforces integer patientAge and active practitioner membership", () => {
+  const slotActionSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/calendar/modals/SlotActionModal.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    slotActionSrc.includes("Number.isInteger(Number(trimmedAge))") &&
+      slotActionSrc.includes("/^\\d+$/.test(trimmedAge)") &&
+      slotActionSrc.includes('step="1"'),
+    "SlotActionModal must enforce integer-only age validation matching backend schema"
+  );
+  assert.ok(
+    slotActionSrc.includes("practitioners.some((p) => p.id === staffId)"),
+    "SlotActionModal must verify selected staffId exists in active practitioners list"
+  );
+});
+
 console.log("============================================================");
 console.log(`🏁 SCORECARD: ${passed} / ${passed + failed} Tests Passed (${Math.round((passed / (passed + failed)) * 100)}%)`);
 console.log("============================================================");

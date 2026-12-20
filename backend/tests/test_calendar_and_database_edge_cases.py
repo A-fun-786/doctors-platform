@@ -855,3 +855,156 @@ def test_db_idempotency_composite_uniqueness_and_appointment_not_null_and_rollba
         .count()
         == 0
     )
+
+
+# =============================================================================
+# 5. Staff Update Null-Safety, Reschedule Practitioner State & Delete Guards
+# =============================================================================
+def test_reschedule_rejects_on_leave_or_inactive_doctor_and_allows_reassignment_to_active_doctor(
+    client, db_session, practice
+):
+    doc_a = practice["doc_a"]
+    doc_b = practice["doc_b"]
+    headers = practice["owner_headers"]
+    target_date = date(2026, 12, 22).isoformat()  # Tuesday
+
+    create_res = client.post(
+        "/api/v1/doctor/appointments",
+        headers=headers,
+        json={
+            "staff_id": str(doc_a.id),
+            "patient_name": "Reschedule Guard Patient",
+            "date": target_date,
+            "start_time": "09:00:00",
+            "end_time": "09:30:00",
+        },
+    )
+    assert create_res.status_code == 201
+    appt_id = create_res.json()["id"]
+
+    # Mark attending doctor on leave -> rescheduling onto same doctor (omitted staff_id) MUST fail (400)
+    doc_a.status = "on_leave"
+    db_session.commit()
+
+    res_same_doc = client.patch(
+        f"/api/v1/doctor/appointments/{appt_id}",
+        headers=headers,
+        json={
+            "date": target_date,
+            "start_time": "09:30:00",
+            "end_time": "10:00:00",
+        },
+    )
+    assert res_same_doc.status_code == 400
+    assert "leave" in res_same_doc.json()["detail"].lower()
+
+    # Mark attending doctor inactive -> explicit same staff_id also fails (400)
+    doc_a.status = "inactive"
+    db_session.commit()
+
+    res_inactive = client.patch(
+        f"/api/v1/doctor/appointments/{appt_id}",
+        headers=headers,
+        json={
+            "staff_id": str(doc_a.id),
+            "date": target_date,
+            "start_time": "09:30:00",
+            "end_time": "10:00:00",
+        },
+    )
+    assert res_inactive.status_code == 400
+
+    # Reassigning to active doc_b succeeds
+    res_reassign = client.patch(
+        f"/api/v1/doctor/appointments/{appt_id}",
+        headers=headers,
+        json={
+            "staff_id": str(doc_b.id),
+            "date": target_date,
+            "start_time": "09:30:00",
+            "end_time": "10:00:00",
+        },
+    )
+    assert res_reassign.status_code == 200
+    assert res_reassign.json()["staff_id"] == str(doc_b.id)
+
+
+def test_update_staff_handles_null_non_nullable_fields_and_preserves_doctor_speciality(
+    client, db_session, practice
+):
+    doc_a = practice["doc_a"]
+    headers = practice["owner_headers"]
+
+    # Clearing speciality without passing role on a Doctor falls back to "General Physician",
+    # and passing null for non-nullable fields (base_salary_paise, status, employment_type) never causes 500/IntegrityError.
+    res = client.put(
+        f"/api/v1/staff/{doc_a.id}",
+        headers=headers,
+        json={
+            "speciality": "",
+            "base_salary_paise": None,
+            "status": None,
+            "employment_type": None,
+            "emergency_contact": None,
+            "notes": None,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["speciality"] == "General Physician"
+    assert body["base_salary_paise"] == 0
+    assert body["status"] == "active"
+    assert body["employment_type"] == "full_time"
+    assert body["emergency_contact"] is None
+    assert body["notes"] is None
+
+
+def test_delete_staff_cleans_up_cancelled_appointments_and_blocks_booked_or_completed(
+    client, db_session, practice
+):
+    owner = practice["owner"]
+    tenant = practice["tenant"]
+    headers = practice["owner_headers"]
+
+    temp_doc = StaffMember(
+        doctor_id=owner.id,
+        tenant_id=tenant.id,
+        full_name="Dr. Temp Delete",
+        username=f"temp.{uuid.uuid4().hex[:6]}@edgepractice.gosmartclinic.com",
+        phone="+919800000099",
+        role="Doctor",
+        speciality="General Physician",
+        status="active",
+        can_login=False,
+    )
+    db_session.add(temp_doc)
+    db_session.commit()
+
+    # Add a BOOKED appointment -> delete must return 400
+    booked_appt = Appointment(
+        doctor_id=owner.id,
+        tenant_id=tenant.id,
+        staff_id=temp_doc.id,
+        patient_name="Booked Guard",
+        date=date(2026, 12, 29),
+        start_time=time(10, 0),
+        end_time=time(10, 30),
+        status="BOOKED",
+    )
+    db_session.add(booked_appt)
+    db_session.commit()
+    temp_doc_id = temp_doc.id
+    booked_appt_id = booked_appt.id
+
+    res_blocked = client.delete(f"/api/v1/staff/{temp_doc_id}", headers=headers)
+    assert res_blocked.status_code == 400
+
+    # Cancel the appointment -> now deletion cleans up CANCELLED row and succeeds (204)
+    booked_appt.status = "CANCELLED"
+    db_session.commit()
+
+    res_ok = client.delete(f"/api/v1/staff/{temp_doc_id}", headers=headers)
+    assert res_ok.status_code == 204
+    db_session.expire_all()
+    assert db_session.get(StaffMember, temp_doc_id) is None
+    assert db_session.get(Appointment, booked_appt_id) is None

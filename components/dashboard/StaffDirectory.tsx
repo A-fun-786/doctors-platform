@@ -1,28 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  ChevronRight,
-  Key,
-  Plus,
-  Stethoscope,
-  UserCheck,
+  CalendarOff,
+  Search,
+  SlidersHorizontal,
   UserPlus,
-  Users,
+  UserSearch,
+  X,
 } from "lucide-react";
-import { StaffMember, isDoctorRole } from "@/lib/api";
+import { ScheduleEntry, StaffMember } from "@/lib/api";
 import { StaffFilterCounts, StaffQuickFilter } from "@/lib/staffUtils";
-import { PageHeader } from "@/components/ui/PageHeader";
-import {
-  FilterOption,
-  SearchFilterBar,
-} from "@/components/ui/MobileSearchFilterBar";
-import {
-  SummaryCard,
-  SummaryItem,
-} from "@/components/ui/MobileSummaryCard";
-import Badge from "@/components/ui/Badge";
 import { FloatingActionButton } from "@/components/ui/FloatingActionButton";
+import StaffCalendarPopover from "./StaffCalendarPopover";
+import StaffSummarySection from "./StaffSummarySection";
+import StaffDirectoryViews from "./StaffDirectoryViews";
 
 interface StaffDirectoryProps {
   staffList: StaffMember[];
@@ -33,10 +25,17 @@ interface StaffDirectoryProps {
   quickFilter: StaffQuickFilter;
   onQuickFilterChange: (filter: StaffQuickFilter) => void;
   onSelectStaff: (staff: StaffMember) => void;
+  onEditStaff: (staff: StaffMember) => void;
+  onToggleDutyStatus: (staff: StaffMember) => void;
+  togglingStaffId?: string | null;
+  canManageDuty?: boolean;
   onOpenAddStaff: () => void;
+  selectedDate?: Date;
+  onSelectDate?: (date: Date) => void;
+  daySchedules?: ScheduleEntry[];
 }
 
-/** Unified responsive Staff Directory view across mobile, tablet, and desktop. */
+/** Unified responsive Staff Directory orchestrator implementing the 5-viewport Stitch Manage Staff design. */
 export default function StaffDirectory({
   staffList,
   filteredStaff,
@@ -46,140 +45,242 @@ export default function StaffDirectory({
   quickFilter,
   onQuickFilterChange,
   onSelectStaff,
+  onEditStaff,
+  onToggleDutyStatus,
+  togglingStaffId = null,
+  canManageDuty = true,
   onOpenAddStaff,
+  selectedDate: controlledDate,
+  onSelectDate: controlledOnSelectDate,
+  daySchedules = [],
 }: StaffDirectoryProps) {
-  const filterOptions: FilterOption<StaffQuickFilter>[] = [
-    { id: "all", label: "All", count: filterCounts.all },
+  const [isSummaryExpanded, setIsSummaryExpanded] = useState(true);
+  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const [internalDate, setInternalDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  });
+  const selectedDate = controlledDate ?? internalDate;
+  const setSelectedDate = controlledOnSelectDate ?? setInternalDate;
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isFilterMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      if (
+        filterMenuRef.current &&
+        !filterMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsFilterMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsFilterMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("touchstart", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isFilterMenuOpen]);
+
+  const offDutyCount = Math.max(0, filterCounts.all - filterCounts.active);
+
+  const filterOptions: { id: StaffQuickFilter; label: string; count: number }[] = [
+    { id: "all", label: "All Members", count: filterCounts.all },
     { id: "doctors", label: "Doctors", count: filterCounts.doctors },
-    { id: "active", label: "Active", count: filterCounts.active },
-    { id: "portal", label: "Sign-In", count: filterCounts.portal },
+    { id: "active", label: "On Duty", count: filterCounts.active },
+    { id: "off_duty", label: "Off Duty", count: offDutyCount },
   ];
 
-  const summaryItems: SummaryItem[] = [
-    {
-      id: "all",
-      label: "MEMBERS",
-      value: filterCounts.all,
-      subtitle: "total",
-      subtitleClass: "text-hospital-textSubtle",
-      icon: <Users className="w-3.5 h-3.5" aria-hidden="true" />,
-      iconBgClass: "bg-slate-100 text-slate-600",
-      activeClass: "border-slate-300 bg-slate-50/90 ring-1 ring-slate-200",
-      isActive: quickFilter === "all",
-      onClick: () => onQuickFilterChange("all"),
-    },
-    {
-      id: "doctors",
-      label: "PROVIDERS",
-      value: filterCounts.doctors,
-      subtitle: "care team",
-      subtitleClass: "text-purple-600 font-semibold",
-      icon: <Stethoscope className="w-3.5 h-3.5" aria-hidden="true" />,
-      iconBgClass: "bg-purple-50 text-purple-600",
-      activeClass: "border-purple-200 bg-purple-50/50 ring-1 ring-purple-200",
-      isActive: quickFilter === "doctors",
-      onClick: () => onQuickFilterChange("doctors"),
-    },
-    {
-      id: "active",
-      label: "ON DUTY",
-      value: filterCounts.active,
-      subtitle: "active shifts",
-      subtitleClass: "text-brand-600 font-semibold",
-      icon: <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />,
-      iconBgClass: "bg-brand-50 text-brand-600",
-      activeClass: "border-brand-200 bg-brand-50/50 ring-1 ring-brand-200",
-      isActive: quickFilter === "active",
-      onClick: () => onQuickFilterChange("active"),
-    },
-    {
-      id: "portal",
-      label: "PORTAL LOGIN",
-      value: filterCounts.portal,
-      subtitle: "enabled",
-      subtitleClass: "text-brand-600 font-semibold",
-      icon: <Key className="w-3.5 h-3.5" aria-hidden="true" />,
-      iconBgClass: "bg-brand-50 text-brand-600",
-      activeClass: "border-brand-200 bg-brand-50/50 ring-1 ring-brand-200",
-      isActive: quickFilter === "portal",
-      onClick: () => onQuickFilterChange("portal"),
-    },
-  ];
+  const activeFilterOption =
+    filterOptions.find((opt) => opt.id === quickFilter) ?? filterOptions[0];
 
   const hasActiveFilters = Boolean(searchQuery.trim()) || quickFilter !== "all";
+  const resultsLabel = `${filteredStaff.length} ${
+    filteredStaff.length === 1 ? "result" : "results"
+  }`;
 
-  const getStatusBadge = (status: string) => {
-    const normalized = status?.toLowerCase();
-    if (normalized === "active") {
-      return <Badge variant="default">Active</Badge>;
-    }
-    if (normalized === "on_leave" || normalized === "on leave") {
-      return <Badge variant="warning">On Leave</Badge>;
-    }
-    return <Badge variant="outline">{status || "Inactive"}</Badge>;
-  };
+  const clinicExclusions = daySchedules.filter(
+    (s) => s.type === "HOLIDAY" || s.type === "LEAVE" || s.type === "BLOCKED"
+  );
+  const selectedDateLabel = selectedDate.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
 
   return (
-    <div className="space-y-4 pb-20 md:pb-4">
-      <PageHeader
-        className="hidden md:flex"
-        title="Manage Staff"
-        description="Register and manage clinic doctors, nurses, and front-desk personnel."
-        action={
-          <button
-            type="button"
-            onClick={onOpenAddStaff}
-            className="h-10 inline-flex items-center gap-1.5 px-4 bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs sm:text-sm font-semibold rounded-xl shadow-xs hover:shadow-sm transition-all cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Add Staff</span>
-          </button>
-        }
-      />
+    <div className="space-y-4 pb-20 sm:pb-4">
+      {/* Search, Inline Filter, Schedule Date & Add Staff Bar */}
+      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+        <div ref={filterMenuRef} className="relative flex-1 min-w-[180px]">
+          <Search
+            className="w-4 h-4 text-hospital-textSubtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search staff, role, or specialty..."
+            aria-label="Search staff, role, or specialty"
+            className="w-full h-11 pl-10 pr-20 rounded-xl bg-hospital-card border border-hospital-border shadow-2xs text-xs sm:text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+          />
+          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange("")}
+                aria-label="Clear search"
+                className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-hospital-textSubtle hover:text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsFilterMenuOpen((prev) => !prev)}
+              aria-haspopup="listbox"
+              aria-expanded={isFilterMenuOpen}
+              aria-label={`Filter staff members (${activeFilterOption.label})`}
+              className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer ${
+                quickFilter !== "all"
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-hospital-textMuted hover:bg-hospital-surface hover:text-brand-700"
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              <span className="sr-only">
+                {activeFilterOption.label} ({activeFilterOption.count})
+              </span>
+            </button>
+          </div>
 
-      <SearchFilterBar
-        searchQuery={searchQuery}
-        onSearchChange={onSearchChange}
-        placeholder="Search staff, role, or specialty..."
-        searchAriaLabel="Search staff, role, or specialty"
-        filterOptions={filterOptions}
-        activeFilter={quickFilter}
-        onFilterChange={onQuickFilterChange}
-        filterAriaLabel="Filter staff members"
-      />
-
-      <SummaryCard
-        title="STAFF SUMMARY"
-        items={summaryItems}
-        columnsClassName="grid-cols-2 lg:grid-cols-4"
-      />
-
-      <section className="bg-hospital-card rounded-2xl border border-hospital-border shadow-2xs overflow-hidden">
-        {filteredStaff.length === 0 ? (
-          <div className="py-12 px-5 text-center flex flex-col items-center">
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mb-3.5">
-              <Users className="w-6 h-6" aria-hidden="true" />
+          {isFilterMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Filter staff members"
+              className="absolute right-0 mt-1.5 w-48 rounded-xl bg-hospital-card border border-hospital-border shadow-xl py-1 z-30"
+            >
+              {filterOptions.map((opt) => {
+                const isSelected = quickFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      onQuickFilterChange(opt.id);
+                      setIsFilterMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-3.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                      isSelected
+                        ? "bg-brand-50 text-brand-700 font-semibold"
+                        : "text-hospital-textMain hover:bg-hospital-surface font-medium"
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    <span
+                      className={`tabular-nums text-[11px] ${
+                        isSelected ? "text-brand-700" : "text-hospital-textSubtle"
+                      }`}
+                    >
+                      {opt.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <p className="text-sm font-bold text-hospital-textMain">
-              No staff members found
-            </p>
-            <p className="text-xs text-hospital-textSubtle mt-1 max-w-[300px] leading-relaxed">
-              {staffList.length === 0 ? (
-                <>
-                  <span className="md:hidden">Tap</span>
-                  <span className="hidden md:inline">Click</span> &quot;Add
-                  Staff&quot; to register clinic doctors, nurses, or front-desk
-                  personnel.
-                </>
-              ) : (
-                "No staff members match your current search or filter."
-              )}
-            </p>
+          )}
+        </div>
+
+        <StaffCalendarPopover
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+        />
+
+        <button
+          type="button"
+          onClick={onOpenAddStaff}
+          className="hidden sm:inline-flex shrink-0 h-11 items-center gap-1.5 px-4 rounded-xl bg-brand-700 hover:bg-brand-800 active:scale-[0.99] text-white text-xs sm:text-sm font-semibold shadow-xs transition-all cursor-pointer"
+        >
+          <UserPlus className="w-4 h-4" aria-hidden="true" />
+          <span>Add Staff</span>
+        </button>
+      </div>
+
+      {/* Date-Scoped Clinic Schedule Notice (wired to StaffCalendarPopover selectedDate) */}
+      {clinicExclusions.length > 0 && (
+        <div
+          role="status"
+          className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2"
+        >
+          <CalendarOff className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+          <span>
+            Schedule for <strong>{selectedDateLabel}</strong>:{" "}
+            {clinicExclusions
+              .map((entry) =>
+                entry.reason
+                  ? `${entry.type} (${entry.reason})`
+                  : entry.type
+              )
+              .join(", ")}
+          </span>
+        </div>
+      )}
+
+      {/* Collapsible Staff Summary Card */}
+      <StaffSummarySection
+        filterCounts={filterCounts}
+        quickFilter={quickFilter}
+        onQuickFilterChange={onQuickFilterChange}
+        isExpanded={isSummaryExpanded}
+        onToggleExpanded={() => setIsSummaryExpanded((prev) => !prev)}
+      />
+
+      {/* Staff Directory Card */}
+      <section
+        aria-label="Staff Directory"
+        className="bg-hospital-card border border-hospital-border rounded-2xl shadow-2xs overflow-hidden"
+      >
+        <div className="px-4 py-3 border-b border-hospital-border flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-1 h-4 rounded-full bg-brand-700" aria-hidden="true" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-hospital-textMuted">
+              Staff Directory
+            </span>
+          </div>
+          <span className="text-xs text-hospital-textSubtle tabular-nums">
+            {resultsLabel}
+          </span>
+        </div>
+
+        {filteredStaff.length === 0 ? (
+          <div className="px-6 py-12 flex flex-col items-center justify-center text-center gap-2.5">
+            <div className="w-12 h-12 rounded-full bg-hospital-surface text-hospital-textSubtle inline-flex items-center justify-center">
+              <UserSearch className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <h2 className="font-display text-base font-bold text-hospital-textMain">
+                {staffList.length === 0
+                  ? "No staff members found"
+                  : "No staff members match your filters"}
+              </h2>
+              <p className="text-xs text-hospital-textMuted max-w-[320px] leading-relaxed">
+                {staffList.length === 0
+                  ? "Register clinic doctors, nurses, or front-desk personnel to manage shifts and portal access."
+                  : "Try clearing your search query or switching back to all members."}
+              </p>
+            </div>
             {staffList.length === 0 ? (
               <button
                 type="button"
                 onClick={onOpenAddStaff}
-                className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-brand-600/40 text-brand-700 bg-white hover:bg-brand-50 text-xs font-semibold transition-colors cursor-pointer"
+                className="mt-1 inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-brand-600/40 text-brand-700 bg-hospital-card hover:bg-brand-50 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" aria-hidden="true" />
                 <span>Register first staff member</span>
@@ -192,104 +293,27 @@ export default function StaffDirectory({
                     onSearchChange("");
                     onQuickFilterChange("all");
                   }}
-                  className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-hospital-border text-hospital-textMain bg-white hover:bg-hospital-surface text-xs font-semibold transition-colors cursor-pointer"
+                  className="mt-1 px-4 py-2 rounded-xl bg-hospital-surface hover:bg-brand-50 text-hospital-textMain hover:text-brand-700 border border-hospital-border text-xs font-semibold transition-colors cursor-pointer"
                 >
-                  <span>Reset search &amp; filter</span>
+                  Clear Filters
                 </button>
               )
             )}
           </div>
         ) : (
-          <>
-            <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] items-center gap-3 sm:gap-4 px-4 py-2 bg-hospital-surface/60 border-b border-hospital-border/60 text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
-              <span>Staff Member</span>
-              <span>Role / Specialization</span>
-              <span className="pr-6 text-right">Status</span>
-            </div>
-            <div className="divide-y divide-hospital-border/60">
-              {filteredStaff.map((staff) => {
-                const isDoc = isDoctorRole(staff.role);
-                return (
-                  <button
-                    key={staff.id}
-                    type="button"
-                    onClick={() => onSelectStaff(staff)}
-                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto] sm:items-center sm:gap-4 text-left hover:bg-hospital-surface/60 active:bg-hospital-surface transition-colors cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 border ${
-                          isDoc
-                            ? "bg-purple-50 text-purple-700 border-purple-200/70"
-                            : "bg-brand-50 text-brand-700 border-brand-200/70"
-                        }`}
-                      >
-                        {isDoc ? (
-                          <Stethoscope className="w-4 h-4" aria-hidden="true" />
-                        ) : (
-                          staff.full_name.charAt(0).toUpperCase()
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm font-bold text-hospital-textMain group-hover:text-brand-700 transition-colors truncate">
-                            {staff.full_name}
-                          </span>
-                          {staff.can_login && (
-                            <Key
-                              className="w-3 h-3 text-brand-600 shrink-0"
-                              aria-label="Portal login enabled"
-                            />
-                          )}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 min-w-0 sm:hidden">
-                          <Badge
-                            variant={isDoc ? "purple" : "outline"}
-                            className="shrink-0"
-                          >
-                            {staff.role}
-                          </Badge>
-                          {staff.speciality && (
-                            <span className="text-xs text-hospital-textSubtle truncate">
-                              {staff.speciality}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="hidden sm:flex items-center gap-2.5 min-w-0">
-                      <Badge
-                        variant={isDoc ? "purple" : "outline"}
-                        className="shrink-0"
-                      >
-                        {staff.role}
-                      </Badge>
-                      {staff.speciality && (
-                        <span className="text-xs text-hospital-textSubtle truncate">
-                          {staff.speciality}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2.5 shrink-0 sm:justify-end">
-                      <div className="hidden sm:flex items-center gap-1.5">
-                        {getStatusBadge(staff.status)}
-                      </div>
-                      <ChevronRight
-                        className="w-4 h-4 text-hospital-textSubtle group-hover:text-brand-700 group-hover:translate-x-0.5 transition-all shrink-0"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </>
+          <StaffDirectoryViews
+            filteredStaff={filteredStaff}
+            onSelectStaff={onSelectStaff}
+            onEditStaff={onEditStaff}
+            onToggleDutyStatus={onToggleDutyStatus}
+            togglingStaffId={togglingStaffId}
+            canManageDuty={canManageDuty}
+          />
         )}
       </section>
 
-      <div className="md:hidden">
+      {/* Mobile Portrait Floating Action Button */}
+      <div className="sm:hidden">
         <FloatingActionButton onClick={onOpenAddStaff} ariaLabel="Add Staff" />
       </div>
     </div>

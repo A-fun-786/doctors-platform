@@ -1882,8 +1882,8 @@ export interface StaffMemberCreatePayload {
   status?: string;
   joining_date?: string;
   base_salary_paise: number;
-  emergency_contact?: string;
-  notes?: string;
+  emergency_contact?: string | null;
+  notes?: string | null;
   can_login?: boolean;
   can_manage_inventory?: boolean;
 }
@@ -1945,8 +1945,8 @@ export interface StaffMemberUpdatePayload {
   status?: string;
   joining_date?: string;
   base_salary_paise?: number | null;
-  emergency_contact?: string;
-  notes?: string;
+  emergency_contact?: string | null;
+  notes?: string | null;
   can_login?: boolean;
   can_manage_inventory?: boolean;
 }

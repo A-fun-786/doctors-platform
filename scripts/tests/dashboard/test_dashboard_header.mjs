@@ -237,6 +237,24 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
       "Mobile drawer identity card must navigate to profile on click"
     );
   });
+
+  test("Mobile sub-tab top bar always shows profile menu on the right instead of a hamburger button", () => {
+    const mobileBarStart = dashboardShellSrc.indexOf("<MobileTopBar");
+    const mobileBarEnd = dashboardShellSrc.indexOf("/>", mobileBarStart);
+    assert.ok(
+      mobileBarStart !== -1 && mobileBarEnd !== -1 && mobileBarEnd > mobileBarStart,
+      "MobileTopBar invocation must exist in DashboardShell"
+    );
+    const mobileBarCall = dashboardShellSrc.slice(mobileBarStart, mobileBarEnd);
+    assert.ok(
+      mobileBarCall.includes("rightAction={mobileProfileMenu}"),
+      "MobileTopBar must unconditionally pass rightAction={mobileProfileMenu} so profile is shown on the right"
+    );
+    assert.ok(
+      !mobileBarCall.includes("onMenuClick"),
+      "MobileTopBar must not pass onMenuClick hamburger fallback on the right"
+    );
+  });
 });
 
 // ============================================================================
