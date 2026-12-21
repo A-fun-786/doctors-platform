@@ -1228,14 +1228,14 @@ def test_filtered_history_timezone_wildcards_actor_group_and_direction(
             db_session, email="hist.owner@example.com", slug="hist-clinic"
         )
         item = _create_item(client, owner_hdrs, name="History Med", is_expiry_controlled=False)
-        b1 = _receive_batch(
+        _receive_batch(
             client,
             owner_hdrs,
             item_id=item["id"],
             quantity="50",
             batch_number="B_1",
             transaction_type="OPENING_STOCK",
-        )["batch"]
+        )
         b2 = _receive_batch(
             client,
             owner_hdrs,
