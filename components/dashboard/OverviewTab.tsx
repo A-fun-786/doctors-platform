@@ -1,35 +1,50 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Check, Copy, ExternalLink, Globe, Loader2 } from "lucide-react";
 import {
-  Calendar,
-  ClipboardList,
-  CheckCircle2,
-  CalendarDays,
-  ArrowRight,
-  UserCheck,
-  AlertCircle,
-  Loader2,
-  User,
-  Clock,
-  Globe,
-  ExternalLink,
-  Copy,
-  Check,
-} from "lucide-react";
-import {
-  DoctorMeResponse,
-  DoctorProfileResponse,
   AppointmentEntry,
   buildClinicSubdomainUrl,
+  completeAppointment,
+  DoctorMeResponse,
+  DoctorProfileResponse,
+  DoctorWorkingHoursResponse,
+  getClinicPractitioners,
   getDoctorAppointments,
+  getDoctorWorkingHours,
+  getInventoryItems,
+  getInventorySummary,
+  hasInventoryAccess,
+  InventoryItem,
+  InventorySummaryResponse,
   isDoctorRole,
+  listStaff,
+  Practitioner,
+  StaffMember,
 } from "@/lib/api";
+import { logger } from "@/lib/logger";
 import { formatDateToYYYYMMDD } from "./calendar/calendarUtils";
 import { DashboardTabId } from "./DashboardShell";
-import { ResponsiveGrid, AdaptiveStack, AdaptiveDataView } from "@/components/layout";
-import { Card } from "@/components/ui/Card";
-import StatusBadge from "@/components/ui/StatusBadge";
+import AdminOverview from "./overview/AdminOverview";
+import DoctorOverview from "./overview/DoctorOverview";
+import NurseOverview from "./overview/NurseOverview";
+import ReceptionistOverview from "./overview/ReceptionistOverview";
+import PharmacistOverview from "./overview/PharmacistOverview";
+import { OverviewData, OverviewRole, RoleOverviewProps } from "./overview/types";
+import {
+  formatOverviewDate,
+  getRoleSubtitleLabel,
+  getTimeGreeting,
+  resolveOverviewRole,
+} from "./overview/overviewUtils";
+
+const ROLE_VIEW_MAP: Record<OverviewRole, React.ComponentType<RoleOverviewProps>> = {
+  Admin: AdminOverview,
+  Doctor: DoctorOverview,
+  Nurse: NurseOverview,
+  Receptionist: ReceptionistOverview,
+  Pharmacist: PharmacistOverview,
+};
 
 interface OverviewTabProps {
   doctor: DoctorMeResponse;
@@ -37,39 +52,52 @@ interface OverviewTabProps {
   onNavigateTab: (tab: DashboardTabId) => void;
 }
 
-interface KpiCardConfig {
-  id: string;
-  label: string;
-  sublabel: string;
-  value: number;
-  Icon: React.ComponentType<{ className?: string }>;
-  bg: string;
-  text: string;
-}
-
 export default function OverviewTab({
   doctor,
   profile,
   onNavigateTab,
 }: OverviewTabProps) {
-  const [loading, setLoading] = useState(true);
-  const [todayAppointments, setTodayAppointments] = useState<AppointmentEntry[]>([]);
-  const [todayTotalCount, setTodayTotalCount] = useState<number>(0);
-  const [totalBookedCount, setTotalBookedCount] = useState<number>(0);
-  const [completedCount, setCompletedCount] = useState<number>(0);
-  const [error, setError] = useState<string | null>(null);
-
   const isStaff = doctor.user_type === "staff";
   const isStaffDoctor = isStaff && isDoctorRole(doctor.role);
-  const isNonDoctorStaff = isStaff && !isStaffDoctor;
+  const canManageStaff = doctor.can_manage_staff !== false;
+  const canManageInventory = hasInventoryAccess(doctor);
+  const overviewRole = useMemo(
+    () => resolveOverviewRole({ user_type: doctor.user_type, role: doctor.role }),
+    [doctor.user_type, doctor.role]
+  );
+
   const clinicSlug = doctor.tenant?.slug || profile?.tenant_slug || "";
   const bookingUrl = clinicSlug ? buildClinicSubdomainUrl(clinicSlug, "/") : "";
   const [copiedBookingUrl, setCopiedBookingUrl] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Maintain local calendar date state, initialized to current date ("now")
   const [todayStr, setTodayStr] = useState<string>(() =>
     formatDateToYYYYMMDD(new Date())
   );
+  const [todayTotalCount, setTodayTotalCount] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [appointments, setAppointments] = useState<AppointmentEntry[]>([]);
+  const [practitioners, setPractitioners] = useState<Practitioner[]>([]);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [workingHours, setWorkingHours] = useState<DoctorWorkingHoursResponse | null>(null);
+  const [inventorySummary, setInventorySummary] = useState<InventorySummaryResponse | null>(null);
+  const [inventoryAlerts, setInventoryAlerts] = useState<InventoryItem[]>([]);
+  const [stageOverrides, setStageOverrides] = useState<
+    Record<string, "Checked in" | "With doctor">
+  >({});
+  const [vitalsDoneIds, setVitalsDoneIds] = useState<Record<string, boolean>>({});
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const formattedDoctorName = useMemo(() => {
     const name = doctor.full_name?.trim() || (isStaff ? "User" : "Admin");
@@ -77,399 +105,343 @@ export default function OverviewTab({
     return name.toLowerCase().startsWith("dr.") ? name : `Dr. ${name}`;
   }, [doctor.full_name, isStaff, isStaffDoctor]);
 
-  const bannerBadgeText = useMemo(() => {
-    if (!isStaff) return "Practice Active";
-    const roleLabel = doctor.role?.trim() || (isStaffDoctor ? "Staff Doctor" : "Clinic Staff");
-    const clinicName = doctor.tenant?.clinic_name?.trim() || profile?.clinic_name?.trim();
-    const contextLabel = isStaffDoctor
-      ? doctor.speciality?.trim() || clinicName || "Clinic Team"
-      : clinicName || "Clinic Operations";
-    return `${roleLabel} • ${contextLabel}`;
-  }, [isStaff, isStaffDoctor, doctor.role, doctor.speciality, doctor.tenant?.clinic_name, profile?.clinic_name]);
+  const loadOverviewData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    try {
+      setLoading(true);
+      setError(null);
 
-  const bannerSubtitle = useMemo(() => {
-    if (isStaffDoctor) {
-      return "Here is your personal consultation summary for today. Review your assigned patients and track completed visits.";
-    }
-    if (isNonDoctorStaff) {
-      return "Here is today's clinic operational summary. Coordinate patient check-ins, manage bookings, and monitor doctor schedules.";
-    }
-    return "Here is your daily operational summary. Manage working hours, view appointments, and monitor patient bookings.";
-  }, [isStaffDoctor, isNonDoctorStaff]);
+      const currentToday = formatDateToYYYYMMDD(new Date());
+      setTodayStr(currentToday);
 
-  useEffect(() => {
-    let isMounted = true;
-    async function loadOverviewData() {
-      try {
-        setLoading(true);
-        setError(null);
+      const needsAppointments = overviewRole !== "Pharmacist";
+      const needsPractitioners =
+        overviewRole === "Admin" ||
+        overviewRole === "Nurse" ||
+        overviewRole === "Receptionist";
+      const needsStaff = overviewRole === "Admin" && canManageStaff;
+      const needsWorkingHours = overviewRole === "Doctor";
+      const needsInventory =
+        canManageInventory &&
+        (overviewRole === "Admin" || overviewRole === "Pharmacist");
 
-        // Re-evaluate current local date on every refresh
-        const currentToday = formatDateToYYYYMMDD(new Date());
-        setTodayStr(currentToday);
-
-        // Scalable server-side counting with O(1) payload size
-        const [todayApptRes, bookedApptRes, completedApptRes] = await Promise.allSettled([
-          getDoctorAppointments({ from: currentToday, to: currentToday, page_size: 100 }),
-          getDoctorAppointments({ status: "BOOKED", page_size: 1 }),
-          getDoctorAppointments({ status: "COMPLETED", page_size: 1 }),
+      const [apptsRes, practRes, staffRes, whRes, invSumRes, invItemsRes] =
+        await Promise.allSettled([
+          needsAppointments
+            ? getDoctorAppointments({
+                from: currentToday,
+                to: currentToday,
+                page_size: 100,
+              })
+            : Promise.resolve(null),
+          needsPractitioners ? getClinicPractitioners() : Promise.resolve(null),
+          needsStaff ? listStaff({ status: "active" }) : Promise.resolve(null),
+          needsWorkingHours ? getDoctorWorkingHours() : Promise.resolve(null),
+          needsInventory ? getInventorySummary() : Promise.resolve(null),
+          needsInventory
+            ? getInventoryItems({ include_inactive: false, page_size: 50 })
+            : Promise.resolve(null),
         ]);
 
-        if (!isMounted) return;
+      if (seq !== fetchSeqRef.current) return;
 
-        const fetchErrors: string[] = [];
+      if (apptsRes.status === "fulfilled" && apptsRes.value) {
+        const items = apptsRes.value.items || [];
+        setAppointments(items);
+        setTodayTotalCount(apptsRes.value.total ?? items.length);
+      } else if (apptsRes.status === "rejected" && needsAppointments) {
+        setError(apptsRes.reason?.message || "Failed to load today's appointments");
+      }
 
-        if (todayApptRes.status === "fulfilled") {
-          const items = todayApptRes.value.items || [];
-          setTodayAppointments(items);
-          setTodayTotalCount(todayApptRes.value.total ?? items.length);
-        } else {
-          fetchErrors.push(todayApptRes.reason?.message || "Failed to load today's appointments");
-        }
+      if (practRes.status === "fulfilled" && practRes.value) {
+        setPractitioners(practRes.value);
+      }
 
-        if (bookedApptRes.status === "fulfilled") {
-          const total =
-            typeof bookedApptRes.value.total === "number"
-              ? bookedApptRes.value.total
-              : (bookedApptRes.value.items || []).length;
-          setTotalBookedCount(total);
-        } else {
-          fetchErrors.push(bookedApptRes.reason?.message || "Failed to load booked appointment count");
-        }
+      if (staffRes.status === "fulfilled" && staffRes.value) {
+        setStaffMembers(staffRes.value || []);
+      }
 
-        if (completedApptRes.status === "fulfilled") {
-          const total =
-            typeof completedApptRes.value.total === "number"
-              ? completedApptRes.value.total
-              : (completedApptRes.value.items || []).length;
-          setCompletedCount(total);
-        } else {
-          fetchErrors.push(completedApptRes.reason?.message || "Failed to load completed appointment count");
-        }
+      if (whRes.status === "fulfilled" && whRes.value) {
+        setWorkingHours(whRes.value);
+      }
 
-        if (fetchErrors.length > 0) {
-          setError(fetchErrors[0]);
-        }
-      } catch (err: unknown) {
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : "Failed to load overview data");
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+      if (invSumRes.status === "fulfilled" && invSumRes.value) {
+        setInventorySummary(invSumRes.value);
+      }
+
+      if (invItemsRes.status === "fulfilled" && invItemsRes.value) {
+        setInventoryAlerts(invItemsRes.value.items || []);
+      }
+    } catch (err: unknown) {
+      if (seq !== fetchSeqRef.current) return;
+      logger.warn("OverviewTab", "Failed to load role overview data", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      setError(err instanceof Error ? err.message : "Failed to load overview data");
+    } finally {
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
       }
     }
+  }, [overviewRole, canManageStaff, canManageInventory]);
 
-    loadOverviewData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  useEffect(() => {
+    void loadOverviewData();
+  }, [loadOverviewData]);
 
-  const kpiCards: KpiCardConfig[] = useMemo(
-    () => [
-      {
-        id: "today",
-        label: "Today's Appointments",
-        sublabel: "Scheduled for today",
-        value: todayTotalCount,
-        Icon: Calendar,
-        bg: "bg-brand-50",
-        text: "text-brand-700",
-      },
-      {
-        id: "booked",
-        label: "Upcoming Booked",
-        sublabel: "Confirmed appointments",
-        value: totalBookedCount,
-        Icon: ClipboardList,
-        bg: "bg-emerald-50",
-        text: "text-emerald-700",
-      },
-      {
-        id: "completed",
-        label: "Completed",
-        sublabel: "Consultations finished",
-        value: completedCount,
-        Icon: UserCheck,
-        bg: "bg-teal-50",
-        text: "text-teal-700",
-      },
-    ],
-    [todayTotalCount, totalBookedCount, completedCount]
+  const handleSetStage = useCallback(
+    (appointmentId: string, stage: "Checked in" | "With doctor") => {
+      setStageOverrides((prev) => ({ ...prev, [appointmentId]: stage }));
+    },
+    []
   );
 
-  const kpiColsClass = kpiCards.length === 4 ? "grid-cols-2" : "grid-cols-3";
+  const handleMarkVitalsDone = useCallback((appointmentId: string) => {
+    setVitalsDoneIds((prev) => ({ ...prev, [appointmentId]: true }));
+  }, []);
+
+  const handleCompleteAppointment = useCallback(
+    async (appointmentId: string) => {
+      if (!isStaffDoctor || actionLoadingId) return;
+      setActionLoadingId(appointmentId);
+      try {
+        await completeAppointment(appointmentId);
+        setAppointments((prev) =>
+          prev.map((a) =>
+            a.id === appointmentId ? { ...a, status: "COMPLETED" } : a
+          )
+        );
+        setStageOverrides((prev) => {
+          if (!(appointmentId in prev)) return prev;
+          const next = { ...prev };
+          delete next[appointmentId];
+          return next;
+        });
+      } catch (err: unknown) {
+        logger.warn("OverviewTab", "Failed to complete appointment from overview", {
+          appointmentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        setError(
+          err instanceof Error ? err.message : "Failed to mark appointment completed"
+        );
+      } finally {
+        setActionLoadingId(null);
+      }
+    },
+    [isStaffDoctor, actionLoadingId]
+  );
+
+  const overviewData: OverviewData = useMemo(
+    () => ({
+      todayStr,
+      todayTotalCount,
+      appointments,
+      practitioners,
+      staffMembers,
+      workingHours,
+      inventorySummary,
+      inventoryAlerts,
+      canManageStaff,
+      canManageInventory,
+    }),
+    [
+      todayStr,
+      todayTotalCount,
+      appointments,
+      practitioners,
+      staffMembers,
+      workingHours,
+      inventorySummary,
+      inventoryAlerts,
+      canManageStaff,
+      canManageInventory,
+    ]
+  );
+
+  const roleProps: RoleOverviewProps = {
+    data: overviewData,
+    stageOverrides,
+    vitalsDoneIds,
+    actionLoadingId,
+    onSetStage: handleSetStage,
+    onMarkVitalsDone: handleMarkVitalsDone,
+    onCompleteAppointment: handleCompleteAppointment,
+    onNavigateTab,
+  };
+
+  const renderTopActions = () => {
+    if (overviewRole === "Admin") {
+      return (
+        <>
+          <button
+            type="button"
+            className="ov-btn p"
+            onClick={() => onNavigateTab("appointment")}
+          >
+            + Book appointment
+          </button>
+          {canManageStaff && (
+            <button
+              type="button"
+              className="ov-btn"
+              onClick={() => onNavigateTab("staff")}
+            >
+              + Add staff
+            </button>
+          )}
+          {canManageInventory && (
+            <button
+              type="button"
+              className="ov-btn"
+              onClick={() => onNavigateTab("inventory")}
+            >
+              Inventory
+            </button>
+          )}
+        </>
+      );
+    }
+    if (overviewRole === "Doctor") {
+      return (
+        <button
+          type="button"
+          className="ov-btn p"
+          onClick={() => onNavigateTab("appointment")}
+        >
+          My schedule
+        </button>
+      );
+    }
+    if (overviewRole === "Nurse") {
+      return (
+        <button
+          type="button"
+          className="ov-btn p"
+          onClick={() => onNavigateTab("appointment")}
+        >
+          Open schedule
+        </button>
+      );
+    }
+    if (overviewRole === "Pharmacist") {
+      return (
+        <>
+          <button
+            type="button"
+            className="ov-btn p"
+            onClick={() => onNavigateTab("inventory")}
+          >
+            Dispatch stock
+          </button>
+          <button
+            type="button"
+            className="ov-btn"
+            onClick={() => onNavigateTab("inventory")}
+          >
+            View inventory
+          </button>
+        </>
+      );
+    }
+    return null;
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-brand-700 via-brand-600 to-brand-800 rounded-2xl p-5 sm:p-7 text-white shadow-sm relative overflow-hidden">
-        <div className="relative z-10 max-w-2xl space-y-2">
-          <div className="inline-flex max-w-full items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-medium border border-white/20">
-            <CheckCircle2 className="w-3.5 h-3.5 text-brand-300 shrink-0" />
-            <span className="truncate">{bannerBadgeText}</span>
-          </div>
-          <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight">
-            Welcome back, {formattedDoctorName}
+    <div className="ov-wrap">
+      <div className="ov-hd">
+        <div>
+          <h1>
+            {getTimeGreeting()}, {formattedDoctorName}
           </h1>
-          <p className="text-brand-100 text-xs sm:text-sm leading-relaxed">
-            {bannerSubtitle}
-          </p>
-          {bookingUrl && (
-            <div className="pt-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-white/20 text-white font-medium">
-                <Globe className="w-3.5 h-3.5 text-brand-200 shrink-0" />
-                <a
-                  href={bookingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline truncate max-w-[230px] sm:max-w-none"
-                >
-                  {bookingUrl}
-                </a>
-                <ExternalLink className="w-3 h-3 text-brand-200 shrink-0" />
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(bookingUrl).then(() => {
-                    setCopiedBookingUrl(true);
-                    setTimeout(() => setCopiedBookingUrl(false), 2000);
-                  }).catch(() => {});
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-brand-800 hover:bg-brand-50 font-semibold transition-colors cursor-pointer"
-              >
-                {copiedBookingUrl ? (
-                  <Check className="w-3 h-3 text-brand-600" />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
-                <span>{copiedBookingUrl ? "Copied" : "Copy link"}</span>
-              </button>
-            </div>
-          )}
+          <div className="ov-s">
+            {getRoleSubtitleLabel(overviewRole, doctor.role)} {"\u00b7"}{" "}
+            {formatOverviewDate(todayStr)}
+          </div>
         </div>
-        <div className="absolute right-0 bottom-0 translate-x-10 translate-y-10 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+        <div className="ov-acts">{renderTopActions()}</div>
       </div>
 
+      {bookingUrl && (
+        <div className="bg-white border border-hospital-border rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-hospital-textSubtle">
+                Patient Booking Link
+              </div>
+              <a
+                href={bookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold text-brand-700 hover:underline truncate block"
+              >
+                {bookingUrl}
+              </a>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(bookingUrl).then(() => {
+                  setCopiedBookingUrl(true);
+                  if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                  copyTimerRef.current = setTimeout(() => {
+                    setCopiedBookingUrl(false);
+                    copyTimerRef.current = null;
+                  }, 2000);
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-hospital-border bg-white hover:bg-hospital-surface text-xs font-semibold text-hospital-textMain transition-colors"
+            >
+              {copiedBookingUrl ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-brand-600" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-hospital-textMuted" />
+                  <span>Copy link</span>
+                </>
+              )}
+            </button>
+            <a
+              href={bookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-50 text-brand-700 hover:bg-brand-100 text-xs font-semibold transition-colors"
+            >
+              <span>Open</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center gap-2">
+        <div
+          role="status"
+          className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"
+        >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Smart KPI Grid (3 cols; switches to 2x2 when 4 cards) */}
-      <div className={`grid ${kpiColsClass} gap-2 sm:gap-4`}>
-        {kpiCards.map(({ id, label, sublabel, value, Icon, bg, text }) => (
-          <Card
-            key={id}
-            className="rounded-xl sm:rounded-2xl p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2"
-          >
-            {/* Icon */}
-            <div className={`w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl ${bg} ${text} flex items-center justify-center shrink-0`}>
-              <Icon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
-            </div>
-
-            {/* Number */}
-            {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
-            ) : (
-              <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
-                {value}
-              </p>
-            )}
-
-            {/* Label & Sublabel */}
-            <p className="text-[11px] sm:text-xs font-semibold text-slate-700 leading-tight">
-              {label}
-            </p>
-            <p className="hidden sm:block text-[11px] text-slate-400">
-              {sublabel}
-            </p>
-          </Card>
-        ))}
-      </div>
-
-      {/* Today's Appointments Section */}
-      <Card className="p-4 sm:p-6 space-y-4">
-        <AdaptiveStack align="between">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-base font-bold text-slate-900">
-              {isStaffDoctor ? "My Today's Appointments" : "Today's Appointments"}
-            </h2>
-            <span className="text-xs bg-slate-100 text-slate-600 font-semibold px-2 py-0.5 rounded-full">
-              {todayStr}
-            </span>
-            {isStaff && (
-              <span className="text-[11px] bg-brand-50 text-brand-700 border border-brand-200/70 font-semibold px-2 py-0.5 rounded-full">
-                {isStaffDoctor ? "Assigned to You" : "All Practitioners"}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab("appointment")}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700 transition-colors"
-          >
-            <span>{isNonDoctorStaff ? "Manage Appointments" : "View Full Calendar"}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </AdaptiveStack>
-
-        {loading ? (
-          <div className="py-8 flex items-center justify-center text-slate-500 text-xs gap-2">
+      {loading ? (
+        <div className="ov-card" style={{ alignItems: "center", padding: "40px 16px" }}>
+          <div className="flex items-center gap-2 ov-s">
             <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
-            <span>Loading appointments...</span>
+            <span>Loading overview...</span>
           </div>
-        ) : todayAppointments.length === 0 ? (
-          <div className="text-center py-8 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
-            <CalendarDays className="w-8 h-8 text-slate-400 mx-auto" />
-            <p className="text-xs font-semibold text-slate-700">
-              {isStaffDoctor
-                ? "No appointments assigned to you for today"
-                : "No appointments scheduled for today"}
-            </p>
-            <p className="text-xs text-slate-500">
-              {isStaffDoctor
-                ? "Consultations assigned to you by reception or booked with you will appear here."
-                : isNonDoctorStaff
-                ? "When patients book consultations or reception schedules a visit, they appear here."
-                : "When patients book consultations on your public page, they appear here."}
-            </p>
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigateTab("appointment")}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-lg shadow-xs transition-colors"
-              >
-                <span>{isNonDoctorStaff ? "Open Appointments" : "View Calendar"}</span>
-              </button>
-            </div>
-          </div>
-        ) : (
-          /* Dual-Mode Adaptive Data View (Laptop Table <-> Mobile Cards) */
-          <AdaptiveDataView<AppointmentEntry>
-            data={todayAppointments}
-            renderDesktopTable={() => (
-              <table className="w-full text-left text-xs" aria-label="Today's Appointments">
-                <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
-                  <tr>
-                    <th className="py-3 px-4">Time</th>
-                    <th className="py-3 px-4">Patient</th>
-                    {!isStaffDoctor && <th className="py-3 px-4">Doctor</th>}
-                    <th className="py-3 px-4">Contact</th>
-                    <th className="py-3 px-4">Reason</th>
-                    <th className="py-3 px-4">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {todayAppointments.map((appt) => {
-                    const practitionerName = appt.staff_name || appt.doctor_name || "Assigned Doctor";
-                    return (
-                      <tr key={appt.id} className="hover:bg-slate-50/50">
-                        <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                          {appt.start_time} - {appt.end_time}
-                        </td>
-                        <td className="py-3 px-4 font-medium text-slate-900">{appt.patient_name}</td>
-                        {!isStaffDoctor && (
-                          <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                            {practitionerName}
-                          </td>
-                        )}
-                        <td className="py-3 px-4 text-slate-600">{appt.patient_contact || "—"}</td>
-                        <td className="py-3 px-4 text-slate-500 max-w-xs truncate">{appt.reason || "General Consultation"}</td>
-                        <td className="py-3 px-4">
-                          <StatusBadge status={appt.status}>
-                            {appt.status}
-                          </StatusBadge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-            renderMobileCard={(appt) => {
-              const practitionerName = appt.staff_name || appt.doctor_name || "Assigned Doctor";
-              return (
-                <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 truncate">{appt.patient_name}</span>
-                    <StatusBadge status={appt.status}>
-                      {appt.status}
-                    </StatusBadge>
-                  </div>
-                  <div className="text-xs text-slate-600 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-brand-700 flex items-center gap-1 whitespace-nowrap">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" /> {appt.start_time} - {appt.end_time}
-                    </span>
-                    <span className="text-slate-500 truncate">{appt.patient_contact || "No phone"}</span>
-                  </div>
-                  {!isStaffDoctor && (
-                    <div className="text-[11px] text-slate-600 flex items-center gap-1">
-                      <span className="font-medium text-slate-500">Doctor:</span>
-                      <span className="font-semibold text-slate-800 truncate">{practitionerName}</span>
-                    </div>
-                  )}
-                  {appt.reason && (
-                    <p className="text-[11px] text-slate-500 italic bg-white p-2 rounded-lg border border-slate-100">
-                      {appt.reason}
-                    </p>
-                  )}
-                </div>
-              );
-            }}
-          />
-        )}
-      </Card>
-
-      {/* Auto-Responsive Quick Actions Grid */}
-      <ResponsiveGrid minItemWidth={260} gap="md">
-        <button
-          type="button"
-          onClick={() => onNavigateTab("appointment")}
-          className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all text-left flex items-start justify-between group"
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">
-              {isNonDoctorStaff ? "Manage Appointments" : "Operational Calendar"}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {isStaffDoctor
-                ? "View your assigned consultations and mark completed patient visits."
-                : isNonDoctorStaff
-                ? "Schedule patient visits, manage bookings, and coordinate doctor calendars."
-                : "Inspect your unified day and week event stream across slots, leaves, and appointments."}
-            </p>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
-            <Calendar className="w-4 h-4" />
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab("profile")}
-          className="p-5 bg-white rounded-2xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all text-left flex items-start justify-between group"
-        >
-          <div className="space-y-1">
-            <h3 className="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">
-              {isStaff ? "My Profile" : "Admin Profile"}
-            </h3>
-            <p className="text-xs text-slate-500">
-              {isStaff
-                ? "View your personal staff profile, role details, and account settings."
-                : "Update clinic address, consultation fees, bio, services offered, and photo."}
-            </p>
-          </div>
-          <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <User className="w-4 h-4" />
-          </div>
-        </button>
-      </ResponsiveGrid>
+        </div>
+      ) : (
+        React.createElement(ROLE_VIEW_MAP[overviewRole], roleProps)
+      )}
     </div>
   );
 }

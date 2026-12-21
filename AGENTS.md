@@ -28,7 +28,8 @@ Always run these before and after changes:
   - Tests: [`backend/tests/test_staff_auth.py`](file:///Users/emanur/doctors-platform/backend/tests/test_staff_auth.py), [`backend/tests/test_staff.py`](file:///Users/emanur/doctors-platform/backend/tests/test_staff.py)
   - Deep Doc: [`docs/STAFF_MANAGEMENT_ARCHITECTURE.md`](file:///Users/emanur/doctors-platform/docs/STAFF_MANAGEMENT_ARCHITECTURE.md)
 - **Dashboard & Overview UI:**
-  - Overview Component: [`components/dashboard/OverviewTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/OverviewTab.tsx) (uses O(1) server-side total counting and local calendar date normalization)
+  - Overview Orchestrator & Role Views: [`components/dashboard/OverviewTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/OverviewTab.tsx), [`components/dashboard/overview/`](file:///Users/emanur/doctors-platform/components/dashboard/overview/overviewUtils.ts) (`AdminOverview`, `DoctorOverview`, `NurseOverview`, `ReceptionistOverview`, `PharmacistOverview`, `overview.css` imported in `app/layout.tsx`)
+  - Deep Doc: [`docs/features/OVERVIEW_REDESIGN.md`](file:///Users/emanur/doctors-platform/docs/features/OVERVIEW_REDESIGN.md)
   - Shell & Navigation: [`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)
 - **Owner Portal (`/portal`, Private Workspace):**
   - Orchestrator & Config: [`components/portal/OwnerPortal.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/OwnerPortal.tsx), [`components/portal/portalConfig.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/portalConfig.ts)
