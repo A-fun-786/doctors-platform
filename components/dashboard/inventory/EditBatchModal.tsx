@@ -153,7 +153,7 @@ export default function EditBatchModal({
       description={`Update metadata for ${item.name} without altering stock quantities.`}
       size="md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {errorMsg && (
           <StatusBanner
             variant="error"
@@ -203,7 +203,7 @@ export default function EditBatchModal({
               id="edit-batch-cost"
               type="number"
               min="0"
-              step="0.01"
+              step="0.5"
               value={draft.unitCostRupees}
               onChange={(e) => setDraft((p) => ({ ...p, unitCostRupees: e.target.value }))}
               disabled={submitting}

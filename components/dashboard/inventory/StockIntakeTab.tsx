@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Loader2, PackagePlus, Plus, Trash2 } from "lucide-react";
+import { Loader2, PackagePlus, Plus, Trash2 } from "lucide-react";
 import {
   receiveInventoryStock,
   type InventoryItem,
@@ -83,8 +83,10 @@ export function validateIntakeDraft(params: {
   supplier: string;
   invoiceNumber: string;
   receivedDate: string;
+  todayIso?: string;
 }): IntakeDraftValidation {
-  const { rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate } = params;
+  const { rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, todayIso } = params;
+  const minExpiryIso = todayIso ?? getLocalTodayIso();
   const trimmedDate = receivedDate.trim();
   const headerError =
     !trimmedDate || !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
@@ -113,6 +115,8 @@ export function validateIntakeDraft(params: {
       error = "Expiry date is required for expiry-controlled items.";
     } else if (trimmedExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) {
       error = "Enter a valid expiry date.";
+    } else if (trimmedExpiry && isDateExpired(trimmedExpiry, minExpiryIso)) {
+      error = "Expiry date cannot be in the past.";
     }
 
     if (lineTotalPaise !== null && lineTotalPaise > 0) {
@@ -154,10 +158,11 @@ export default function StockIntakeTab({
     [items]
   );
 
+  const todayIso = getLocalTodayIso();
   const [transactionType, setTransactionType] = useState<InventoryReceiveType>("STOCK_RECEIVED");
   const [supplier, setSupplier] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [receivedDate, setReceivedDate] = useState(() => getLocalTodayIso());
+  const [receivedDate, setReceivedDate] = useState(() => todayIso);
   const [rows, setRows] = useState<IntakeRowDraft[]>(() => [
     createEmptyIntakeRow(activeItems[0]?.id ?? ""),
   ]);
@@ -193,8 +198,9 @@ export default function StockIntakeTab({
         supplier,
         invoiceNumber,
         receivedDate,
+        todayIso,
       }),
-    [rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate]
+    [rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, todayIso]
   );
 
   const clearRowIdempotencyKeys = () => {
@@ -291,7 +297,7 @@ export default function StockIntakeTab({
           </Badge>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-2xl border border-hospital-border bg-hospital-surface p-3.5">
             <div>
               <label htmlFor="intake-tx-type" className={LABEL_CLS}>Receipt Type</label>
@@ -329,16 +335,16 @@ export default function StockIntakeTab({
                   </div>
                   <div className="md:col-span-2">
                     <label htmlFor={`intake-expiry-${row.rowId}`} className={LABEL_CLS}>Expiry Date {item?.is_expiry_controlled && <span className="text-rose-600">*</span>}</label>
-                    <input id={`intake-expiry-${row.rowId}`} type="date" required={Boolean(item?.is_expiry_controlled)} value={row.expiryDate} onChange={(e) => updateRow(row.rowId, { expiryDate: e.target.value })} disabled={submitting} className={FIELD_CLS} />
+                    <input id={`intake-expiry-${row.rowId}`} type="date" min={todayIso} required={Boolean(item?.is_expiry_controlled)} value={row.expiryDate} onChange={(e) => updateRow(row.rowId, { expiryDate: e.target.value })} disabled={submitting} className={FIELD_CLS} />
                   </div>
                   <div className="md:col-span-2">
                     <label htmlFor={`intake-qty-${row.rowId}`} className={LABEL_CLS}>Qty Received {item ? `(${item.unit})` : ""} <span className="text-rose-600">*</span></label>
-                    <input id={`intake-qty-${row.rowId}`} type="number" min="0.001" step="any" value={row.quantityRaw} onChange={(e) => updateRow(row.rowId, { quantityRaw: e.target.value })} disabled={submitting} placeholder="0" className={`${FIELD_CLS} tabular-nums`} />
+                    <input id={`intake-qty-${row.rowId}`} type="number" min="1" step="1" value={row.quantityRaw} onChange={(e) => updateRow(row.rowId, { quantityRaw: e.target.value })} disabled={submitting} placeholder="0" className={`${FIELD_CLS} tabular-nums`} />
                   </div>
                   <div className="md:col-span-2">
                     <label htmlFor={`intake-cost-${row.rowId}`} className={LABEL_CLS}>Unit Cost (₹)</label>
                     <div className="flex items-center gap-1.5">
-                      <input id={`intake-cost-${row.rowId}`} type="number" min="0" step="0.01" value={row.unitCostRaw} onChange={(e) => updateRow(row.rowId, { unitCostRaw: e.target.value })} disabled={submitting} placeholder="0.00" className={`${FIELD_CLS} tabular-nums`} />
+                      <input id={`intake-cost-${row.rowId}`} type="number" min="0" step="0.5" value={row.unitCostRaw} onChange={(e) => updateRow(row.rowId, { unitCostRaw: e.target.value })} disabled={submitting} placeholder="0.00" className={`${FIELD_CLS} tabular-nums`} />
                       <button
                         type="button" onClick={() => handleRemoveRow(row.rowId)} disabled={submitting || rows.length <= 1} aria-label={`Remove row ${idx + 1}`}
                         className="shrink-0 h-10 w-10 rounded-xl border border-hospital-borderDark bg-white text-hospital-textMuted hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer"
@@ -351,12 +357,8 @@ export default function StockIntakeTab({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    {showValidation && error && <span className="font-semibold text-rose-700">{error}</span>}
-                    {isDateExpired(row.expiryDate) && (
-                      <span className="inline-flex items-center gap-1 font-medium text-amber-800">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                        Past expiry date will be recorded as expired stock.
-                      </span>
+                    {(showValidation || isDateExpired(row.expiryDate, todayIso)) && error && (
+                      <span className="font-semibold text-rose-700">{error}</span>
                     )}
                   </div>
                   <span className="font-semibold text-hospital-textMuted tabular-nums ml-auto">
@@ -398,7 +400,7 @@ export default function StockIntakeTab({
           </div>
           <button type="button" onClick={onOpenAddItem} className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-brand-200 bg-brand-50 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition-colors cursor-pointer">
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>+ New Catalog Item</span>
+            <span>New Catalog Item</span>
           </button>
         </div>
 

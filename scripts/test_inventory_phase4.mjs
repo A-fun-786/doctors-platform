@@ -483,11 +483,26 @@ await check("AddStockModal validates expiry-controlled dates, converts INR to pa
     supplier: "Apollo Dist",
     invoiceNumber: "INV-99",
     notes: "Opening lot",
+    todayIso: "2026-05-10",
   });
   assert.equal(valid.error, undefined);
   assert.equal(valid.payload.quantity, 10.5);
   assert.equal(valid.payload.purchase_price_paise, 1999);
   assert.equal(valid.payload.transaction_type, "OPENING_STOCK");
+
+  const pastModalExpiry = addStockModalMod.validateAndBuildReceivePayload({
+    item: sampleItem,
+    quantityRaw: "5",
+    unitPriceRupeesRaw: "10",
+    expiryDate: "2026-05-09",
+    transactionType: "STOCK_RECEIVED",
+    batchNumber: "",
+    supplier: "",
+    invoiceNumber: "",
+    notes: "",
+    todayIso: "2026-05-10",
+  });
+  assert.match(pastModalExpiry.error, /cannot be in the past/);
 
   const nonExpiryItem = { ...sampleItem, is_expiry_controlled: false };
   const optionalExpiry = addStockModalMod.validateAndBuildReceivePayload({
@@ -2700,6 +2715,15 @@ await check("TC-7.2: StockIntakeTab renders shared header, dynamic rows, live IN
     tree,
     (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-cost-")
   );
+  const expiryInputs = collectTreeNodes(
+    tree,
+    (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-expiry-")
+  );
+  assert.equal(qtyInputs[0].props.step, "1");
+  assert.equal(qtyInputs[0].props.min, "1");
+  assert.equal(costInputs[0].props.step, "0.5");
+  assert.equal(costInputs[0].props.min, "0");
+  assert.equal(expiryInputs[0].props.min, "2026-05-10");
   const itemSelects = collectTreeNodes(
     tree,
     (n) => n.type === "select" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-item-")
@@ -2717,10 +2741,11 @@ await check("TC-7.2: StockIntakeTab renders shared header, dynamic rows, live IN
   assert.ok(totalsHtml.includes("₹40"), "Expected Row 2 line total ₹40");
   assert.ok(totalsHtml.includes("₹71.25"), "Expected grand total ₹71.25");
 
-  // Trigger + New Catalog Item and Write-Off Expired / Damaged actions
+  // Trigger New Catalog Item (single Plus icon, no duplicate "+ New Catalog Item" text) and Write-Off actions
+  assert.equal(totalsHtml.includes("+ New Catalog Item"), false, "Must not duplicate '+' beside Plus icon");
   collectTreeNodes(
     tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("+ New Catalog Item")
+    (n) => n.type === "button" && extractTreeText(n).includes("New Catalog Item")
   )[0].props.onClick();
   assert.equal(addItemOpened, 1);
 
@@ -2786,9 +2811,22 @@ await check("TC-7.3: StockIntakeTab validates expiry-controlled items, quantitie
     supplier: "",
     invoiceNumber: "",
     receivedDate: "2026-05-10",
+    todayIso: "2026-05-10",
   });
   assert.equal(missingExpiry.hasErrors, true);
   assert.ok(missingExpiry.rows[0].error.includes("Expiry date is required"));
+
+  const pastIntakeExpiry = mod.validateIntakeDraft({
+    rows: [makeRow("item-exp", "2", "10", "2026-05-09")],
+    activeItems: [expiryItem, nonExpiryItem],
+    transactionType: "STOCK_RECEIVED",
+    supplier: "",
+    invoiceNumber: "",
+    receivedDate: "2026-05-10",
+    todayIso: "2026-05-10",
+  });
+  assert.equal(pastIntakeExpiry.hasErrors, true);
+  assert.ok(pastIntakeExpiry.rows[0].error.includes("cannot be in the past"));
 
   for (const badQty of ["0", "-1", "", "1.2345"]) {
     const res = mod.validateIntakeDraft({

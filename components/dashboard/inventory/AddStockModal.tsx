@@ -21,6 +21,7 @@ import {
   formatInrFromPaise,
   formatQuantity,
   generateIdempotencyKey,
+  getLocalTodayIso,
   isDateExpired,
 } from "./inventoryConstants";
 
@@ -125,9 +126,10 @@ export default function AddStockModal({
     [quantityRaw, unitPriceRupeesRaw]
   );
 
+  const todayIso = getLocalTodayIso();
   const expiredDateWarning = useMemo(
-    () => isDateExpired(expiryDate),
-    [expiryDate]
+    () => isDateExpired(expiryDate, todayIso),
+    [expiryDate, todayIso]
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -144,6 +146,7 @@ export default function AddStockModal({
       supplier,
       invoiceNumber,
       notes,
+      todayIso,
     });
 
     if (error || !payload) {
@@ -180,7 +183,7 @@ export default function AddStockModal({
       description="Record incoming clinic stock or opening inventory batch."
       size="md"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {errorMsg && (
           <StatusBanner
             variant="error"
@@ -247,8 +250,8 @@ export default function AddStockModal({
                 ref={quantityInputRef}
                 id="inv-stock-qty"
                 type="number"
-                min="0.001"
-                step="any"
+                min="1"
+                step="1"
                 required
                 value={quantityRaw}
                 onChange={(e) => {
@@ -277,7 +280,7 @@ export default function AddStockModal({
               id="inv-stock-price"
               type="number"
               min="0"
-              step="0.01"
+              step="0.5"
               value={unitPriceRupeesRaw}
               onChange={(e) => {
                 setUnitPriceRupeesRaw(e.target.value);
@@ -314,6 +317,7 @@ export default function AddStockModal({
           <input
             id="inv-stock-expiry"
             type="date"
+            min={todayIso}
             required={Boolean(selectedItem?.is_expiry_controlled)}
             value={expiryDate}
             onChange={(e) => {
@@ -324,14 +328,14 @@ export default function AddStockModal({
           />
 
           {expiredDateWarning && (
-            <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <div className="mt-2 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
               <AlertTriangle
-                className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"
+                className="w-4 h-4 text-rose-600 shrink-0 mt-0.5"
                 aria-hidden="true"
               />
               <div>
-                <span className="font-semibold">Past expiry date selected.</span>{" "}
-                This batch will be recorded as expired stock and excluded from usable clinic stock.
+                <span className="font-semibold">Expiry date cannot be in the past.</span>{" "}
+                Select today or a future expiry date before receiving stock.
               </div>
             </div>
           )}

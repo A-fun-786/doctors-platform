@@ -9,6 +9,8 @@ import type {
 } from "@/lib/api";
 import {
   INVENTORY_RECEIVE_TYPES,
+  getLocalTodayIso,
+  isDateExpired,
   parsePositiveQuantity,
   rupeesToPaise,
 } from "./inventoryConstants";
@@ -23,6 +25,7 @@ export interface AddStockValidationInput {
   supplier: string;
   invoiceNumber: string;
   notes: string;
+  todayIso?: string;
 }
 
 export function validateAndBuildReceivePayload(
@@ -54,6 +57,16 @@ export function validateAndBuildReceivePayload(
   if (item.is_expiry_controlled && !trimmedExpiry) {
     return {
       error: "Expiry date is required for expiry-controlled items.",
+    };
+  }
+  if (trimmedExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) {
+    return {
+      error: "Enter a valid expiry date.",
+    };
+  }
+  if (trimmedExpiry && isDateExpired(trimmedExpiry, input.todayIso ?? getLocalTodayIso())) {
+    return {
+      error: "Expiry date cannot be in the past.",
     };
   }
 
