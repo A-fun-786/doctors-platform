@@ -1,0 +1,153 @@
+name: Staging Deploy & Verification
+
+on:
+  workflow_run:
+    workflows: ["CI/CD Pipeline"]
+    types: [completed]
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      skip_migrations:
+        description: "Skip Alembic DB migrations"
+        type: boolean
+        default: false
+      run_smoke_only:
+        description: "Only run staging smoke checks (skip migrations & deploy hook)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  migrate-staging-db:
+    name: Migrate & Verify Staging DB (Neon)
+    runs-on: ubuntu-latest
+    environment: staging
+    if: >-
+      (github.event_name == 'workflow_dispatch' && !inputs.run_smoke_only && !inputs.skip_migrations) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Run Alembic Migrations on Staging Neon Branch
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.STAGING_MIGRATION_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          if [ -z "$MIGRATION_DATABASE_URL" ]; then
+            echo "::warning::STAGING_MIGRATION_DATABASE_URL secret is not set in GitHub Environment 'staging'. Skipping DB migration."
+            exit 0
+          fi
+
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+          (
+            cd backend
+            DATABASE_URL="$MIGRATION_DATABASE_URL" alembic upgrade head
+            DATABASE_URL="$MIGRATION_DATABASE_URL" alembic check
+          )
+
+          if [ -n "$DATABASE_URL" ]; then
+            python scripts/provision_rls_app_user.py --role app_user --verify-only --app-url "$DATABASE_URL"
+          else
+            echo "::warning::STAGING_DATABASE_URL secret is not set. Skipping non-owner RLS role verification."
+          fi
+
+  trigger-staging-backend:
+    name: Trigger Staging Backend Deploy
+    needs: [migrate-staging-db]
+    runs-on: ubuntu-latest
+    environment: staging
+    if: >-
+      always() &&
+      needs.migrate-staging-db.result != 'failure' &&
+      needs.migrate-staging-db.result != 'cancelled' &&
+      (
+        (github.event_name == 'workflow_dispatch' && !inputs.run_smoke_only) ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      )
+    steps:
+      - name: Invoke Backend Deploy Webhook (Railway / Render / Fly)
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.STAGING_BACKEND_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::notice::STAGING_BACKEND_DEPLOY_HOOK_URL is not set. Assuming backend host auto-deploys from the 'staging' branch or GHCR ':staging' image."
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST "$DEPLOY_HOOK_URL"
+          echo "Triggered staging backend deployment."
+
+  smoke-test-staging:
+    name: Staging Smoke & Indexing Safety Checks
+    needs: [trigger-staging-backend]
+    runs-on: ubuntu-latest
+    environment: staging
+    if: >-
+      always() &&
+      needs.trigger-staging-backend.result != 'failure' &&
+      needs.trigger-staging-backend.result != 'cancelled' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      )
+    steps:
+      - name: Verify Backend Health & Frontend Staging Guardrails
+        env:
+          STAGING_FRONTEND_URL: ${{ vars.STAGING_FRONTEND_URL }}
+          STAGING_BACKEND_URL: ${{ vars.STAGING_BACKEND_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          CURL_AUTH=()
+          if [ -n "$CF_ACCESS_CLIENT_ID" ] && [ -n "$CF_ACCESS_CLIENT_SECRET" ]; then
+            CURL_AUTH+=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID")
+            CURL_AUTH+=(-H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+          fi
+
+          if [ -n "$STAGING_BACKEND_URL" ]; then
+            BACKEND_CLEAN="${STAGING_BACKEND_URL%/}"
+            echo "Checking backend health at ${BACKEND_CLEAN}/health..."
+            curl --fail --silent --show-error --retry 5 --retry-delay 5 \
+              "${CURL_AUTH[@]}" "${BACKEND_CLEAN}/health"
+            echo ""
+          else
+            echo "::notice::STAGING_BACKEND_URL variable is not set in GitHub Environment 'staging'. Skipping backend health check."
+          fi
+
+          if [ -n "$STAGING_FRONTEND_URL" ]; then
+            FRONTEND_CLEAN="${STAGING_FRONTEND_URL%/}"
+
+            echo "Checking X-Robots-Tag: noindex, nofollow on ${FRONTEND_CLEAN}/..."
+            HEADERS="$(curl --silent --show-error --retry 5 --retry-delay 5 -I "${CURL_AUTH[@]}" "${FRONTEND_CLEAN}/")"
+            echo "$HEADERS" | grep -i "^x-robots-tag:.*noindex" || {
+              echo "::error::Staging frontend is missing 'X-Robots-Tag: noindex' header!"
+              echo "$HEADERS"
+              exit 1
+            }
+
+            echo "Checking /robots.txt blocks all crawlers on staging..."
+            ROBOTS="$(curl --fail --silent --show-error --retry 5 --retry-delay 5 "${CURL_AUTH[@]}" "${FRONTEND_CLEAN}/robots.txt")"
+            echo "$ROBOTS" | grep -i "Disallow: /" || {
+              echo "::error::Staging /robots.txt does not disallow crawling!"
+              echo "$ROBOTS"
+              exit 1
+            }
+
+            echo "Staging smoke checks passed."
+          else
+            echo "::notice::STAGING_FRONTEND_URL variable is not set in GitHub Environment 'staging'. Skipping frontend smoke checks."
+          fi
