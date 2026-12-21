@@ -804,53 +804,11 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-16 md:pt-20 pr-1 pb-4 md:pb-8"
         >
           {children}
         </main>
       </div>
-
-      {/* =========================================================================
-          MOBILE BOTTOM NAVIGATION BAR (< md)
-          Fixed to bottom with safe-area padding for notch/home indicators
-          ========================================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
-      >
-        <div className="flex items-center justify-around h-15 px-1.5">
-          {desktopNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onTabChange(item.id)}
-                aria-current={isActive ? "page" : undefined}
-                className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition-all relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                  isActive
-                    ? "text-brand-700 font-bold"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute top-0 w-8 h-1 bg-brand-600 rounded-full" />
-                )}
-                <Icon
-                  className={`w-5 h-5 transition-transform ${
-                    isActive ? "scale-110 text-brand-600" : "text-slate-400"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="text-[10px] sm:text-[11px] mt-1 tracking-tight truncate max-w-full">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }

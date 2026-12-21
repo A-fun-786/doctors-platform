@@ -49,7 +49,7 @@ const settingsTabSrc = readRel("components/dashboard/SettingsTab.tsx");
 const clinicViewCardSrc = readRel("components/dashboard/settings/ClinicViewCard.tsx");
 const clinicEditFormSrc = readRel("components/dashboard/settings/ClinicEditForm.tsx");
 const imageUploaderSrc = readRel("components/ui/ImageUploader.tsx");
-const calendarTabSrc = readRel("components/dashboard/CalendarTab.tsx");
+const calendarTabSrc = readRel("components/dashboard/appointments-v2/NewAppointmentsTab.tsx");
 const workingHoursFormSrc = readRel("components/dashboard/settings/WorkingHoursForm.tsx");
 const workingHoursSectionSrc = readRel("components/dashboard/settings/WorkingHoursSection.tsx");
 
@@ -151,11 +151,11 @@ describe("Settings Working Hours Staff Gating & Structured Logging", () => {
     );
   });
 
-  test("CalendarTab does not expose working hours editing modal", () => {
+  test("NewAppointmentsTab does not expose working hours editing modal", () => {
     assert.ok(
       !calendarTabSrc.includes("EditWorkingHoursModal") &&
         !calendarTabSrc.includes("onEditWorkingHours"),
-      "CalendarTab must keep working hours read-only (editing lives in owner-only SettingsTab)"
+      "NewAppointmentsTab must keep working hours read-only (editing lives in owner-only SettingsTab)"
     );
   });
 });

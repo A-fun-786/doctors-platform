@@ -212,26 +212,24 @@ await test("apiFetch network failure logs ERROR once via catch block", async () 
   );
 });
 
-await test("Calendar modals and hook remove 2026-10-19 and enforce isSlotInPast guards", () => {
-  const hookSrc = fs.readFileSync(
-    path.join(projectRoot, "components/dashboard/calendar/hooks/useCalendarModals.ts"),
+await test("Appointments-v2 removes hardcoded demo dates and enforces past-slot guards", () => {
+  const tabSrc = fs.readFileSync(
+    path.join(projectRoot, "components/dashboard/appointments-v2/NewAppointmentsTab.tsx"),
     "utf-8"
   );
-  const addModalSrc = fs.readFileSync(
-    path.join(projectRoot, "components/dashboard/calendar/modals/AddAppointmentModal.tsx"),
+  const gridSrc = fs.readFileSync(
+    path.join(projectRoot, "components/dashboard/appointments-v2/AppointmentMatrixGrid.tsx"),
     "utf-8"
   );
-  const slotModalSrc = fs.readFileSync(
-    path.join(projectRoot, "components/dashboard/calendar/modals/SlotActionModal.tsx"),
+  const bookingFormSrc = fs.readFileSync(
+    path.join(projectRoot, "components/dashboard/appointments-v2/AppointmentBookingForm.tsx"),
     "utf-8"
   );
 
-  assert.equal(hookSrc.includes("2026-10-19"), false, "useCalendarModals must not hardcode 2026-10-19");
-  assert.ok(hookSrc.includes("isSlotInPast(modalDate, modalEndTime)"), "useCalendarModals must guard submissions");
-  assert.ok(addModalSrc.includes("min={todayStr}"), "AddAppointmentModal must set min={todayStr}");
-  assert.ok(addModalSrc.includes("isSlotInPast(date, endTime"), "AddAppointmentModal must evaluate isSlotInPast");
-  assert.ok(slotModalSrc.includes("isSlotInPast(date, endTime"), "SlotActionModal must evaluate isSlotInPast");
-  assert.ok(slotModalSrc.includes("!isPast"), "SlotActionModal booking validation must reject past slots");
+  assert.equal(tabSrc.includes("2026-10-19"), false, "NewAppointmentsTab must not hardcode 2026-10-19");
+  assert.ok(tabSrc.includes("bookingMinDate = todayStr"), "NewAppointmentsTab must restrict new bookings to todayStr+");
+  assert.ok(gridSrc.includes("isSlotElapsed(selectedDate, row.end"), "AppointmentMatrixGrid must disable elapsed slots");
+  assert.ok(bookingFormSrc.includes("filterAvailableSlotsForPicker"), "AppointmentBookingForm must filter elapsed slots");
 });
 
 console.log(`\nSummary: ${passed}/${total} passed, ${failed} failed\n`);

@@ -40,10 +40,10 @@ function readRel(relPath) {
 console.log("🧪 SUITE: Issue #99 - Remove Primary Doctor Concept");
 console.log("============================================================");
 
-it("1.1 CalendarTab restricts canCompleteAppointment strictly to isStaffDoctor", () => {
-  const src = readRel("components/dashboard/CalendarTab.tsx");
-  assert.ok(src.includes("const canCompleteAppointment = isStaffDoctor;"));
-  assert.ok(!src.includes('practitionerFilter === "PRIMARY"'));
+it("1.1 NewAppointmentsTab restricts canComplete strictly to isStaffDoctor", () => {
+  const src = readRel("components/dashboard/appointments-v2/NewAppointmentsTab.tsx");
+  assert.ok(src.includes("const canComplete = isStaffDoctor;"));
+  assert.ok(!src.includes('=== "PRIMARY"'));
 });
 
 it("1.2 DashboardShell labels Clinic Admin without auto-prefixing Dr.", () => {
@@ -73,32 +73,23 @@ it("1.5 lib/api.ts removes is_primary and PRIMARY sentinel", () => {
   assert.ok(!src.includes('staffId === "PRIMARY"'));
 });
 
-it("1.6 AddAppointmentModal & SlotActionModal show empty-roster warning and require staffId", () => {
-  const addSrc = readRel("components/dashboard/calendar/modals/AddAppointmentModal.tsx");
-  const slotSrc = readRel("components/dashboard/calendar/modals/SlotActionModal.tsx");
-  assert.ok(addSrc.includes("No active doctors in clinic roster"));
-  assert.ok(slotSrc.includes("No active doctors in clinic roster"));
-  assert.ok(!addSrc.includes("is_primary"));
-  assert.ok(!slotSrc.includes("is_primary"));
-});
-
-it("1.7 Calendar views & details panel have no Primary Doctor or Practice Owner fallbacks", () => {
-  const headerSrc = readRel("components/dashboard/calendar/views/CalendarHeader.tsx");
-  const agendaSrc = readRel("components/dashboard/calendar/views/AgendaView.tsx");
-  const daySrc = readRel("components/dashboard/calendar/views/DayView.tsx");
-  const detailsSrc = readRel("components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx");
+it("1.6 Appointments-v2 drawer & views have no Primary Doctor or Practice Owner fallbacks", () => {
+  const tabSrc = readRel("components/dashboard/appointments-v2/NewAppointmentsTab.tsx");
+  const toolbarSrc = readRel("components/dashboard/appointments-v2/AppointmentToolbar.tsx");
+  const gridSrc = readRel("components/dashboard/appointments-v2/AppointmentMatrixGrid.tsx");
+  const drawerSrc = readRel("components/dashboard/appointments-v2/AppointmentDrawer.tsx");
 
   for (const [name, src] of [
-    ["CalendarHeader", headerSrc],
-    ["AgendaView", agendaSrc],
-    ["DayView", daySrc],
-    ["AppointmentDetailsPanel", detailsSrc],
+    ["NewAppointmentsTab", tabSrc],
+    ["AppointmentToolbar", toolbarSrc],
+    ["AppointmentMatrixGrid", gridSrc],
+    ["AppointmentDrawer", drawerSrc],
   ]) {
     assert.ok(!src.includes("Primary Doctor"), `${name} should not contain 'Primary Doctor'`);
     assert.ok(!src.includes('"PRIMARY"'), `${name} should not contain '"PRIMARY"'`);
     assert.ok(!src.includes("is_primary"), `${name} should not contain 'is_primary'`);
   }
-  assert.ok(!headerSrc.includes("Practice Owner"));
+  assert.ok(!toolbarSrc.includes("Practice Owner"));
 });
 
 console.log("============================================================");
