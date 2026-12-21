@@ -918,7 +918,8 @@ await check("InventoryTab orchestrator renders 3-tab workspace, paginates >100 a
   assert.ok(html.includes("History"));
   assert.ok(!html.includes("Add Item"));
   assert.ok(!html.includes("Add Stock"));
-  assert.ok(html.includes("Show Inactive"));
+  assert.equal(html.includes("Show Inactive"), false);
+  assert.equal(html.includes("Refresh inventory"), false);
   assert.ok(html.includes("Total Inventory Items"));
 
   // Verify stockSelectorItems paginates beyond 100 active items (P5-LOW-2 & P4-MED-3)
@@ -1900,8 +1901,26 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
     })
   );
   assert.ok(activeOnlyHtml.includes('type="checkbox"'));
-  assert.ok(activeOnlyHtml.includes("✓ Selected"));
-  assert.ok(activeOnlyHtml.includes("Quick Deduct"));
+  assert.equal(activeOnlyHtml.includes("✓ Selected"), false);
+  assert.equal(/<button[^>]*>Select<\/button>/.test(activeOnlyHtml), false);
+  assert.ok(activeOnlyHtml.includes("Deduct 1"));
+  assert.equal(activeOnlyHtml.includes("Quick Deduct"), false);
+
+  const fractionalItem = { ...sampleItem, id: "item-frac", name: "Fractional Med", usable_quantity: "0.5", is_active: true };
+  const fractionalHtml = renderToStaticMarkup(
+    React.createElement(dispatchItemsTableMod.default, {
+      items: [fractionalItem],
+      hasActiveFilters: false,
+      canDispatch: true,
+      selectedItemIds: [],
+      onToggleSelect: () => {},
+      onQuickDeduct: () => {},
+      onViewItem: () => {},
+      onClearFilters: () => {},
+    })
+  );
+  assert.ok(fractionalHtml.includes("Deduct 1"));
+  assert.ok(fractionalHtml.includes('disabled=""'));
 
   const zeroInactiveHtml = renderToStaticMarkup(
     React.createElement(dispatchItemsTableMod.default, {
@@ -1918,7 +1937,7 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
   );
   assert.ok(zeroInactiveHtml.includes('type="checkbox"'));
   assert.ok(zeroInactiveHtml.includes('disabled=""'));
-  assert.equal(zeroInactiveHtml.includes("Quick Deduct"), false);
+  assert.equal(zeroInactiveHtml.includes("Deduct 1"), false);
   assert.ok(zeroInactiveHtml.includes("Zero Stock Med"));
   assert.ok(zeroInactiveHtml.includes("Inactive Med"));
 
@@ -1936,7 +1955,7 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
     })
   );
   assert.equal(readOnlyHtml.includes('type="checkbox"'), false);
-  assert.equal(readOnlyHtml.includes("Quick Deduct"), false);
+  assert.equal(readOnlyHtml.includes("Deduct 1"), false);
   assert.equal(readOnlyHtml.includes("✓ Selected"), false);
   assert.equal(/>Select</.test(readOnlyHtml), false);
   assert.ok(readOnlyHtml.includes("Active Stocked Med"));
@@ -2000,19 +2019,17 @@ await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection co
   assert.equal(proceeded, 1);
 });
 
-await check("TC-6.5: Single-item Quick Deduct preserves existing multi-select queue without mutation", () => {
+await check("TC-6.5: Single-item Deduct 1 preserves existing multi-select queue without mutation", () => {
   const itemA = { ...sampleItem, id: "item-a", name: "Item A", usable_quantity: "10" };
   const itemB = { ...sampleItem, id: "item-b", name: "Item B", usable_quantity: "8" };
   const itemC = { ...sampleItem, id: "item-c", name: "Item C", usable_quantity: "6" };
 
   let selectedItemIds = ["item-a", "item-b"];
-  let modalItems = [];
-  let modalOpen = false;
+  let deductedItems = [];
 
   const tableTree = dispatchItemsTableMod.default({
     items: [itemA, itemB, itemC],
     hasActiveFilters: false,
-    showInactive: false,
     canDispatch: true,
     selectedItemIds,
     onToggleSelect: (item) => {
@@ -2021,32 +2038,28 @@ await check("TC-6.5: Single-item Quick Deduct preserves existing multi-select qu
         : [...selectedItemIds, item.id];
     },
     onQuickDeduct: (item) => {
-      modalItems = [item];
-      modalOpen = true;
+      deductedItems.push(item.id);
     },
     onViewItem: () => {},
     onClearFilters: () => {},
   });
 
-  // Render desktop table subtree and invoke Quick Deduct on item-c
+  // Render desktop table subtree and invoke Deduct 1 on item-c
   const adaptiveEl = tableTree;
   const desktopTableTree = adaptiveEl.props.renderDesktopTable();
   const rows = collectTreeNodes(desktopTableTree, (n) => n.type === "tr" && n.key === "item-c");
   assert.equal(rows.length, 1);
-  const quickDeductBtn = collectTreeNodes(
-    rows[0],
-    (n) => n.type === "button" && extractTreeText(n).includes("Quick Deduct")
-  )[0];
-  assert.ok(quickDeductBtn);
-  quickDeductBtn.props.onClick();
+  const rowButtons = collectTreeNodes(rows[0], (n) => n.type === "button");
+  assert.equal(
+    rowButtons.some((b) => extractTreeText(b).includes("Select")),
+    false,
+    "Redundant right-hand Select action button must not render"
+  );
+  const deductOneBtn = rowButtons.find((n) => extractTreeText(n).includes("Deduct 1"));
+  assert.ok(deductOneBtn);
+  deductOneBtn.props.onClick();
 
-  assert.equal(modalOpen, true);
-  assert.deepEqual(modalItems.map((i) => i.id), ["item-c"]);
-  assert.deepEqual(selectedItemIds, ["item-a", "item-b"]);
-
-  // Simulate closing/cancelling modal
-  modalOpen = false;
-  modalItems = [];
+  assert.deepEqual(deductedItems, ["item-c"]);
   assert.deepEqual(selectedItemIds, ["item-a", "item-b"]);
 });
 
@@ -4644,10 +4657,10 @@ await check("TC-9.2: Role-based workspace tab visibility, header cleanup, and fa
         })
       );
       if (ctx.expectDispatch) {
-        assert.ok(tableHtml.includes("Quick Deduct"));
+        assert.ok(tableHtml.includes("Deduct 1"));
         assert.ok(tableHtml.includes('type="checkbox"'));
       } else {
-        assert.equal(tableHtml.includes("Quick Deduct"), false);
+        assert.equal(tableHtml.includes("Deduct 1"), false);
         assert.equal(tableHtml.includes('type="checkbox"'), false);
       }
     } finally {
@@ -4779,6 +4792,7 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     if (t) t.cleared = true;
   };
 
+  const dispatchCalls = [];
   const h = createPhase9InventoryHarness({
     getInventorySummary: async () => ({
       total_items: 60, inactive_items: 0, total_available_stock: 600, total_expired_stock: 0,
@@ -4790,6 +4804,10 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
       const ps = params.page_size || 50;
       const start = (p - 1) * ps;
       return { items: all60.slice(start, start + ps), total: all60.length, page: p, page_size: ps };
+    },
+    dispatchInventoryStock: async (payload, idempotencyKey) => {
+      dispatchCalls.push({ payload, idempotencyKey });
+      return { dispatch_group_id: "g-direct", items: [all60[2]], transactions: [] };
     },
   });
 
@@ -4817,11 +4835,18 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     tree = await h.renderAndFlush({ doctor: pharmacist });
     assert.ok(itemCalls.some((c) => c.page === 1 && c.category === "Consumables"), "Category filter must reset page to 1");
 
-    // Show Inactive toggle
-    itemCalls.length = 0;
-    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.type === "checkbox")[0].props.onChange({ target: { checked: true } });
-    tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.ok(itemCalls.some((c) => c.page === 1 && c.include_inactive === true), "Show Inactive must send include_inactive=true");
+    // Top filter bar omits Show Inactive checkbox and Refresh button
+    assert.equal(
+      collectTreeNodes(tree, (n) => n.type === "input" && n.props?.type === "checkbox").length,
+      0,
+      "Top filter bar must not render Show Inactive checkbox"
+    );
+    assert.equal(
+      collectTreeNodes(tree, (n) => n.type === "button" && n.props?.["aria-label"] === "Refresh inventory").length,
+      0,
+      "Top filter bar must not render Refresh inventory button"
+    );
+    assert.ok(itemCalls.every((c) => c.include_inactive === false), "Dispatch tab always queries include_inactive=false");
 
     // Debounced search
     itemCalls.length = 0;
@@ -4833,7 +4858,7 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     tree = await h.renderAndFlush({ doctor: pharmacist });
     assert.ok(itemCalls.some((c) => c.page === 1 && c.search === "Paracetamol"), "Debounced search must reset page to 1 and query search");
 
-    // Select 2 items, Quick Deduct 3rd item (cancel + complete) without mutating queue
+    // Select 2 items, one-click Deduct 1 on 3rd item directly dispatches without opening modal or mutating queue
     h.captured.dispatchTableProps.onToggleSelect(all60[0]);
     h.captured.dispatchTableProps.onToggleSelect(all60[1]);
     tree = await h.renderAndFlush({ doctor: pharmacist });
@@ -4841,22 +4866,12 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
 
     h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
     tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.equal(h.captured.dispatchModalProps.isOpen, true);
-    assert.deepEqual(h.captured.dispatchModalProps.items.map((i) => i.id), ["item-3"]);
-    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
-
-    // Cancel Quick Deduct
-    h.captured.dispatchModalProps.onClose();
-    tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.equal(h.captured.dispatchModalProps.isOpen, false);
-    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
-
-    // Complete Quick Deduct
-    h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
-    tree = await h.renderAndFlush({ doctor: pharmacist });
-    h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-q", items: [all60[2]], transactions: [] });
-    tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"], "Completing Quick Deduct must preserve 2-item selection queue");
+    assert.equal(h.captured.dispatchModalProps.isOpen, false, "One-click Deduct 1 must not open DispatchConfirmModal");
+    assert.equal(dispatchCalls.length, 1);
+    assert.deepEqual(dispatchCalls[0].payload, { items: [{ item_id: "item-3", quantity: 1 }] });
+    assert.ok(typeof dispatchCalls[0].idempotencyKey === "string" && dispatchCalls[0].idempotencyKey.length > 0);
+    assert.ok(h.captured.toastProps?.message?.includes("Deducted 1"), "Expected confirmation toast after Deduct 1");
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"], "One-click Deduct 1 must preserve 2-item selection queue");
 
     // Proceed via DispatchSelectionBar
     h.captured.selectionBarProps.onProceed();
@@ -4983,7 +4998,9 @@ await check("TC-9.6: Tab 3 (History) orchestration and bidirectional post-mutati
     const prevSummary = summaryCalls;
     const prevItems = itemCalls;
     const prevDrawerSig = h.captured.drawerProps.refreshSignal;
-    h.captured.dispatchTableProps.onQuickDeduct(sampleItem);
+    h.captured.dispatchTableProps.onToggleSelect(sampleItem);
+    tree = await h.renderAndFlush({ doctor: owner });
+    h.captured.selectionBarProps.onProceed();
     tree = await h.renderAndFlush({ doctor: owner });
     h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-1", items: [sampleItem], transactions: [] });
     tree = await h.renderAndFlush({ doctor: owner });

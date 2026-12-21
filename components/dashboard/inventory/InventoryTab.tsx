@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Package, RefreshCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Package, Search } from "lucide-react";
 import {
-  canDispatchInventory, getInventoryItem, getInventoryItems, getInventorySummary, isInventoryOwner,
+  canDispatchInventory, dispatchInventoryStock, getInventoryItem, getInventoryItems, getInventorySummary, isInventoryOwner,
   type DoctorMeResponse, type InventoryBatch, type InventoryCategory, type InventoryDispatchResponse,
   type InventoryItem, type InventoryItemDetail, type InventoryReceiveType,
   type InventoryStockMutationResponse, type InventoryStockStatus, type InventorySummaryResponse,
@@ -22,7 +22,7 @@ import InventoryItemDrawer from "./InventoryItemDrawer";
 import InventorySummaryBar from "./InventorySummaryBar";
 import StockAdjustmentModal from "./StockAdjustmentModal";
 import StockIntakeTab from "./StockIntakeTab";
-import { formatQuantity, INVENTORY_CATEGORIES, toNumericQuantity } from "./inventoryConstants";
+import { formatQuantity, generateIdempotencyKey, INVENTORY_CATEGORIES, toNumericQuantity } from "./inventoryConstants";
 import { INVENTORY_WORKSPACE_TABS, type InventoryWorkspaceTabId } from "./inventoryDispatchUtils";
 
 export interface InventoryTabProps {
@@ -96,8 +96,8 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<InventoryCategory | "ALL">("ALL");
   const [stockStatusFilter, setStockStatusFilter] = useState<InventoryStockStatus | "ALL">("ALL");
-  const [showInactive, setShowInactive] = useState<boolean>(false);
   const [selectedItems, setSelectedItems] = useState<InventoryItem[]>([]);
+  const [deductingItemIds, setDeductingItemIds] = useState<string[]>([]);
   const [dispatchModalState, setDispatchModalState] = useState<{ items: InventoryItem[]; fromQueue: boolean } | null>(null);
   const [isAddItemOpen, setIsAddItemOpen] = useState<boolean>(false);
   const [addStockState, setAddStockState] = useState<{ item: InventoryItem | null; defaultType: InventoryReceiveType } | null>(null);
@@ -109,6 +109,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const fetchSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadInventorySilentRef = useRef<() => void>(() => {});
+  const deductingSetRef = useRef<Set<string>>(new Set());
   const selectedItemsRef = useRef<InventoryItem[]>([]);
   selectedItemsRef.current = selectedItems;
   const selectedItemIds = useMemo(() => selectedItems.map((item) => item.id), [selectedItems]);
@@ -144,14 +145,14 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     if (!silent) { setLoading(true); setErrorMsg(null); }
     try {
       const needsAllActive = isOwner || (canDispatch && selectedItemsRef.current.length > 0);
-      const filtersApplied = Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || showInactive || page > 1;
+      const filtersApplied = Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || page > 1;
       const [summaryRes, itemsRes, selectorItems] = await Promise.all([
         getInventorySummary(),
         getInventoryItems({
           search: debouncedSearch || undefined,
           category: categoryFilter === "ALL" ? undefined : categoryFilter,
           stock_status: stockStatusFilter === "ALL" ? undefined : stockStatusFilter,
-          include_inactive: showInactive, page, page_size: DEFAULT_PAGE_SIZE,
+          include_inactive: false, page, page_size: DEFAULT_PAGE_SIZE,
         }),
         needsAllActive && filtersApplied ? fetchAllActiveInventoryItems() : Promise.resolve(null),
       ]);
@@ -189,7 +190,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     } finally {
       if (seq === fetchSeqRef.current) setLoading((prev) => (prev ? false : prev));
     }
-  }, [debouncedSearch, categoryFilter, stockStatusFilter, showInactive, page, isOwner, canDispatch]);
+  }, [debouncedSearch, categoryFilter, stockStatusFilter, page, isOwner, canDispatch]);
 
   useEffect(() => { void loadInventoryData(); }, [loadInventoryData]);
   useEffect(() => { loadInventorySilentRef.current = () => { void loadInventoryData({ silent: true }); }; }, [loadInventoryData]);
@@ -206,11 +207,11 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   }, []);
 
   const hasActiveFilters = useMemo(
-    () => Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || showInactive,
-    [debouncedSearch, categoryFilter, stockStatusFilter, showInactive]
+    () => Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL",
+    [debouncedSearch, categoryFilter, stockStatusFilter]
   );
 
-  const handleClearFilters = () => { setSearchInput(""); setDebouncedSearch(""); setCategoryFilter("ALL"); setStockStatusFilter("ALL"); setShowInactive(false); setPage(1); };
+  const handleClearFilters = () => { setSearchInput(""); setDebouncedSearch(""); setCategoryFilter("ALL"); setStockStatusFilter("ALL"); setPage(1); };
 
   const triggerPostMutationRefresh = useCallback((message: string, affectedItemIds?: readonly string[], refreshHistory = true) => {
     showToast(message, "success");
@@ -228,10 +229,26 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     });
   }, [canDispatch]);
 
-  const handleQuickDeduct = useCallback((item: InventoryItem) => {
-    if (!canDispatch || !item.is_active || toNumericQuantity(item.usable_quantity) <= 0) return;
-    setDispatchModalState({ items: [item], fromQueue: false });
-  }, [canDispatch]);
+  const handleQuickDeduct = useCallback(async (item: InventoryItem) => {
+    if (!canDispatch || !item.is_active || toNumericQuantity(item.usable_quantity) < 1) return;
+    if (deductingSetRef.current.has(item.id)) return;
+    deductingSetRef.current.add(item.id);
+    setDeductingItemIds(Array.from(deductingSetRef.current));
+    try {
+      await dispatchInventoryStock(
+        { items: [{ item_id: item.id, quantity: 1 }] },
+        generateIdempotencyKey()
+      );
+      triggerPostMutationRefresh(`Deducted 1 ${item.unit} of ${item.name}.`, [item.id], true);
+    } catch (err) {
+      logger.error("Failed to quick-deduct 1 inventory unit", err);
+      showToast(err instanceof Error ? err.message : "Failed to deduct stock.", "error");
+      void loadInventoryData({ silent: true });
+    } finally {
+      deductingSetRef.current.delete(item.id);
+      setDeductingItemIds(Array.from(deductingSetRef.current));
+    }
+  }, [canDispatch, loadInventoryData, showToast, triggerPostMutationRefresh]);
 
   const handleDispatchSuccess = useCallback((res: InventoryDispatchResponse) => {
     const count = res.items?.length ?? 0;
@@ -333,21 +350,15 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
                   <option value="LOW_STOCK">Low Stock</option>
                   <option value="OUT_OF_STOCK">Out of Stock</option>
                 </select>
-                <label className="inline-flex items-center gap-2 h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain cursor-pointer select-none">
-                  <input type="checkbox" checked={showInactive} onChange={(e) => { setShowInactive(e.target.checked); setPage(1); }} className="h-4 w-4 rounded border-hospital-borderDark text-brand-600 focus:ring-brand-500" />
-                  <span>Show Inactive</span>
-                </label>
-                <button type="button" onClick={() => void loadInventoryData()} aria-label="Refresh inventory" className="h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer inline-flex items-center justify-center">
-                  <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-brand-600" : ""}`} aria-hidden="true" />
-                </button>
               </div>
             </div>
           </Card>
 
           <DispatchItemsTable
-            items={items} loading={loading} hasActiveFilters={hasActiveFilters} showInactive={showInactive}
-            canDispatch={canDispatch} selectedItemIds={selectedItemIds} onToggleSelect={handleToggleSelect}
-            onQuickDeduct={handleQuickDeduct} onViewItem={(item) => setDrawerItemId(item.id)} onClearFilters={handleClearFilters}
+            items={items} loading={loading} hasActiveFilters={hasActiveFilters}
+            canDispatch={canDispatch} selectedItemIds={selectedItemIds} deductingItemIds={deductingItemIds}
+            onToggleSelect={handleToggleSelect} onQuickDeduct={(item) => { void handleQuickDeduct(item); }}
+            onViewItem={(item) => setDrawerItemId(item.id)} onClearFilters={handleClearFilters}
           />
 
           {totalItems > DEFAULT_PAGE_SIZE && (

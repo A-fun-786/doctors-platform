@@ -3,10 +3,11 @@
 import React from "react";
 import {
   AlertCircle,
+  Loader2,
+  Minus,
   Package,
   SearchX,
   ShieldCheck,
-  Zap,
 } from "lucide-react";
 import type { InventoryItem } from "@/lib/api";
 import { AdaptiveDataView } from "@/components/layout";
@@ -23,9 +24,10 @@ export interface DispatchItemsTableProps {
   items: InventoryItem[];
   loading?: boolean;
   hasActiveFilters: boolean;
-  showInactive: boolean;
+  showInactive?: boolean;
   canDispatch: boolean;
   selectedItemIds: readonly string[];
+  deductingItemIds?: readonly string[];
   onToggleSelect: (item: InventoryItem) => void;
   onQuickDeduct: (item: InventoryItem) => void;
   onViewItem: (item: InventoryItem) => void;
@@ -42,14 +44,17 @@ function buildCategorySubline(item: InventoryItem): string {
     : item.category;
 }
 
-function isDispatchable(item: InventoryItem): boolean {
-  return item.is_active && toNumericQuantity(item.usable_quantity) > 0;
-}
-
-function deriveRowMeta(item: InventoryItem, selectedSet: ReadonlySet<string>) {
-  const dispatchable = isDispatchable(item);
+function deriveRowMeta(
+  item: InventoryItem,
+  selectedSet: ReadonlySet<string>,
+  deductingSet: ReadonlySet<string>
+) {
+  const usableQty = toNumericQuantity(item.usable_quantity);
+  const dispatchable = item.is_active && usableQty > 0;
   return {
     dispatchable,
+    canDeductOne: dispatchable && usableQty >= 1,
+    isDeducting: deductingSet.has(item.id),
     selected: dispatchable && selectedSet.has(item.id),
     subline: buildCategorySubline(item),
     expiredQty: toNumericQuantity(item.expired_quantity),
@@ -62,9 +67,9 @@ export default function DispatchItemsTable({
   items,
   loading = false,
   hasActiveFilters,
-  showInactive,
   canDispatch,
   selectedItemIds,
+  deductingItemIds = [],
   onToggleSelect,
   onQuickDeduct,
   onViewItem,
@@ -88,6 +93,7 @@ export default function DispatchItemsTable({
   }
 
   const selectedSet = new Set(selectedItemIds);
+  const deductingSet = new Set(deductingItemIds);
 
   const emptyState = hasActiveFilters ? (
     <Card className="p-8 text-center bg-hospital-card border-hospital-border">
@@ -98,9 +104,7 @@ export default function DispatchItemsTable({
         No matching inventory items
       </h3>
       <p className="mt-1 text-xs text-hospital-textSubtle max-w-sm mx-auto">
-        {showInactive
-          ? "No active or inactive items matched your search or filters."
-          : "Try clearing your search or filters, or enable Show Inactive to check deactivated items."}
+        Try clearing your search or adjusting your category and stock status filters.
       </p>
       <div className="mt-4 flex justify-center">
         <button
@@ -161,8 +165,8 @@ export default function DispatchItemsTable({
             </thead>
             <tbody className="divide-y divide-hospital-border text-sm">
               {items.map((item) => {
-                const { dispatchable, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
-                  deriveRowMeta(item, selectedSet);
+                const { dispatchable, canDeductOne, isDeducting, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
+                  deriveRowMeta(item, selectedSet, deductingSet);
 
                 return (
                   <tr
@@ -258,28 +262,24 @@ export default function DispatchItemsTable({
                     <td className="py-3.5 px-3 align-top text-right">
                       {canDispatch ? (
                         dispatchable ? (
-                          <div className="flex flex-col items-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onToggleSelect(item)}
-                              aria-pressed={selected}
-                              className={`inline-flex items-center justify-center px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                                selected
-                                  ? "bg-brand-600 text-white hover:bg-brand-700"
-                                  : "border border-hospital-borderDark bg-white text-hospital-textMain hover:bg-hospital-surface"
-                              }`}
-                            >
-                              {selected ? "✓ Selected" : "Select"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onQuickDeduct(item)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 text-[11px] font-semibold hover:bg-brand-100 transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              <Zap className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Quick Deduct</span>
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onQuickDeduct(item)}
+                            disabled={!canDeductOne || isDeducting}
+                            title={
+                              !canDeductOne
+                                ? "Less than 1 unit available — select checkbox on left to enter fractional quantity"
+                                : undefined
+                            }
+                            className="inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 text-xs font-semibold hover:bg-brand-100 hover:border-brand-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {isDeducting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Minus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span>{isDeducting ? "Deducting..." : "Deduct 1"}</span>
+                          </button>
                         ) : (
                           <span className="text-[11px] font-medium text-hospital-textSubtle">
                             {!item.is_active ? "Inactive" : "Out of stock"}
@@ -303,8 +303,8 @@ export default function DispatchItemsTable({
         </div>
       )}
       renderMobileCard={(item) => {
-        const { dispatchable, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
-          deriveRowMeta(item, selectedSet);
+        const { dispatchable, canDeductOne, isDeducting, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
+          deriveRowMeta(item, selectedSet, deductingSet);
 
         return (
           <Card
@@ -398,26 +398,19 @@ export default function DispatchItemsTable({
             </div>
 
             {canDispatch && dispatchable && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onToggleSelect(item)}
-                  aria-pressed={selected}
-                  className={`flex-1 min-w-[110px] inline-flex items-center justify-center px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-brand-600 text-white hover:bg-brand-700"
-                      : "border border-hospital-borderDark bg-white text-hospital-textMain hover:bg-hospital-surface"
-                  }`}
-                >
-                  {selected ? "✓ Selected" : "Select"}
-                </button>
+              <div className="mt-3">
                 <button
                   type="button"
                   onClick={() => onQuickDeduct(item)}
-                  className="flex-1 min-w-[120px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-brand-50 text-brand-700 border border-brand-200 text-xs font-semibold hover:bg-brand-100 transition-colors cursor-pointer"
+                  disabled={!canDeductOne || isDeducting}
+                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-semibold hover:bg-brand-100 hover:border-brand-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
-                  <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Quick Deduct</span>
+                  {isDeducting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Minus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{isDeducting ? "Deducting..." : "Deduct 1"}</span>
                 </button>
               </div>
             )}
