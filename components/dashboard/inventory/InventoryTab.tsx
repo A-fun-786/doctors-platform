@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Package, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Package, Search } from "lucide-react";
 import {
   canDispatchInventory, dispatchInventoryStock, getInventoryItem, getInventoryItems, getInventorySummary, isInventoryOwner,
   type DoctorMeResponse, type InventoryBatch, type InventoryCategory, type InventoryDispatchResponse,
@@ -292,7 +292,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   }, [triggerPostMutationRefresh]);
 
   const totalPages = Math.max(1, Math.ceil(totalItems / DEFAULT_PAGE_SIZE));
-  const controlCls = "h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500";
+  const selectCls = "w-full sm:w-auto h-10 pl-3.5 pr-9 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500";
 
   return (
     <div className="space-y-5">
@@ -340,16 +340,22 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <select aria-label="Filter by category" value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value as InventoryCategory | "ALL"); setPage(1); }} className={controlCls}>
-                  <option value="ALL">All Categories</option>
-                  {INVENTORY_CATEGORIES.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
-                </select>
-                <select aria-label="Filter by stock status" value={stockStatusFilter} onChange={(e) => { setStockStatusFilter(e.target.value as InventoryStockStatus | "ALL"); setPage(1); }} className={controlCls}>
-                  <option value="ALL">All Statuses</option>
-                  <option value="IN_STOCK">In Stock</option>
-                  <option value="LOW_STOCK">Low Stock</option>
-                  <option value="OUT_OF_STOCK">Out of Stock</option>
-                </select>
+                <div className="relative inline-flex items-center w-full sm:w-auto">
+                  <select aria-label="Filter by category" value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value as InventoryCategory | "ALL"); setPage(1); }} className={selectCls}>
+                    <option value="ALL">All Categories</option>
+                    {INVENTORY_CATEGORIES.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-hospital-textSubtle absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                </div>
+                <div className="relative inline-flex items-center w-full sm:w-auto">
+                  <select aria-label="Filter by stock status" value={stockStatusFilter} onChange={(e) => { setStockStatusFilter(e.target.value as InventoryStockStatus | "ALL"); setPage(1); }} className={selectCls}>
+                    <option value="ALL">All Statuses</option>
+                    <option value="IN_STOCK">In Stock</option>
+                    <option value="LOW_STOCK">Low Stock</option>
+                    <option value="OUT_OF_STOCK">Out of Stock</option>
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-hospital-textSubtle absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                </div>
               </div>
             </div>
           </Card>

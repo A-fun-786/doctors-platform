@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import type {
   InventoryItemDetail,
   InventoryTransaction,
@@ -47,21 +47,24 @@ export default function DrawerTransactionsTab({
         <p className="text-xs text-hospital-textSubtle">
           Immutable stock ledger (newest first).
         </p>
-        <select
-          aria-label="Filter transactions by type"
-          value={txTypeFilter}
-          onChange={(e) =>
-            onChangeTypeFilter(e.target.value as InventoryTransactionType | "ALL")
-          }
-          className="h-9 px-3 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
-        >
-          <option value="ALL">All Types</option>
-          {Object.entries(INVENTORY_TRANSACTION_LABELS).map(([typeKey, meta]) => (
-            <option key={typeKey} value={typeKey}>
-              {meta.label}
-            </option>
-          ))}
-        </select>
+        <div className="relative inline-flex items-center">
+          <select
+            aria-label="Filter transactions by type"
+            value={txTypeFilter}
+            onChange={(e) =>
+              onChangeTypeFilter(e.target.value as InventoryTransactionType | "ALL")
+            }
+            className="h-9 pl-3 pr-8 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500"
+          >
+            <option value="ALL">All Types</option>
+            {Object.entries(INVENTORY_TRANSACTION_LABELS).map(([typeKey, meta]) => (
+              <option key={typeKey} value={typeKey}>
+                {meta.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-hospital-textSubtle absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+        </div>
       </div>
 
       {txLoading ? (

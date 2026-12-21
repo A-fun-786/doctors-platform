@@ -920,6 +920,8 @@ await check("InventoryTab orchestrator renders 3-tab workspace, paginates >100 a
   assert.ok(!html.includes("Add Stock"));
   assert.equal(html.includes("Show Inactive"), false);
   assert.equal(html.includes("Refresh inventory"), false);
+  assert.ok(html.includes("appearance-none"));
+  assert.ok(html.includes("pl-3.5 pr-9"));
   assert.ok(html.includes("Total Inventory Items"));
 
   // Verify stockSelectorItems paginates beyond 100 active items (P5-LOW-2 & P4-MED-3)
@@ -3909,6 +3911,8 @@ await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/
     tree = h1.renderTree(props);
 
     const actorHtml = renderToStaticMarkup(tree);
+    assert.ok(actorHtml.includes("appearance-none"));
+    assert.ok(actorHtml.includes("pl-3.5 pr-9"));
     assert.ok(actorHtml.includes("Dr. Meera (Clinic Admin)"));
     assert.ok(actorHtml.includes("Asha (Pharmacist)"));
     assert.ok(actorHtml.includes("Ravi (Receptionist)"));

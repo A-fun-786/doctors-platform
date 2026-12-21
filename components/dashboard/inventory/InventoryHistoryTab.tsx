@@ -17,7 +17,8 @@ import {
 } from "./inventoryDispatchUtils";
 
 const HISTORY_PAGE_SIZE = 25;
-const FIELD_CLS = "w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500";
+const DATE_CLS = "w-full sm:w-auto h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500";
+const SELECT_CLS = "w-full sm:w-auto h-10 pl-3.5 pr-9 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500";
 
 export type HistoryViewMode = "linear" | "grouped";
 
@@ -247,9 +248,9 @@ export default function InventoryHistoryTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="relative">
-            <Search className="w-4 h-4 text-hospital-textSubtle absolute left-3 top-3 pointer-events-none" aria-hidden="true" />
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-hospital-textSubtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
             <input
               id="history-search"
               type="text"
@@ -257,15 +258,20 @@ export default function InventoryHistoryTab({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search item, batch, Rx #, note..."
-              className="w-full h-10 pl-9 pr-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
           </div>
-          <input id="history-date-from" type="date" aria-label="From date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className={FIELD_CLS} />
-          <input id="history-date-to" type="date" aria-label="To date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} className={FIELD_CLS} />
-          <select id="history-actor-filter" aria-label="Filter by staff actor" value={actorId} onChange={(e) => { setActorId(e.target.value); setPage(1); }} className={FIELD_CLS}>
-            <option value="">All Staff Actors</option>
-            {actorOptions.map((actor) => <option key={actor.id} value={actor.id}>{actor.label}</option>)}
-          </select>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input id="history-date-from" type="date" aria-label="From date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} className={DATE_CLS} />
+            <input id="history-date-to" type="date" aria-label="To date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} className={DATE_CLS} />
+            <div className="relative inline-flex items-center w-full sm:w-auto">
+              <select id="history-actor-filter" aria-label="Filter by staff actor" value={actorId} onChange={(e) => { setActorId(e.target.value); setPage(1); }} className={SELECT_CLS}>
+                <option value="">All Staff Actors</option>
+                {actorOptions.map((actor) => <option key={actor.id} value={actor.id}>{actor.label}</option>)}
+              </select>
+              <ChevronDown className="w-4 h-4 text-hospital-textSubtle absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+            </div>
+          </div>
         </div>
 
         {hasActiveFilters && (
