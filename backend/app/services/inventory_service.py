@@ -1446,6 +1446,13 @@ def _serialize_audit_diff_value(value: Any) -> Any:
     return value
 
 
+def _format_clean_decimal(val: Decimal) -> str:
+    if val == Decimal("0"):
+        return "0"
+    normalized = format(val.normalize(), "f")
+    return normalized if normalized != "-0" else "0"
+
+
 def update_batch_metadata(
     db: Session,
     current_doctor: Doctor,
@@ -1454,22 +1461,30 @@ def update_batch_metadata(
     request: Optional[Request] = None,
     now: Optional[datetime] = None,
 ) -> InventoryBatchMutationResponse:
-    """Update editable metadata on an inventory batch without mutating stock quantities."""
+    """Update editable intake details on an inventory batch with auditable quantity corrections."""
     if not payload.model_fields_set:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one batch metadata field must be provided.",
         )
-    if "purchase_price_paise" in payload.model_fields_set and payload.purchase_price_paise is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="purchase_price_paise cannot be null.",
-        )
+    for non_null_field in ("purchase_price_paise", "initial_quantity", "received_date"):
+        if (
+            non_null_field in payload.model_fields_set
+            and getattr(payload, non_null_field) is None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"{non_null_field} cannot be null.",
+            )
 
     tenant_id = _resolve_tenant_id(db, current_doctor)
-    actor_type, actor_id, _, _ = _resolve_actor(current_doctor)
+    actor_type, actor_id, actor_name, actor_role = _resolve_actor(current_doctor)
+    clinic_tz = clinic_time.get_clinic_timezone()
     clinic_now = clinic_time.get_clinic_now(now)
+    if clinic_now.tzinfo is None:
+        clinic_now = clinic_now.replace(tzinfo=clinic_tz)
     clinic_today = clinic_now.date()
+    utc_now = _utc_now(now) if now is not None else clinic_now.astimezone(timezone.utc)
 
     try:
         lock_doctor_for_scheduling(db, current_doctor.id)
@@ -1532,6 +1547,79 @@ def update_batch_metadata(
                     "after": _serialize_audit_diff_value(new_val),
                 }
             setattr(batch, field_name, new_val)
+
+        if (
+            "received_date" in payload.model_fields_set
+            and payload.received_date is not None
+        ):
+            prev_received = batch.received_at
+            if prev_received.tzinfo is None:
+                prev_received = prev_received.replace(tzinfo=timezone.utc)
+            old_received_date = prev_received.astimezone(clinic_tz).date()
+            if payload.received_date != old_received_date:
+                batch.received_at = datetime.combine(
+                    payload.received_date,
+                    datetime_time(12, 0),
+                    tzinfo=clinic_tz,
+                ).astimezone(timezone.utc)
+                changes["received_date"] = {
+                    "before": old_received_date.isoformat(),
+                    "after": payload.received_date.isoformat(),
+                }
+
+        if (
+            "initial_quantity" in payload.model_fields_set
+            and payload.initial_quantity is not None
+        ):
+            old_initial = Decimal(str(batch.initial_quantity)).quantize(Decimal("0.001"))
+            new_initial = payload.initial_quantity.quantize(Decimal("0.001"))
+            qty_diff = (new_initial - old_initial).quantize(Decimal("0.001"))
+            if qty_diff != Decimal("0.000"):
+                old_remaining = Decimal(str(batch.remaining_quantity)).quantize(
+                    Decimal("0.001")
+                )
+                new_remaining = (old_remaining + qty_diff).quantize(Decimal("0.001"))
+                if new_remaining < Decimal("0.000"):
+                    used_qty = (old_initial - old_remaining).quantize(Decimal("0.001"))
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Cannot reduce received quantity below already used stock "
+                            f"({_format_clean_decimal(used_qty)} {item.unit} already used)."
+                        ),
+                    )
+                batch.initial_quantity = new_initial
+                batch.remaining_quantity = new_remaining
+                changes["initial_quantity"] = {
+                    "before": str(old_initial),
+                    "after": str(new_initial),
+                }
+                changes["remaining_quantity"] = {
+                    "before": str(old_remaining),
+                    "after": str(new_remaining),
+                }
+
+                tx_kwargs: dict[str, Any] = {
+                    "doctor_id": current_doctor.id,
+                    "tenant_id": tenant_id,
+                    "item_id": item.id,
+                    "batch_id": batch.id,
+                    "transaction_type": "STOCK_ADJUSTMENT",
+                    "quantity_delta": qty_diff,
+                    "balance_after_batch": new_remaining,
+                    "unit_price_paise": batch.purchase_price_paise,
+                    "reason": (
+                        f"Corrected stock intake quantity "
+                        f"({_format_clean_decimal(old_initial)} -> {_format_clean_decimal(new_initial)} {item.unit})"
+                    ),
+                    "reference_number": batch.invoice_number,
+                    "performed_by_type": actor_type,
+                    "performed_by_id": actor_id,
+                    "performed_by_name": actor_name,
+                    "performed_by_role": actor_role,
+                    "created_at": utc_now,
+                }
+                db.add(InventoryTransaction(**tx_kwargs))
 
         record_audit_event(
             db,

@@ -1,15 +1,17 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Link2, Loader2, RotateCcw, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Link2, Loader2, Pencil, RotateCcw, Search } from "lucide-react";
 import {
-  getInventoryTransactions, listStaff, type DoctorMeResponse, type InventoryTransaction,
+  getInventoryItem, getInventoryTransactions, isInventoryOwner, listStaff,
+  type DoctorMeResponse, type InventoryBatch, type InventoryItemDetail, type InventoryTransaction,
   type InventoryTransactionDirectionFilter, type InventoryTransactionReversalStatus, type StaffMember,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
 import StatusBanner from "@/components/ui/StatusBanner";
+import EditBatchModal from "./EditBatchModal";
 import ReverseDeductionModal from "./ReverseDeductionModal";
 import { formatDisplayDateTime, formatQuantity, INVENTORY_TRANSACTION_LABELS, toNumericQuantity } from "./inventoryConstants";
 import {
@@ -41,6 +43,7 @@ function renderReversalStatusBadge(
 export default function InventoryHistoryTab({
   doctor, canDispatch, refreshSignal = 0, onTransactionsUpdated,
 }: InventoryHistoryTabProps) {
+  const isOwner = isInventoryOwner(doctor);
   const [viewMode, setViewMode] = useState<HistoryViewMode>("linear");
   const [direction, setDirection] = useState<InventoryTransactionDirectionFilter>("all");
   const [searchInput, setSearchInput] = useState("");
@@ -58,6 +61,8 @@ export default function InventoryHistoryTab({
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [reversingTx, setReversingTx] = useState<InventoryTransaction | null>(null);
+  const [loadingEditTxId, setLoadingEditTxId] = useState<string | null>(null);
+  const [editingIntake, setEditingIntake] = useState<{ item: InventoryItemDetail; batch: InventoryBatch } | null>(null);
   const fetchSeqRef = useRef(0);
 
   useEffect(() => {
@@ -131,6 +136,26 @@ export default function InventoryHistoryTab({
     setDirection("all"); setSearchInput(""); setDebouncedSearch(""); setDateFrom(""); setDateTo(""); setActorId(""); setPage(1);
   };
 
+  const handleOpenEditIntake = async (tx: InventoryTransaction) => {
+    if (!isOwner || loadingEditTxId) return;
+    setLoadingEditTxId(tx.id);
+    setErrorMsg(null);
+    try {
+      const detail = await getInventoryItem(tx.item_id);
+      const batch = detail.batches.find((b) => b.id === tx.batch_id) ?? null;
+      if (!batch) {
+        setErrorMsg("Batch details could not be found for this stock receipt.");
+        return;
+      }
+      setEditingIntake({ item: detail, batch });
+    } catch (err) {
+      logger.error("Failed to load batch details for stock intake edit", err);
+      setErrorMsg(err instanceof Error ? err.message : "Failed to load batch details.");
+    } finally {
+      setLoadingEditTxId(null);
+    }
+  };
+
   const renderTransactionRow = (tx: InventoryTransaction, nested = false) => {
     const txMeta = INVENTORY_TRANSACTION_LABELS[tx.transaction_type];
     const isPositive = toNumericQuantity(tx.quantity_delta) > 0;
@@ -138,6 +163,8 @@ export default function InventoryHistoryTab({
     const reversedQty = toNumericQuantity(tx.reversed_quantity ?? 0);
     const netAbs = getNetDispatchedAbs(tx);
     const canReverseRow = canDispatch && tx.transaction_type === "STOCK_DISPATCHED" && tx.reversal_status !== "REVERSED";
+    const canEditIntakeRow = isOwner && (tx.transaction_type === "STOCK_RECEIVED" || tx.transaction_type === "OPENING_STOCK");
+    const actionBtnCls = "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-hospital-border bg-hospital-surface/80 text-[11px] font-semibold text-hospital-textMain hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50 transition-colors cursor-pointer";
     const childReversals = tx.child_reversal_ids ?? [];
     const hasLinkage =
       (tx.transaction_type === "STOCK_DISPATCHED" && childReversals.length > 0) ||
@@ -168,13 +195,19 @@ export default function InventoryHistoryTab({
               )}
             </div>
             {canReverseRow && (
-              <button
-                type="button"
-                onClick={() => setReversingTx(tx)}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                <span>Edit / Reverse</span>
+              <button type="button" onClick={() => setReversingTx(tx)} className={actionBtnCls}>
+                <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Reverse</span>
+              </button>
+            )}
+            {canEditIntakeRow && (
+              <button type="button" disabled={loadingEditTxId === tx.id} onClick={() => { void handleOpenEditIntake(tx); }} className={actionBtnCls}>
+                {loadingEditTxId === tx.id ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>Edit</span>
               </button>
             )}
           </div>
@@ -368,6 +401,16 @@ export default function InventoryHistoryTab({
         transaction={reversingTx}
         onSuccess={() => { setReloadTick((t) => t + 1); onTransactionsUpdated?.(); }}
       />
+
+      {isOwner && editingIntake && (
+        <EditBatchModal
+          isOpen={Boolean(editingIntake)}
+          onClose={() => setEditingIntake(null)}
+          item={editingIntake.item}
+          batch={editingIntake.batch}
+          onSuccess={() => { setEditingIntake(null); setReloadTick((t) => t + 1); onTransactionsUpdated?.(); }}
+        />
+      )}
     </div>
   );
 }

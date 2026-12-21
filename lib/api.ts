@@ -2563,6 +2563,8 @@ export interface InventoryBatchUpdatePayload {
   purchase_price_paise?: number;
   supplier?: string | null;
   invoice_number?: string | null;
+  initial_quantity?: string | number;
+  received_date?: string;
 }
 
 export interface InventoryBatchMutationResponse {

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Loader2, Pencil } from "lucide-react";
 import type {
   InventoryItemDetail,
   InventoryTransaction,
@@ -18,6 +18,7 @@ import { getNetDispatchedAbs, getReversalStatusBadgeProps } from "./inventoryDis
 
 export interface DrawerTransactionsTabProps {
   detail: InventoryItemDetail;
+  isOwner?: boolean;
   transactions: InventoryTransaction[];
   txLoading: boolean;
   txTypeFilter: InventoryTransactionType | "ALL";
@@ -26,10 +27,12 @@ export interface DrawerTransactionsTabProps {
   total: number;
   onChangeTypeFilter: (value: InventoryTransactionType | "ALL") => void;
   onPageChange: (nextPage: number) => void;
+  onEditBatchById?: (batchId: string) => void;
 }
 
 export default function DrawerTransactionsTab({
   detail,
+  isOwner = false,
   transactions,
   txLoading,
   txTypeFilter,
@@ -38,6 +41,7 @@ export default function DrawerTransactionsTab({
   total,
   onChangeTypeFilter,
   onPageChange,
+  onEditBatchById,
 }: DrawerTransactionsTabProps) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -92,6 +96,11 @@ export default function DrawerTransactionsTab({
                 tx.transaction_type === "STOCK_DISPATCHED"
                   ? getReversalStatusBadgeProps(tx.reversal_status, getNetDispatchedAbs(tx))
                   : null;
+              const canEditIntake =
+                isOwner &&
+                Boolean(onEditBatchById) &&
+                (tx.transaction_type === "STOCK_RECEIVED" ||
+                  tx.transaction_type === "OPENING_STOCK");
               return (
                 <div
                   key={tx.id}
@@ -111,14 +120,26 @@ export default function DrawerTransactionsTab({
                         {tx.batch_number || "Batch"}
                       </span>
                     </div>
-                    <span
-                      className={`text-sm font-bold tabular-nums ${
-                        isPositive ? "text-brand-700" : "text-rose-700"
-                      }`}
-                    >
-                      {isPositive ? "+" : ""}
-                      {formatQuantity(tx.quantity_delta)} {detail.unit}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-sm font-bold tabular-nums ${
+                          isPositive ? "text-brand-700" : "text-rose-700"
+                        }`}
+                      >
+                        {isPositive ? "+" : ""}
+                        {formatQuantity(tx.quantity_delta)} {detail.unit}
+                      </span>
+                      {canEditIntake && (
+                        <button
+                          type="button"
+                          onClick={() => onEditBatchById?.(tx.batch_id)}
+                          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border border-hospital-border bg-hospital-surface/80 text-[11px] font-semibold text-hospital-textMain hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {tx.reason && (

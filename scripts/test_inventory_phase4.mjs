@@ -3157,6 +3157,38 @@ await check("TC-7.6: EditBatchModal pre-populates INR cost, enforces expiry-cont
     assert.equal(forbidden in updateCalls[0].payload, false);
   }
   assert.ok(successPayload);
+
+  // (c) Editing Quantity Received and Received Date enforces already-used floor and sends initial_quantity + received_date when changed
+  const partiallyUsedBatch = {
+    ...batch,
+    id: "batch-3",
+    initial_quantity: "20",
+    remaining_quantity: "14",
+    received_at: "2026-05-01T06:30:00Z",
+  };
+  const qtyEditProps = {
+    isOpen: true,
+    onClose: () => {},
+    item: { ...sampleItem, is_expiry_controlled: false },
+    batch: partiallyUsedBatch,
+    onSuccess: () => {},
+  };
+  tree = renderTree(qtyEditProps);
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-qty")[0].props.onChange({ target: { value: "4" } });
+  tree = renderTree(qtyEditProps);
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  tree = renderTree(qtyEditProps);
+  assert.equal(updateCalls.length, 1, "Must block reducing received qty below 6 used units");
+  assert.ok(renderToStaticMarkup(tree).includes("already used"));
+
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-qty")[0].props.onChange({ target: { value: "12" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-received-date")[0].props.onChange({ target: { value: "2026-04-28" } });
+  tree = renderTree(qtyEditProps);
+  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
+  assert.equal(updateCalls.length, 2);
+  assert.equal(updateCalls[1].batchId, "batch-3");
+  assert.equal(updateCalls[1].payload.initial_quantity, 12);
+  assert.equal(updateCalls[1].payload.received_date, "2026-04-28");
 });
 
 await check("TC-7.7: EditBatchModal guards double-submit and preserves edited inputs on 422/403 API error", async () => {
@@ -3628,15 +3660,73 @@ await check("TC-8.2: InventoryHistoryTab renders Linear view, reversal badges, c
     assert.ok(html.includes("+20 Strip"));
     assert.ok(html.includes("-3 Tube"));
 
+    assert.equal(html.includes("Edit / Reverse"), false, "Legacy 'Edit / Reverse' label must be replaced by clean 'Reverse'");
     const reverseBtns = collectTreeNodes(
       tree,
-      (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+      (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
     );
     if (canDispatch) {
-      assert.equal(reverseBtns.length, 2, "Only ACTIVE and PARTIALLY_REVERSED rows show Edit / Reverse");
+      assert.equal(reverseBtns.length, 2, "Only ACTIVE and PARTIALLY_REVERSED rows show Reverse");
     } else {
-      assert.equal(reverseBtns.length, 0, "canDispatch=false must omit all Edit / Reverse buttons");
+      assert.equal(reverseBtns.length, 0, "canDispatch=false must omit all Reverse buttons");
     }
+    const editBtnsNonOwner = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).trim() === "Edit"
+    );
+    assert.equal(editBtnsNonOwner.length, 0, "Non-owner viewers must not see Edit button on STOCK_RECEIVED rows");
+  }
+
+  // Owner sees clean Edit button on STOCK_RECEIVED / OPENING_STOCK rows and opens EditBatchModal
+  {
+    let fetchedItemId = null;
+    const ownerDoc = {
+      id: "doc-1",
+      full_name: "Dr. Owner",
+      onboarding_completed: true,
+      auth_provider: "email",
+      user_type: "doctor",
+      scope: "tenant",
+    };
+    const { renderTree } = createStatefulComponentHarness(
+      "components/dashboard/inventory/InventoryHistoryTab.tsx",
+      {
+        getInventoryTransactions: async () => ({
+          items: sampleLedger,
+          total: sampleLedger.length,
+          page: 1,
+          page_size: 25,
+        }),
+        getInventoryItem: async (id) => {
+          fetchedItemId = id;
+          return {
+            ...sampleItem,
+            id,
+            batches: [{ ...sampleBatches[0], id: "b-1", batch_number: "B-1", initial_quantity: "20", remaining_quantity: "20" }],
+          };
+        },
+        listStaff: async () => [],
+      }
+    );
+    const ownerProps = { doctor: ownerDoc, canDispatch: true };
+    let tree = renderTree(ownerProps);
+    await flushMicrotasks();
+    tree = renderTree(ownerProps);
+
+    const editBtnsOwner = collectTreeNodes(
+      tree,
+      (n) => n.type === "button" && extractTreeText(n).trim() === "Edit"
+    );
+    assert.equal(editBtnsOwner.length, 1, "Owner must see Edit button on STOCK_RECEIVED row");
+    await editBtnsOwner[0].props.onClick();
+    await flushMicrotasks();
+    tree = renderTree(ownerProps);
+    assert.equal(fetchedItemId, "item-1");
+    const editModalNode = collectTreeNodes(
+      tree,
+      (n) => typeof n.type === "function" && n.props?.batch?.id === "b-1" && n.props?.isOpen
+    )[0];
+    assert.ok(editModalNode, "Clicking Edit on STOCK_RECEIVED row must open EditBatchModal for batch b-1");
   }
 });
 
@@ -3797,11 +3887,11 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   assert.ok(expandedHtml.includes("Batch: B-2"));
   const reverseBtns = collectTreeNodes(
     tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+    (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
   );
   assert.equal(reverseBtns.length, 2);
 
-  // P8-LOW-2: expand REVERSED group grp-2 -> B-3 visible, zero extra Edit / Reverse buttons
+  // P8-LOW-2: expand REVERSED group grp-2 -> B-3 visible, zero extra Reverse buttons
   const groupCardsAfterG1 = collectTreeNodes(
     tree,
     (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean"
@@ -3811,11 +3901,11 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   const expandedWithReversedHtml = renderToStaticMarkup(tree);
   assert.ok(expandedWithReversedHtml.includes("Batch: B-3"));
   assert.equal(
-    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
+    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse").length,
     2
   );
 
-  // P8-LOW-2: canDispatch={false} hides Edit / Reverse inside expanded grouped rows
+  // P8-LOW-2: canDispatch={false} hides Reverse inside expanded grouped rows
   const readOnlyHarness = createStatefulComponentHarness(
     "components/dashboard/inventory/InventoryHistoryTab.tsx",
     {
@@ -3839,7 +3929,7 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   assert.ok(roExpandedHtml.includes("Batch: B-1"));
   assert.ok(roExpandedHtml.includes("Batch: B-2"));
   assert.equal(
-    collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
+    collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse").length,
     0
   );
 
@@ -4206,10 +4296,10 @@ await check("TC-8.6: ReverseDeductionModal submits Idempotency-Key, guards doubl
   await flushMicrotasks();
   histTree = historyHarness.renderTree(histProps);
 
-  // Open ReverseDeductionModal via Edit / Reverse button
+  // Open ReverseDeductionModal via Reverse button
   collectTreeNodes(
     histTree,
-    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
+    (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
   )[0].props.onClick();
   histTree = historyHarness.renderTree(histProps);
 

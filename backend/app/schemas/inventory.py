@@ -493,6 +493,15 @@ class InventoryBatchUpdateRequest(BaseModel):
     purchase_price_paise: Optional[int] = Field(None, ge=0, le=MAX_PAISE_INT)
     supplier: Optional[str] = Field(None, max_length=200)
     invoice_number: Optional[str] = Field(None, max_length=100)
+    initial_quantity: Optional[Decimal] = Field(None, gt=Decimal("0"))
+    received_date: Optional[date] = None
+
+    @field_validator("initial_quantity")
+    @classmethod
+    def check_initial_quantity(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        if v is None:
+            return None
+        return _validate_decimal_12_3(v, "initial_quantity")
 
     @field_validator("batch_number", "supplier", "invoice_number", mode="before")
     @classmethod
@@ -505,6 +514,10 @@ class InventoryBatchUpdateRequest(BaseModel):
             raise ValueError("At least one batch metadata field must be provided.")
         if "purchase_price_paise" in self.model_fields_set and self.purchase_price_paise is None:
             raise ValueError("purchase_price_paise cannot be null.")
+        if "initial_quantity" in self.model_fields_set and self.initial_quantity is None:
+            raise ValueError("initial_quantity cannot be null.")
+        if "received_date" in self.model_fields_set and self.received_date is None:
+            raise ValueError("received_date cannot be null.")
         return self
 
 

@@ -727,12 +727,16 @@ def test_inventory_batch_update_and_receive_date_schemas():
         purchase_price_paise=1250,
         supplier="  MedCorp  ",
         invoice_number="  INV-9  ",
+        initial_quantity=Decimal("12.5"),
+        received_date=date(2026, 5, 2),
     )
     assert patch_req.batch_number == "B-200"
     assert patch_req.expiry_date == date(2027, 1, 15)
     assert patch_req.purchase_price_paise == 1250
     assert patch_req.supplier == "MedCorp"
     assert patch_req.invoice_number == "INV-9"
+    assert patch_req.initial_quantity == Decimal("12.5")
+    assert patch_req.received_date == date(2026, 5, 2)
 
     clear_req = InventoryBatchUpdateRequest(
         batch_number=None,
@@ -748,7 +752,10 @@ def test_inventory_batch_update_and_receive_date_schemas():
         {"purchase_price_paise": None},
         {"purchase_price_paise": -1},
         {"purchase_price_paise": MAX_PAISE_INT + 1},
-        {"initial_quantity": "10"},
+        {"initial_quantity": None},
+        {"initial_quantity": "0"},
+        {"initial_quantity": "-5"},
+        {"received_date": None},
         {"remaining_quantity": "10"},
         {"item_id": str(item_id)},
         {"doctor_id": str(uuid.uuid4())},
@@ -1234,7 +1241,10 @@ def test_patch_batch_rejects_invalid_payloads_and_unknown_batch(client, db_sessi
     for bad_body in (
         {},
         {"remaining_quantity": "99"},
-        {"initial_quantity": "99"},
+        {"initial_quantity": "0"},
+        {"initial_quantity": "-5"},
+        {"initial_quantity": None},
+        {"received_date": None},
         {"purchase_price_paise": None},
         {"purchase_price_paise": -5},
     ):
@@ -1267,3 +1277,108 @@ def test_patch_batch_rejects_invalid_payloads_and_unknown_batch(client, db_sessi
         .count()
         == 0
     )
+
+
+def test_patch_batch_edits_initial_quantity_and_received_date_with_audit_and_guard(
+    client, db_session
+):
+    """Owner can correct received quantity and received_date on a stock-added batch with immutable ledger audit and consumed-stock guard."""
+    _doctor, tenant, headers = _setup_owner(
+        db_session, email="batch.qty.edit@example.com", slug="batch-qty-edit-clinic"
+    )
+    today = clinic_time.get_clinic_now().date()
+    exp_date = (today + timedelta(days=120)).isoformat()
+
+    item = client.post(
+        "/api/v1/inventory/items",
+        json={
+            "name": "Metformin 500mg",
+            "category": "Medicines",
+            "unit": "Strip",
+            "is_expiry_controlled": True,
+        },
+        headers=headers,
+    ).json()
+
+    recv = client.post(
+        "/api/v1/inventory/stock/receive",
+        json={
+            "item_id": item["id"],
+            "transaction_type": "STOCK_RECEIVED",
+            "quantity": "20",
+            "purchase_price_paise": 2500,
+            "expiry_date": exp_date,
+            "received_date": (today - timedelta(days=1)).isoformat(),
+            "batch_number": "MET-1",
+            "supplier": "PharmaCo",
+            "invoice_number": "INV-500",
+        },
+        headers=headers,
+    )
+    assert recv.status_code == 201
+    batch_id = recv.json()["batch"]["id"]
+
+    # Dispatch 6 units -> remaining becomes 14 (used = 6)
+    disp = client.post(
+        "/api/v1/inventory/dispatch",
+        json={"items": [{"item_id": item["id"], "quantity": "6"}]},
+        headers=headers,
+    )
+    assert disp.status_code == 201
+
+    # (a) Reject reducing initial_quantity below already-used 6 units -> 409 Conflict
+    r_too_low = client.patch(
+        f"/api/v1/inventory/batches/{batch_id}",
+        json={"initial_quantity": "4"},
+        headers=headers,
+    )
+    assert r_too_low.status_code == 409
+    assert "6 Strip already used" in r_too_low.json()["detail"]
+
+    # (b) Correct initial_quantity from 20 -> 10 (remaining 14 -> 4) and update received_date
+    new_recv_date = (today - timedelta(days=3)).isoformat()
+    r_fix = client.patch(
+        f"/api/v1/inventory/batches/{batch_id}",
+        json={
+            "initial_quantity": "10",
+            "received_date": new_recv_date,
+            "purchase_price_paise": 2200,
+        },
+        headers=headers,
+    )
+    assert r_fix.status_code == 200, r_fix.text
+    fixed = r_fix.json()
+    assert fixed["batch"]["initial_quantity"] == "10.000"
+    assert fixed["batch"]["remaining_quantity"] == "4.000"
+    assert fixed["batch"]["purchase_price_paise"] == 2200
+    assert fixed["item"]["usable_quantity"] == "4.000"
+
+    # Ledger has STOCK_RECEIVED (+20), STOCK_DISPATCHED (-6), and STOCK_ADJUSTMENT (-10)
+    tx_list = client.get(
+        f"/api/v1/inventory/items/{item['id']}/transactions",
+        headers=headers,
+    ).json()["items"]
+    assert len(tx_list) == 3
+    latest_tx = tx_list[0]
+    assert latest_tx["transaction_type"] == "STOCK_ADJUSTMENT"
+    assert latest_tx["quantity_delta"] == "-10.000"
+    assert latest_tx["balance_after_batch"] == "4.000"
+    assert "20 -> 10 Strip" in latest_tx["reason"]
+
+    audit = (
+        db_session.query(AuditEvent)
+        .filter(
+            AuditEvent.tenant_id == tenant.id,
+            AuditEvent.action == "INVENTORY_BATCH_UPDATED",
+        )
+        .one()
+    )
+    assert audit.metadata_json["changes"]["initial_quantity"] == {
+        "before": "20.000",
+        "after": "10.000",
+    }
+    assert audit.metadata_json["changes"]["remaining_quantity"] == {
+        "before": "14.000",
+        "after": "4.000",
+    }
+    assert audit.metadata_json["changes"]["received_date"]["after"] == new_recv_date

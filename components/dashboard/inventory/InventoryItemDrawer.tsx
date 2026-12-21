@@ -244,6 +244,7 @@ export default function InventoryItemDrawer({
     setDetail(nextDetail);
     syncEditForm(nextDetail);
     setSuccessMsg("Batch details updated.");
+    void loadTransactions();
     onItemUpdated(nextDetail);
   };
 
@@ -389,10 +390,14 @@ export default function InventoryItemDrawer({
               )}
               {activeTab === "transactions" && (
                 <DrawerTransactionsTab
-                  detail={detail} transactions={transactions} txLoading={txLoading}
+                  detail={detail} isOwner={isOwner} transactions={transactions} txLoading={txLoading}
                   txTypeFilter={txTypeFilter} page={txPage} pageSize={TX_PAGE_SIZE} total={txTotal}
                   onChangeTypeFilter={(value) => { setTxTypeFilter(value); setTxPage(1); }}
                   onPageChange={setTxPage}
+                  onEditBatchById={(bId) => {
+                    const b = detail.batches.find((x) => x.id === bId);
+                    if (isOwner && b) setEditingBatch({ item: detail, batch: b });
+                  }}
                 />
               )}
               {activeTab === "overview" && (

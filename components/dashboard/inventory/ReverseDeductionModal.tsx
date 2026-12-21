@@ -248,7 +248,7 @@ export default function ReverseDeductionModal({
     <AdaptiveModal
       isOpen={isOpen}
       onClose={onClose}
-      title="Edit / Reverse Deduction"
+      title="Reverse Deduction"
       description={`Return dispatched ${itemName} stock back to ${batchLabel}.`}
       size="md"
     >
