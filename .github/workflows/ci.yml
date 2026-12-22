@@ -204,7 +204,7 @@ jobs:
 
   staging-deploy:
     name: Staging Deploy & Verification
-    needs: [backend-checks, frontend-checks]
+    needs: [backend-checks, frontend-checks, docker-build-push]
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     uses: ./.github/workflows/staging-deploy.yml
     secrets: inherit
