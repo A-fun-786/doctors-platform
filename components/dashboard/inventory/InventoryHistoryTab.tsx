@@ -50,7 +50,7 @@ function getMovementBadge(type: InventoryTransactionType): { label: string; clas
 
 function toShortDate(iso: string): string {
   if (!iso) return "—";
-  if (/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
@@ -152,7 +152,6 @@ export default function InventoryHistoryTab({
         id: "view-mode",
         title: "View Mode",
         value: viewMode,
-        useAriaPressed: true,
         onChange: (val) => setViewMode(val as HistoryViewMode),
         options: [
           { value: "linear", label: "Linear" },
@@ -163,7 +162,6 @@ export default function InventoryHistoryTab({
         id: "movement",
         title: "Movement Type",
         value: direction,
-        useAriaPressed: true,
         onChange: (val) => {
           setDirection(val as InventoryTransactionDirectionFilter);
           setPage(1);

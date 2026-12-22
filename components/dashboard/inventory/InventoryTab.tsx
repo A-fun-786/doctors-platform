@@ -36,6 +36,7 @@ export interface InventoryTabProps {
 const DEFAULT_PAGE_SIZE = 50;
 const SELECTOR_PAGE_SIZE = 100;
 const POLL_INTERVAL_MS = 10_000;
+const EMPTY_SELECTION: { items: InventoryItem[]; quantities: Record<string, number> } = { items: [], quantities: {} };
 
 async function fetchAllActiveInventoryItems(): Promise<InventoryItem[]> {
   const firstPage = await getInventoryItems({ include_inactive: false, page: 1, page_size: SELECTOR_PAGE_SIZE });
@@ -67,6 +68,7 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
   const isControlled = activeSubTab !== undefined;
   const activeTab: InventoryWorkspaceTabId = isControlled ? activeSubTab : internalTab;
   const setActiveTab = useCallback((nextTab: InventoryWorkspaceTabId) => {
+    if (nextTab !== "dispatch") setShowDispatchDetails(false);
     if (!isControlled) setInternalTab(nextTab);
     onSubTabChange?.(nextTab);
   }, [isControlled, onSubTabChange]);
@@ -87,8 +89,8 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
   const [stockStatusFilter, setStockStatusFilter] = useState<InventoryStockStatus | "ALL">("ALL");
   const [showInactive, setShowInactive] = useState<boolean>(false);
 
-  const [selectedItems, setSelectedItems] = useState<InventoryItem[]>([]);
-  const [selectedQuantities, setSelectedQuantities] = useState<Record<string, number>>({});
+  const [selection, setSelection] = useState(EMPTY_SELECTION);
+  const { items: selectedItems, quantities: selectedQuantities } = selection;
   const [showDispatchDetails, setShowDispatchDetails] = useState<boolean>(false);
   const [dispatchModalState, setDispatchModalState] = useState<{ items: InventoryItem[]; fromQueue: boolean } | null>(null);
   const [isAddItemOpen, setIsAddItemOpen] = useState<boolean>(false);
@@ -113,13 +115,16 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
 
   useEffect(() => () => { if (toastTimerRef.current !== null) globalThis.clearTimeout(toastTimerRef.current); }, []);
 
+  useEffect(() => { if (effectiveTab !== "dispatch") setShowDispatchDetails(false); }, [effectiveTab]);
+
   useEffect(() => {
     if (!isOwner) {
       if (activeTab === "intake") setActiveTab("dispatch");
       setIsAddItemOpen(false); setAddStockState(null); setAdjustState(null);
     }
     if (!canDispatch) {
-      setSelectedItems([]); setSelectedQuantities({}); setShowDispatchDetails(false); setDispatchModalState(null);
+      setSelection((prev) => (prev.items.length === 0 && Object.keys(prev.quantities).length === 0 ? prev : EMPTY_SELECTION));
+      setShowDispatchDetails(false); setDispatchModalState(null);
     }
   }, [isOwner, canDispatch, activeTab, setActiveTab]);
 
@@ -168,8 +173,12 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
       setItems(itemsRes.items);
       setTotalItems(itemsRes.total);
       setStockSelectorItems(nextSelectorItems);
-      setSelectedItems((prev) => pruneSelectedItems(prev, freshById));
-      setSelectedQuantities((qPrev) => pruneSelectedQuantities(qPrev, freshById, selectedItemsRef.current));
+      setSelection((prev) => {
+        const nextItems = pruneSelectedItems(prev.items, freshById);
+        const nextQuantities = pruneSelectedQuantities(prev.quantities, freshById, nextItems);
+        if (nextItems === prev.items && nextQuantities === prev.quantities) return prev;
+        return { items: nextItems, quantities: nextQuantities };
+      });
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       if (silent) { logger.warn("InventoryTab", "Background inventory poll failed", { error: err instanceof Error ? err.message : String(err) }); }
@@ -212,15 +221,15 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
 
   const handleToggleSelect = useCallback((item: InventoryItem) => {
     if (!canDispatch) return;
-    setSelectedItems((prev) => {
-      if (prev.some((entry) => entry.id === item.id)) {
-        setSelectedQuantities((qPrev) => { const next = { ...qPrev }; delete next[item.id]; return next; });
-        return prev.filter((entry) => entry.id !== item.id);
+    setSelection((prev) => {
+      if (prev.items.some((entry) => entry.id === item.id)) {
+        const nextQuantities = { ...prev.quantities };
+        delete nextQuantities[item.id];
+        return { items: prev.items.filter((entry) => entry.id !== item.id), quantities: nextQuantities };
       }
       const usable = toNumericQuantity(item.usable_quantity);
       if (!item.is_active || usable <= 0) return prev;
-      setSelectedQuantities((qPrev) => ({ ...qPrev, [item.id]: usable < 1 ? usable : 1 }));
-      return [...prev, item];
+      return { items: [...prev.items, item], quantities: { ...prev.quantities, [item.id]: usable < 1 ? usable : 1 } };
     });
   }, [canDispatch]);
 
@@ -228,21 +237,20 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
     if (!canDispatch) return;
     const usableMilli = toMilliUnits(item.usable_quantity);
     if (!item.is_active || usableMilli <= 0) return;
-    const currentMilli = toMilliUnits(selectedQuantities[item.id] ?? 0);
-    const deltaMilli = Math.round(delta * MILLI_FACTOR);
-    const nextMilli =
-      currentMilli === 0 && deltaMilli > 0
-        ? Math.min(usableMilli, MILLI_FACTOR)
-        : Math.min(usableMilli, Math.max(0, currentMilli + deltaMilli));
-    if (nextMilli <= 0) {
-      setSelectedItems((prev) => prev.filter((entry) => entry.id !== item.id));
-      setSelectedQuantities((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
-      return;
-    }
-    const nextQty = fromMilliUnits(nextMilli);
-    setSelectedItems((prev) => (prev.some((entry) => entry.id === item.id) ? prev : [...prev, item]));
-    setSelectedQuantities((prev) => ({ ...prev, [item.id]: nextQty }));
-  }, [canDispatch, selectedQuantities]);
+    setSelection((prev) => {
+      const currentMilli = toMilliUnits(prev.quantities[item.id] ?? 0);
+      const deltaMilli = Math.round(delta * MILLI_FACTOR);
+      const nextMilli = currentMilli === 0 && deltaMilli > 0 ? Math.min(usableMilli, MILLI_FACTOR) : Math.min(usableMilli, Math.max(0, currentMilli + deltaMilli));
+      if (nextMilli <= 0) {
+        if (!prev.items.some((entry) => entry.id === item.id) && !(item.id in prev.quantities)) return prev;
+        const nextQuantities = { ...prev.quantities };
+        delete nextQuantities[item.id];
+        return { items: prev.items.filter((entry) => entry.id !== item.id), quantities: nextQuantities };
+      }
+      const nextItems = prev.items.some((entry) => entry.id === item.id) ? prev.items : [...prev.items, item];
+      return { items: nextItems, quantities: { ...prev.quantities, [item.id]: fromMilliUnits(nextMilli) } };
+    });
+  }, [canDispatch]);
 
   const handleQuickDeduct = useCallback((item: InventoryItem) => {
     if (!canDispatch || !item.is_active || toNumericQuantity(item.usable_quantity) <= 0) return;
@@ -252,8 +260,7 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
   const handleDispatchSuccess = useCallback((res: InventoryDispatchResponse) => {
     const count = res.items?.length ?? 0;
     if (dispatchModalState?.fromQueue || showDispatchDetails) {
-      setSelectedItems([]);
-      setSelectedQuantities({});
+      setSelection(EMPTY_SELECTION);
       setShowDispatchDetails(false);
     }
     setDispatchModalState(null);
@@ -311,8 +318,11 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
             initialQuantities={selectedQuantities}
             onBack={() => setShowDispatchDetails(false)}
             onRemoveItem={(itemId) => {
-              setSelectedItems((prev) => prev.filter((it) => it.id !== itemId));
-              setSelectedQuantities((prev) => { const next = { ...prev }; delete next[itemId]; return next; });
+              setSelection((prev) => {
+                const nextQuantities = { ...prev.quantities };
+                delete nextQuantities[itemId];
+                return { items: prev.items.filter((it) => it.id !== itemId), quantities: nextQuantities };
+              });
             }}
             onSuccess={handleDispatchSuccess}
           />
@@ -364,7 +374,7 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
                 canDispatch={canDispatch}
                 selectedItems={selectedItems}
                 selectedQuantities={selectedQuantities}
-                onClear={() => { setSelectedItems([]); setSelectedQuantities({}); }}
+                onClear={() => setSelection(EMPTY_SELECTION)}
                 onProceed={() => setShowDispatchDetails(true)}
               />
             )}
@@ -381,7 +391,12 @@ export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: I
       )}
 
       {!showDispatchDetails && (
-        <InventoryMobileFab activeTab={effectiveTab} showIntake={isOwner} onSelectTab={(nextTab) => { setActiveTab(nextTab); if (nextTab !== "dispatch") setShowDispatchDetails(false); }} />
+        <InventoryMobileFab
+          activeTab={effectiveTab}
+          showIntake={isOwner}
+          offsetBottom={effectiveTab === "dispatch" && canDispatch && selectedItems.length > 0}
+          onSelectTab={setActiveTab}
+        />
       )}
 
       {isOwner && (

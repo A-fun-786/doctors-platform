@@ -168,13 +168,13 @@ export default function StockIntakeItemSearch({
         <input
           id="intake-display-name"
           type="text"
-          readOnly={Boolean(primaryItem)}
+          readOnly
           value={primaryItem?.name ?? ""}
           onClick={() => {
             if (!primaryItem) onOpenAddItem();
           }}
           placeholder="Enter item name"
-          className={primaryItem ? READONLY_CLS : INPUT_CLS}
+          className={primaryItem ? READONLY_CLS : `${INPUT_CLS} cursor-pointer`}
         />
       </div>
 

@@ -624,9 +624,10 @@ Refactored the Clinic Inventory workspace across Desktop, Tablet Portrait, Table
   - Renamed the sidebar section header to `Menu` and added an expandable `INVENTORY_SUB_ITEMS` group (`Dispatch`, owner-only `Stock Intake`, `History`) synced to `inventorySubTab` state in `app/dashboard/page.tsx` (with staff guard forcing `"intake"` back to `"dispatch"`).
   - Updated the mobile header title in `DashboardShell.tsx` to `"Clinic Inventory"`.
 - **[`InventoryMobileFab.tsx`](../../components/dashboard/inventory/InventoryMobileFab.tsx)**:
-  - Mobile-only (`md:hidden`) floating action button with dismissable menu (`useDismissable`) to switch between `Dispatch`, owner-only `Stock Intake`, and `History` (hidden while `DispatchDetailsSubview` is open).
+  - Mobile-only (`md:hidden`) floating action button with dismissable menu (`useDismissable`) to switch between `Dispatch`, owner-only `Stock Intake`, and `History` (hidden while `DispatchDetailsSubview` is open, and lifted from `bottom-5` to `bottom-20` via `offsetBottom` when `DispatchSelectionBar` is visible so it never overlaps the mobile `Checkout` CTA).
 - **[`InventoryTab.tsx`](../../components/dashboard/inventory/InventoryTab.tsx)**:
   - Supports controlled (`activeSubTab` / `onSubTabChange`) and uncontrolled tab state while retaining an `sr-only` `SegmentedTabs` bar for keyboard/screen-reader accessibility and existing test contracts.
+  - Resets `showDispatchDetails` in a `useEffect` whenever `effectiveTab !== "dispatch"` (so switching sub-tabs from `DashboardSidebar` never leaves a stale checkout screen open upon returning to `Dispatch`) and stores `selectedItems` + `selectedQuantities` in a single atomic `selection` state with pure updaters (StrictMode-safe).
 
 ### B. 5-Viewport Dispatch Workspace & In-Screen Checkout
 - **Controls & Summary (`InventoryFilterPopover.tsx` & `InventorySummaryBar.tsx`)**:
@@ -637,26 +638,29 @@ Refactored the Clinic Inventory workspace across Desktop, Tablet Portrait, Table
   - Mobile portrait (`< md`, hidden in mobile landscape via `.inv-mobile-cards`): compact card list with `SelectionDot` and `QuantityStepper`.
 - **Sticky Cart Bar & Dispatch Details (`DispatchSelectionBar.tsx` & `DispatchDetailsSubview.tsx`)**:
   - `DispatchSelectionBar.tsx` shows a sticky shopping-cart footer with live total unit badge, `Clear`, and `Checkout` (mobile) / `Confirm` (`sm+`) triggers.
-  - [`DispatchDetailsSubview.tsx`](../../components/dashboard/inventory/DispatchDetailsSubview.tsx) provides an in-screen checkout view with FEFO batch preview, editable `QuantityStepper` rows, remove controls, patient/prescribing doctor fields, payment mode selector (`Cash`, `UPI`, `Card`, `Insurance`), `Idempotency-Key` submission, and `submitLockRef` double-submit guard.
+  - [`DispatchDetailsSubview.tsx`](../../components/dashboard/inventory/DispatchDetailsSubview.tsx) provides an in-screen checkout view with FEFO batch preview, editable `QuantityStepper` rows, remove controls, patient/prescribing doctor fields, payment mode selector (`Cash`, `UPI`, `Card`, `Insurance` using `radiogroup`/`radio` ARIA), `Idempotency-Key` submission, and `submitLockRef` double-submit guard.
 
 ### C. Stock Intake & History Refactors
 - **[`StockIntakeTab.tsx`](../../components/dashboard/inventory/StockIntakeTab.tsx) & [`StockIntakeItemSearch.tsx`](../../components/dashboard/inventory/StockIntakeItemSearch.tsx)**:
-  - Extracted the searchable item combobox (`useDismissable` outside-click / Escape dismissal) and `"Other (Fill Item Name)"` registration trigger into `StockIntakeItemSearch.tsx`.
+  - Extracted the searchable item combobox (`useDismissable` outside-click / Escape dismissal) and `"Other (Fill Item Name)"` registration trigger into `StockIntakeItemSearch.tsx`, with `#intake-display-name` unconditionally `readOnly` (clicking opens `AddItemModal` when the catalog is empty).
+  - Required `*` indicators appear strictly on validated required fields (`Item name`, `Quantity received`, `Received date`, and conditional `Expiry date` for expiry-controlled items); optional fields (`Purchase price / unit`, `Supplier`, `Invoice number`, `Purchase date`, `Batch number`) omit `*`.
+  - Intentionally retired the legacy inline `Write-Off Expired / Damaged` card from `StockIntakeTab` to match the 5-viewport Stitch Stock Intake design; batch write-offs and stock adjustments remain available through `InventoryItemDrawer` → `Batches` → `StockAdjustmentModal`.
 - **[`InventoryHistoryTab.tsx`](../../components/dashboard/inventory/InventoryHistoryTab.tsx)**:
-  - Adopted `SearchFilterPopover`, `EmptyState`, and `PaginationBar` (`HISTORY_PAGE_SIZE = 25`), preserving `linear` and `grouped` views, direction filters, and reversal controls.
+  - Adopted `SearchFilterPopover`, `EmptyState`, and `PaginationBar` (`HISTORY_PAGE_SIZE = 25`), preserving `linear` and `grouped` views, direction filters, and reversal controls, and formatting ISO timestamps via local `Date` calendar components (`toShortDate` anchoring `/^\d{4}-\d{2}-\d{2}$/` for date-only strings).
 
 ### D. Extracted Shared UI Primitives & Hook
 - Added barrel export [`components/ui/index.ts`](../../components/ui/index.ts) and extracted reusable SSOT-compliant primitives:
   - [`EmptyState.tsx`](../../components/ui/EmptyState.tsx) (`card`, `dashed`, `inline` variants)
   - [`PaginationBar.tsx`](../../components/ui/PaginationBar.tsx) (ellipsized page tokens + optional page-size select; `InventoryPaginationBar.tsx` re-exports as a compatibility shim)
   - [`QuantityStepper.tsx`](../../components/ui/QuantityStepper.tsx) (`outlined` / `solid` variants, optional editable numeric input, `+ Add` pill when `value <= 0`)
-  - [`SearchFilterPopover.tsx`](../../components/ui/SearchFilterPopover.tsx) (multi-section popover with `footer` and `hiddenExtras` slots)
+  - [`SearchFilterPopover.tsx`](../../components/ui/SearchFilterPopover.tsx) (multi-section `role="menu"` popover with `role="menuitemradio"` + `aria-checked` option buttons, `footer`, and `hiddenExtras` slots)
   - [`SegmentedTabs.tsx`](../../components/ui/SegmentedTabs.tsx) (accessible pill tab switcher with optional `fullWidthOnMobile`)
   - [`SelectionDot.tsx`](../../components/ui/SelectionDot.tsx) (`aria-pressed` circular multi-select button)
   - [`SummarySection.tsx`](../../components/ui/SummarySection.tsx) (collapsible KPI strip backed by `MobileCarousel` on mobile and responsive grid on `md+`)
   - [`hooks/useDismissable.ts`](../../hooks/useDismissable.ts) (shared outside-pointer / `Escape` dismissal hook)
 - Registered all 7 new `components/ui/*` primitives and 6 new `components/dashboard/inventory/*` modules in both `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs).
 
-### E. Verification (Working Tree)
-- `npm run test:inventory`: `Phase 3 Scorecard: 7/7 checks passed`, `Phase 4 Scorecard: 47/47 checks passed`.
+### E. Verification
+- `npm run test:inventory`: `Phase 3 Scorecard: 7/7 checks passed`, `Phase 4 Scorecard: 49/49 checks passed`.
 - `npm run test:subdomains`: `14/14`, `22/22`, `8/8`, and `8/8` checks passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`: all passed with zero errors.

@@ -5295,7 +5295,9 @@ await check("Edge-case hardening: DispatchDetailsSubview caps payload lengths & 
   assert.ok(capturedDispatchPayload.reason.length <= 255, "reason must be <= 255 chars");
   assert.ok(capturedDispatchPayload.notes.length <= 255, "notes must be <= 255 chars");
 
-  // 2. SearchFilterPopover renders menuitemradio + aria-checked inside role=menu
+  // 2. SearchFilterPopover renders menuitemradio + aria-checked inside role=menu (no dead useAriaPressed prop)
+  const popoverSrc = fs.readFileSync(path.join(root, "components/ui/SearchFilterPopover.tsx"), "utf8");
+  assert.equal(popoverSrc.includes("useAriaPressed"), false, "SearchFilterPopover must not declare unused useAriaPressed prop");
   const popoverMod = loadTsx("components/ui/SearchFilterPopover.tsx");
   const popHtml = renderToStaticMarkup(
     React.createElement(popoverMod.default, {
@@ -5309,7 +5311,6 @@ await check("Edge-case hardening: DispatchDetailsSubview caps payload lengths & 
           id: "status",
           title: "Status",
           value: "ALL",
-          useAriaPressed: true,
           onChange: () => {},
           options: [
             { value: "ALL", label: "All" },
@@ -5345,6 +5346,145 @@ await check("Edge-case hardening: DispatchDetailsSubview caps payload lengths & 
     })
   );
   assert.ok(barHtml.includes("0.6"), "DispatchSelectionBar must display exact milli-unit sum 0.6");
+});
+
+await check("PR #166 review regressions: pure selection state updater, controlled activeSubTab checkout reset, mobile FAB offset, empty-catalog readOnly input, optional field asterisks, and local date formatting", async () => {
+  // 1. StockIntakeItemSearch sets readOnly unconditionally on #intake-display-name even when activeItems is empty
+  const itemSearchMod = loadTsx("components/dashboard/inventory/StockIntakeItemSearch.tsx");
+  const emptySearchHtml = renderToStaticMarkup(
+    React.createElement(itemSearchMod.default, {
+      activeItems: [],
+      selectedItemId: "",
+      onSelectItem: () => {},
+      onOpenAddItem: () => {},
+    })
+  );
+  assert.match(
+    emptySearchHtml,
+    /<input[^>]*id="intake-display-name"[^>]*readonly=""/,
+    "#intake-display-name must set readOnly unconditionally on empty catalog"
+  );
+
+  // 2. StockIntakeTab only marks validated required fields with *, omitting * on Supplier, Purchase date, and Purchase price / unit
+  const intakeHtml = renderToStaticMarkup(
+    React.createElement(stockIntakeTabMod.default, {
+      items: [sampleItem],
+      onOpenAddItem: () => {},
+      onStockReceived: () => {},
+    })
+  );
+  assert.equal(/Supplier\s*<span[^>]*>\*<\/span>/.test(intakeHtml), false, "Supplier must not display required *");
+  assert.equal(/Purchase date\s*<span[^>]*>\*<\/span>/.test(intakeHtml), false, "Purchase date must not display required *");
+  assert.equal(/Purchase price \/ unit\s*<span[^>]*>\*<\/span>/.test(intakeHtml), false, "Purchase price / unit must not display required *");
+  assert.ok(/Quantity received\s*<span[^>]*>\*<\/span>/.test(intakeHtml), "Quantity received must keep required *");
+  assert.ok(/Received date\s*<span[^>]*>\*<\/span>/.test(intakeHtml), "Received date must keep required *");
+
+  // 3. Controlled activeSubTab change (e.g. from DashboardSidebar) resets showDispatchDetails & shifts mobile FAB when selection bar is active
+  let capturedFabProps = null;
+  const pharmacist = {
+    id: "staff-ph",
+    full_name: "Asha",
+    onboarding_completed: true,
+    auth_provider: "email",
+    user_type: "staff",
+    can_manage_inventory: true,
+    role: "Pharmacist",
+    scope: "tenant",
+  };
+  const h = createPhase9InventoryHarness(
+    {
+      getInventoryItems: async () => ({ items: [sampleItem], total: 1, page: 1, page_size: 50 }),
+    },
+    {
+      "./InventoryMobileFab": {
+        __esModule: true,
+        default: (props) => {
+          capturedFabProps = props;
+          return null;
+        },
+      },
+    }
+  );
+  try {
+    await h.renderAndFlush({ doctor: pharmacist, activeSubTab: "dispatch" });
+    assert.equal(capturedFabProps?.offsetBottom, false, "FAB uses normal bottom-5 when no items selected");
+
+    // Toggle item on, off, and back on synchronously to verify pure atomic selection + quantities updater
+    h.captured.dispatchTableProps.onToggleSelect(sampleItem);
+    h.captured.dispatchTableProps.onToggleSelect(sampleItem);
+    h.captured.dispatchTableProps.onToggleSelect(sampleItem);
+    await h.renderAndFlush({ doctor: pharmacist, activeSubTab: "dispatch" });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, [sampleItem.id]);
+    assert.deepEqual(h.captured.dispatchTableProps.selectedQuantities, { [sampleItem.id]: 1 });
+    assert.equal(capturedFabProps?.offsetBottom, true, "FAB lifts above DispatchSelectionBar when items are selected");
+
+    // Open checkout details, then navigate away via controlled activeSubTab (DashboardSidebar) and back to dispatch
+    h.captured.selectionBarProps.onProceed();
+    await h.renderAndFlush({ doctor: pharmacist, activeSubTab: "dispatch" });
+    assert.equal(h.captured.mounted.dispatchDetails, 1, "DispatchDetailsSubview opens on Proceed");
+
+    await h.renderAndFlush({ doctor: pharmacist, activeSubTab: "history" });
+    assert.equal(h.captured.mounted.historyTab, 1, "Controlled activeSubTab switches to History");
+
+    await h.renderAndFlush({ doctor: pharmacist, activeSubTab: "dispatch" });
+    assert.equal(
+      h.captured.mounted.dispatchDetails,
+      0,
+      "Returning to Dispatch after sidebar activeSubTab switch must reset showDispatchDetails"
+    );
+    assert.ok(h.captured.dispatchTableProps !== null, "DispatchItemsTable renders cleanly after returning to Dispatch");
+  } finally {
+    h.unmount();
+  }
+
+  // 4. InventoryMobileFab renders bottom-20 when offsetBottom=true and bottom-5 by default
+  const fabMod = loadTsx("components/dashboard/inventory/InventoryMobileFab.tsx");
+  const fabDefaultHtml = renderToStaticMarkup(
+    React.createElement(fabMod.default, { activeTab: "dispatch", showIntake: true, onSelectTab: () => {} })
+  );
+  const fabOffsetHtml = renderToStaticMarkup(
+    React.createElement(fabMod.default, { activeTab: "dispatch", showIntake: true, offsetBottom: true, onSelectTab: () => {} })
+  );
+  assert.ok(fabDefaultHtml.includes("bottom-5"));
+  assert.ok(fabOffsetHtml.includes("bottom-20"));
+
+  // 5. InventoryHistoryTab formats ISO timestamps using local Date components (not unanchored UTC slice)
+  const localMidnightTestIso = "2026-06-15T23:45:00Z";
+  const dt = new Date(localMidnightTestIso);
+  const expectedLocalShortDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  const histDateHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryHistoryTab.tsx",
+    {
+      listStaff: async () => [],
+      getInventoryTransactions: async () => ({
+        items: [
+          {
+            id: "tx-local-date",
+            item_id: "item-1",
+            item_name: "Paracetamol",
+            item_unit: "Strip",
+            batch_id: "b-1",
+            batch_number: "B-1",
+            transaction_type: "STOCK_RECEIVED",
+            quantity_delta: "5",
+            balance_after_batch: "5",
+            performed_by_type: "doctor",
+            performed_by_id: "doc-1",
+            performed_by_name: "Dr. Owner",
+            created_at: localMidnightTestIso,
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 25,
+      }),
+    }
+  );
+  let histDateTree = histDateHarness.renderTree({ canDispatch: false });
+  await flushMicrotasks();
+  histDateTree = histDateHarness.renderTree({ canDispatch: false });
+  const histDateHtml = renderToStaticMarkup(histDateTree);
+  assert.ok(histDateHtml.includes(expectedLocalShortDate), `Expected local date ${expectedLocalShortDate} in ledger`);
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);
