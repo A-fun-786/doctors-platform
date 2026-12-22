@@ -33,7 +33,7 @@ const TabLoader = () => (
   </div>
 );
 
-const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
+const NewAppointmentsTab = dynamic(() => import("@/components/dashboard/appointments-v2/NewAppointmentsTab"), { loading: TabLoader });
 const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffRedesignTab"), { loading: TabLoader });
 const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
@@ -461,7 +461,7 @@ export default function DashboardPage() {
           )}
 
           {activeTab === "appointment" && (
-            <CalendarTab doctor={doctor} onNavigateTab={handleTabChange} />
+            <NewAppointmentsTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
           {activeTab === "inventory" && hasInventoryAccess(doctor) && (

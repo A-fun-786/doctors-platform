@@ -282,11 +282,14 @@ function createFakeWindow() {
   for (const overlayFile of [
     "components/ui/Modal.tsx",
     "components/layout/AdaptiveModal.tsx",
-    "components/dashboard/calendar/panels/CalendarDrawer.tsx",
-    "components/dashboard/calendar/mobile/MobileBottomSheet.tsx",
   ]) {
     assert.ok(read(overlayFile).includes("useOverlayBehavior"), `${overlayFile} must use useOverlayBehavior`);
   }
+
+  assert.ok(
+    read("components/dashboard/appointments-v2/AppointmentDrawer.tsx").includes("useBackOverlay"),
+    "AppointmentDrawer.tsx must use useBackOverlay"
+  );
 
   const staffTab = read("components/dashboard/StaffTab.tsx");
   assert.ok(staffTab.includes("Boolean(selectedStaff || editingStaff)"));

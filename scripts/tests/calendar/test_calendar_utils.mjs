@@ -268,44 +268,24 @@ describe("doesEventOverlapSlot & findConflictingEvents", () => {
 });
 
 // ============================================================================
-// SUITE 6: Modal Hard-Block Validation Logic
+// SUITE 6: New Appointments Module Slot & Booking Guards
 // ============================================================================
-describe("Modal Hard-Block Validation Logic", () => {
-  const hookSource = fs.readFileSync(modalsHookPath, "utf-8");
+describe("Appointments-v2 Booking Validation Logic", () => {
+  const formSource = fs.readFileSync(
+    path.join(projectRoot, "components/dashboard/appointments-v2/AppointmentBookingForm.tsx"),
+    "utf-8"
+  );
 
-  test("useCalendarModals enforces hard block on appointment conflicts", () => {
+  test("AppointmentBookingForm uses getDoctorAvailableSlots and validates patient name", () => {
     assert.strictEqual(
-      hookSource.includes("Cannot book appointment: Time slot conflicts with"),
+      formSource.includes("getDoctorAvailableSlots"),
       true,
-      "useCalendarModals must hard block booking on conflicts"
-    );
-  });
-
-  test("useCalendarModals cleanly removed availability state and handlers", () => {
-    assert.strictEqual(
-      hookSource.includes("showAddAvailabilityModal"),
-      false,
-      "showAddAvailabilityModal must be removed"
+      "AppointmentBookingForm must query backend available slots"
     );
     assert.strictEqual(
-      hookSource.includes("handleAddAvailabilitySubmit"),
-      false,
-      "handleAddAvailabilitySubmit must be removed"
-    );
-  });
-
-  test("useCalendarModals enforces hard block when blocking time overlaps booked appointments", () => {
-    assert.strictEqual(
-      hookSource.includes("Cannot block time:"),
+      formSource.includes("Enter patient name"),
       true,
-      "useCalendarModals must hard block time exclusions on existing appointments"
-    );
-  });
-
-  test("useCalendarModals enforces end > start time selection", () => {
-    assert.strictEqual(
-      hookSource.includes("Invalid time selection: End time must be after start time"),
-      true
+      "AppointmentBookingForm must validate patient name"
     );
   });
 });
@@ -314,7 +294,10 @@ describe("Modal Hard-Block Validation Logic", () => {
 // SUITE 7: Editable Working Hours & Clinical Notes
 // ============================================================================
 describe("Editable Working Hours & Clinical Notes", () => {
-  const hookSource = fs.readFileSync(modalsHookPath, "utf-8");
+  const newApptTabSrc = fs.readFileSync(
+    path.join(projectRoot, "components/dashboard/appointments-v2/NewAppointmentsTab.tsx"),
+    "utf-8"
+  );
 
   test("DEFAULT_WORKING_HOURS contains enabled morning and evening shifts", () => {
     assert.ok(DEFAULT_WORKING_HOURS.shifts.length >= 2);
@@ -383,11 +366,9 @@ describe("Editable Working Hours & Clinical Notes", () => {
     assert.ok(formatted.includes("[Notes] Routine follow-up required"));
   });
 
-  test("useCalendarModals integrates slot action modal and read-only working hours", () => {
-    assert.ok(hookSource.includes("openSlotActionModal"), "Must expose openSlotActionModal");
-    assert.ok(hookSource.includes("handleSlotBookingSubmit"), "Must expose handleSlotBookingSubmit");
-    assert.ok(hookSource.includes("handleSlotLeaveSubmit"), "Must expose handleSlotLeaveSubmit");
-    assert.ok(hookSource.includes("workingHoursConfig"), "Must expose workingHoursConfig");
+  test("NewAppointmentsTab loads read-only working hours from backend", () => {
+    assert.ok(newApptTabSrc.includes("getDoctorWorkingHours"), "Must load working hours from backend");
+    assert.ok(!newApptTabSrc.includes("updateDoctorWorkingHours"), "Must keep working hours read-only");
   });
 });
 
@@ -481,23 +462,18 @@ describe("Dynamic Day Status (Open, Closed, Holiday) Verification", () => {
     assert.strictEqual(status.color, "bg-amber-50 text-amber-700 border-amber-200");
   });
 
-  test("DayView enforces isSlotWithinWorkingHours and getDayStatus for closed days", () => {
-    const dayViewPath = path.join(projectRoot, "components", "dashboard", "calendar", "views", "DayView.tsx");
-    const dayViewSrc = fs.readFileSync(dayViewPath, "utf-8");
+  test("AppointmentMatrixGrid enforces closedReason and elapsed slot disabling", () => {
+    const gridPath = path.join(projectRoot, "components", "dashboard", "appointments-v2", "AppointmentMatrixGrid.tsx");
+    const gridSrc = fs.readFileSync(gridPath, "utf-8");
     assert.strictEqual(
-      dayViewSrc.includes("isSlotWithinWorkingHours(selectedDate, slotStart, slotEnd, workingHoursConfig)"),
+      gridSrc.includes("const isDisabled = !!closedReason || isElapsed || !canBook;"),
       true,
-      "DayView must check isSlotWithinWorkingHours for both emptySlotsCount and slot rendering"
+      "AppointmentMatrixGrid must disable free slots on closed days, elapsed times, or without booking permission"
     );
     assert.strictEqual(
-      dayViewSrc.includes("getDayStatus(selectedDate, workingHoursConfig, events)"),
+      gridSrc.includes("disabled={isDisabled}"),
       true,
-      "DayView must compute dayStatus via getDayStatus"
-    );
-    assert.strictEqual(
-      dayViewSrc.includes('aria-disabled="true"'),
-      true,
-      "DayView must render non-clickable disabled slots on closed days"
+      "AppointmentMatrixGrid must render disabled free slot buttons when unbookable"
     );
   });
 });
