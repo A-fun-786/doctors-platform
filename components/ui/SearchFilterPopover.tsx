@@ -16,8 +16,6 @@ export interface FilterPopoverSection {
   options: readonly FilterPopoverOption[];
   value: string;
   onChange: (nextValue: string) => void;
-  /** Sets aria-pressed on option buttons when true. */
-  useAriaPressed?: boolean;
 }
 
 export interface SearchFilterPopoverProps {

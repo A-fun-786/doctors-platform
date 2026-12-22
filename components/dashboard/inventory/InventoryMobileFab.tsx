@@ -8,6 +8,7 @@ import type { InventoryWorkspaceTabId } from "./inventoryDispatchUtils";
 export interface InventoryMobileFabProps {
   activeTab: InventoryWorkspaceTabId;
   showIntake: boolean;
+  offsetBottom?: boolean;
   onSelectTab: (tab: InventoryWorkspaceTabId) => void;
 }
 
@@ -48,6 +49,7 @@ const FAB_ITEMS: ReadonlyArray<{
 export default function InventoryMobileFab({
   activeTab,
   showIntake,
+  offsetBottom = false,
   onSelectTab,
 }: InventoryMobileFabProps) {
   const [open, setOpen] = useState(false);
@@ -59,7 +61,10 @@ export default function InventoryMobileFab({
   const visibleItems = FAB_ITEMS.filter((item) => !item.ownerOnly || showIntake);
 
   return (
-    <div ref={containerRef} className="md:hidden fixed bottom-5 right-4 z-40">
+    <div
+      ref={containerRef}
+      className={`md:hidden fixed ${offsetBottom ? "bottom-20" : "bottom-5"} right-4 z-40`}
+    >
       {open && (
         <div
           role="menu"

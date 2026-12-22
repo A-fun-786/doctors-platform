@@ -263,7 +263,7 @@ export default function StockIntakeTab({
                     <input id={`intake-qty-${primary.row.rowId}`} type="number" min="0.001" step="any" value={primary.row.quantityRaw} onChange={(e) => updateRow(primary.row.rowId, { quantityRaw: e.target.value })} disabled={submitting} placeholder="Enter quantity" className={`${FIELD_CLS} tabular-nums`} />
                   </div>
                   <div>
-                    <label htmlFor={`intake-cost-${primary.row.rowId}`} className={LABEL_CLS}>Purchase price / unit <span className="text-rose-600">*</span></label>
+                    <label htmlFor={`intake-cost-${primary.row.rowId}`} className={LABEL_CLS}>Purchase price / unit</label>
                     <div className="relative">
                       <span className="text-xs text-hospital-textSubtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">₹</span>
                       <input id={`intake-cost-${primary.row.rowId}`} type="number" min="0" step="0.01" value={primary.row.unitCostRaw} onChange={(e) => updateRow(primary.row.rowId, { unitCostRaw: e.target.value })} disabled={submitting} placeholder="0.00" className="w-full h-10 pl-7 pr-3 rounded-xl border border-hospital-border bg-white text-sm text-hospital-textMain tabular-nums placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500" />
@@ -273,7 +273,7 @@ export default function StockIntakeTab({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label htmlFor="intake-supplier" className={LABEL_CLS}>Supplier <span className="text-rose-600">*</span></label>
+                    <label htmlFor="intake-supplier" className={LABEL_CLS}>Supplier</label>
                     <input id="intake-supplier" type="text" maxLength={200} value={supplier} onChange={(e) => { setSupplier(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="Select supplier" className={FIELD_CLS} />
                   </div>
                   <div>
@@ -284,7 +284,7 @@ export default function StockIntakeTab({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="intake-purchase-date" className={LABEL_CLS}>Purchase date <span className="text-rose-600">*</span></label>
+                    <label htmlFor="intake-purchase-date" className={LABEL_CLS}>Purchase date</label>
                     <input id="intake-purchase-date" type="date" value={purchaseDate} onChange={(e) => { setPurchaseDate(e.target.value); setPurchaseDateEdited(true); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS} />
                   </div>
                   <div>

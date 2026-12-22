@@ -65,7 +65,7 @@ The project is structured as a modular frontend + backend workspace.
 │   • Auth Pages (/login, /register) ─── AuthSplitShell + Email Verification + GIS OAuth  │
 │   • Owner Portal (/portal) ─── Practice setup, slug/domain provisioning & launch        │
 │   • Protected Clinic Dashboard (/dashboard) ─── DashboardShell + OverviewTab + lazy     │
-│   │   tabs (CalendarTab, StaffTab, SettingsTab, ProfileTab, AndroidAppTab)              │
+│   │   tabs (InventoryTab, CalendarTab, StaffTab, SettingsTab, ProfileTab, AndroidAppTab)│
 │   • Subdomain & Patient Portal (/tenant-site/[slug]/*, /[slug] -> subdomain redirect)   │
 │   • Central API Client (lib/api.ts) & Server SEO/URL Helpers (lib/seo.ts)               │
 │   (Port 3000)                                                                           │
@@ -390,7 +390,7 @@ Tenant (app/models/tenant.py)
 **Key content:**
 - `dependencies`: `next` (`^15.5.29`), `react`, `react-dom`, `lucide-react`, `@sentry/nextjs`, `flag-icons`, `clsx`, `tailwind-merge`
 - `devDependencies`: `typescript`, `tailwindcss`, `autoprefixer`, `postcss`, `eslint`, `eslint-config-next`, `@types/*`
-- Scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint`, `npm test` (full Node regression suite including `test:subdomains`, `test:legal`, `test:calendar:all`, `test:staff`, `test:settings`, `test:issues`), plus `servers:start` / `servers:start:ps` and `servers:stop` / `servers:stop:ps`
+- Scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint`, `npm test` (full Node regression suite including `test:subdomains`, `test:legal`, `test:calendar:all`, `test:staff`, `test:settings`, `test:issues`, `test:inventory`), plus `servers:start` / `servers:start:ps` and `servers:stop` / `servers:stop:ps`
 
 **When to touch:** Adding a new npm package, or changing script behavior.
 
@@ -559,7 +559,8 @@ export default function Home() {
 - Uses `useUrlTabState` (`?tab=...`) to coordinate `DashboardShell` (`MobileTopBar` on non-overview mobile tabs, full-height `DashboardSidebar` on `md+` (auto-collapsed on tablet portrait), `ProfileDropdownMenu`, mobile slide-out drawer) and its tabs:
   - Passes `navBadges={{ appointment: todayBookedCount }}` to the shell; the count comes from `getDoctorAppointments({ from: today, to: today, status: "BOOKED", page_size: 1 }).total`, refreshed on tab change and skipped while `must_change_password` is true.
   - `overview`: `OverviewTab` orchestrator rendering `overview/OverviewKpiGrid`, `OverviewAnalyticsRow`, `OverviewOperationsRow`, and `OverviewTodayAppointments` (see [`DESKTOP_DASHBOARD_REDESIGN.md`](./ui-progress/DESKTOP_DASHBOARD_REDESIGN.md)); staff and inventory metrics are gated by `can_manage_staff` / `hasInventoryAccess`.
-  - `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
+  - `inventory`, `appointment`, `staff`, `settings`, `profile`, `android`: dynamically imported via `next/dynamic` (`InventoryTab`, `CalendarTab`, `StaffTab`, `SettingsTab`, `ProfileTab`, `AndroidAppTab`).
+  - `InventoryTab` (`components/dashboard/inventory/InventoryTab.tsx`) coordinates the 5-viewport Stitch-aligned Clinic Inventory workspace (synced with `DashboardSidebar`'s `inventorySubTab` and `InventoryMobileFab`, which offsets above `DispatchSelectionBar` on mobile): `Dispatch` (`InventoryFilterPopover` via `SearchFilterPopover`, `InventorySummaryBar`, `DispatchItemsTable` + `DispatchMobileCards`, sticky `DispatchSelectionBar`, and in-screen `DispatchDetailsSubview` resetting cleanly on sub-tab navigation), owner-only `Stock Intake` (`StockIntakeItemSearch` + `StockIntakeTab`; batch write-offs and adjustments live inside `InventoryItemDrawer` → `Batches` → `StockAdjustmentModal`), and `History` (`InventoryHistoryTab` with local calendar date derivation, grouped/linear modes, and `ReverseDeductionModal`).
   - `CalendarTab` (`components/dashboard/CalendarTab.tsx`) coordinates a 3-band Stitch-aligned Appointments workspace:
     1. Sticky `CalendarHeader` with unified patient/doctor/reason search, embedded Doctor & Status filter popover (or read-only `My Bookings` pill + status filter for staff doctors), compact date picker pill with month matrix + "Jump to Today", and inline `+ New Appointment` CTA on `sm+` (opening `SlotActionModal` via `handleNewAppointmentClick` and `findDefaultOpenSlot`).
     2. Collapsible 4-metric `AppointmentsSummaryStrip` (`Booked`, `Completed`, `Upcoming`, `Open Slots`) with interactive status filtering, mobile portrait horizontal snap-scroll carousel + 4 indicator dots, mobile landscape 4-column compact grid, tablet portrait 2-column grid, and desktop 4-column grid.
