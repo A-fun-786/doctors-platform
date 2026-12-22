@@ -20,6 +20,11 @@ import {
   ExternalLink,
   Package,
   History,
+  Building2,
+  Clock,
+  IndianRupee,
+  LayoutGrid,
+  Bell,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -34,6 +39,7 @@ import UserAvatar from "./UserAvatar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 import type { InventoryV2SectionId } from "./inventory-v2/types";
+import type { ClinicModuleSectionId } from "./clinic-module/clinicModuleTypes";
 
 export type DashboardTabId =
   | "overview"
@@ -46,30 +52,42 @@ export type DashboardTabId =
 
 export type InventorySubSectionId = InventoryV2SectionId;
 
-const INVENTORY_SUB_ITEMS: {
-  id: InventorySubSectionId;
+interface SubNavItem {
+  id: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-}[] = [
+}
+
+const INVENTORY_SUB_ITEMS: SubNavItem[] = [
   { id: "items", label: "My stock", icon: Package },
   { id: "history", label: "Past entries", icon: History },
+];
+
+const SETTINGS_SUB_ITEMS: SubNavItem[] = [
+  { id: "clinic", label: "Clinic details", icon: Building2 },
+  { id: "schedules", label: "Schedules", icon: Clock },
+  { id: "fees", label: "Fees & billing", icon: IndianRupee },
+  { id: "modules", label: "Modules", icon: LayoutGrid },
+  { id: "notifications", label: "Notifications", icon: Bell },
 ];
 
 interface CollapsibleNavGroupProps {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
+  items: SubNavItem[];
   isActive: boolean;
   isExpanded: boolean;
-  activeSubId: InventorySubSectionId;
+  activeSubId: string;
   variant: "desktop" | "mobile";
   onSelectParent: () => void;
   onToggleExpand: () => void;
-  onSelectSub: (subId: InventorySubSectionId) => void;
+  onSelectSub: (subId: string) => void;
 }
 
 function CollapsibleNavGroup({
   label,
   icon: Icon,
+  items,
   isActive,
   isExpanded,
   activeSubId,
@@ -130,7 +148,7 @@ function CollapsibleNavGroup({
             isMobile ? "ml-6 space-y-0.5" : "ml-5 flex flex-col gap-0.5"
           } pl-3 border-l border-slate-200 py-0.5`}
         >
-          {INVENTORY_SUB_ITEMS.map((sub) => {
+          {items.map((sub) => {
             const SubIcon = sub.icon;
             const isSubActive = isActive && activeSubId === sub.id;
             return (
@@ -208,7 +226,7 @@ export function buildDashboardNavItems(
   }
 
   if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+    desktopNavItems.push({ id: "settings", label: "Clinic Settings", icon: Settings });
   }
 
   // Mobile navigation: Preserves Android App if enabled
@@ -232,6 +250,8 @@ interface DashboardShellProps {
   onTabChange: (tab: DashboardTabId) => void;
   activeInventorySection?: InventorySubSectionId;
   onInventorySectionChange?: (section: InventorySubSectionId) => void;
+  activeSettingsSection?: ClinicModuleSectionId;
+  onSettingsSectionChange?: (section: ClinicModuleSectionId) => void;
   onLogout: () => void;
   onOpenDiagnostics?: () => void;
   enableAndroidBuild: boolean;
@@ -402,6 +422,8 @@ export default function DashboardShell({
   onTabChange,
   activeInventorySection = "items",
   onInventorySectionChange,
+  activeSettingsSection = "clinic",
+  onSettingsSectionChange,
   onLogout,
   onOpenDiagnostics,
   enableAndroidBuild,
@@ -413,12 +435,18 @@ export default function DashboardShell({
   const [isInventoryExpanded, setIsInventoryExpanded] = useState(
     activeTab === "inventory"
   );
+  const [isSettingsExpanded, setIsSettingsExpanded] = useState(
+    activeTab === "settings"
+  );
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
 
   useEffect(() => {
     if (activeTab === "inventory") {
       setIsInventoryExpanded(true);
+    }
+    if (activeTab === "settings") {
+      setIsSettingsExpanded(true);
     }
   }, [activeTab]);
 
@@ -800,14 +828,14 @@ export default function DashboardShell({
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
-                const hasSubItems = item.id === "inventory";
 
-                if (hasSubItems) {
+                if (item.id === "inventory") {
                   return (
                     <CollapsibleNavGroup
                       key={item.id}
                       label={item.label}
                       icon={Icon}
+                      items={INVENTORY_SUB_ITEMS}
                       isActive={isActive}
                       isExpanded={isInventoryExpanded}
                       activeSubId={activeInventorySection}
@@ -821,8 +849,35 @@ export default function DashboardShell({
                       }}
                       onToggleExpand={() => setIsInventoryExpanded((prev) => !prev)}
                       onSelectSub={(subId) => {
-                        onInventorySectionChange?.(subId);
+                        onInventorySectionChange?.(subId as InventorySubSectionId);
                         handleTabSelect("inventory");
+                      }}
+                    />
+                  );
+                }
+
+                if (item.id === "settings") {
+                  return (
+                    <CollapsibleNavGroup
+                      key={item.id}
+                      label={item.label}
+                      icon={Icon}
+                      items={SETTINGS_SUB_ITEMS}
+                      isActive={isActive}
+                      isExpanded={isSettingsExpanded}
+                      activeSubId={activeSettingsSection}
+                      variant="mobile"
+                      onSelectParent={() => {
+                        setIsSettingsExpanded(true);
+                        if (activeTab !== "settings") {
+                          onSettingsSectionChange?.("clinic");
+                        }
+                        handleTabSelect(item.id);
+                      }}
+                      onToggleExpand={() => setIsSettingsExpanded((prev) => !prev)}
+                      onSelectSub={(subId) => {
+                        onSettingsSectionChange?.(subId as ClinicModuleSectionId);
+                        handleTabSelect("settings");
                       }}
                     />
                   );
@@ -892,16 +947,16 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="w-full flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden px-3 sm:px-6 lg:px-8 gap-6">
+      <div className="w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden px-3 sm:px-6 lg:px-8">
         {/* =========================================================================
             DESKTOP / TABLET SIDEBAR (>= md)
             Persistent, collapsible (compact icon-rail or full width) navigation panel
             ========================================================================= */}
         <aside
-          className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
-            isSidebarCollapsed ? "w-20" : "w-60"
-          }`}
-        >
+            className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
+              isSidebarCollapsed ? "w-20" : "w-60"
+            }`}
+          >
           {/* Collapse Toggle Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-3.5 py-2.5 flex items-center justify-between shrink-0">
             {!isSidebarCollapsed && (
@@ -934,14 +989,14 @@ export default function DashboardShell({
             {desktopNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
-              const hasSubItems = item.id === "inventory" && !isSidebarCollapsed;
 
-              if (hasSubItems) {
+              if (item.id === "inventory" && !isSidebarCollapsed) {
                 return (
                   <CollapsibleNavGroup
                     key={item.id}
                     label={item.label}
                     icon={Icon}
+                    items={INVENTORY_SUB_ITEMS}
                     isActive={isActive}
                     isExpanded={isInventoryExpanded}
                     activeSubId={activeInventorySection}
@@ -955,8 +1010,35 @@ export default function DashboardShell({
                     }}
                     onToggleExpand={() => setIsInventoryExpanded((prev) => !prev)}
                     onSelectSub={(subId) => {
-                      onInventorySectionChange?.(subId);
+                      onInventorySectionChange?.(subId as InventorySubSectionId);
                       onTabChange("inventory");
+                    }}
+                  />
+                );
+              }
+
+              if (item.id === "settings" && !isSidebarCollapsed) {
+                return (
+                  <CollapsibleNavGroup
+                    key={item.id}
+                    label={item.label}
+                    icon={Icon}
+                    items={SETTINGS_SUB_ITEMS}
+                    isActive={isActive}
+                    isExpanded={isSettingsExpanded}
+                    activeSubId={activeSettingsSection}
+                    variant="desktop"
+                    onSelectParent={() => {
+                      setIsSettingsExpanded(true);
+                      if (activeTab !== "settings") {
+                        onSettingsSectionChange?.("clinic");
+                      }
+                      onTabChange(item.id);
+                    }}
+                    onToggleExpand={() => setIsSettingsExpanded((prev) => !prev)}
+                    onSelectSub={(subId) => {
+                      onSettingsSectionChange?.(subId as ClinicModuleSectionId);
+                      onTabChange("settings");
                     }}
                   />
                 );
@@ -1019,7 +1101,7 @@ export default function DashboardShell({
           ref={mainRef}
           onScroll={handleMainScroll}
           className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
-            isMobileCustomHeaderTab || activeTab === "inventory"
+            isMobileCustomHeaderTab || activeTab === "inventory" || activeTab === "settings"
               ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
               : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
           }`}

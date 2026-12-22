@@ -19,6 +19,7 @@ import {
   DoctorProfileResponse,
 } from "@/lib/api";
 import DashboardShell, { DashboardTabId } from "@/components/dashboard/DashboardShell";
+import type { ClinicModuleSectionId } from "@/components/dashboard/clinic-module/clinicModuleTypes";
 import OverviewTab from "@/components/dashboard/OverviewTab";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import Toast from "@/components/ui/Toast";
@@ -36,7 +37,7 @@ const TabLoader = () => (
 const NewAppointmentsTab = dynamic(() => import("@/components/dashboard/appointments-v2/NewAppointmentsTab"), { loading: TabLoader });
 const InventoryTab = dynamic(() => import("@/components/dashboard/inventory-v2/InventoryV2Tab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffRedesignTab"), { loading: TabLoader });
-const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
+const SettingsTab = dynamic(() => import("@/components/dashboard/ClinicModuleTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
 const AndroidAppTab = dynamic(() => import("@/components/dashboard/AndroidAppTab"), { loading: TabLoader });
 const MandatoryChangePasswordModal = dynamic(
@@ -81,15 +82,27 @@ export default function DashboardPage() {
     const param = new URLSearchParams(window.location.search).get("section");
     return param === "history" ? "history" : "items";
   });
+  const [settingsSection, setSettingsSection] = useState<ClinicModuleSectionId>(() => {
+    if (typeof window === "undefined") return "clinic";
+    const param = new URLSearchParams(window.location.search).get("settings_section");
+    return param === "schedules" ||
+      param === "fees" ||
+      param === "modules" ||
+      param === "notifications"
+      ? param
+      : "clinic";
+  });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
+    let dirty = false;
+
     if (activeTab === "inventory" && inventorySection === "history") {
       if (url.searchParams.get("section") !== "history") {
         url.searchParams.set("section", "history");
-        window.history.replaceState(window.history.state, "", url.toString());
+        dirty = true;
       }
     } else {
       if (activeTab !== "inventory" && inventorySection !== "items") {
@@ -97,10 +110,29 @@ export default function DashboardPage() {
       }
       if (url.searchParams.has("section")) {
         url.searchParams.delete("section");
-        window.history.replaceState(window.history.state, "", url.toString());
+        dirty = true;
       }
     }
-  }, [activeTab, inventorySection]);
+
+    if (activeTab === "settings" && settingsSection !== "clinic") {
+      if (url.searchParams.get("settings_section") !== settingsSection) {
+        url.searchParams.set("settings_section", settingsSection);
+        dirty = true;
+      }
+    } else {
+      if (activeTab !== "settings" && settingsSection !== "clinic") {
+        setSettingsSection("clinic");
+      }
+      if (url.searchParams.has("settings_section")) {
+        url.searchParams.delete("settings_section");
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      window.history.replaceState(window.history.state, "", url.toString());
+    }
+  }, [activeTab, inventorySection, settingsSection]);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -441,13 +473,15 @@ export default function DashboardPage() {
       onTabChange={handleTabChange}
       activeInventorySection={inventorySection}
       onInventorySectionChange={setInventorySection}
+      activeSettingsSection={settingsSection}
+      onSettingsSectionChange={setSettingsSection}
       onLogout={handleLogout}
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
     >
       <Toast message={sessionToast} type="info" />
       <div
         className={
-          activeTab === "inventory"
+          activeTab === "inventory" || activeTab === "settings"
             ? "flex-1 h-full min-h-0 flex flex-col gap-4 overflow-hidden"
             : "space-y-6"
         }
@@ -511,6 +545,7 @@ export default function DashboardPage() {
             <SettingsTab
               doctor={doctor}
               profile={profile}
+              activeSection={settingsSection}
               onClinicSettingsUpdated={handleClinicSettingsUpdated}
             />
           )}
