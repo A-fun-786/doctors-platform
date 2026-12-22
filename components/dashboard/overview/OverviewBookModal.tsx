@@ -9,7 +9,13 @@ import {
 import { logger } from "@/lib/logger";
 import AppointmentDrawer from "../appointments-v2/AppointmentDrawer";
 import { DrawerSelection, MatrixColumn } from "../appointments-v2/types";
-import { addDaysLocal, getClosedDayReason } from "../appointments-v2/utils";
+import {
+  addDaysLocal,
+  buildDailySlotRows,
+  findNextOpenDate,
+  getClosedDayReason,
+  isSlotElapsed,
+} from "../appointments-v2/utils";
 
 interface OverviewBookModalProps {
   isOpen: boolean;
@@ -57,18 +63,26 @@ export default function OverviewBookModal({
     [practitioners]
   );
 
+  const maxDate = useMemo(() => addDaysLocal(defaultDate, 365), [defaultDate]);
+
   const selection: DrawerSelection | null = useMemo(() => {
     if (!isOpen) return null;
+    const now = new Date();
+    const todayRows = buildDailySlotRows(defaultDate, workingHours, []);
+    const hasRemainingToday =
+      !getClosedDayReason(defaultDate, workingHours, []) &&
+      todayRows.some((r) => !r.isBreak && !isSlotElapsed(defaultDate, r.end, now));
+    const initialDate = !hasRemainingToday
+      ? findNextOpenDate(addDaysLocal(defaultDate, 1), maxDate, workingHours)
+      : defaultDate;
     return {
       mode: "create",
       staffId: practitioners[0]?.id || "",
-      date: defaultDate,
+      date: initialDate,
       startTime: "",
       endTime: "",
     };
-  }, [isOpen, practitioners, defaultDate]);
-
-  const maxDate = useMemo(() => addDaysLocal(defaultDate, 365), [defaultDate]);
+  }, [isOpen, practitioners, defaultDate, maxDate, workingHours]);
 
   return (
     <AppointmentDrawer

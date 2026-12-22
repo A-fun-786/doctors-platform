@@ -138,5 +138,15 @@ test("computeSummaryCounts excludes elapsed slots from Free count", () => {
   });
 });
 
+test("findNextOpenDate skips closed days and respects maxDate", () => {
+  // 2026-12-27 is Sunday (0), 2026-12-28 is Monday (1)
+  const wh = { shifts: [], closed_days: [0] };
+  assert.equal(utils.findNextOpenDate("2026-12-27", "2027-01-10", wh), "2026-12-28");
+  assert.equal(utils.findNextOpenDate("2026-12-26", "2027-01-10", wh), "2026-12-26");
+  // When all days are closed, falls back safely to startDate
+  const allClosed = { shifts: [], closed_days: [0, 1, 2, 3, 4, 5, 6] };
+  assert.equal(utils.findNextOpenDate("2026-12-27", "2027-01-10", allClosed), "2026-12-27");
+});
+
 console.log(`\n🏁 Appointments-v2 Utils Scorecard: ${passed}/${passed + failed} passed\n`);
 if (failed > 0) process.exit(1);

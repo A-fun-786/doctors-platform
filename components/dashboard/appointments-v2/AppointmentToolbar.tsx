@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { MatrixColumn } from "./types";
 import { formatDateChipLabel } from "./utils";
 import DoctorPickerPopover from "./DoctorPickerPopover";
@@ -170,7 +171,8 @@ export default function AppointmentToolbar({
             aria-label="Book appointment"
             className="p new-btn"
           >
-            + Book appointment
+            <Plus className="new-btn-ico w-7 h-7" aria-hidden="true" />
+            <span className="new-btn-label">+ Book appointment</span>
           </button>
         )}
       </header>

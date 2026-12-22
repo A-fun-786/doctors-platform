@@ -23,6 +23,7 @@ import {
   buildDailySlotRows,
   computeSummaryCounts,
   filterLeaveEvents,
+  findNextOpenDate,
   getClosedDayReason,
   getTodayLocalStr,
   isDoctorOnLeaveAtSlot,
@@ -192,37 +193,57 @@ export default function NewAppointmentsTab({
       showToast("No active doctors in clinic roster");
       return;
     }
-    if (closedReason) {
-      showToast(closedReason);
-      return;
-    }
-    const cellMap = buildCellEventMap(events);
-    const leaveEvents = filterLeaveEvents(events);
-    const now = new Date();
-    for (const col of visibleColumns) {
-      for (const row of slotRows) {
-        if (row.isBreak) continue;
-        if (isSlotElapsed(selectedDate, row.end, now)) continue;
-        const appt = cellMap.get(`${col.id}|${row.start}`);
-        if (appt && appt.status !== "CANCELLED") continue;
-        if (isDoctorOnLeaveAtSlot(leaveEvents, col.id, row.start, row.end)) continue;
 
-        setDrawerSelection({
-          mode: "create",
-          date: selectedDate,
-          staffId: col.id,
-          startTime: row.start,
-          endTime: row.end,
-        });
-        return;
+    if (selectedDate >= todayStr && !closedReason) {
+      const cellMap = buildCellEventMap(events);
+      const leaveEvents = filterLeaveEvents(events);
+      const now = new Date();
+      for (const col of visibleColumns) {
+        for (const row of slotRows) {
+          if (row.isBreak) continue;
+          if (isSlotElapsed(selectedDate, row.end, now)) continue;
+          const appt = cellMap.get(`${col.id}|${row.start}`);
+          if (appt && appt.status !== "CANCELLED") continue;
+          if (isDoctorOnLeaveAtSlot(leaveEvents, col.id, row.start, row.end)) continue;
+
+          setDrawerSelection({
+            mode: "create",
+            date: selectedDate,
+            staffId: col.id,
+            startTime: row.start,
+            endTime: row.end,
+          });
+          return;
+        }
       }
     }
-    showToast(
-      selectedDate < todayStr
-        ? "Cannot book on a past date"
-        : "No free slots remaining for this day"
+
+    const startCandidate =
+      selectedDate < todayStr ? todayStr : addDaysLocal(selectedDate, 1);
+    const fallbackDate = findNextOpenDate(
+      startCandidate <= maxDate ? startCandidate : todayStr,
+      maxDate,
+      workingHours
     );
-  }, [closedReason, visibleColumns, slotRows, selectedDate, events, showToast, todayStr]);
+
+    setDrawerSelection({
+      mode: "create",
+      date: fallbackDate,
+      staffId: visibleColumns[0].id,
+      startTime: "",
+      endTime: "",
+    });
+  }, [
+    closedReason,
+    visibleColumns,
+    slotRows,
+    selectedDate,
+    events,
+    showToast,
+    todayStr,
+    maxDate,
+    workingHours,
+  ]);
 
   const handleSelectAppointment = useCallback(
     (ev: CalendarEvent, colId: string, row: SlotRow) => {

@@ -107,6 +107,22 @@ export function getClosedDayReason(
   return "";
 }
 
+export function findNextOpenDate(
+  startDate: string,
+  maxDate: string,
+  workingHours: DoctorWorkingHoursResponse | null,
+  maxLookaheadDays: number = 14
+): string {
+  let candidate = startDate;
+  for (let i = 0; i < maxLookaheadDays && candidate <= maxDate; i++) {
+    if (!getClosedDayReason(candidate, workingHours, [])) {
+      return candidate;
+    }
+    candidate = addDaysLocal(candidate, 1);
+  }
+  return startDate;
+}
+
 /**
  * Build 30-minute time slot rows from the clinic's working hours for the selected day.
  * Includes any appointment start times outside the configured shifts so real bookings are never hidden.

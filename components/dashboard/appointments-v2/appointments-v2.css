@@ -252,32 +252,32 @@
 
 .appt-v2-sum .stBooked {
   --c: #0F6E66;
+  --bg: #FFFFFF;
+  --bd: #D5DCE1;
+}
+
+.appt-v2-sum .stWaiting {
+  --c: #D97706;
+  --bg: #FFFFFF;
+  --bd: #D5DCE1;
+}
+
+.appt-v2-sum .stConsult {
+  --c: #0F6E66;
   --bg: #E0F1EF;
   --bd: #BFE0DB;
 }
 
-.appt-v2-sum .stWaiting {
-  --c: #B9780F;
-  --bg: #FFF1D6;
-  --bd: #F2D9A6;
-}
-
-.appt-v2-sum .stConsult {
-  --c: #2563EB;
-  --bg: #E5EDFF;
-  --bd: #C6D6FA;
-}
-
 .appt-v2-sum .stCompleted {
-  --c: #15803D;
-  --bg: #DCFCE7;
-  --bd: #86EFAC;
+  --c: #64748B;
+  --bg: #F6F8F9;
+  --bd: #E3E8EB;
 }
 
 .appt-v2-sum .stFree {
-  --c: #53616C;
-  --bg: #fff;
-  --bd: #C3CDD3;
+  --c: #94A3B8;
+  --bg: #FFFFFF;
+  --bd: #CBD5E1;
   border-style: dashed;
   border-left-style: solid;
 }
@@ -381,57 +381,67 @@
   cursor: default;
 }
 
-/* Bookable free slots: hollow white card with crisp dashed border */
+/* Bookable free slots: calm dashed neutral outline, soft teal on hover */
 .appt-v2-grid .s .free-open {
-  border: 1.5px dashed #14B8A6;
+  border: 1px dashed #CBD5E1;
   background: #FFFFFF;
-  color: #0F766E;
+  color: #53616C;
   cursor: pointer;
 }
 
 .appt-v2-grid .s .free-open:hover,
 .appt-v2-grid .s .free-open:focus-visible {
-  border: 1.5px dashed #0F766E;
-  background: #F0FDFA;
-  color: #0F766E;
+  border: 1px dashed #0F6E66;
+  background: #E0F1EF;
+  color: #0F6E66;
 }
 
 .appt-v2-grid .Booked {
-  background: #E0F1EF;
-  border-color: #0F6E66;
+  background: #FFFFFF;
+  border: 1px solid #D5DCE1;
+  border-left: 3px solid #0F6E66;
   color: #17212B;
+}
+
+.appt-v2-grid .Booked:hover {
+  background: #F8FAFB;
 }
 
 .appt-v2-grid .Waiting {
-  background: #FFF1D6;
-  border-color: #C98A1B;
+  background: #FFFFFF;
+  border: 1px solid #D5DCE1;
+  border-left: 3px solid #D97706;
   color: #17212B;
+}
+
+.appt-v2-grid .Waiting:hover {
+  background: #FFFDF7;
 }
 
 .appt-v2-grid .Consult {
-  background: #E5EDFF;
-  border-color: #2563EB;
-  color: #17212B;
+  background: #E0F1EF;
+  border: 1px solid #BFE0DB;
+  border-left: 3px solid #0F6E66;
+  color: #0A4D47;
 }
 
 .appt-v2-grid .Completed {
-  background: #DCFCE7;
-  border-color: #16A34A;
-  color: #166534;
+  background: #F6F8F9;
+  border: 1px solid #E3E8EB;
+  border-left: 3px solid #94A3B8;
+  color: #64748B;
 }
 
 .appt-v2-grid .Break {
-  background: repeating-linear-gradient(
-    -45deg,
-    #F4F6F8,
-    #F4F6F8 6px,
-    #E8EDF1 6px,
-    #E8EDF1 12px
-  );
-  border-color: #D5DCE1;
-  color: #64748B;
+  background: #F6F8F9;
+  border: 1px solid #E3E8EB;
+  color: #7A8791;
   font-weight: 500;
   cursor: default;
+}
+
+.appt-v2-header .new-btn-ico {
+  display: none;
 }
 
 /* Mobile Layout (<= 699px) */
@@ -468,21 +478,29 @@
   }
   .appt-v2-header .new-btn {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
-    z-index: 45;
+    right: 20px;
+    bottom: 20px;
+    z-index: 40;
     width: 56px;
     height: 56px;
-    border-radius: 50%;
+    border-radius: 9999px;
     padding: 0;
-    font-size: 0;
-    box-shadow: 0 6px 16px #0F6E664D;
+    border: 0;
+    background: var(--brand-600, #0F6E66);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.16), 0 4px 6px -4px rgba(15, 23, 42, 0.12);
   }
-  .appt-v2-header .new-btn::before {
-    content: "+";
-    font-size: 32px;
-    line-height: 1;
-    font-weight: 400;
+  .appt-v2-header .new-btn:hover {
+    background: var(--brand-700, #0C5B54);
+  }
+  .appt-v2-header .new-btn-label {
+    display: none;
+  }
+  .appt-v2-header .new-btn-ico {
+    display: block;
   }
   .appt-v2-sum {
     display: grid;
