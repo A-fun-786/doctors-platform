@@ -30,8 +30,10 @@ export default function MonthView({
             let appts = 0;
             let leaves = 0;
             for (const e of evs) {
-              if (e.type === "APPOINTMENT") appts++;
-              else if (e.type === "LEAVE" || e.type === "HOLIDAY" || e.type === "BLOCKED") leaves++;
+              if ((e.status || "").toUpperCase() === "CANCELLED") continue;
+              const evType = (e.type || "").toUpperCase();
+              if (evType === "APPOINTMENT") appts++;
+              else if (evType === "LEAVE" || evType === "HOLIDAY" || evType === "BLOCKED") leaves++;
             }
 
             return (

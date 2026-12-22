@@ -101,7 +101,10 @@ export default function AppointmentsSummaryStrip({
     if (!track) return;
     const children = Array.from(track.children) as HTMLElement[];
     if (children.length === 0) return;
-    const step = children[0].offsetWidth + 8;
+    const step =
+      children.length > 1
+        ? Math.max(1, children[1].offsetLeft - children[0].offsetLeft)
+        : Math.max(1, children[0].offsetWidth + 10);
     const maxScroll = track.scrollWidth - track.clientWidth;
     let idx = Math.round(track.scrollLeft / step);
     if (maxScroll > 0 && track.scrollLeft >= maxScroll - 4) {

@@ -12,6 +12,8 @@ import {
   isIntervalOverlapping,
   formatDateToYYYYMMDD,
   isSlotInPast,
+  isValidYYYYMMDD,
+  timeToMinutes,
   WorkingHoursConfig,
   getDoctorWorkingHours,
   saveDoctorWorkingHours,
@@ -101,6 +103,11 @@ export function useCalendarModals() {
       existingEvents: CalendarEvent[] = []
     ) => {
       e.preventDefault();
+      if (!isValidYYYYMMDD(modalDate)) {
+        showToast("Please select a valid appointment date.");
+        return;
+      }
+
       const startParts = modalStartTime.split(":").map(Number);
       const endParts = modalEndTime.split(":").map(Number);
       const startM = (startParts[0] || 0) * 60 + (startParts[1] || 0);
@@ -176,6 +183,11 @@ export function useCalendarModals() {
       existingEvents: CalendarEvent[] = []
     ) => {
       e.preventDefault();
+      if (!isValidYYYYMMDD(modalDate)) {
+        showToast("Please select a valid block date.");
+        return;
+      }
+
       const startParts = modalStartTime.split(":").map(Number);
       const endParts = modalEndTime.split(":").map(Number);
       const startM = (startParts[0] || 0) * 60 + (startParts[1] || 0);
@@ -187,7 +199,7 @@ export function useCalendarModals() {
       }
 
       const conflictingAppointments = existingEvents.filter((ev) => {
-        if (ev.type !== "APPOINTMENT" || ev.status === "CANCELLED") return false;
+        if (ev.type !== "APPOINTMENT" || (ev.status || "").toUpperCase() === "CANCELLED") return false;
         return isIntervalOverlapping(modalStartTime, modalEndTime, ev.start, ev.end);
       });
       if (conflictingAppointments.length > 0) {
@@ -224,9 +236,19 @@ export function useCalendarModals() {
       showToast: (msg: string) => void,
       existingEvents: CalendarEvent[] = []
     ) => {
-      const targetDate = data.date || modalDate;
+      const targetDate = data.date !== undefined ? data.date : modalDate;
       const targetStartTime = data.startTime || modalStartTime;
       const targetEndTime = data.endTime || modalEndTime;
+
+      if (!isValidYYYYMMDD(targetDate)) {
+        showToast("Please select a valid appointment date.");
+        return;
+      }
+
+      if (timeToMinutes(targetEndTime) <= timeToMinutes(targetStartTime)) {
+        showToast("Invalid time selection: End time must be after start time.");
+        return;
+      }
 
       const pastStatus = isSlotInPast(targetDate, targetEndTime);
       if (pastStatus.isPastDate) {
@@ -288,12 +310,22 @@ export function useCalendarModals() {
       showToast: (msg: string) => void,
       existingEvents: CalendarEvent[] = []
     ) => {
-      const targetDate = data.date || modalDate;
+      const targetDate = data.date !== undefined ? data.date : modalDate;
       const targetStartTime = data.startTime || modalStartTime;
       const targetEndTime = data.endTime || modalEndTime;
 
+      if (!isValidYYYYMMDD(targetDate)) {
+        showToast("Please select a valid leave date.");
+        return;
+      }
+
+      if (targetEndTime !== "23:59" && timeToMinutes(targetEndTime) <= timeToMinutes(targetStartTime)) {
+        showToast("Invalid time selection: End time must be after start time.");
+        return;
+      }
+
       const conflictingAppointments = existingEvents.filter((ev) => {
-        if (ev.type !== "APPOINTMENT" || ev.status === "CANCELLED") return false;
+        if (ev.type !== "APPOINTMENT" || (ev.status || "").toUpperCase() === "CANCELLED") return false;
         return isIntervalOverlapping(targetStartTime, targetEndTime, ev.start, ev.end);
       });
       if (conflictingAppointments.length > 0) {

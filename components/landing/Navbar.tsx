@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import BrandLogo from "@/components/brand/BrandLogo";
+import { LANDING_SECTION_LINKS } from "@/components/landing/landingConfig";
 
 /**
  * Landing Page Navbar
@@ -22,13 +23,6 @@ export default function Navbar() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [mobileMenuOpen]);
-
-  const navLinks = [
-    { label: "Features", href: "/#features" },
-    { label: "How It Works", href: "/#how-it-works" },
-    { label: "Testimonials", href: "/#testimonials" },
-    { label: "FAQ", href: "/#faq" },
-  ];
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     setMobileMenuOpen(false);
@@ -53,7 +47,7 @@ export default function Navbar() {
 
         {/* Center Navigation Links (Desktop: smooth scroll) */}
         <nav aria-label="Primary" className="hidden lg:flex items-center gap-6">
-          {navLinks.map((link) => (
+          {LANDING_SECTION_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}
@@ -95,7 +89,7 @@ export default function Navbar() {
           aria-label="Mobile navigation"
           className="lg:hidden border-t border-hospital-border bg-hospital-card px-4 py-3 flex flex-col gap-2"
         >
-          {navLinks.map((link) => (
+          {LANDING_SECTION_LINKS.map((link) => (
             <Link
               key={link.href}
               href={link.href}

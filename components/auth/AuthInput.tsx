@@ -47,7 +47,7 @@ export default function AuthInput({
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
             aria-label={showPassword ? "Hide password" : "Show password"}
-            className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-lg text-hospital-textMuted hover:text-hospital-textMain transition-colors cursor-pointer focus:outline-none"
+            className="absolute right-2 inline-flex items-center justify-center w-8 h-8 rounded-lg text-hospital-textMuted hover:text-hospital-textMain transition-colors cursor-pointer focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             {showPassword ? (
               <EyeOff className="w-4 h-4" aria-hidden="true" />

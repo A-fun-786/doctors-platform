@@ -138,10 +138,14 @@ function createLegalHarness(brandConfig) {
     __esModule: true,
     default: () => React.createElement("header", { "data-testid": "legal-navbar" }),
   };
+  const landingConfigMod = loadComponent("components/landing/landingConfig.ts", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+  });
   const footerMod = loadComponent("components/landing/Footer.tsx", {
     "next/link": nextLinkMock,
     "@/components/brand/BrandLogo": brandLogoMock,
     "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+    "@/components/landing/landingConfig": landingConfigMod,
   });
   const layoutMod = loadComponent("components/legal/LegalDocumentLayout.tsx", {
     "next/link": nextLinkMock,

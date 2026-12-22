@@ -7,10 +7,7 @@ export interface ClinicViewCardProps {
   isStaff: boolean;
   loading?: boolean;
   clinicName: string;
-  location?: string;
-  phone?: string;
   email: string;
-  bio?: string;
   clinicLogoUrl: string | null;
   subdomainHost?: string;
   isEditing?: boolean;
@@ -83,22 +80,22 @@ export default function ClinicViewCard({
   return (
     <section
       aria-label="Clinic identity"
-      className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 sm:gap-4"
+      className="bg-hospital-card border border-hospital-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3 sm:gap-4"
     >
       <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
-        {!isStaff ? (
+        {!isStaff && !isEditing ? (
           <button
             type="button"
             disabled={loading}
             onClick={onEditClick}
             aria-label="Edit clinic logo"
             title="Click to upload or edit clinic logo"
-            className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-brand-100 text-brand-800 border-2 border-white ring-2 ring-brand-200 inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-brand-100 text-brand-800 border-2 border-hospital-card ring-2 ring-brand-200 inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             {avatarInner}
           </button>
         ) : (
-          <div className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-brand-100 text-brand-800 border-2 border-white ring-2 ring-brand-200 inline-flex items-center justify-center shrink-0">
+          <div className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-brand-100 text-brand-800 border-2 border-hospital-card ring-2 ring-brand-200 inline-flex items-center justify-center shrink-0">
             {avatarInner}
           </div>
         )}
@@ -106,13 +103,13 @@ export default function ClinicViewCard({
         <div className="flex flex-col min-w-0">
           {loading && !normalizedName ? (
             <div className="space-y-1.5">
-              <div className="h-5 w-40 bg-slate-100 rounded-md animate-pulse" />
-              <div className="h-3.5 w-32 bg-slate-100 rounded animate-pulse" />
+              <div className="h-5 w-40 bg-hospital-surface rounded-md animate-pulse" />
+              <div className="h-3.5 w-32 bg-hospital-surface rounded animate-pulse" />
             </div>
           ) : (
             <>
               <h2
-                className="text-base font-semibold text-slate-900 truncate"
+                className="text-base font-semibold text-hospital-textMain truncate"
                 title={normalizedName || undefined}
               >
                 {normalizedName || "Clinic Name"}
@@ -120,13 +117,13 @@ export default function ClinicViewCard({
               {normalizedEmail ? (
                 <a
                   href={`mailto:${normalizedEmail}`}
-                  className="text-xs text-slate-600 hover:text-brand-700 transition-colors truncate"
+                  className="text-xs text-hospital-textMuted hover:text-brand-700 transition-colors truncate"
                   title={normalizedEmail}
                 >
                   {normalizedEmail}
                 </a>
               ) : (
-                <span className="text-xs text-slate-400 italic">Not specified</span>
+                <span className="text-xs text-hospital-textSubtle italic">Not specified</span>
               )}
               {normalizedSubdomain && (
                 <span className="font-mono text-xs text-brand-700 truncate mt-0.5">
@@ -145,9 +142,21 @@ export default function ClinicViewCard({
           onClick={onEditClick}
           aria-expanded={isEditing}
           aria-controls={profileControlsId}
-          aria-label={loading ? "Loading clinic profile" : "Edit Clinic Profile"}
-          title={loading ? "Loading..." : "Edit Clinic Profile"}
-          className="shrink-0 inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-brand-50 text-slate-900 hover:text-brand-700 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          aria-label={
+            loading
+              ? "Loading clinic profile"
+              : isEditing
+                ? "Cancel editing clinic profile"
+                : "Edit Clinic Profile"
+          }
+          title={
+            loading
+              ? "Loading..."
+              : isEditing
+                ? "Cancel editing clinic profile"
+                : "Edit Clinic Profile"
+          }
+          className="shrink-0 inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-hospital-surface hover:bg-brand-50 text-hospital-textMain hover:text-brand-700 border border-hospital-border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           {loading ? (
             <>
@@ -155,7 +164,7 @@ export default function ClinicViewCard({
               <span>Loading...</span>
             </>
           ) : (
-            <span>Edit</span>
+            <span>{isEditing ? "Cancel" : "Edit"}</span>
           )}
         </button>
       )}

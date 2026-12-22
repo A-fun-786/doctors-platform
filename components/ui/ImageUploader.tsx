@@ -9,7 +9,37 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
   "image/webp",
 ] as const;
 
-const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = DEFAULT_MAX_IMAGE_BYTES;
+
+/**
+ * Shared validation helper for raster image uploads (PNG, JPG, WebP) and file size limits.
+ * Returns a user-facing error message if invalid, or null when valid.
+ */
+export function validateImageUploadFile(
+  file: File,
+  maxSizeBytes: number = DEFAULT_MAX_IMAGE_BYTES
+): string | null {
+  const mime = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
+  if (
+    !ALLOWED_IMAGE_MIME_TYPES.includes(
+      mime as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
+    )
+  ) {
+    return "Please select a valid image file (PNG, JPG, or WebP).";
+  }
+
+  if (typeof file?.size !== "number" || file.size <= 0) {
+    return "Selected image file is empty. Please choose a valid image.";
+  }
+
+  if (file.size > maxSizeBytes) {
+    const maxMb = Math.round((maxSizeBytes / (1024 * 1024)) * 10) / 10;
+    return `Image file size should be less than ${maxMb}MB.`;
+  }
+
+  return null;
+}
 
 export interface ImageUploaderProps {
   label: string;
@@ -65,18 +95,9 @@ export default function ImageUploader({
     }
     if (!file) return;
 
-    if (
-      !ALLOWED_IMAGE_MIME_TYPES.includes(
-        file.type.toLowerCase() as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
-      )
-    ) {
-      onError("Please select a valid image file (PNG, JPG, or WebP).");
-      return;
-    }
-
-    if (file.size > maxSizeBytes) {
-      const maxMb = Math.round((maxSizeBytes / (1024 * 1024)) * 10) / 10;
-      onError(`Image file size should be less than ${maxMb}MB.`);
+    const validationError = validateImageUploadFile(file, maxSizeBytes);
+    if (validationError) {
+      onError(validationError);
       return;
     }
 

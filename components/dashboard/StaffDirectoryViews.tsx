@@ -40,6 +40,7 @@ export default function StaffDirectoryViews({
   const [expandedStaffId, setExpandedStaffId] = useState<string | null>(null);
 
   const handleCardKeyDown = (e: React.KeyboardEvent, staff: StaffMember) => {
+    if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onSelectStaff(staff);
@@ -87,8 +88,10 @@ export default function StaffDirectoryViews({
               return (
                 <tr
                   key={staff.id}
+                  tabIndex={0}
                   onClick={() => onSelectStaff(staff)}
-                  className="hover:bg-hospital-surface/60 transition-colors cursor-pointer group"
+                  onKeyDown={(e) => handleCardKeyDown(e, staff)}
+                  className="hover:bg-hospital-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 transition-colors cursor-pointer group"
                 >
                   <td className="px-4 py-3.5">
                     <div className="flex items-center gap-3 min-w-0">
@@ -306,6 +309,7 @@ export default function StaffDirectoryViews({
                   )
                 }
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setExpandedStaffId((prev) =>

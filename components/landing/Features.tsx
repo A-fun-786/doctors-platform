@@ -1,61 +1,6 @@
-import {
-  BadgeCheck,
-  CalendarCheck,
-  CheckCircle2,
-  FileText,
-  LayoutGrid,
-  Pill,
-  ReceiptText,
-} from "lucide-react";
-import MobileCarousel from "@/components/landing/MobileCarousel";
-
-interface FeatureItem {
-  icon: typeof ReceiptText;
-  title: string;
-  description: string;
-  badge: string;
-  highlights?: string[];
-}
-
-const features: FeatureItem[] = [
-  {
-    icon: ReceiptText,
-    title: "Billing & Accounts",
-    description:
-      "Create quick bills and receipts for doctor visits, medicines, and tests. Track your daily payments without messy paperwork.",
-    badge: "01 • Billing & Invoices",
-    highlights: ["Itemized Receipts", "Daily Cash & UPI Ledger"],
-  },
-  {
-    icon: CalendarCheck,
-    title: "Appointments & Live Queue",
-    description:
-      "Smoothly manage appointment booking in your clinic with automated patient notifications and live queue updates.",
-    badge: "02 • Appointments & Queue",
-    highlights: ["Automated Patient Alerts", "Real-Time Waiting Tokens"],
-  },
-  {
-    icon: BadgeCheck,
-    title: "Doctor and Staff Management",
-    description:
-      "Add visiting doctors, set their consultation timings and fees, and manage clinic staff from one simple dashboard.",
-    badge: "03 • Staff & Timings",
-  },
-  {
-    icon: Pill,
-    title: "Medicine Inventory Management",
-    description:
-      "Track medicine stock, clinic supplies, expiry dates, and get low-stock alerts so you never run out of essentials.",
-    badge: "04 • Stock & Medicines",
-  },
-  {
-    icon: FileText,
-    title: "Prescriptions & Lab Reports",
-    description:
-      "Write digital prescriptions and share test reports directly with patients so they never lose their medical records.",
-    badge: "05 • Prescriptions & Labs",
-  },
-];
+import { CheckCircle2, LayoutGrid } from "lucide-react";
+import MobileCarousel from "@/components/ui/MobileCarousel";
+import { LANDING_FEATURES } from "@/components/landing/landingConfig";
 
 export default function Features() {
   return (
@@ -78,15 +23,14 @@ export default function Features() {
         {/* Mobile Horizontal Carousel */}
         <div className="md:hidden">
           <MobileCarousel
-            itemCount={features.length}
+            itemCount={LANDING_FEATURES.length}
             ariaLabel="Clinic management features"
             dotsAriaLabel="Features slides"
             itemLabelPrefix="Feature"
           >
-            {features.map((feature, index) => {
+            {LANDING_FEATURES.map((feature) => {
               const Icon = feature.icon;
-              const isHighlighted = index === 3;
-              const cleanBadge = feature.badge.replace(/^\d+\s*•\s*/, "");
+              const isHighlighted = Boolean(feature.mobileHighlighted);
               return (
                 <article
                   key={feature.title}
@@ -107,7 +51,7 @@ export default function Features() {
                       <Icon className="w-5 h-5" aria-hidden="true" />
                     </div>
                     <span className="rounded-full border border-brand-700/25 bg-brand-100/40 text-brand-800 px-3 py-0.5 text-[11px] font-semibold">
-                      {cleanBadge}
+                      {feature.badgeLabel}
                     </span>
                   </div>
                   <h3 className="text-lg font-bold text-hospital-textMain">
@@ -124,7 +68,7 @@ export default function Features() {
 
         {/* Asymmetric 2 + 3 Bento Grid on Tablet/Desktop */}
         <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-12 gap-4 items-stretch">
-          {features.map((feature, index) => {
+          {LANDING_FEATURES.map((feature, index) => {
             const Icon = feature.icon;
             const isWide = index < 2;
             return (
@@ -144,7 +88,7 @@ export default function Features() {
                       <Icon className="w-5 h-5" aria-hidden="true" />
                     </div>
                     <span className="rounded-full border border-brand-700/25 bg-brand-100/40 text-brand-800 px-3 py-1 text-[11px] font-semibold">
-                      {feature.badge}
+                      {`${feature.stepNumber} • ${feature.badgeLabel}`}
                     </span>
                   </div>
                   <div className="flex flex-col gap-2">

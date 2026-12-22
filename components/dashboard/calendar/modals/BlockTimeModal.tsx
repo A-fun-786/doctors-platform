@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Loader2, AlertTriangle, Coffee, Clock } from "lucide-react";
 import Modal from "@/components/ui/Modal";
 import { BlockType } from "../types";
@@ -11,6 +11,7 @@ import {
   timeToMinutes,
   addMinutesToTime,
   isIntervalOverlapping,
+  isValidYYYYMMDD,
 } from "../calendarUtils";
 
 interface BlockTimeModalProps {
@@ -50,6 +51,17 @@ export default function BlockTimeModal({
 }: BlockTimeModalProps) {
   const [isAllDay, setIsAllDay] = useState(false);
 
+  // Sync isAllDay whenever modal opens/closes so reopening starts from the active slot window
+  useEffect(() => {
+    if (isOpen) {
+      setIsAllDay(startTime === "00:00" && endTime === "23:59");
+    } else {
+      setIsAllDay(false);
+    }
+  }, [isOpen, startTime, endTime]);
+
+  const isDateValid = useMemo(() => isValidYYYYMMDD(date), [date]);
+
   // When start time changes, ensure end time is at least start + 30m
   const handleStartTimeChange = (newStart: string) => {
     setStartTime(newStart);
@@ -78,11 +90,12 @@ export default function BlockTimeModal({
 
   // Check for collision with existing booked appointments
   const conflictingAppointments = useMemo(() => {
+    if (!isDateValid) return [];
     return existingEvents.filter((ev) => {
-      if (ev.type !== "APPOINTMENT" || ev.status === "CANCELLED") return false;
+      if (ev.type !== "APPOINTMENT" || (ev.status || "").toUpperCase() === "CANCELLED") return false;
       return isIntervalOverlapping(startTime, endTime, ev.start, ev.end);
     });
-  }, [startTime, endTime, existingEvents]);
+  }, [isDateValid, startTime, endTime, existingEvents]);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Block Time / Mark Doctor Leave">
@@ -251,7 +264,7 @@ export default function BlockTimeModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || isInvalidRange || conflictingAppointments.length > 0}
+            disabled={submitting || !isDateValid || isInvalidRange || conflictingAppointments.length > 0}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   Calendar,
   User,
@@ -16,7 +16,7 @@ import {
   Stethoscope,
 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
-import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
+import { CalendarEvent, Practitioner, getClinicPractitioners, getDoctorCalendar } from "@/lib/api";
 import { TIME_OPTIONS_30M } from "../constants";
 import {
   format12Hour,
@@ -24,6 +24,8 @@ import {
   isSlotInPast,
   addMinutesToTime,
   formatDateToYYYYMMDD,
+  isValidYYYYMMDD,
+  timeToMinutes,
 } from "../calendarUtils";
 
 export interface SlotBookingFormData {
@@ -62,6 +64,9 @@ interface SlotActionModalProps {
   onMarkLeave: (data: SlotLeaveFormData) => Promise<void> | void;
   existingEvents?: CalendarEvent[];
   getEventsForDate?: (dateStr: string) => CalendarEvent[];
+  hasLoadedDate?: (dateStr: string) => boolean;
+  ensureDateEventsLoaded?: (dateStr: string) => Promise<CalendarEvent[]>;
+  calendarPractitionerFilter?: string | null;
   practitioners?: Practitioner[];
   selectedStaffId?: string;
   setSelectedStaffId?: (id: string) => void;
@@ -99,6 +104,9 @@ export default function SlotActionModal({
   onMarkLeave,
   existingEvents = [],
   getEventsForDate,
+  hasLoadedDate,
+  ensureDateEventsLoaded,
+  calendarPractitionerFilter = null,
   practitioners: initialPractitioners,
   selectedStaffId,
   setSelectedStaffId,
@@ -211,9 +219,125 @@ export default function SlotActionModal({
     ];
   }, [slotStartTime]);
 
+  const isSlotDateValid = useMemo(() => isValidYYYYMMDD(slotDate), [slotDate]);
+  const [loadingDateEvents, setLoadingDateEvents] = useState(false);
+  const [adHocDateEvents, setAdHocDateEvents] = useState<Record<string, CalendarEvent[]>>({});
+  const fetchedKeysRef = useRef<Set<string>>(new Set());
+
+  // Clear per-session ad-hoc event cache whenever modal closes so reopening reflects latest bookings
+  useEffect(() => {
+    if (!isOpen) {
+      fetchedKeysRef.current.clear();
+      setAdHocDateEvents({});
+      setLoadingDateEvents(false);
+    }
+  }, [isOpen]);
+
+  // If the main calendar is filtered to one practitioner, switching doctor or opening Doctor Leave
+  // needs clinic-wide events for accurate conflict detection without mutating the main calendar view.
+  const needsClinicWideFetch = Boolean(
+    calendarPractitionerFilter &&
+      calendarPractitionerFilter !== "ALL" &&
+      (activeTab === "leave" || (staffId && staffId !== calendarPractitionerFilter))
+  );
+  const clinicWideKey = `${slotDate}:all`;
+
+  useEffect(() => {
+    if (!isOpen || !isSlotDateValid) {
+      setLoadingDateEvents(false);
+      return;
+    }
+
+    const fetchedKeys = fetchedKeysRef.current;
+
+    if (needsClinicWideFetch) {
+      if (fetchedKeys.has(clinicWideKey)) {
+        setLoadingDateEvents(false);
+        return;
+      }
+      let cancelled = false;
+      let settled = false;
+      fetchedKeys.add(clinicWideKey);
+      setLoadingDateEvents(true);
+      getDoctorCalendar(slotDate, slotDate, null)
+        .then((res) => {
+          if (cancelled) return;
+          const evts = res.dates?.find((d) => d.date === slotDate)?.events ?? [];
+          setAdHocDateEvents((prev) => ({ ...prev, [clinicWideKey]: evts }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          settled = true;
+          if (!cancelled) setLoadingDateEvents(false);
+        });
+      return () => {
+        cancelled = true;
+        if (!settled) fetchedKeys.delete(clinicWideKey);
+      };
+    }
+
+    if (hasLoadedDate && ensureDateEventsLoaded) {
+      if (hasLoadedDate(slotDate) || fetchedKeys.has(slotDate)) {
+        setLoadingDateEvents(false);
+        return;
+      }
+      let cancelled = false;
+      let settled = false;
+      fetchedKeys.add(slotDate);
+      setLoadingDateEvents(true);
+      ensureDateEventsLoaded(slotDate)
+        .then((evts) => {
+          if (!cancelled) {
+            setAdHocDateEvents((prev) => ({ ...prev, [slotDate]: evts }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          settled = true;
+          if (!cancelled) setLoadingDateEvents(false);
+        });
+      return () => {
+        cancelled = true;
+        if (!settled) fetchedKeys.delete(slotDate);
+      };
+    }
+
+    if (!getEventsForDate && slotDate !== date && !fetchedKeys.has(clinicWideKey)) {
+      let cancelled = false;
+      let settled = false;
+      fetchedKeys.add(clinicWideKey);
+      setLoadingDateEvents(true);
+      getDoctorCalendar(slotDate, slotDate, null)
+        .then((res) => {
+          if (cancelled) return;
+          const evts = res.dates?.find((d) => d.date === slotDate)?.events ?? [];
+          setAdHocDateEvents((prev) => ({ ...prev, [clinicWideKey]: evts }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          settled = true;
+          if (!cancelled) setLoadingDateEvents(false);
+        });
+      return () => {
+        cancelled = true;
+        if (!settled) fetchedKeys.delete(clinicWideKey);
+      };
+    }
+  }, [
+    isOpen,
+    isSlotDateValid,
+    slotDate,
+    date,
+    needsClinicWideFetch,
+    clinicWideKey,
+    hasLoadedDate,
+    ensureDateEventsLoaded,
+    getEventsForDate,
+  ]);
+
   // Formatted date and time strings
   const formattedDateStr = useMemo(() => {
-    if (!slotDate) return "";
+    if (!isSlotDateValid) return "Select a valid date";
     try {
       const d = new Date(slotDate + "T00:00:00");
       return d.toLocaleDateString("en-US", {
@@ -225,7 +349,7 @@ export default function SlotActionModal({
     } catch {
       return slotDate;
     }
-  }, [slotDate]);
+  }, [slotDate, isSlotDateValid]);
 
   const formattedTimeWindow = useMemo(() => {
     if (!slotStartTime || !slotEndTime) return "";
@@ -233,25 +357,50 @@ export default function SlotActionModal({
   }, [slotStartTime, slotEndTime]);
 
   const activeExistingEvents = useMemo(() => {
-    if (getEventsForDate && slotDate) {
-      return getEventsForDate(slotDate);
+    if (!isSlotDateValid) return [];
+    if (needsClinicWideFetch && Object.prototype.hasOwnProperty.call(adHocDateEvents, clinicWideKey)) {
+      return adHocDateEvents[clinicWideKey];
     }
-    return existingEvents;
-  }, [getEventsForDate, slotDate, existingEvents]);
+    if (getEventsForDate) {
+      const fromCache = getEventsForDate(slotDate);
+      if (fromCache.length > 0 || (hasLoadedDate && hasLoadedDate(slotDate))) {
+        return fromCache;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(adHocDateEvents, clinicWideKey)) {
+      return adHocDateEvents[clinicWideKey];
+    }
+    if (Object.prototype.hasOwnProperty.call(adHocDateEvents, slotDate)) {
+      return adHocDateEvents[slotDate];
+    }
+    return slotDate === date ? existingEvents : [];
+  }, [
+    isSlotDateValid,
+    needsClinicWideFetch,
+    clinicWideKey,
+    getEventsForDate,
+    hasLoadedDate,
+    slotDate,
+    adHocDateEvents,
+    date,
+    existingEvents,
+  ]);
 
   // Conflict detection with existing events
   const conflicts = useMemo(() => {
-    if (!slotStartTime || !slotEndTime) return [];
+    if (!isSlotDateValid || !slotStartTime || !slotEndTime) return [];
     return findConflictingEvents(
       slotStartTime,
       slotEndTime,
       activeExistingEvents,
       activeTab === "booking" ? staffId : undefined
     );
-  }, [slotStartTime, slotEndTime, activeExistingEvents, activeTab, staffId]);
+  }, [isSlotDateValid, slotStartTime, slotEndTime, activeExistingEvents, activeTab, staffId]);
 
   const hasConflict = conflicts.length > 0;
-  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(slotDate, slotEndTime);
+  const { isPastDate, isElapsedSlot, isPast } = isSlotDateValid
+    ? isSlotInPast(slotDate, slotEndTime)
+    : { isPastDate: false, isElapsedSlot: false, isPast: false };
 
   // Validation: 5 mandatory fields for booking
   const effectiveReason = reason === "Other" ? customReason.trim() : reason.trim();
@@ -261,10 +410,16 @@ export default function SlotActionModal({
     Number.isInteger(Number(trimmedAge)) &&
     Number(trimmedAge) >= 0 &&
     Number(trimmedAge) <= 130;
+  const isTimeRangeValid = Boolean(
+    slotStartTime && slotEndTime && timeToMinutes(slotEndTime) > timeToMinutes(slotStartTime)
+  );
   const isSelectedPractitionerValid =
     Boolean(staffId) && practitioners.some((p) => p.id === staffId);
   const isBookingValid = useMemo(() => {
     return (
+      isSlotDateValid &&
+      isTimeRangeValid &&
+      !loadingDateEvents &&
       !isPast &&
       isSelectedPractitionerValid &&
       patientName.trim().length >= 1 &&
@@ -275,6 +430,9 @@ export default function SlotActionModal({
       !hasConflict
     );
   }, [
+    isSlotDateValid,
+    isTimeRangeValid,
+    loadingDateEvents,
     isPast,
     isSelectedPractitionerValid,
     patientName,
@@ -287,7 +445,12 @@ export default function SlotActionModal({
 
   const effectiveLeaveReason =
     leaveReason === "Other" ? customLeaveReason.trim() : leaveReason.trim();
-  const isLeaveValid = effectiveLeaveReason.length >= 1 && !hasConflict;
+  const isLeaveValid =
+    isSlotDateValid &&
+    isTimeRangeValid &&
+    !loadingDateEvents &&
+    effectiveLeaveReason.length >= 1 &&
+    !hasConflict;
 
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -349,16 +512,22 @@ export default function SlotActionModal({
             </div>
             <span
               className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase border shrink-0 ${
-                hasConflict || (activeTab === "booking" && isPast)
+                !isSlotDateValid || hasConflict || (activeTab === "booking" && isPast)
                   ? "bg-rose-50 text-rose-700 border-rose-200"
-                  : "bg-brand-50 text-brand-800 border-brand-200"
+                  : loadingDateEvents
+                    ? "bg-hospital-surface text-hospital-textMuted border-hospital-border"
+                    : "bg-brand-50 text-brand-800 border-brand-200"
               }`}
             >
-              {hasConflict
-                ? "Conflict"
-                : activeTab === "booking" && isPast
-                  ? "Past Slot"
-                  : "Open Slot"}
+              {!isSlotDateValid
+                ? "Invalid Date"
+                : loadingDateEvents
+                  ? "Checking..."
+                  : hasConflict
+                    ? "Conflict"
+                    : activeTab === "booking" && isPast
+                      ? "Past Slot"
+                      : "Open Slot"}
             </span>
           </div>
 
@@ -370,6 +539,7 @@ export default function SlotActionModal({
               <input
                 id="slot-action-date"
                 type="date"
+                required
                 min={todayStr}
                 value={slotDate}
                 onChange={(e) => setSlotDate(e.target.value)}

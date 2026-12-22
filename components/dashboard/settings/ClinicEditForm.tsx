@@ -2,10 +2,12 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, ImagePlus, Loader2, RotateCcw } from "lucide-react";
-import { ALLOWED_IMAGE_MIME_TYPES } from "@/components/ui/ImageUploader";
+import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  DEFAULT_MAX_IMAGE_BYTES,
+  validateImageUploadFile,
+} from "@/components/ui/ImageUploader";
 import { getClinicInitials } from "./ClinicViewCard";
-
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 
 export interface ClinicEditFormProps {
   id?: string;
@@ -13,14 +15,12 @@ export interface ClinicEditFormProps {
   location: string;
   phone: string;
   email: string;
-  bio?: string;
   displayLogoUrl: string | null;
   saving: boolean;
   onClinicNameChange: (val: string) => void;
   onLocationChange: (val: string) => void;
   onPhoneChange: (val: string) => void;
   onEmailChange: (val: string) => void;
-  onBioChange?: (val: string) => void;
   onSelectLogoFile: (file: File) => void;
   onResetLogo: () => void;
   onCancel: () => void;
@@ -75,17 +75,9 @@ export default function ClinicEditForm({
     }
     if (!file) return;
 
-    if (
-      !ALLOWED_IMAGE_MIME_TYPES.includes(
-        file.type.toLowerCase() as (typeof ALLOWED_IMAGE_MIME_TYPES)[number]
-      )
-    ) {
-      onLogoError("Please select a valid image file (PNG, JPG, or WebP).");
-      return;
-    }
-
-    if (file.size > MAX_LOGO_BYTES) {
-      onLogoError("Image file size should be less than 2MB.");
+    const validationError = validateImageUploadFile(file, DEFAULT_MAX_IMAGE_BYTES);
+    if (validationError) {
+      onLogoError(validationError);
       return;
     }
 
@@ -97,7 +89,7 @@ export default function ClinicEditForm({
       id={id}
       onSubmit={onSubmit}
       aria-label="Edit Clinic Profile"
-      className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs flex flex-col gap-4"
+      className="bg-hospital-card border border-hospital-border rounded-2xl p-4 sm:p-6 shadow-xs flex flex-col gap-4"
     >
       {/* Left-accent section header */}
       <div className="flex items-center gap-2.5">
@@ -105,11 +97,11 @@ export default function ClinicEditForm({
           className="w-1 h-5 rounded-full bg-brand-700 shrink-0"
           aria-hidden="true"
         />
-        <h2 className="text-base font-bold text-slate-900">Clinic Profile</h2>
+        <h2 className="text-base font-bold text-hospital-textMain">Clinic Profile</h2>
       </div>
 
       {/* Clinic Image Uploader */}
-      <div className="flex items-center gap-3.5 sm:gap-4 p-3 sm:p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+      <div className="flex items-center gap-3.5 sm:gap-4 p-3 sm:p-3.5 rounded-2xl bg-hospital-surface border border-hospital-border">
         <input
           id={fileInputId}
           ref={fileInputRef}
@@ -140,7 +132,7 @@ export default function ClinicEditForm({
         <div className="flex flex-col gap-1 min-w-0">
           <label
             htmlFor={fileInputId}
-            className="text-xs sm:text-sm font-semibold text-slate-900"
+            className="text-xs sm:text-sm font-semibold text-hospital-textMain"
           >
             Clinic Image
           </label>
@@ -149,21 +141,21 @@ export default function ClinicEditForm({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 shadow-2xs text-xs font-semibold text-slate-900 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-hospital-card hover:bg-hospital-surface border border-hospital-border shadow-2xs text-xs font-semibold text-hospital-textMain transition-colors cursor-pointer disabled:opacity-50"
             >
               <ImagePlus
-                className="w-3.5 h-3.5 text-slate-500"
+                className="w-3.5 h-3.5 text-hospital-textMuted"
                 aria-hidden="true"
               />
               <span>Upload Image</span>
             </button>
-            <span className="text-xs text-slate-400">PNG, JPG</span>
+            <span className="text-xs text-hospital-textSubtle">PNG, JPG, WebP (max 2MB)</span>
             {normalizedLogo && (
               <button
                 type="button"
                 onClick={onResetLogo}
                 disabled={saving}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1 text-xs font-medium text-hospital-textMuted hover:text-hospital-textMain transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
                 <span>Reset</span>
@@ -179,7 +171,7 @@ export default function ClinicEditForm({
         <div className="sm:col-span-2">
           <label
             htmlFor={clinicNameId}
-            className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-1"
+            className="block text-[11px] font-semibold text-hospital-textMuted uppercase tracking-wide mb-1"
           >
             Clinic Name
           </label>
@@ -190,7 +182,7 @@ export default function ClinicEditForm({
             maxLength={255}
             value={clinicName}
             onChange={(e) => onClinicNameChange(e.target.value)}
-            className="w-full h-10 px-4 border border-slate-200 hover:border-slate-300 rounded-2xl text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
+            className="w-full h-10 px-4 border border-hospital-border hover:border-hospital-borderDark rounded-2xl text-sm text-hospital-textMain bg-hospital-card focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
             placeholder="e.g. CareWell Heart Clinic"
           />
         </div>
@@ -199,7 +191,7 @@ export default function ClinicEditForm({
         <div className="sm:col-span-2">
           <label
             htmlFor={locationId}
-            className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-1"
+            className="block text-[11px] font-semibold text-hospital-textMuted uppercase tracking-wide mb-1"
           >
             Location
           </label>
@@ -209,7 +201,7 @@ export default function ClinicEditForm({
             maxLength={500}
             value={location}
             onChange={(e) => onLocationChange(e.target.value)}
-            className="w-full h-10 px-4 border border-slate-200 hover:border-slate-300 rounded-2xl text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
+            className="w-full h-10 px-4 border border-hospital-border hover:border-hospital-borderDark rounded-2xl text-sm text-hospital-textMain bg-hospital-card focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
             placeholder="e.g. 42 MG Road, Indiranagar, Bengaluru"
           />
         </div>
@@ -218,7 +210,7 @@ export default function ClinicEditForm({
         <div>
           <label
             htmlFor={phoneId}
-            className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-1"
+            className="block text-[11px] font-semibold text-hospital-textMuted uppercase tracking-wide mb-1"
           >
             Mobile
           </label>
@@ -231,7 +223,7 @@ export default function ClinicEditForm({
               const val = e.target.value.replace(/[^\d+()\s-]/g, "");
               onPhoneChange(val);
             }}
-            className="w-full h-10 px-4 border border-slate-200 hover:border-slate-300 rounded-2xl font-mono text-xs text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
+            className="w-full h-10 px-4 border border-hospital-border hover:border-hospital-borderDark rounded-2xl font-mono text-xs text-hospital-textMain bg-hospital-card focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
             placeholder="e.g. +91 98765 43210"
           />
         </div>
@@ -240,7 +232,7 @@ export default function ClinicEditForm({
         <div>
           <label
             htmlFor={emailId}
-            className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wide mb-1"
+            className="block text-[11px] font-semibold text-hospital-textMuted uppercase tracking-wide mb-1"
           >
             Email
           </label>
@@ -250,7 +242,7 @@ export default function ClinicEditForm({
             maxLength={255}
             value={email}
             onChange={(e) => onEmailChange(e.target.value)}
-            className="w-full h-10 px-4 border border-slate-200 hover:border-slate-300 rounded-2xl text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
+            className="w-full h-10 px-4 border border-hospital-border hover:border-hospital-borderDark rounded-2xl text-sm text-hospital-textMain bg-hospital-card focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 transition-all shadow-2xs"
             placeholder="e.g. admin@carewellheart.com"
           />
         </div>
@@ -262,7 +254,7 @@ export default function ClinicEditForm({
           type="button"
           onClick={onCancel}
           disabled={saving}
-          className="px-4 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-2xl transition-colors disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 text-xs font-semibold text-hospital-textMuted hover:text-hospital-textMain bg-hospital-card hover:bg-hospital-surface border border-hospital-border rounded-2xl transition-colors disabled:opacity-50 cursor-pointer"
         >
           Cancel
         </button>

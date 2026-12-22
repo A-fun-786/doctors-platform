@@ -11,6 +11,7 @@ import {
   findConflictingEvents,
   formatDateToYYYYMMDD,
   isSlotInPast,
+  isValidYYYYMMDD,
 } from "../calendarUtils";
 
 interface AddAppointmentModalProps {
@@ -96,16 +97,20 @@ export default function AddAppointmentModal({
     setEndTime(addMinutesToTime(newStart, 30));
   };
 
+  const isDateValid = useMemo(() => isValidYYYYMMDD(date), [date]);
+
   // Find any conflicting booked appointments or doctor leaves for the selected practitioner
   const conflicts = useMemo(() => {
-    if (!startTime || !endTime) return [];
+    if (!isDateValid || !startTime || !endTime) return [];
     return findConflictingEvents(startTime, endTime, existingEvents, staffId);
-  }, [startTime, endTime, existingEvents, staffId]);
+  }, [isDateValid, startTime, endTime, existingEvents, staffId]);
 
   const hasConflict = conflicts.length > 0;
   const now = new Date();
   const todayStr = formatDateToYYYYMMDD(now);
-  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime, now);
+  const { isPastDate, isElapsedSlot, isPast } = isDateValid
+    ? isSlotInPast(date, endTime, now)
+    : { isPastDate: false, isElapsedSlot: false, isPast: false };
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Book Patient Appointment">
@@ -298,7 +303,7 @@ export default function AddAppointmentModal({
         )}
 
         {/* Success Confirmation when no conflict */}
-        {!hasConflict && !isPast && startTime && (
+        {isDateValid && !hasConflict && !isPast && startTime && (
           <div className="flex items-center gap-1.5 text-[11px] text-brand-700 bg-brand-50/70 border border-brand-200/80 p-2 rounded-lg">
             <CheckCircle2 className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
             <span>
@@ -333,7 +338,7 @@ export default function AddAppointmentModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || hasConflict || isPast || practitioners.length === 0 || !staffId}
+            disabled={submitting || !isDateValid || hasConflict || isPast || practitioners.length === 0 || !staffId}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}

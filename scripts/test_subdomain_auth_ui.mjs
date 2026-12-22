@@ -706,6 +706,51 @@ check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes Owner
   assert.ok(shellSrc.includes("Log out everywhere"));
 });
 
+check("AuthSplitShell dynamically propagates BRAND_CONFIG without hardcoded brand literals", () => {
+  const brandConfigMock = {
+    BRAND_CONFIG: {
+      name: "TestMed Clinic",
+      backToHome: "Back to TestMed Clinic Home",
+      copyright: () => "© 2026 TestMed Clinic. All rights reserved.",
+      contact: { supportEmail: "help@testmedclinic.com" },
+    },
+  };
+  const nextLinkMock = {
+    __esModule: true,
+    default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+  };
+  const brandLogoMock = {
+    __esModule: true,
+    default: () => React.createElement("span", null, "TestMed Clinic"),
+  };
+
+  const shellMod = loadComponent("components/auth/AuthSplitShell.tsx", {
+    "next/link": nextLinkMock,
+    "@/components/brand/BrandLogo": brandLogoMock,
+    "@/config/brand.config": brandConfigMock,
+  });
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      shellMod.default,
+      {
+        panelSide: "left",
+        panelHeading: "Welcome Back",
+        panelSubtext: "Sign in to manage your clinic.",
+        switchLabel: "Create Account",
+        switchHref: "/register",
+        showBackToHome: true,
+      },
+      React.createElement("div", null, "Form Content")
+    )
+  );
+
+  assert.ok(html.includes("Back to TestMed Clinic Home"));
+  assert.ok(html.includes("© 2026 TestMed Clinic. All rights reserved."));
+  assert.ok(html.includes('href="mailto:help@testmedclinic.com"'));
+  assert.ok(!/(GoSmart|gosmartclinic)/i.test(html), "AuthSplitShell must not leak GoSmart literals");
+});
+
 check("next.config.mjs rejects non-empty NEXT_PUBLIC_API_URL in production builds", () => {
   const res = spawnSync(
     process.execPath,

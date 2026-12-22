@@ -4,7 +4,7 @@ import React from "react";
 import { TrendingUp } from "lucide-react";
 import type { InventorySummaryResponse } from "@/lib/api";
 import { Card } from "@/components/ui/Card";
-import MobileCarousel from "@/components/landing/MobileCarousel";
+import MobileCarousel from "@/components/ui/MobileCarousel";
 import {
   buildAreaChartGeometry,
   formatNumericStock,
@@ -221,7 +221,7 @@ export default function OverviewAnalyticsRow({
     },
   ];
 
-  const areaCard = (
+  const renderAreaCard = (gradientId: string) => (
     <Card className={CARD_CLASS}>
       <div className="flex items-start justify-between gap-3">
         <CardHeading
@@ -244,7 +244,7 @@ export default function OverviewAnalyticsRow({
           aria-label="Area line chart showing weekly appointment volume across the last 7 days"
         >
           <defs>
-            <linearGradient id="overviewAreaBrand" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--brand-600)" stopOpacity="0.22" />
               <stop offset="100%" stopColor="var(--brand-600)" stopOpacity="0.02" />
             </linearGradient>
@@ -254,7 +254,7 @@ export default function OverviewAnalyticsRow({
           ))}
           <line x1="20" y1="122" x2="402" y2="122" stroke="var(--hospital-border)" />
 
-          {areaPath && <path d={areaPath} fill="url(#overviewAreaBrand)" />}
+          {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
           {linePath && (
             <path
               d={linePath}
@@ -320,7 +320,7 @@ export default function OverviewAnalyticsRow({
 
   const mobileSlides = [
     <div key="weekly-volume" className="w-[88%] min-w-[272px] shrink-0 snap-start">
-      {areaCard}
+      {renderAreaCard("overviewAreaBrandMobile")}
     </div>,
     <div key="consultation-mix" className="w-[82%] min-w-[250px] shrink-0 snap-start">
       {mixCard}
@@ -357,7 +357,7 @@ export default function OverviewAnalyticsRow({
             canViewInventory ? "md:col-span-2 lg:col-span-6" : "md:col-span-2 lg:col-span-8"
           }
         >
-          {areaCard}
+          {renderAreaCard("overviewAreaBrandDesktop")}
         </div>
         <div className={canViewInventory ? "lg:col-span-3" : "lg:col-span-4"}>{mixCard}</div>
         {inventoryCard && <div className="lg:col-span-3">{inventoryCard}</div>}

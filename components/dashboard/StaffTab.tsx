@@ -2,11 +2,11 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
+import StatusBanner from "@/components/ui/StatusBanner";
 import StaffMemberForm from "@/components/dashboard/StaffMemberForm";
 import EditStaffModal from "@/components/dashboard/EditStaffModal";
 import {
   CheckCircle2,
-  AlertCircle,
   Phone,
   Mail,
   Edit2,
@@ -98,6 +98,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [editCustomRole, setEditCustomRole] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [togglingStaffId, setTogglingStaffId] = useState<string | null>(null);
+  const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
+  const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
+  const isAddUsernameManualRef = useRef(false);
+  const setAddUsernameManual = (manual: boolean) => {
+    isAddUsernameManualRef.current = manual;
+    setIsAddUsernameManual(manual);
+  };
 
   const startEditingStaff = (staff: StaffMember, fromProfile = false) => {
     setSuccessMsg(null);
@@ -129,6 +136,13 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     setEditingStaff(null);
     setEditCustomRole("");
     setOpenedEditFromProfile(false);
+    setErrorMsg(null);
+  };
+
+  const closeAddStaffForm = () => {
+    setIsAddStaffOpen(false);
+    setAddUsernameManual(false);
+    setErrorMsg(null);
   };
 
   useBackOverlay(Boolean(selectedStaff || editingStaff), () => {
@@ -138,7 +152,7 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       setSelectedStaff(null);
     }
   });
-  useBackOverlay(isAddStaffOpen, () => setIsAddStaffOpen(false));
+  useBackOverlay(isAddStaffOpen, closeAddStaffForm);
   useBackOverlay(Boolean(credentialsModal), () => setCredentialsModal(null));
 
   const copyToClipboard = async (text: string, idKey: string) => {
@@ -158,17 +172,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     validatePhoneAndEmailHelper(phone, email, validateStaffPhoneValue);
 
   // Form states: New Staff
-  const [staffFormTouched, setStaffFormTouched] = useState<{ phone?: boolean; email?: boolean }>({});
-  const [isAddUsernameManual, setIsAddUsernameManual] = useState(false);
-  const isAddUsernameManualRef = useRef(false);
-  const setAddUsernameManual = (manual: boolean) => {
-    isAddUsernameManualRef.current = manual;
-    setIsAddUsernameManual(manual);
-  };
-  const closeAddStaffForm = () => {
-    setIsAddStaffOpen(false);
-    setAddUsernameManual(false);
-  };
   const addSuggestSeqRef = useRef(0);
   const [staffForm, setStaffForm] = useState({
     full_name: "",
@@ -497,29 +500,21 @@ export default function StaffTab({ doctor }: StaffTabProps) {
 
   return (
     <div className="space-y-4 animate-in fade-in duration-150">
-      {/* Alert Notices */}
-      {errorMsg && (
-        <div role="alert" aria-live="polite" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-            <span>{errorMsg}</span>
-          </div>
-          <button type="button" onClick={() => setErrorMsg(null)} aria-label="Dismiss error" className="text-rose-500 hover:text-rose-800">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      {/* Alert Notices (suppressed when Add/Edit modal is open so errors do not duplicate) */}
+      {errorMsg && !isAddStaffOpen && !editingStaff && (
+        <StatusBanner
+          variant="error"
+          message={errorMsg}
+          onDismiss={() => setErrorMsg(null)}
+        />
       )}
 
       {successMsg && (
-        <div role="status" aria-live="polite" className="p-3 bg-brand-50 border border-brand-200 rounded-xl text-xs text-brand-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-brand-600" />
-            <span>{successMsg}</span>
-          </div>
-          <button type="button" onClick={() => setSuccessMsg(null)} aria-label="Dismiss notification" className="text-brand-600 hover:text-brand-900">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        <StatusBanner
+          variant="success"
+          message={successMsg}
+          onDismiss={() => setSuccessMsg(null)}
+        />
       )}
 
       {selectedStaff ? (
@@ -898,6 +893,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
           onSelectDate={setSelectedDate}
           daySchedules={daySchedules}
           onOpenAddStaff={() => {
+            setErrorMsg(null);
+            setSuccessMsg(null);
             setStaffFormTouched({});
             setAddUsernameManual(false);
             setIsAddStaffOpen(true);

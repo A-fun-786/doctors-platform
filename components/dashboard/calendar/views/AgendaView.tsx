@@ -22,6 +22,7 @@ import {
   getTimeRowRange,
   getShiftsForDay,
   doesEventOverlapSlot,
+  isBlockingScheduleEvent,
   isSlotWithinWorkingHours,
   timeToMinutes,
   WorkingHoursConfig,
@@ -40,6 +41,7 @@ interface AgendaViewProps {
   practitioners?: Practitioner[];
   selectedPractitionerId?: string | null;
   onPractitionerChange?: (staffId: string | null) => void;
+  isStaffDoctor?: boolean;
   onCompleteAppointment?: (appointmentId: string) => Promise<void> | void;
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
@@ -114,6 +116,7 @@ export default function AgendaView({
   onEmptySlotClick,
   workingHoursConfig,
   selectedPractitionerId = null,
+  isStaffDoctor = false,
   searchQuery: controlledSearchQuery,
   onSearchQueryChange,
   statusFilter: controlledStatusFilter,
@@ -193,7 +196,7 @@ export default function AgendaView({
   const isFiltering =
     searchQuery.trim() !== "" ||
     statusFilter !== "ALL" ||
-    Boolean(selectedPractitionerId && selectedPractitionerId !== "ALL");
+    (!isStaffDoctor && Boolean(selectedPractitionerId && selectedPractitionerId !== "ALL"));
 
   const showOpenSlots =
     Boolean(workingHoursConfig) && statusFilter === "ALL" && !searchQuery.trim();
@@ -232,22 +235,26 @@ export default function AgendaView({
       dayIndex
     );
     const rows: AgendaSlotRow[] = [];
+    const indexedEvents = sortedEvents.map((item, idx) => ({
+      ...item,
+      eventKey:
+        item.event.appointment_id ||
+        item.event.id ||
+        `${item.event.start || ""}-${item.event.staff_id || ""}-${item.event.patient_name || ""}-${idx}`,
+    }));
     const seenEventIds = new Set<string>();
 
     for (const timeRow of timeRows) {
       const { start: slotStart, end: slotEnd } = getTimeRowRange(timeRow);
-      const matchingAppts = sortedEvents.filter(
+      const matchingAppts = indexedEvents.filter(
         ({ event }) =>
           (event.status || "BOOKED").toUpperCase() !== "CANCELLED" &&
           doesEventOverlapSlot(event, slotStart, slotEnd)
       );
       if (matchingAppts.length > 0) {
         for (const item of matchingAppts) {
-          const key =
-            item.event.appointment_id ||
-            `${item.event.start}-${item.event.patient_name}`;
-          if (!seenEventIds.has(key)) {
-            seenEventIds.add(key);
+          if (!seenEventIds.has(item.eventKey)) {
+            seenEventIds.add(item.eventKey);
             rows.push({ kind: "event", date: item.date, event: item.event });
           }
         }
@@ -260,8 +267,7 @@ export default function AgendaView({
         ) &&
         !dayEventsForSlots.some(
           (ev) =>
-            ev.type !== "APPOINTMENT" &&
-            (ev.status || "").toUpperCase() !== "CANCELLED" &&
+            isBlockingScheduleEvent(ev) &&
             doesEventOverlapSlot(ev, slotStart, slotEnd)
         )
       ) {
@@ -274,14 +280,21 @@ export default function AgendaView({
       }
     }
 
-    for (const item of sortedEvents) {
-      const key =
-        item.event.appointment_id ||
-        `${item.event.start}-${item.event.patient_name}`;
-      if (!seenEventIds.has(key)) {
-        seenEventIds.add(key);
+    let appendedExtra = false;
+    for (const item of indexedEvents) {
+      if (!seenEventIds.has(item.eventKey)) {
+        seenEventIds.add(item.eventKey);
         rows.push({ kind: "event", date: item.date, event: item.event });
+        appendedExtra = true;
       }
+    }
+
+    if (appendedExtra) {
+      rows.sort((a, b) => {
+        const aStart = a.kind === "open" ? a.start : a.event.start || "";
+        const bStart = b.kind === "open" ? b.start : b.event.start || "";
+        return aStart.localeCompare(bStart);
+      });
     }
 
     return rows;
@@ -332,7 +345,8 @@ export default function AgendaView({
   const showClosedState =
     !loading &&
     !error &&
-    !isFiltering &&
+    !searchQuery.trim() &&
+    statusFilter === "ALL" &&
     isConfiguredClosedDay &&
     relevantEvents.length === 0;
   const showEmptyOrFilteredState =
@@ -511,9 +525,21 @@ export default function AgendaView({
                 No appointments found
               </h4>
               <p className="text-xs text-hospital-textMuted max-w-xs mx-auto leading-relaxed">
-                {searchQuery
-                  ? `No patients match "${searchQuery}". Try adjusting your search query.`
-                  : `No visits scheduled for ${formattedSelectedDate}. Tap + to book a patient slot.`}
+                {searchQuery ? (
+                  `No patients match "${searchQuery}". Try adjusting your search query.`
+                ) : onBookAppointment ? (
+                  <>
+                    No visits scheduled for {formattedSelectedDate}.{" "}
+                    <span className="sm:hidden">
+                      Tap + or Book appointment below to schedule a patient slot.
+                    </span>
+                    <span className="hidden sm:inline">
+                      Use Book Appointment below to schedule a patient slot.
+                    </span>
+                  </>
+                ) : (
+                  `No visits scheduled for ${formattedSelectedDate}.`
+                )}
               </p>
             </div>
             {onBookAppointment && (
@@ -620,7 +646,7 @@ export default function AgendaView({
 
                   return (
                     <div
-                      key={`m-${event.appointment_id || idx}`}
+                      key={`m-${event.appointment_id || event.id || idx}`}
                       tabIndex={0}
                       role="button"
                       onClick={() => onEventClick(event, date)}
@@ -772,7 +798,7 @@ export default function AgendaView({
 
                     return (
                       <tr
-                        key={event.appointment_id || idx}
+                        key={event.appointment_id || event.id || idx}
                         tabIndex={0}
                         role="button"
                         aria-label={`Inspect ${patientName} at ${format12Hour(

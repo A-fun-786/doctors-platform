@@ -10,7 +10,7 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
-import MobileCarousel from "@/components/landing/MobileCarousel";
+import MobileCarousel from "@/components/ui/MobileCarousel";
 import type { DashboardTabId } from "../DashboardShell";
 import type { OverviewKpiSummary } from "./overviewTypes";
 

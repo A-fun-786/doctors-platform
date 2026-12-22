@@ -10,7 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { StaffFilterCounts, StaffQuickFilter } from "@/lib/staffUtils";
-import MobileCarousel from "@/components/landing/MobileCarousel";
+import MobileCarousel from "@/components/ui/MobileCarousel";
 
 interface StaffSummarySectionProps {
   filterCounts: StaffFilterCounts;

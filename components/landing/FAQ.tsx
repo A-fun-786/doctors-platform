@@ -2,45 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
-
-interface FAQItem {
-  id: number;
-  question: string;
-  answer: string;
-}
-
-const faqs: FAQItem[] = [
-  {
-    id: 1,
-    question: "How does billing and payment tracking work?",
-    answer:
-      "Generate itemized bills for consultations, lab tests, and pharmacy items in seconds, and track cash, card, or UPI collections in one daily ledger.",
-  },
-  {
-    id: 2,
-    question: "Can I set different consultation fees for each doctor?",
-    answer:
-      "Yes. Each visiting or full-time doctor has their own fee structure, follow-up window, and custom slot duration.",
-  },
-  {
-    id: 3,
-    question: "Does it work on mobile phones and tablets?",
-    answer:
-      "Yes. Both your staff dashboard and your clinic's patient-facing website adapt seamlessly across phones, tablets, and desktop computers.",
-  },
-  {
-    id: 4,
-    question: "How do patients book appointments or contact the clinic?",
-    answer:
-      "Patients visit your branded clinic link, choose a specialist and available time slot, and receive instant confirmation with your clinic address and phone.",
-  },
-  {
-    id: 5,
-    question: "Can I change doctor timings or services later?",
-    answer:
-      "Anytime. Schedule updates, leave days, and service additions go live on your clinic portal immediately.",
-  },
-];
+import { LANDING_FAQS } from "@/components/landing/landingConfig";
 
 export default function FAQ() {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -65,7 +27,7 @@ export default function FAQ() {
         </div>
 
         <div className="flex flex-col gap-3">
-          {faqs.map((faq, idx) => {
+          {LANDING_FAQS.map((faq, idx) => {
             const isOpen = openIndex === idx;
 
             return (

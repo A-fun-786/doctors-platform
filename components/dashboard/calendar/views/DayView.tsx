@@ -10,7 +10,9 @@ import {
   doesEventOverlapSlot,
   getWorkingHoursTimeRows,
   getDayStatus,
+  isBlockingScheduleEvent,
   isSlotWithinWorkingHours,
+  parseYYYYMMDD,
   WorkingHoursConfig,
   WorkingHoursShift,
   timeToMinutes,
@@ -38,10 +40,18 @@ export default function DayView({
   onEventClick,
   onEmptySlotClick,
 }: DayViewProps) {
-  const bookedCount = events.filter((e) => e.type === "APPOINTMENT").length;
-  const leaveCount = events.filter(
-    (e) => e.type === "LEAVE" || e.type === "HOLIDAY"
+  const bookedCount = events.filter(
+    (e) =>
+      (e.type || "").toUpperCase() === "APPOINTMENT" &&
+      (e.status || "").toUpperCase() !== "CANCELLED"
   ).length;
+  const leaveCount = events.filter((e) => {
+    const t = (e.type || "").toUpperCase();
+    return (
+      (t === "LEAVE" || t === "HOLIDAY") &&
+      (e.status || "").toUpperCase() !== "CANCELLED"
+    );
+  }).length;
 
   // Evaluate overall day status (Holiday > Full-day Leave > Weekly Closed Day > No Shifts > Open)
   const dayStatus = useMemo(
@@ -49,7 +59,10 @@ export default function DayView({
     [selectedDate, workingHoursConfig, events]
   );
   // Only show working hours slots (active shifts) or slots that contain scheduled events
-  const dayIndex = new Date(`${selectedDate}T00:00:00`).getDay();
+  const parsedDate = parseYYYYMMDD(selectedDate);
+  const dayIndex = Number.isNaN(parsedDate.getTime())
+    ? new Date().getDay()
+    : parsedDate.getDay();
   const workingTimeRows = useMemo(() => {
     return getWorkingHoursTimeRows(workingHoursConfig, events, dayIndex);
   }, [workingHoursConfig, events, dayIndex]);
@@ -60,7 +73,12 @@ export default function DayView({
       if (!isSlotWithinWorkingHours(selectedDate, slotStart, slotEnd, workingHoursConfig)) {
         return false;
       }
-      return !events.some((ev) => doesEventOverlapSlot(ev, slotStart, slotEnd));
+      return !events.some((ev) => {
+        if ((ev.status || "").toUpperCase() === "CANCELLED") return false;
+        const isActiveAppt = (ev.type || "").toUpperCase() === "APPOINTMENT";
+        if (!isActiveAppt && !isBlockingScheduleEvent(ev)) return false;
+        return doesEventOverlapSlot(ev, slotStart, slotEnd);
+      });
     }).length;
   }, [workingTimeRows, events, selectedDate, workingHoursConfig]);
 

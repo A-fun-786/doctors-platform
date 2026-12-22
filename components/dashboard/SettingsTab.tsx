@@ -95,8 +95,6 @@ export default function SettingsTab({
       doctor.tenant?.clinic_email ??
       (!isStaff ? profile?.email ?? doctor.email : null)
     )?.trim() || "";
-  const initialBio =
-    (clinicSettings?.clinic_bio ?? doctor.tenant?.clinic_bio)?.trim() || "";
   const initialLogoUrl =
     (
       clinicSettings?.clinic_logo_url ?? doctor.tenant?.clinic_logo_url
@@ -106,7 +104,6 @@ export default function SettingsTab({
   const [location, setLocation] = useState(initialLocation);
   const [phone, setPhone] = useState(initialPhone);
   const [email, setEmail] = useState(initialEmail);
-  const [bio, setBio] = useState(initialBio);
   const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(
     initialLogoUrl
   );
@@ -119,7 +116,6 @@ export default function SettingsTab({
     location: string;
     phone: string;
     email: string;
-    bio: string;
     clinicLogoUrl: string | null;
   } | null>(null);
 
@@ -191,7 +187,6 @@ export default function SettingsTab({
     setLocation(initialLocation);
     setPhone(initialPhone);
     setEmail(initialEmail);
-    setBio(initialBio);
     setClinicLogoUrl(initialLogoUrl);
   }, [
     isEditing,
@@ -199,7 +194,6 @@ export default function SettingsTab({
     initialLocation,
     initialPhone,
     initialEmail,
-    initialBio,
     initialLogoUrl,
   ]);
 
@@ -231,7 +225,6 @@ export default function SettingsTab({
       location: initialLocation,
       phone: initialPhone,
       email: initialEmail,
-      bio: initialBio,
       clinicLogoUrl: initialLogoUrl,
     };
     setUploadedLogoStoragePath(null);
@@ -247,7 +240,6 @@ export default function SettingsTab({
     setLocation(baseline ? baseline.location : initialLocation);
     setPhone(baseline ? baseline.phone : initialPhone);
     setEmail(baseline ? baseline.email : initialEmail);
-    setBio(baseline ? baseline.bio : initialBio);
     setClinicLogoUrl(baseline ? baseline.clinicLogoUrl : initialLogoUrl);
     editBaselineRef.current = null;
     setSaveError(null);
@@ -284,7 +276,6 @@ export default function SettingsTab({
       location: initialLocation,
       phone: initialPhone,
       email: initialEmail,
-      bio: initialBio,
       clinicLogoUrl: initialLogoUrl,
     };
 
@@ -319,9 +310,6 @@ export default function SettingsTab({
       }
       if (trimmedEmail !== baseline.email) {
         payload.clinic_email = trimmedEmail;
-      }
-      if (bio.trim() !== baseline.bio) {
-        payload.clinic_bio = bio.trim();
       }
       if ((finalLogoUrl || "") !== (baseline.clinicLogoUrl || "")) {
         payload.clinic_logo_url = finalLogoPayloadValue || "";
@@ -365,7 +353,9 @@ export default function SettingsTab({
     profile?.tenant_slug ||
     "";
   const subdomainHost = activeSlug
-    ? buildClinicSubdomainUrl(activeSlug).replace(/^https?:\/\//, "")
+    ? buildClinicSubdomainUrl(activeSlug)
+        .replace(/^https?:\/\//, "")
+        .replace(/\/+$/, "")
     : "";
 
   const handleToggleEditMode = () => {
@@ -398,10 +388,7 @@ export default function SettingsTab({
         isStaff={isStaff}
         loading={isLoadingSettings}
         clinicName={clinicName}
-        location={location}
-        phone={phone}
         email={email}
-        bio={bio}
         clinicLogoUrl={clinicLogoUrl}
         subdomainHost={subdomainHost}
         isEditing={isEditing}
@@ -416,14 +403,12 @@ export default function SettingsTab({
           location={location}
           phone={phone}
           email={email}
-          bio={bio}
           displayLogoUrl={displayLogoUrl}
           saving={saving}
           onClinicNameChange={setClinicName}
           onLocationChange={setLocation}
           onPhoneChange={setPhone}
           onEmailChange={setEmail}
-          onBioChange={setBio}
           onSelectLogoFile={handleSelectLogoFile}
           onResetLogo={handleResetLogo}
           onCancel={handleCancelEdit}

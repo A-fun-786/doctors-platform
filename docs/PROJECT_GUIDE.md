@@ -654,7 +654,7 @@ export default function Home() {
 
 ### Landing Page Components (`components/landing/`)
 
-Components in this directory are **server components by default**, except `Navbar.tsx` (mobile drawer state & smooth scroll), `Hero.tsx` (scroll-snap gallery slide state), `MobileCarousel.tsx` (scroll tracking & dot navigation), `ApexOwnerAutoRedirect.tsx` (client owner redirect), and `FAQ.tsx` (accordion toggle state) which use `"use client"`.
+Components in this directory are **server components by default**, except `Navbar.tsx` (mobile drawer state & smooth scroll), `Hero.tsx` (scroll-snap gallery slide state), `ApexOwnerAutoRedirect.tsx` (client owner redirect), and `FAQ.tsx` (accordion toggle state) which use `"use client"`. Static copy, navigation links, and gallery/testimonial builders live in `components/landing/landingConfig.ts`, and mobile carousels use the shared `components/ui/MobileCarousel.tsx` primitive.
 
 ---
 
@@ -678,12 +678,12 @@ Components in this directory are **server components by default**, except `Navba
 
 ---
 
-#### [`components/landing/Hero.tsx`](../components/landing/Hero.tsx) & [`components/landing/MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx)
+#### [`components/landing/Hero.tsx`](../components/landing/Hero.tsx), [`components/landing/landingConfig.ts`](../components/landing/landingConfig.ts) & [`components/ui/MobileCarousel.tsx`](../components/ui/MobileCarousel.tsx)
 
-**Purpose:** Above-the-fold hero section showcasing 4 live product screens (`GALLERY_SLIDES`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) and reusable mobile horizontal snap-scroll carousel.
+**Purpose:** Above-the-fold hero section showcasing 4 live product screens (`getHeroGallerySlides(BRAND_CONFIG)`: `01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) and reusable mobile horizontal snap-scroll carousel.
 
 **Key content:**
-- **Accessible Page Heading (`sr-only`):** Renders a single `<h1 className="sr-only">` (`{BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System`) so `/` preserves proper SEO and screen-reader heading hierarchy across both desktop and mobile viewports without altering the gallery-first layout.
+- **Visible Page Heading (`<h1>`):** Renders a responsive `<h1>` headline above the gallery so `/` preserves clear visual hierarchy, SEO, and screen-reader heading order across both desktop and mobile viewports.
 - **Desktop & Tablet (`hidden md:block`):** 4-slide horizontal scroll-snap product gallery (`next/image` assets from `public/images/landing/*.jpg`) with browser chrome (`carewell.${BRAND_CONFIG.domain}`, `app.${BRAND_CONFIG.domain}/*`), prev/next chevron buttons, `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
 - **Mobile (`md:hidden`):** Renders the same 4 `GALLERY_SLIDES` inside `<MobileCarousel>` followed by a 2-column **Get Started** + **Explore Features** CTA grid.
 - **`MobileCarousel.tsx`:** Reusable scroll-snap carousel with synchronized `role="group"` dot indicators and configurable `snapAlign?: "center" | "start"` (default `"center"` on landing sections; `"start"` used in dashboard `OverviewTab` KPI cards).
@@ -1180,7 +1180,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Brand & surface color tokens** | [`config/theme.config.ts`](../config/theme.config.ts) & [`tailwind.config.ts`](../tailwind.config.ts) | `HOSPITAL_THEME_COLORS.brand` & `.hospital` semantic tokens |
 | **Browser tab title / SEO description** | [`app/layout.tsx`](../app/layout.tsx) | `metadata` object (`BRAND_CONFIG.formatMetaTitle()`, `openGraph`, `twitter`) |
 | **Navbar links or logo** | [`Navbar.tsx`](../components/landing/Navbar.tsx) | `navLinks`, `BrandLogo`, and mobile drawer |
-| **Hero gallery or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx) & [`MobileCarousel.tsx`](../components/landing/MobileCarousel.tsx) | `GALLERY_SLIDES` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
+| **Hero gallery or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx), [`landingConfig.ts`](../components/landing/landingConfig.ts) & [`MobileCarousel.tsx`](../components/ui/MobileCarousel.tsx) | `getHeroGallerySlides` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
 | **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx) & [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) | Workspace status, slug setup (`lib/slugUtils.ts`), service config, and subdomain launch |
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
@@ -1190,7 +1190,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Inventory & Pharmacy Dispatch** | [`InventoryTab.tsx`](../components/dashboard/inventory/InventoryTab.tsx) & [`inventory/*`](../components/dashboard/inventory/) | `DispatchItemsTable` (FEFO dispatch), owner-only `StockIntakeTab`, `InventoryHistoryTab` (reversals), `InventoryItemDrawer` |
 | **Fonts (sans / display / mono)** | [`app/layout.tsx`](../app/layout.tsx) & [`tailwind.config.ts`](../tailwind.config.ts) | `next/font/google` loaders and `fontFamily` mapping |
 | **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | 5-viewport `StaffDirectory`, `StaffCalendarPopover`, centered Add/Edit Staff modals (`StaffMemberForm` / `StaffTab`), `StaffResetCodeCard`, and `PortalLoginAccessCard` |
-| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
+| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `DatePickerPopover`, `MobileCarousel`, `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
 | **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
 | **Public Appointment Booking Flow** | [`AppointmentBookingForm.tsx`](../components/public-booking/AppointmentBookingForm.tsx) | Practitioner picker, `TimeSlotPicker`, and `BookingConfirmationCard` |

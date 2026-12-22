@@ -340,6 +340,97 @@ describe("AgendaView Filtering, Controlled Mode, Sorting & Edge Cases", () => {
     assert.ok(html.includes("not-a-date"));
     assert.ok(html.includes("Book appointment"));
     assert.ok(html.includes("Book Appointment"));
+
+    const staffDocEmptyHtml = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2026-12-17",
+        getEventsForDate: () => [],
+        onEventClick: () => {},
+      })
+    );
+    assert.strictEqual(
+      staffDocEmptyHtml.includes("Tap +"),
+      false,
+      "Empty state without onBookAppointment must not mention '+' FAB"
+    );
+  });
+
+  test("backend AVAILABLE schedule events do not suppress AgendaView open-slot rows or trigger conflict blocks", () => {
+    const whConfig = {
+      closed_days: [],
+      shifts: [{ id: "m1", label: "Morning", start: "09:00", end: "10:00", enabled: true }],
+    };
+    const availableEvent = {
+      id: "avail-1",
+      type: "AVAILABLE",
+      start: "09:00",
+      end: "10:00",
+      start_time: "09:00",
+      end_time: "10:00",
+    };
+
+    assert.strictEqual(calendarUtils.isBlockingScheduleEvent(availableEvent), false);
+    assert.strictEqual(
+      calendarUtils.isBlockingScheduleEvent({ ...availableEvent, type: "LEAVE" }),
+      true
+    );
+    assert.deepStrictEqual(
+      calendarUtils.findConflictingEvents("09:00", "09:30", [availableEvent]),
+      []
+    );
+    assert.strictEqual(calendarUtils.resolveCellEvents([availableEvent]).hasEvents, false);
+
+    const htmlWithOpenSlots = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2099-12-17",
+        getEventsForDate: () => [availableEvent],
+        onEventClick: () => {},
+        onEmptySlotClick: () => {},
+        showOpenSlots: true,
+        workingHoursConfig: whConfig,
+      })
+    );
+    assert.ok(
+      htmlWithOpenSlots.includes("Open slot") && htmlWithOpenSlots.includes("+ Book"),
+      "AgendaView must render Open slot (+ Book) rows even when backend emits type: AVAILABLE events"
+    );
+  });
+
+  test("isValidYYYYMMDD and SlotActionModal reject empty or invalid calendar dates", () => {
+    assert.strictEqual(calendarUtils.isValidYYYYMMDD(""), false);
+    assert.strictEqual(calendarUtils.isValidYYYYMMDD("not-a-date"), false);
+    assert.strictEqual(calendarUtils.isValidYYYYMMDD("2026-02-31"), false);
+    assert.strictEqual(calendarUtils.isValidYYYYMMDD("2026-12-23"), true);
+
+    const SlotActionModal = loadTsModule(
+      "components/dashboard/calendar/modals/SlotActionModal.tsx",
+      {
+        ...commonMocks,
+        "@/lib/api": {
+          getClinicPractitioners: async () => [],
+          getDoctorCalendar: async () => ({ dates: [] }),
+        },
+      }
+    ).default;
+
+    const invalidDateModalHtml = renderToStaticMarkup(
+      React.createElement(SlotActionModal, {
+        isOpen: true,
+        onClose: () => {},
+        date: "",
+        startTime: "10:00",
+        endTime: "10:30",
+        onBookPatient: () => {},
+        onMarkLeave: () => {},
+        practitioners: [{ id: "doc-1", full_name: "Dr. Rao", role: "Doctor" }],
+        selectedStaffId: "doc-1",
+      })
+    );
+    assert.ok(
+      invalidDateModalHtml.includes("Invalid Date"),
+      "SlotActionModal must display Invalid Date badge when slotDate is empty"
+    );
+    assert.ok(invalidDateModalHtml.includes("Select a valid date"));
   });
 
   test("scales cleanly to 120 appointments on a single day", () => {
@@ -1092,6 +1183,301 @@ describe("Frontend Calendar Edge Cases, RBAC Parity & Global Theme SSOT", () => 
         `${rel} contains off-theme color tokens: ${matches.join(", ")}`
       );
     }
+  });
+
+  test("AgendaView shows Closed/Holiday state for Staff Doctor (locked practitionerFilter) and preserves chronological order & duplicate-slot events", () => {
+    const sundayClosedConfig = {
+      closed_days: [0],
+      shifts: [{ id: "m", label: "Morning", start: "10:00", end: "11:00", enabled: true }],
+    };
+
+    // Staff doctor viewing a closed Sunday must see Clinic Closed (NOT 'No matching appointments' / 'Clear filters')
+    const staffClosedHtml = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2026-12-20", // Sunday
+        getEventsForDate: () => [],
+        onEventClick: () => {},
+        workingHoursConfig: sundayClosedConfig,
+        selectedPractitionerId: "staff-doc-1",
+        isStaffDoctor: true,
+        onJumpToNextOpenDay: () => {},
+        onClearFilters: () => {},
+      })
+    );
+    assert.ok(
+      staffClosedHtml.includes("Clinic Closed on Sundays"),
+      "Staff doctor on a closed Sunday must see Clinic Closed state"
+    );
+    assert.ok(staffClosedHtml.includes("Jump to Next Open Day"));
+    assert.strictEqual(
+      staffClosedHtml.includes("No matching appointments"),
+      false,
+      "Staff doctor on a closed Sunday must not be trapped in No matching appointments"
+    );
+
+    // Owner filtering by a doctor on a Clinic Holiday with 0 events still sees Clinic Holiday
+    const ownerHolidayHtml = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2026-12-25",
+        getEventsForDate: () => [
+          { id: "h-xmas", type: "HOLIDAY", start: "00:00", end: "23:59", reason: "Christmas" },
+        ],
+        onEventClick: () => {},
+        workingHoursConfig: twoSlotWorkingHours,
+        selectedPractitionerId: "doc-1",
+        isStaffDoctor: false,
+      })
+    );
+    assert.ok(ownerHolidayHtml.includes("Clinic Holiday: Christmas"));
+    assert.strictEqual(ownerHolidayHtml.includes("No matching appointments"), false);
+
+    // Concurrent same-slot appointments without appointment_id must NOT be dropped by seenEventIds
+    const concurrentHtml = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2026-12-17",
+        getEventsForDate: () => [
+          {
+            type: "APPOINTMENT",
+            status: "BOOKED",
+            start: "10:00",
+            end: "10:30",
+            patient_name: "Same Name",
+            staff_id: "doc-1",
+            doctor_name: "Dr. One",
+          },
+          {
+            type: "APPOINTMENT",
+            status: "BOOKED",
+            start: "10:00",
+            end: "10:30",
+            patient_name: "Same Name",
+            staff_id: "doc-2",
+            doctor_name: "Dr. Two",
+          },
+        ],
+        onEventClick: () => {},
+        workingHoursConfig: twoSlotWorkingHours,
+      })
+    );
+    assert.ok(concurrentHtml.includes("Dr. One") && concurrentHtml.includes("Dr. Two"));
+
+    // Cancelled appointment at 10:00 must stay chronologically ordered before 10:30 open slot (not dumped at end)
+    const cancelledOrderHtml = renderToStaticMarkup(
+      React.createElement(AgendaView, {
+        selectedDate: "2026-12-17",
+        getEventsForDate: () => [
+          {
+            id: "cancel-10",
+            type: "APPOINTMENT",
+            status: "CANCELLED",
+            start: "10:00",
+            end: "10:30",
+            patient_name: "Cancelled Early",
+          },
+        ],
+        onEventClick: () => {},
+        workingHoursConfig: twoSlotWorkingHours,
+        onEmptySlotClick: () => {},
+      })
+    );
+    const cancelledIdx = cancelledOrderHtml.indexOf("Cancelled Early");
+    const open1030Idx = cancelledOrderHtml.indexOf('aria-label="Book open slot 10:30 AM"');
+    assert.ok(
+      cancelledIdx !== -1 && open1030Idx !== -1 && cancelledIdx < open1030Idx,
+      "Cancelled 10:00 appointment must not be dumped after 10:30 open slot"
+    );
+
+    // AgendaView delegates blocking check to canonical isBlockingScheduleEvent
+    const agendaSrc = fs.readFileSync(
+      path.join(projectRoot, "components/dashboard/calendar/views/AgendaView.tsx"),
+      "utf8"
+    );
+    assert.ok(agendaSrc.includes("isBlockingScheduleEvent(ev)"));
+  });
+
+  test("calendarUtils, DayView & MonthView handle case-insensitive AVAILABLE/CANCELLED events and impossible rollover dates", () => {
+    // Case-insensitive event types/statuses & rollover date rejection
+    assert.strictEqual(calendarUtils.isBlockingScheduleEvent({ type: "available", start: "10:00", end: "10:30" }), false);
+    assert.strictEqual(calendarUtils.isBlockingScheduleEvent({ type: "leave", status: "cancelled", start: "10:00", end: "10:30" }), false);
+    assert.strictEqual(calendarUtils.isBlockingScheduleEvent({ type: "leave", status: "active", start: "10:00", end: "10:30" }), true);
+    assert.deepStrictEqual(
+      calendarUtils.isSlotInPast("2026-02-31", "10:00", new Date(2026, 11, 23, 12, 0)),
+      { isPastDate: false, isElapsedSlot: false, isPast: false },
+      "Impossible rollover date 2026-02-31 must not be falsely flagged as isPastDate"
+    );
+
+    const cancelledAppt = {
+      id: "c-1",
+      type: "APPOINTMENT",
+      status: "cancelled",
+      start: "10:00",
+      end: "10:30",
+      patient_name: "Ghost Patient",
+    };
+    const availSlot = {
+      id: "av-1",
+      type: "AVAILABLE",
+      start: "10:00",
+      end: "11:00",
+    };
+    assert.strictEqual(calendarUtils.resolveCellEvents([cancelledAppt, availSlot]).hasEvents, false);
+
+    // DayView must not count CANCELLED appointments or treat AVAILABLE as occupied when computing empty slots
+    const dayHtml = renderToStaticMarkup(
+      React.createElement(DayView, {
+        selectedDate: "2026-12-17",
+        events: [cancelledAppt, availSlot],
+        workingHoursConfig: twoSlotWorkingHours,
+        onEventClick: () => {},
+        onEmptySlotClick: () => {},
+      })
+    );
+    assert.strictEqual(dayHtml.includes("Ghost Patient"), false);
+    assert.ok(
+      dayHtml.includes(">2</p><p class=\"text-[9px] sm:text-[11px] font-semibold text-slate-500 uppercase tracking-wide leading-tight line-clamp-2\">Empty Slots"),
+      "DayView must report 2 Empty Slots when only CANCELLED + AVAILABLE events exist"
+    );
+
+    // MonthView must exclude CANCELLED events from appointment/leave badge tallies
+    const monthHtml = renderToStaticMarkup(
+      React.createElement(MonthView, {
+        miniCalDays: [
+          {
+            dateStr: "2026-12-17",
+            dayNum: 17,
+            isCurrentMonth: true,
+            isToday: false,
+            isSelected: true,
+          },
+        ],
+        getEventsForDate: () => [
+          cancelledAppt,
+          { id: "cl-1", type: "LEAVE", status: "CANCELLED", start: "10:00", end: "11:00" },
+        ],
+        onSelectDate: () => {},
+      })
+    );
+    assert.strictEqual(monthHtml.includes("Booked (30m)"), false);
+    assert.strictEqual(monthHtml.includes("Leave/Block"), false);
+  });
+
+  test("SlotActionModal, AddAppointmentModal, BlockTimeModal & useCalendarModals enforce date/time/loop/cache hardening", () => {
+    const slotModalSrc = fs.readFileSync(
+      path.join(projectRoot, "components/dashboard/calendar/modals/SlotActionModal.tsx"),
+      "utf8"
+    );
+    assert.ok(
+      slotModalSrc.includes("fetchedKeysRef") &&
+        slotModalSrc.includes("calendarPractitionerFilter") &&
+        slotModalSrc.includes("needsClinicWideFetch"),
+      "SlotActionModal must prevent failed-fetch infinite loops via fetchedKeysRef and support clinic-wide conflict checks"
+    );
+    const fetchEffectMatch = slotModalSrc.match(
+      /const fetchedKeys = fetchedKeysRef\.current;[\s\S]*?},\s*\[([^\]]*)\]\);/
+    );
+    assert.ok(fetchEffectMatch, "Expected SlotActionModal fetch useEffect using fetchedKeysRef");
+    assert.strictEqual(
+      fetchEffectMatch[1].includes("adHocDateEvents"),
+      false,
+      "SlotActionModal fetch useEffect must not depend on adHocDateEvents (prevents retry storm on failure)"
+    );
+
+    const modalsHookSrc = fs.readFileSync(
+      path.join(projectRoot, "components/dashboard/calendar/hooks/useCalendarModals.ts"),
+      "utf8"
+    );
+    const validDateGuards = (modalsHookSrc.match(/isValidYYYYMMDD\(/g) || []).length;
+    assert.ok(validDateGuards >= 4, `Expected >= 4 isValidYYYYMMDD guards across modal submit handlers, got ${validDateGuards}`);
+
+    const AddAppointmentModal = loadTsModule(
+      "components/dashboard/calendar/modals/AddAppointmentModal.tsx",
+      {
+        ...commonMocks,
+        "@/lib/api": { getClinicPractitioners: async () => [] },
+        "@/components/ui/Modal": loadTsModule("components/ui/Modal.tsx", {
+          "@/hooks/useOverlayBehavior": { useOverlayBehavior: () => {} },
+        }),
+      }
+    ).default;
+    const invalidAddHtml = renderToStaticMarkup(
+      React.createElement(AddAppointmentModal, {
+        isOpen: true,
+        onClose: () => {},
+        patientName: "Test",
+        setPatientName: () => {},
+        patientContact: "",
+        setPatientContact: () => {},
+        date: "2026-02-31",
+        setDate: () => {},
+        startTime: "10:00",
+        setStartTime: () => {},
+        endTime: "10:30",
+        setEndTime: () => {},
+        reason: "",
+        setReason: () => {},
+        submitting: false,
+        onSubmit: () => {},
+        practitioners: [{ id: "d1", name: "Dr. A", role: "Doctor" }],
+        selectedStaffId: "d1",
+      })
+    );
+    assert.strictEqual(
+      invalidAddHtml.includes("Slot available for booking"),
+      false,
+      "AddAppointmentModal must not claim slot available when date is impossible (2026-02-31)"
+    );
+
+    const BlockTimeModal = loadTsModule(
+      "components/dashboard/calendar/modals/BlockTimeModal.tsx",
+      {
+        ...commonMocks,
+        "@/components/ui/Modal": loadTsModule("components/ui/Modal.tsx", {
+          "@/hooks/useOverlayBehavior": { useOverlayBehavior: () => {} },
+        }),
+      }
+    ).default;
+    const cancelledBlockHtml = renderToStaticMarkup(
+      React.createElement(BlockTimeModal, {
+        isOpen: true,
+        onClose: () => {},
+        blockType: "LEAVE",
+        setBlockType: () => {},
+        date: "2099-12-20",
+        setDate: () => {},
+        startTime: "10:00",
+        setStartTime: () => {},
+        endTime: "11:00",
+        setEndTime: () => {},
+        reason: "Off",
+        setReason: () => {},
+        submitting: false,
+        onSubmit: () => {},
+        existingEvents: [
+          {
+            id: "c-appt",
+            type: "APPOINTMENT",
+            status: "cancelled",
+            start: "10:00",
+            end: "10:30",
+            patient_name: "Old Patient",
+          },
+        ],
+      })
+    );
+    assert.strictEqual(
+      cancelledBlockHtml.includes("Booked Appointment(s) in this Window"),
+      false,
+      "BlockTimeModal must ignore cancelled appointments (case-insensitive)"
+    );
+
+    const headerSrc = fs.readFileSync(
+      path.join(projectRoot, "components/dashboard/calendar/views/CalendarHeader.tsx"),
+      "utf8"
+    );
+    assert.ok(
+      headerSrc.includes('document.addEventListener("touchstart"'),
+      "CalendarHeader filter popover must dismiss on outside touchstart as well as mousedown"
+    );
   });
 });
 

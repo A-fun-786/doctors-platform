@@ -1,64 +1,13 @@
 import { BadgeCheck, Building2, Star } from "lucide-react";
 import { BRAND_CONFIG } from "@/config/brand.config";
-import MobileCarousel from "@/components/landing/MobileCarousel";
-
-interface TestimonialItem {
-  name: string;
-  designation: string;
-  clinic: string;
-  location: string;
-  initials: string;
-  rating: number;
-  highlight: string;
-  quote: string;
-  metricBadge: string;
-}
-
-const STATS = [
-  { value: "250+", label: "Clinics Onboarded", accent: false },
-  { value: "180K+", label: "Appointments Booked", accent: true },
-  { value: "99.9%", label: "System Uptime", accent: false },
-  { value: "4.9 / 5", label: "Doctor Satisfaction", accent: true },
-];
-
-const testimonials: TestimonialItem[] = [
-  {
-    name: "Dr. Rajesh Sharma",
-    designation: "Medical Director & Senior Physician",
-    clinic: "Apex Polyclinic & Diagnostic Center",
-    location: "Mumbai",
-    initials: "RS",
-    rating: 5,
-    highlight: "+42% MORE APPOINTMENTS",
-    quote: `Managing 14 visiting doctors with different timings used to be very stressful. ${BRAND_CONFIG.name} gave our clinic its own branded website. Patient waiting times dropped drastically and our appointments grew by 42%.`,
-    metricBadge: "14 Doctors Managed",
-  },
-  {
-    name: "Dr. Anita Deshmukh",
-    designation: "Chief Surgeon & Co-Founder",
-    clinic: "CareWell Multispecialty Clinic",
-    location: "Pune",
-    initials: "AD",
-    rating: 5,
-    highlight: "ZERO COMMISSION FEES",
-    quote: `Instead of paying heavy commission fees to third-party listing apps, ${BRAND_CONFIG.name} gave us our own direct clinic website. Patients book appointments directly and download their test reports online.`,
-    metricBadge: "2,500+ Patients Served",
-  },
-  {
-    name: "Dr. Vikram Mehta",
-    designation: "Senior Consultant & Clinic Owner",
-    clinic: "Metro Health Center",
-    location: "Delhi NCR",
-    initials: "VM",
-    rating: 5,
-    highlight: "READY IN UNDER 45 MINUTES",
-    quote:
-      "Setting up was incredibly simple. We configured 3 clinic branches, organized doctor schedules, and started sharing digital prescriptions in less than an hour. Automated reminders cut missed appointments by half.",
-    metricBadge: "3 Branches Live",
-  },
-];
+import MobileCarousel from "@/components/ui/MobileCarousel";
+import {
+  LANDING_STATS,
+  getLandingTestimonials,
+} from "@/components/landing/landingConfig";
 
 export default function Testimonials() {
+  const testimonials = getLandingTestimonials(BRAND_CONFIG);
   return (
     <section id="testimonials" className="py-10 md:py-16 bg-hospital-surface">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col gap-6 md:gap-10">
@@ -82,19 +31,19 @@ export default function Testimonials() {
           style={{ containerType: "inline-size" }}
         >
           <div className="flex flex-nowrap gap-2 w-max items-stretch animate-stat-row">
-            {STATS.map((stat) => (
+            {LANDING_STATS.map((stat) => (
               <div
                 key={stat.label}
-                className="w-40 shrink-0 rounded-2xl border border-slate-700 bg-slate-900 p-3 flex flex-col items-center justify-center text-center gap-1"
+                className="w-40 shrink-0 rounded-2xl border border-hospital-darkBorder bg-hospital-darkSurface p-3 flex flex-col items-center justify-center text-center gap-1"
               >
                 <span
                   className={`text-2xl font-bold tabular-nums ${
-                    stat.accent ? "text-brand-400" : "text-slate-50"
+                    stat.accent ? "text-brand-400" : "text-hospital-darkText"
                   }`}
                 >
                   {stat.value}
                 </span>
-                <span className="text-[11px] font-semibold text-slate-300">
+                <span className="text-[11px] font-semibold text-hospital-darkTextMuted">
                   {stat.label}
                 </span>
               </div>
@@ -105,19 +54,19 @@ export default function Testimonials() {
         {/* 4-Stat Summary Row (Dark + Left-Right Animation on Tablet/Desktop) */}
         <div className="hidden md:block max-w-5xl w-full mx-auto overflow-hidden px-4 py-1">
           <div className="lg:animate-stat-lr max-w-4xl w-full mx-auto grid grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
-            {STATS.map((stat) => (
+            {LANDING_STATS.map((stat) => (
               <div
                 key={stat.label}
-                className="h-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-4 flex flex-col items-center justify-center text-center gap-2 shadow-sm"
+                className="h-full rounded-2xl border border-hospital-darkBorder bg-hospital-darkSurface px-4 py-4 flex flex-col items-center justify-center text-center gap-2 shadow-sm"
               >
                 <span
                   className={`text-2xl lg:text-[34px] lg:leading-[40px] lg:tracking-[-0.5px] font-bold tabular-nums ${
-                    stat.accent ? "text-brand-400" : "text-slate-50"
+                    stat.accent ? "text-brand-400" : "text-hospital-darkText"
                   }`}
                 >
                   {stat.value}
                 </span>
-                <span className="text-xs font-semibold text-slate-300">
+                <span className="text-xs font-semibold text-hospital-darkTextMuted">
                   {stat.label}
                 </span>
               </div>

@@ -1,30 +1,6 @@
-import { Rocket, SlidersHorizontal, UserPlus } from "lucide-react";
 import { BRAND_CONFIG } from "@/config/brand.config";
-import MobileCarousel from "@/components/landing/MobileCarousel";
-
-const steps = [
-  {
-    step: "01",
-    icon: UserPlus,
-    title: "Create Your Clinic Account",
-    description:
-      "Sign up in 2 minutes with your clinic name, address, and phone number. No technical skills needed.",
-  },
-  {
-    step: "02",
-    icon: SlidersHorizontal,
-    title: "Add Doctors & Timings",
-    description:
-      "Add your doctors, set their consultation timings and visit fees, and select your clinic services.",
-  },
-  {
-    step: "03",
-    icon: Rocket,
-    title: "Start Welcoming Patients",
-    description:
-      "Take online bookings, manage waiting tokens, create quick bills, and share prescriptions from day one.",
-  },
-];
+import MobileCarousel from "@/components/ui/MobileCarousel";
+import { LANDING_HOW_IT_WORKS_STEPS } from "@/components/landing/landingConfig";
 
 export default function HowItWorks() {
   return (
@@ -49,12 +25,12 @@ export default function HowItWorks() {
         {/* Mobile Horizontal Carousel */}
         <div className="md:hidden">
           <MobileCarousel
-            itemCount={steps.length}
+            itemCount={LANDING_HOW_IT_WORKS_STEPS.length}
             ariaLabel="How it works steps"
             dotsAriaLabel="How it works steps"
             itemLabelPrefix="Step"
           >
-            {steps.map((item) => {
+            {LANDING_HOW_IT_WORKS_STEPS.map((item) => {
               const Icon = item.icon;
               return (
                 <article
@@ -83,7 +59,7 @@ export default function HowItWorks() {
 
         {/* 3-Column Steps on Tablet/Desktop */}
         <div className="hidden md:grid md:grid-cols-3 gap-4 items-stretch">
-          {steps.map((item) => {
+          {LANDING_HOW_IT_WORKS_STEPS.map((item) => {
             const Icon = item.icon;
             return (
               <article

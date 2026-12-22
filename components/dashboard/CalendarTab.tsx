@@ -29,6 +29,7 @@ import {
   getTimeRowRange,
   getShiftsForDay,
   doesEventOverlapSlot,
+  isBlockingScheduleEvent,
   isSlotWithinWorkingHours,
   findDefaultOpenSlot,
 } from "./calendar/calendarUtils";
@@ -55,6 +56,8 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     handleNextWeek,
     handleGoToToday,
     getEventsForDate,
+    hasLoadedDate,
+    ensureDateEventsLoaded,
     refreshCurrentWeek,
     practitionerFilter,
     setPractitionerFilter,
@@ -197,8 +200,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
           if (!isSlotWithinWorkingHours(activeDate, start, end, workingHoursConfig)) continue;
           const hasNonApptBlock = dayEvents.some(
             (ev) =>
-              ev.type !== "APPOINTMENT" &&
-              (ev.status || "").toUpperCase() !== "CANCELLED" &&
+              isBlockingScheduleEvent(ev) &&
               doesEventOverlapSlot(ev, start, end)
           );
           if (hasNonApptBlock) continue;
@@ -409,6 +411,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
               practitioners={practitioners}
               selectedPractitionerId={practitionerFilter}
               onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
+              isStaffDoctor={isStaffDoctor}
               searchQuery={agendaSearchQuery}
               onSearchQueryChange={setAgendaSearchQuery}
               statusFilter={agendaStatusFilter}
@@ -480,24 +483,29 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         submitting={modalSubmitting}
         existingEvents={getEventsForDate(modalDate)}
         getEventsForDate={getEventsForDate}
+        hasLoadedDate={hasLoadedDate}
+        ensureDateEventsLoaded={ensureDateEventsLoaded}
+        calendarPractitionerFilter={practitionerFilter}
         selectedStaffId={selectedStaffId}
         setSelectedStaffId={setSelectedStaffId}
-        onBookPatient={(formData) =>
-          handleSlotBookingSubmit(
+        onBookPatient={(formData) => {
+          const targetDate = formData.date !== undefined ? formData.date : modalDate;
+          return handleSlotBookingSubmit(
             formData,
             refreshCurrentWeek,
             showToast,
-            getEventsForDate(formData.date || modalDate)
-          )
-        }
-        onMarkLeave={(formData) =>
-          handleSlotLeaveSubmit(
+            getEventsForDate(targetDate)
+          );
+        }}
+        onMarkLeave={(formData) => {
+          const targetDate = formData.date !== undefined ? formData.date : modalDate;
+          return handleSlotLeaveSubmit(
             formData,
             refreshCurrentWeek,
             showToast,
-            getEventsForDate(formData.date || modalDate)
-          )
-        }
+            getEventsForDate(targetDate)
+          );
+        }}
         practitioners={practitioners}
       />
 

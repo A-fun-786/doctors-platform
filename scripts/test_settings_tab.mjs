@@ -116,12 +116,34 @@ describe("SettingsTab & ClinicViewCard Accessibility and Validation", () => {
 });
 
 describe("ClinicEditForm & ImageUploader Hardening", () => {
-  test("ClinicEditForm uses ALLOWED_IMAGE_MIME_TYPES, resets input, and enforces 2MB cap", () => {
+  test("ClinicEditForm delegates image validation to shared validateImageUploadFile and resets input", () => {
     assert.ok(
       clinicEditFormSrc.includes("ALLOWED_IMAGE_MIME_TYPES") &&
-        clinicEditFormSrc.includes("fileInputRef.current.value = \"\"") &&
-        clinicEditFormSrc.includes("MAX_LOGO_BYTES"),
-      "ClinicEditForm must reuse ALLOWED_IMAGE_MIME_TYPES, reset file input value, and enforce MAX_LOGO_BYTES"
+        clinicEditFormSrc.includes('fileInputRef.current.value = ""') &&
+        clinicEditFormSrc.includes("validateImageUploadFile") &&
+        clinicEditFormSrc.includes("DEFAULT_MAX_IMAGE_BYTES"),
+      "ClinicEditForm must reuse validateImageUploadFile, ALLOWED_IMAGE_MIME_TYPES, DEFAULT_MAX_IMAGE_BYTES, and reset file input value"
+    );
+    assert.ok(
+      !clinicEditFormSrc.includes("onBioChange") &&
+        !clinicViewCardSrc.includes("bio?:"),
+      "ClinicEditForm and ClinicViewCard must not retain unused legacy bio props"
+    );
+  });
+
+  test("SettingsTab strips trailing slash from subdomainHost and WorkingHoursSection disables toggle while loading", () => {
+    assert.ok(
+      settingsTabSrc.includes('.replace(/\\/+$/, "")'),
+      "SettingsTab must strip trailing slashes from subdomainHost"
+    );
+    assert.ok(
+      workingHoursSectionSrc.includes("disabled={isStaff || loading}"),
+      "WorkingHoursSection accordion trigger must be disabled while loading"
+    );
+    assert.ok(
+      workingHoursSectionSrc.includes("onErrorRef") &&
+        workingHoursSectionSrc.includes("}, []);"),
+      "WorkingHoursSection initial fetch effect must stabilize onError via ref so inline callbacks never loop"
     );
   });
 
@@ -251,6 +273,25 @@ describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
     assert.ok(html.includes('src="/uploads/clinic_logos/logo.png"'));
     assert.ok(html.includes("Edit Clinic Profile"));
     assert.ok(html.includes('aria-label="Edit clinic logo"'));
+
+    const editingHtml = renderToStaticMarkup(
+      React.createElement(ClinicViewCard, {
+        isStaff: false,
+        loading: false,
+        isEditing: true,
+        clinicName: "Apex Polyclinic",
+        email: "care@apexpolyclinic.com",
+        subdomainHost: "apex.gosmartclinic.com",
+        clinicLogoUrl: "/uploads/clinic_logos/logo.png",
+        onEditClick: noop,
+      })
+    );
+    assert.ok(
+      !editingHtml.includes('aria-label="Edit clinic logo"'),
+      "Logo click must not remain an edit-cancel toggle button while isEditing is true"
+    );
+    assert.ok(editingHtml.includes(">Cancel<"), "Toggle button must read Cancel while editing");
+    assert.ok(editingHtml.includes('aria-label="Cancel editing clinic profile"'));
   });
 
   test("Staff read-only mode omits all owner edit triggers and falls back to clinic initials", () => {
@@ -353,10 +394,41 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
     );
     assert.ok(idleHtml.includes("Clinic Image"));
     assert.ok(idleHtml.includes("Upload Image"));
-    assert.ok(idleHtml.includes("PNG, JPG"));
+    assert.ok(idleHtml.includes("PNG, JPG, WebP (max 2MB)"));
     assert.ok(idleHtml.includes(">CH<"));
     assert.ok(!idleHtml.includes("Reset"));
     assert.ok(idleHtml.includes("Save Profile"));
+
+    assert.equal(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/webp", size: 512 * 1024 }),
+      null,
+      "validateImageUploadFile must accept WebP within 2MB"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/gif", size: 1024 }) || "",
+      /PNG, JPG, or WebP/,
+      "validateImageUploadFile must reject unsupported GIF MIME"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/png", size: 3 * 1024 * 1024 }) || "",
+      /less than 2MB/,
+      "validateImageUploadFile must reject files over 2MB"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "", size: 1024 }) || "",
+      /PNG, JPG, or WebP/,
+      "validateImageUploadFile must safely reject missing/empty MIME types"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/png", size: 0 }) || "",
+      /empty/i,
+      "validateImageUploadFile must reject 0-byte empty files"
+    );
+    assert.equal(
+      ImageUploaderMod.validateImageUploadFile({ type: "IMAGE/PNG", size: 1024 }),
+      null,
+      "validateImageUploadFile must accept uppercase MIME strings"
+    );
 
     const savingHtml = renderToStaticMarkup(
       React.createElement(ClinicEditForm, {

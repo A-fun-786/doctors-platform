@@ -114,6 +114,15 @@ export function doesEventOverlapSlot(
  * When targetStaffId is provided, only appointment conflicts for that selected doctor are returned,
  * allowing multiple doctors to have concurrent bookings. LEAVE, BLOCKED, and HOLIDAY apply clinic-wide.
  */
+export function isBlockingScheduleEvent(ev: CalendarEvent): boolean {
+  const evType = (ev.type || "").toUpperCase();
+  return (
+    evType !== "APPOINTMENT" &&
+    evType !== "AVAILABLE" &&
+    (ev.status || "").toUpperCase() !== "CANCELLED"
+  );
+}
+
 export function findConflictingEvents(
   start: string,
   end: string,
@@ -121,13 +130,15 @@ export function findConflictingEvents(
   targetStaffId?: string | null
 ): CalendarEvent[] {
   return events.filter((ev) => {
-    if (ev.status === "CANCELLED") return false;
+    if ((ev.status || "").toUpperCase() === "CANCELLED") return false;
+    const evType = (ev.type || "").toUpperCase();
+    if (evType === "AVAILABLE") return false;
     if (!isIntervalOverlapping(start, end, ev.start, ev.end)) return false;
 
     // If target doctor is specified, only flag appointment conflicts with that specific doctor
     if (targetStaffId !== undefined) {
       const target = targetStaffId || null;
-      if (ev.type === "APPOINTMENT") {
+      if (evType === "APPOINTMENT") {
         const evStaff = ev.staff_id || null;
         return evStaff === target;
       }
@@ -150,6 +161,21 @@ export function formatDateToYYYYMMDD(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Strictly validate a YYYY-MM-DD calendar date string (rejecting empty strings and rollover dates like 2026-02-31).
+ */
+export function isValidYYYYMMDD(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.getFullYear() === y &&
+    parsed.getMonth() === m - 1 &&
+    parsed.getDate() === d
+  );
+}
+
 export interface PastSlotStatus {
   isPastDate: boolean;
   isElapsedSlot: boolean;
@@ -165,7 +191,7 @@ export function isSlotInPast(
   endTime24?: string,
   now: Date = new Date()
 ): PastSlotStatus {
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+  if (!dateStr || !isValidYYYYMMDD(dateStr)) {
     return { isPastDate: false, isElapsedSlot: false, isPast: false };
   }
 
@@ -264,19 +290,23 @@ export function getDayStatus(
   events?: CalendarEvent[]
 ): DayStatusInfo {
   const d = parseYYYYMMDD(dateStr);
-  const dayOfWeek = d.getDay(); // 0 is Sunday, 1 is Monday, ..., 6 is Saturday
+  const dayOfWeek = Number.isNaN(d.getTime()) ? new Date().getDay() : d.getDay(); // 0 is Sunday, 1 is Monday, ..., 6 is Saturday
 
   // 1. Check for HOLIDAY or full-day LEAVE events on this date
   if (events && events.length > 0) {
-    const holidayEvent = events.find((ev) => ev.type === "HOLIDAY" && ev.status !== "CANCELLED");
+    const holidayEvent = events.find(
+      (ev) =>
+        (ev.type || "").toUpperCase() === "HOLIDAY" &&
+        (ev.status || "").toUpperCase() !== "CANCELLED"
+    );
     if (holidayEvent) {
       return { text: "Holiday", color: "bg-red-50 text-red-600 border-red-200" };
     }
 
     const fullDayLeave = events.find(
       (ev) =>
-        ev.type === "LEAVE" &&
-        ev.status !== "CANCELLED" &&
+        (ev.type || "").toUpperCase() === "LEAVE" &&
+        (ev.status || "").toUpperCase() !== "CANCELLED" &&
         ((ev.start === "00:00" && (ev.end === "23:59" || ev.end === "24:00")) ||
           (!ev.start && !ev.end))
     );
@@ -619,7 +649,13 @@ export function getWorkingHoursTimeRows(
   // Also include any 30-minute slots containing scheduled events
   if (additionalEvents && Array.isArray(additionalEvents)) {
     additionalEvents.forEach((ev) => {
-      if (ev.status === "CANCELLED" || !ev.start) return;
+      if (
+        (ev.status || "").toUpperCase() === "CANCELLED" ||
+        (ev.type || "").toUpperCase() === "AVAILABLE" ||
+        !ev.start
+      ) {
+        return;
+      }
       const evStartM = timeToMinutes(ev.start);
       // Floor to nearest 30-min interval
       const slotM = Math.floor(evStartM / 30) * 30;
@@ -822,9 +858,19 @@ export function findDefaultOpenSlot(
  * while retaining apptEvent (first match) for backward compatibility.
  */
 export function resolveCellEvents(cellEvents: CalendarEvent[]): ResolvedCellEvents {
-  const apptEvents = cellEvents.filter((ev) => ev.type === "APPOINTMENT");
-  const leaveEvents = cellEvents.filter((ev) => ev.type === "LEAVE" || ev.type === "HOLIDAY");
-  const blockedEvents = cellEvents.filter((ev) => ev.type === "BLOCKED");
+  const activeEvents = cellEvents.filter(
+    (ev) => (ev.status || "").toUpperCase() !== "CANCELLED"
+  );
+  const apptEvents = activeEvents.filter(
+    (ev) => (ev.type || "").toUpperCase() === "APPOINTMENT"
+  );
+  const leaveEvents = activeEvents.filter((ev) => {
+    const evType = (ev.type || "").toUpperCase();
+    return evType === "LEAVE" || evType === "HOLIDAY";
+  });
+  const blockedEvents = activeEvents.filter(
+    (ev) => (ev.type || "").toUpperCase() === "BLOCKED"
+  );
 
   return {
     apptEvents,
@@ -833,7 +879,7 @@ export function resolveCellEvents(cellEvents: CalendarEvent[]): ResolvedCellEven
     leaveEvent: leaveEvents[0],
     blockedEvents,
     blockedEvent: blockedEvents[0],
-    hasEvents: cellEvents.length > 0,
+    hasEvents: apptEvents.length > 0 || leaveEvents.length > 0 || blockedEvents.length > 0,
   };
 }
 

@@ -5,77 +5,19 @@ import Link from "next/link";
 import Image from "next/image";
 import {
   ArrowRight,
-  Calendar,
   ChevronLeft,
   ChevronRight,
-  FileText,
-  Globe,
   Lock,
-  ReceiptText,
 } from "lucide-react";
 import { BRAND_CONFIG } from "@/config/brand.config";
-import MobileCarousel from "@/components/landing/MobileCarousel";
-
-interface GallerySlide {
-  badge: string;
-  url: string;
-  imageSrc: string;
-  imageAlt: string;
-  width: number;
-  height: number;
-  title: string;
-  subtitle: string;
-  icon: typeof Globe;
-}
-
-const GALLERY_SLIDES: GallerySlide[] = [
-  {
-    badge: "01 Portal",
-    url: `carewell.${BRAND_CONFIG.domain}`,
-    imageSrc: "/images/landing/portal-preview.jpg",
-    imageAlt: `${BRAND_CONFIG.name} Branded Website Homepage showing specialist doctors and online booking`,
-    width: 1024,
-    height: 582,
-    title: "Branded Clinic Website",
-    subtitle: "Public doctor directory, clinic hours & instant online booking",
-    icon: Globe,
-  },
-  {
-    badge: "02 Schedules",
-    url: `app.${BRAND_CONFIG.domain}/schedules`,
-    imageSrc: "/images/landing/schedules-preview.jpg",
-    imageAlt: `${BRAND_CONFIG.name} Doctor Schedules and Live Patient Queue dashboard`,
-    width: 697,
-    height: 421,
-    title: "Doctor Schedules & Live Queue",
-    subtitle: "Manage visiting slots, leave days & patient waiting tokens",
-    icon: Calendar,
-  },
-  {
-    badge: "03 Billing",
-    url: `app.${BRAND_CONFIG.domain}/billing`,
-    imageSrc: "/images/landing/billing-preview.jpg",
-    imageAlt: `${BRAND_CONFIG.name} Billing, Invoices and Pharmacy Inventory screen`,
-    width: 683,
-    height: 440,
-    title: "Billing & Pharmacy Stock",
-    subtitle: "Itemized receipts, daily ledger & low-stock alerts",
-    icon: ReceiptText,
-  },
-  {
-    badge: "04 Reports",
-    url: `app.${BRAND_CONFIG.domain}/reports`,
-    imageSrc: "/images/landing/reports-preview.jpg",
-    imageAlt: `${BRAND_CONFIG.name} Digital Prescriptions and Lab Reports portal`,
-    width: 682,
-    height: 445,
-    title: "Prescriptions & Lab Reports",
-    subtitle: "Digital Rx notes & instant patient diagnostic sharing",
-    icon: FileText,
-  },
-];
+import MobileCarousel from "@/components/ui/MobileCarousel";
+import { getHeroGallerySlides } from "@/components/landing/landingConfig";
 
 export default function Hero() {
+  const gallerySlides = getHeroGallerySlides(BRAND_CONFIG);
+  const heroHeadline = BRAND_CONFIG.tagline?.trim()
+    ? `${BRAND_CONFIG.name} — ${BRAND_CONFIG.tagline}`
+    : `${BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System`;
   const trackRef = useRef<HTMLDivElement>(null);
   const [currentSlide, setCurrentSlide] = useState(0);
 
@@ -124,13 +66,15 @@ export default function Hero() {
 
   return (
     <>
-      <h1 className="sr-only">
-        {BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System
-      </h1>
+      <div className="bg-hospital-card pt-5 sm:pt-6 px-4 sm:px-6 text-center">
+        <h1 className="max-w-3xl mx-auto text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight text-hospital-textMain text-balance">
+          {heroHeadline}
+        </h1>
+      </div>
 
       {/* Desktop & Tablet Hero: Website Screen Show Gallery */}
       <section className="hidden md:block bg-hospital-card border-b border-hospital-border">
-        <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 lg:py-8 flex flex-col gap-4 lg:gap-5">
+        <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 lg:py-7 flex flex-col gap-4 lg:gap-5">
           {/* Horizontal Scroll-Snap Gallery Track (Single Screen View) */}
           <div className="relative">
             <div
@@ -140,14 +84,14 @@ export default function Hero() {
               aria-label={`${BRAND_CONFIG.name} website screens gallery`}
               className="no-scrollbar flex overflow-x-auto snap-x snap-mandatory scroll-smooth rounded-2xl border border-hospital-border shadow-sm"
             >
-              {GALLERY_SLIDES.map((slide, index) => {
+              {gallerySlides.map((slide, index) => {
                 const Icon = slide.icon;
                 return (
                   <figure
-                    key={slide.badge}
+                    key={slide.stepNumber}
                     className="hero-gallery-slide shrink-0 w-full snap-center bg-hospital-surface flex flex-col"
                   >
-                    <div className="bg-slate-100 border-b border-hospital-border px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-hospital-surface border-b border-hospital-border px-3 py-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5" aria-hidden="true">
                         <span className="w-2.5 h-2.5 rounded-full bg-hospital-textSubtle/40" />
                         <span className="w-2.5 h-2.5 rounded-full bg-hospital-textSubtle/40" />
@@ -158,7 +102,7 @@ export default function Hero() {
                         <span>{slide.url}</span>
                       </div>
                       <span className="rounded-full bg-brand-100 text-brand-800 px-2 py-0.5 text-[11px] font-semibold">
-                        {slide.badge}
+                        {`${slide.stepNumber} ${slide.badgeLabel}`}
                       </span>
                     </div>
 
@@ -201,7 +145,7 @@ export default function Hero() {
             <button
               type="button"
               onClick={() => scrollToSlide(currentSlide + 1)}
-              disabled={currentSlide === GALLERY_SLIDES.length - 1}
+              disabled={currentSlide === gallerySlides.length - 1}
               aria-label="Next screen"
               className="hidden md:inline-flex items-center justify-center absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-hospital-card/90 border border-hospital-border text-hospital-textMain shadow-sm hover:bg-hospital-card disabled:opacity-0 disabled:pointer-events-none transition-opacity"
             >
@@ -211,11 +155,11 @@ export default function Hero() {
 
           {/* Centered Gallery Scroll Dots */}
           <div className="flex items-center justify-center gap-2" role="group" aria-label="Gallery slide indicators">
-            {GALLERY_SLIDES.map((slide, i) => {
+            {gallerySlides.map((slide, i) => {
               const active = i === currentSlide;
               return (
                 <button
-                  key={slide.badge}
+                  key={slide.stepNumber}
                   type="button"
                   onClick={() => scrollToSlide(i)}
                   aria-label={`Show screen ${i + 1}`}
@@ -241,7 +185,7 @@ export default function Hero() {
             </Link>
             <a
               href="#features"
-              className="inline-flex items-center justify-center rounded-xl border border-hospital-border bg-hospital-card text-hospital-textMain px-6 py-3 text-sm font-semibold hover:bg-slate-100 transition-colors duration-150 ease-out"
+              className="inline-flex items-center justify-center rounded-xl border border-hospital-border bg-hospital-card text-hospital-textMain px-6 py-3 text-sm font-semibold hover:bg-hospital-surface transition-colors duration-150 ease-out"
             >
               Explore Features
             </a>
@@ -250,20 +194,20 @@ export default function Hero() {
       </section>
 
       {/* Mobile Hero: Website Screen Gallery Scroll View */}
-      <section className="md:hidden bg-hospital-card border-b border-hospital-border px-4 py-6 flex flex-col gap-4">
+      <section className="md:hidden bg-hospital-card border-b border-hospital-border px-4 py-5 flex flex-col gap-4">
         <MobileCarousel
-          itemCount={GALLERY_SLIDES.length}
+          itemCount={gallerySlides.length}
           ariaLabel={`${BRAND_CONFIG.name} website screens gallery`}
           dotsAriaLabel="Website screen slides"
           itemLabelPrefix="Screen"
           trackClassName="flex overflow-x-auto snap-x snap-mandatory no-scrollbar rounded-2xl border border-hospital-border"
         >
-          {GALLERY_SLIDES.map((slide, index) => (
+          {gallerySlides.map((slide, index) => (
             <figure
-              key={slide.badge}
+              key={slide.stepNumber}
               className="w-full shrink-0 snap-center bg-hospital-surface flex flex-col"
             >
-              <div className="bg-slate-100 border-b border-hospital-border px-3 py-1.5 flex items-center justify-between gap-1.5">
+              <div className="bg-hospital-surface border-b border-hospital-border px-3 py-1.5 flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1" aria-hidden="true">
                   <span className="w-2 h-2 rounded-full bg-hospital-textSubtle/40" />
                   <span className="w-2 h-2 rounded-full bg-hospital-textSubtle/40" />
@@ -273,7 +217,7 @@ export default function Hero() {
                   {slide.url}
                 </span>
                 <span className="rounded-full bg-brand-100 text-brand-800 px-2 py-0.5 text-[11px] font-semibold shrink-0">
-                  {slide.badge.split(" ")[0]}
+                  {slide.stepNumber}
                 </span>
               </div>
 

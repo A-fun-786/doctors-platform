@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ChevronDown } from "lucide-react";
 import { getDoctorWorkingHours as fetchDoctorWorkingHours } from "@/lib/api";
 import { logger } from "@/lib/logger";
@@ -35,6 +35,8 @@ export default function WorkingHoursSection({
   const [config, setConfig] = useState<WorkingHoursConfig>(getCachedWorkingHours);
   const [loading, setLoading] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const todayIndex = new Date().getDay();
 
@@ -58,7 +60,7 @@ export default function WorkingHoursSection({
       .catch((err: unknown) => {
         if (!active) return;
         logger.error("Failed to load clinic working hours", err);
-        onError(
+        onErrorRef.current(
           err instanceof Error
             ? err.message
             : "Failed to load clinic working hours."
@@ -71,7 +73,7 @@ export default function WorkingHoursSection({
     return () => {
       active = false;
     };
-  }, [onError]);
+  }, []);
 
   const closedDays = useMemo(
     () => config.closed_days ?? [],
@@ -112,7 +114,7 @@ export default function WorkingHoursSection({
   }, [config, closedDays, loading, todayIndex]);
 
   const handleToggle = () => {
-    if (isStaff) return;
+    if (isStaff || loading) return;
     onError(null);
     setIsExpanded((prev) => !prev);
   };
@@ -121,16 +123,16 @@ export default function WorkingHoursSection({
     <section
       id="acc-card-hours"
       aria-labelledby="acc-btn-hours"
-      className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden"
+      className="bg-hospital-card border border-hospital-border rounded-2xl shadow-xs overflow-hidden"
     >
       <button
         id="acc-btn-hours"
         type="button"
-        disabled={isStaff}
+        disabled={isStaff || loading}
         aria-expanded={isExpanded}
         aria-controls="acc-body-hours"
         onClick={handleToggle}
-        className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors cursor-pointer disabled:cursor-default disabled:hover:bg-white"
+        className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-hospital-surface/70 transition-colors cursor-pointer disabled:cursor-default disabled:hover:bg-hospital-card"
       >
         <span className="flex items-center gap-3 min-w-0">
           <span
@@ -138,10 +140,10 @@ export default function WorkingHoursSection({
             aria-hidden="true"
           />
           <span className="flex flex-col min-w-0">
-            <span className="text-base font-bold text-slate-900">
+            <span className="text-base font-bold text-hospital-textMain">
               Clinic Hours
             </span>
-            <span className="text-xs text-slate-600 truncate">
+            <span className="text-xs text-hospital-textMuted truncate">
               {todaySummaryText}
             </span>
           </span>
@@ -149,7 +151,7 @@ export default function WorkingHoursSection({
 
         {!isStaff && (
           <ChevronDown
-            className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-150 ${
+            className={`w-5 h-5 text-hospital-textSubtle shrink-0 transition-transform duration-150 ${
               isExpanded ? "rotate-180" : ""
             }`}
             aria-hidden="true"
@@ -160,7 +162,7 @@ export default function WorkingHoursSection({
       {isExpanded && !isStaff && (
         <div
           id="acc-body-hours"
-          className="border-t border-slate-200 p-4 sm:p-6"
+          className="border-t border-hospital-border p-4 sm:p-6"
         >
           <WorkingHoursForm
             initialConfig={config}

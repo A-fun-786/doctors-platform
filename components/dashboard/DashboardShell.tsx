@@ -42,13 +42,26 @@ export type DashboardTabId =
   | "profile"
   | "android";
 
-const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
-  appointment: "Appointments",
-  inventory: "Inventory",
-  staff: "Manage Staff",
-  settings: "Settings",
-  profile: "Profile",
-  android: "Android App",
+export const DASHBOARD_TAB_REGISTRY: Record<
+  DashboardTabId,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  overview: { label: "Overview", icon: LayoutDashboard },
+  appointment: { label: "Appointments", icon: Calendar },
+  inventory: { label: "Inventory", icon: Package },
+  staff: { label: "Manage Staff", icon: Users },
+  settings: { label: "Settings", icon: Settings },
+  profile: { label: "Profile", icon: Activity },
+  android: { label: "Android App", icon: Smartphone },
+};
+
+export const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
+  appointment: DASHBOARD_TAB_REGISTRY.appointment.label,
+  inventory: DASHBOARD_TAB_REGISTRY.inventory.label,
+  staff: DASHBOARD_TAB_REGISTRY.staff.label,
+  settings: DASHBOARD_TAB_REGISTRY.settings.label,
+  profile: DASHBOARD_TAB_REGISTRY.profile.label,
+  android: DASHBOARD_TAB_REGISTRY.android.label,
 };
 
 export function buildDashboardNavItems(
@@ -79,20 +92,20 @@ export function buildDashboardNavItems(
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
-    { id: "appointment", label: "Appointments", icon: Calendar },
+    { id: "overview", ...DASHBOARD_TAB_REGISTRY.overview },
+    { id: "appointment", ...DASHBOARD_TAB_REGISTRY.appointment },
   ];
 
   if (canManageInventory) {
-    desktopNavItems.push({ id: "inventory", label: "Inventory", icon: Package });
+    desktopNavItems.push({ id: "inventory", ...DASHBOARD_TAB_REGISTRY.inventory });
   }
 
   if (canManageStaff) {
-    desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
+    desktopNavItems.push({ id: "staff", ...DASHBOARD_TAB_REGISTRY.staff });
   }
 
   if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+    desktopNavItems.push({ id: "settings", ...DASHBOARD_TAB_REGISTRY.settings });
   }
 
   // Mobile navigation: Preserves Android App if enabled
@@ -103,7 +116,7 @@ export function buildDashboardNavItems(
   }[] = [...desktopNavItems];
 
   if (enableAndroidBuild && !isStaff) {
-    navItems.push({ id: "android", label: "Android App", icon: Smartphone });
+    navItems.push({ id: "android", ...DASHBOARD_TAB_REGISTRY.android });
   }
 
   return { desktopNavItems, navItems };
@@ -574,7 +587,7 @@ export default function DashboardShell({
           MOBILE TOP BAR (< md)
           Fixed full-width header with backdrop blur
           ========================================================================= */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
+      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-hospital-card/95 backdrop-blur-md border-b border-hospital-border shadow-2xs">
         {activeTab !== "overview" ? (
           <MobileTopBar
             title={MOBILE_TAB_TITLES[activeTab]}
@@ -589,7 +602,7 @@ export default function DashboardShell({
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="p-1.5 -ml-1.5 text-slate-700 hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0"
+              className="p-1.5 -ml-1.5 text-hospital-textMain hover:text-brand-600 hover:bg-hospital-surface rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0"
               aria-label="Open navigation menu"
               aria-expanded={isMobileMenuOpen}
             >
@@ -612,7 +625,7 @@ export default function DashboardShell({
           DESKTOP TOP BAR (>= md)
           Fixed full-width header with frosted glassmorphism
           ========================================================================= */}
-      <header className="hidden md:block shrink-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-hospital-border">
+      <header className="hidden md:block shrink-0 z-40 w-full bg-hospital-card/80 backdrop-blur-md border-b border-hospital-border">
         <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-end gap-4">
 
           {/* Profile Avatar Pill & Dropdown Popover */}
@@ -622,8 +635,8 @@ export default function DashboardShell({
               onClick={() => setIsProfileMenuOpen((prev) => !prev)}
               className={`flex items-center gap-2.5 p-1 pr-3 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs group cursor-pointer ${
                 isProfileMenuOpen
-                  ? "bg-white border border-brand-500 ring-2 ring-brand-500/20"
-                  : "bg-white hover:bg-slate-50 border border-hospital-border"
+                  ? "bg-hospital-card border border-brand-500 ring-2 ring-brand-500/20"
+                  : "bg-hospital-card hover:bg-hospital-surface border border-hospital-border"
               }`}
               aria-expanded={isProfileMenuOpen}
               aria-haspopup="true"

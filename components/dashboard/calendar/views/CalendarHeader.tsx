@@ -2,9 +2,6 @@
 
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
-  Calendar as CalendarIcon,
-  ChevronLeft,
-  ChevronRight,
   Plus,
   Search,
   Check,
@@ -15,6 +12,7 @@ import {
 import { CalendarViewMode } from "../types";
 import { Practitioner } from "@/lib/api";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
+import { DatePickerPopover } from "@/components/ui/DatePickerPopover";
 
 export type AgendaStatusFilter = "ALL" | "BOOKED" | "COMPLETED";
 
@@ -37,42 +35,6 @@ interface CalendarHeaderProps {
   statusFilter?: AgendaStatusFilter;
   onStatusFilterChange?: (filter: AgendaStatusFilter) => void;
   statusCounts?: { total: number; booked: number; completed: number };
-}
-
-function formatDateToYYYYMMDD(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function parseYYYYMMDD(dateStr: string): Date {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    return new Date(NaN);
-  }
-  const [yearStr, monthStr, dayStr] = dateStr.split("-");
-  const y = parseInt(yearStr, 10);
-  const m = parseInt(monthStr, 10);
-  const day = parseInt(dayStr, 10);
-  const parsed = new Date(y, m - 1, day);
-  if (
-    parsed.getFullYear() !== y ||
-    parsed.getMonth() !== m - 1 ||
-    parsed.getDate() !== day
-  ) {
-    return new Date(NaN);
-  }
-  return parsed;
-}
-
-const DAY_LABELS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-
-interface PickerDayItem {
-  dateStr: string;
-  dayNum: number;
-  isCurrentMonth: boolean;
-  isToday: boolean;
-  isSelected: boolean;
 }
 
 export default function CalendarHeader({
@@ -98,58 +60,27 @@ export default function CalendarHeader({
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
 
-  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
-  const datePickerRef = useRef<HTMLDivElement>(null);
-
-  useBackOverlay(isDatePickerOpen, () => setIsDatePickerOpen(false));
   useBackOverlay(isFilterOpen, () => setIsFilterOpen(false));
 
-  const todayStr = useMemo(() => formatDateToYYYYMMDD(new Date()), []);
-
-  const [pickerMonth, setPickerMonth] = useState<Date>(() => {
-    if (selectedDate) {
-      try {
-        const parsed = parseYYYYMMDD(selectedDate);
-        if (!Number.isNaN(parsed.getTime())) return parsed;
-      } catch {
-        // fallback below
-      }
-    }
-    return new Date();
-  });
-
   useEffect(() => {
-    if (selectedDate) {
-      try {
-        const d = parseYYYYMMDD(selectedDate);
-        if (!Number.isNaN(d.getTime())) {
-          setPickerMonth(new Date(d.getFullYear(), d.getMonth(), 1));
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }, [selectedDate]);
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
+    function handlePointerOutside(event: MouseEvent | TouchEvent) {
       const target = event.target as Node;
       if (filterRef.current && !filterRef.current.contains(target)) {
         setIsFilterOpen(false);
       }
-      if (datePickerRef.current && !datePickerRef.current.contains(target)) {
-        setIsDatePickerOpen(false);
-      }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("mousedown", handlePointerOutside);
+    document.addEventListener("touchstart", handlePointerOutside);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerOutside);
+      document.removeEventListener("touchstart", handlePointerOutside);
+    };
   }, []);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setIsFilterOpen(false);
-        setIsDatePickerOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -165,98 +96,6 @@ export default function CalendarHeader({
     const staffDoc = practitioners.find((p) => p.id === selectedPractitionerId);
     return staffDoc ? staffDoc.name : "Selected Doctor";
   }, [selectedPractitionerId, practitioners]);
-
-  const pickerDays = useMemo(() => {
-    const year = pickerMonth.getFullYear();
-    const month = pickerMonth.getMonth();
-
-    const firstDayOfMonth = new Date(year, month, 1);
-    let startDayOfWeek = firstDayOfMonth.getDay() - 1;
-    if (startDayOfWeek === -1) startDayOfWeek = 6;
-
-    const daysInCurrentMonth = new Date(year, month + 1, 0).getDate();
-    const daysInPrevMonth = new Date(year, month, 0).getDate();
-
-    const days: PickerDayItem[] = [];
-
-    for (let i = startDayOfWeek - 1; i >= 0; i--) {
-      const d = daysInPrevMonth - i;
-      const prevDate = new Date(year, month - 1, d);
-      const dateStr = formatDateToYYYYMMDD(prevDate);
-      days.push({
-        dateStr,
-        dayNum: d,
-        isCurrentMonth: false,
-        isToday: dateStr === todayStr,
-        isSelected: dateStr === selectedDate,
-      });
-    }
-
-    for (let d = 1; d <= daysInCurrentMonth; d++) {
-      const curDate = new Date(year, month, d);
-      const dateStr = formatDateToYYYYMMDD(curDate);
-      days.push({
-        dateStr,
-        dayNum: d,
-        isCurrentMonth: true,
-        isToday: dateStr === todayStr,
-        isSelected: dateStr === selectedDate,
-      });
-    }
-
-    // Pad out to 35 (or 42 if month spans 6 rows) matching Stitch calendar matrix
-    const targetCells = days.length > 35 ? 42 : 35;
-    const remaining = targetCells - days.length;
-    for (let d = 1; d <= remaining; d++) {
-      const nextDate = new Date(year, month + 1, d);
-      const dateStr = formatDateToYYYYMMDD(nextDate);
-      days.push({
-        dateStr,
-        dayNum: d,
-        isCurrentMonth: false,
-        isToday: dateStr === todayStr,
-        isSelected: dateStr === selectedDate,
-      });
-    }
-
-    return days;
-  }, [pickerMonth, selectedDate, todayStr]);
-
-  const handlePickDate = (dateStr: string) => {
-    onSelectDate?.(dateStr);
-    setIsDatePickerOpen(false);
-  };
-
-  const handlePickerPrevMonth = () => {
-    setPickerMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
-  };
-
-  const handlePickerNextMonth = () => {
-    setPickerMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
-  };
-
-  const compactDateLabel = useMemo(() => {
-    const active = selectedDate || todayStr;
-    if (!active) return weekRangeTitle;
-    try {
-      const d = parseYYYYMMDD(active);
-      if (Number.isNaN(d.getTime())) return active;
-      return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    } catch {
-      return active;
-    }
-  }, [selectedDate, todayStr, weekRangeTitle]);
-
-  const todayDisplayLabel = useMemo(() => {
-    try {
-      return parseYYYYMMDD(todayStr).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-      });
-    } catch {
-      return todayStr;
-    }
-  }, [todayStr]);
 
   const hasActiveFilter =
     Boolean(selectedPractitionerId && selectedPractitionerId !== "ALL") ||
@@ -319,10 +158,7 @@ export default function CalendarHeader({
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  setIsFilterOpen((prev) => !prev);
-                  setIsDatePickerOpen(false);
-                }}
+                onClick={() => setIsFilterOpen((prev) => !prev)}
                 aria-expanded={isFilterOpen}
                 aria-haspopup="menu"
                 aria-label="Filter by status"
@@ -341,10 +177,7 @@ export default function CalendarHeader({
           ) : (
             <button
               type="button"
-              onClick={() => {
-                setIsFilterOpen((prev) => !prev);
-                setIsDatePickerOpen(false);
-              }}
+              onClick={() => setIsFilterOpen((prev) => !prev)}
               aria-expanded={isFilterOpen}
               aria-haspopup="menu"
               aria-label="Filter by doctor or status"
@@ -461,105 +294,18 @@ export default function CalendarHeader({
         )}
       </div>
 
-      {/* Single Clean Date Picker Pill Button matching Stitch Screens */}
-      <div className="relative shrink-0" ref={datePickerRef}>
-        <button
-          type="button"
-          onClick={() => {
-            setIsDatePickerOpen((prev) => !prev);
-            setIsFilterOpen(false);
-          }}
-          aria-haspopup="dialog"
-          aria-expanded={isDatePickerOpen}
-          aria-label="Choose date"
-          className="h-11 lg:h-10 px-2.5 sm:px-3 rounded-xl bg-hospital-card border border-hospital-border shadow-xs inline-flex items-center gap-1.5 hover:bg-hospital-surface transition-colors cursor-pointer"
-        >
-          <span className="w-6 h-6 rounded-md bg-brand-50 text-brand-700 inline-flex items-center justify-center shrink-0">
-            <CalendarIcon className="w-3.5 h-3.5" aria-hidden="true" />
-          </span>
-          <span className="text-xs font-semibold text-hospital-textMain tabular-nums whitespace-nowrap">
-            {compactDateLabel}
-          </span>
-        </button>
-
-        {isDatePickerOpen && (
-          <div
-            role="dialog"
-            aria-label="Choose appointment date"
-            className="absolute right-0 mt-1.5 w-72 rounded-xl bg-hospital-card border border-hospital-border shadow-xl p-3.5 z-50 animate-in fade-in-50 zoom-in-95 duration-100 select-none"
-          >
-            <div className="flex items-center justify-between gap-1 mb-2.5">
-              <button
-                type="button"
-                onClick={handlePickerPrevMonth}
-                aria-label="Previous month"
-                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <span className="text-xs font-bold text-hospital-textMain">
-                {pickerMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
-              </span>
-              <button
-                type="button"
-                onClick={handlePickerNextMonth}
-                aria-label="Next month"
-                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-7 gap-1 text-center text-hospital-textMuted mb-1.5 text-[11px] font-semibold">
-              {DAY_LABELS.map((lbl) => (
-                <span key={lbl}>{lbl}</span>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-7 gap-1 text-center">
-              {pickerDays.map((item) => {
-                let cls =
-                  "text-hospital-textMain hover:bg-hospital-surface font-medium";
-                if (item.isSelected) {
-                  cls = "bg-brand-600 text-white font-semibold shadow-xs";
-                } else if (item.isToday) {
-                  cls =
-                    "bg-brand-50 text-brand-700 ring-1 ring-brand-300 font-semibold";
-                } else if (!item.isCurrentMonth) {
-                  cls =
-                    "text-hospital-textSubtle/60 hover:bg-hospital-surface";
-                }
-                return (
-                  <button
-                    key={item.dateStr}
-                    type="button"
-                    onClick={() => handlePickDate(item.dateStr)}
-                    className={`h-8 rounded-lg text-xs tabular-nums transition-colors cursor-pointer ${cls}`}
-                  >
-                    {item.dayNum}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-2.5 pt-2.5 border-t border-hospital-border flex items-center justify-between">
-              <span className="text-[11px] text-hospital-textMuted">
-                Today: {todayDisplayLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onToday?.();
-                  setIsDatePickerOpen(false);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 text-[11px] font-semibold transition-colors cursor-pointer"
-              >
-                Jump to Today
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* Shared Date Picker Pill & Calendar Popover */}
+      <DatePickerPopover
+        selectedDate={selectedDate}
+        onSelectDate={onSelectDate}
+        onToday={onToday}
+        fallbackLabel={weekRangeTitle}
+        buttonAriaLabel="Choose date"
+        dialogAriaLabel="Choose appointment date"
+        onOpenChange={(open) => {
+          if (open) setIsFilterOpen(false);
+        }}
+      />
 
       {/* Primary Action: + New Appointment (sm+ inline; Mobile Portrait < sm uses FAB) */}
       {onBookAppointment && (

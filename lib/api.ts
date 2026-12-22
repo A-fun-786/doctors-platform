@@ -345,7 +345,7 @@ export interface AppointmentListResponse {
 
 // Calendar types
 export interface CalendarEvent {
-  type: ScheduleType | "APPOINTMENT";
+  type: ScheduleType | "APPOINTMENT" | "AVAILABLE";
   start: string;
   end: string;
   reason?: string;

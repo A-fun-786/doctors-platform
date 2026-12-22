@@ -21,6 +21,11 @@ export function useCalendarData() {
   const [loading, setLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [apiCalendarData, setApiCalendarData] = useState<Record<string, CalendarEvent[]>>({});
+  const [loadedRange, setLoadedRange] = useState<{
+    start: string;
+    end: string;
+    practitionerFilter: string | null;
+  } | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [practitionerFilter, setPractitionerFilter] = useState<string | null>(null);
 
@@ -106,6 +111,7 @@ export function useCalendarData() {
         }
       });
       setApiCalendarData(map);
+      setLoadedRange({ start: startIso, end: endIso, practitionerFilter });
       logger.info("Calendar", `Loaded operational calendar for ${startIso} to ${endIso}`, {
         datesCount: res.dates?.length || 0,
         totalEvents,
@@ -115,6 +121,7 @@ export function useCalendarData() {
       if (seq !== fetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : "Unable to load schedule";
       setCalendarError(msg);
+      setLoadedRange(null);
       logger.warn("Calendar", "Backend calendar fetch notice, defaulting to empty calendar view", {
         error: msg,
       });
@@ -146,6 +153,50 @@ export function useCalendarData() {
 
   const activeStart = activeDateRange?.start;
   const activeEnd = activeDateRange?.end;
+
+  const hasLoadedDate = useCallback(
+    (dateStr: string): boolean => {
+      if (!dateStr) return false;
+      if (
+        loadedRange &&
+        loadedRange.practitionerFilter === practitionerFilter &&
+        dateStr >= loadedRange.start &&
+        dateStr <= loadedRange.end
+      ) {
+        return true;
+      }
+      return Object.prototype.hasOwnProperty.call(apiCalendarData, dateStr);
+    },
+    [loadedRange, practitionerFilter, apiCalendarData]
+  );
+
+  const ensureDateEventsLoaded = useCallback(
+    async (dateStr: string): Promise<CalendarEvent[]> => {
+      if (!dateStr) return [];
+      if (hasLoadedDate(dateStr)) {
+        return apiCalendarData[dateStr] || [];
+      }
+      const seq = fetchSeqRef.current;
+      try {
+        const res = await getDoctorCalendar(dateStr, dateStr, practitionerFilter);
+        const dayEntry = res.dates?.find((d) => d.date === dateStr);
+        const dayEvents = dayEntry?.events ?? [];
+        if (seq === fetchSeqRef.current) {
+          setApiCalendarData((prev) => ({
+            ...prev,
+            [dateStr]: dayEvents,
+          }));
+        }
+        return dayEvents;
+      } catch (err: unknown) {
+        logger.warn("Calendar", `Failed to load events for out-of-range date ${dateStr}`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return [];
+      }
+    },
+    [hasLoadedDate, apiCalendarData, practitionerFilter]
+  );
 
   useEffect(() => {
     if (activeStart && activeEnd) {
@@ -226,6 +277,8 @@ export function useCalendarData() {
     handleNextWeek,
     handleGoToToday,
     getEventsForDate,
+    hasLoadedDate,
+    ensureDateEventsLoaded,
     refreshCurrentWeek,
     practitionerFilter,
     setPractitionerFilter,

@@ -46,11 +46,11 @@
 
 ## 3. Core Page Sections (`app/page.tsx`)
 
-`app/page.tsx` wraps `<ApexOwnerAutoRedirect />` and the 7 active landing sections inside `<main id="top" className="min-h-screen flex flex-col bg-hospital-surface">`. Reusable mobile horizontal carousels are powered by `components/landing/MobileCarousel.tsx` (scroll-snap track with synchronized `role="group"` dot indicators and configurable `snapAlign?: "center" | "start"`).
+`app/page.tsx` wraps `<ApexOwnerAutoRedirect />` and the 7 active landing sections inside `<main id="top" className="min-h-screen flex flex-col bg-hospital-surface">`. Static copy, navigation links, gallery slides, and testimonials live in `components/landing/landingConfig.ts`, and reusable mobile horizontal carousels are powered by `components/ui/MobileCarousel.tsx` (positioned scroll-snap track with synchronized `role="group"` dot indicators that auto-hide when content fits without overflow, plus configurable `snapAlign?: "center" | "start"`).
 
-1. **Navbar (`Navbar.tsx`, client):** Sticky navigation bar with desktop inline links and collapsible mobile menu.
+1. **Navbar (`Navbar.tsx`, client):** Sticky navigation bar with desktop inline links and collapsible mobile menu driven by `LANDING_SECTION_LINKS`.
 2. **Hero (`Hero.tsx`, client):**
-   - **Accessible Page Heading:** Renders a single `<h1 className="sr-only">` (`{BRAND_CONFIG.name} — Empower Your Clinic with a Branded Digital Operating System`) above the responsive sections to preserve SEO and screen-reader heading hierarchy without altering the gallery-first layout.
+   - **Visible Page Heading:** Renders a responsive `<h1>` headline above the gallery across both mobile and desktop viewports for clear visual hierarchy, SEO, and screen-reader accessibility.
    - **Desktop & Tablet (`hidden md:block`):** Interactive horizontal scroll-snap product gallery (`GALLERY_SLIDES`) showcasing 4 clinic screens (`01 Portal`, `02 Schedules`, `03 Billing`, `04 Reports`) rendered via `next/image` from `public/images/landing/` (`portal-preview.jpg`, `schedules-preview.jpg`, `billing-preview.jpg`, `reports-preview.jpg`), complete with browser chrome, previous/next chevron buttons, centered `role="group"` slide indicator dots, and centered **Get Started** (`/register`) + **Explore Features** (`#features`) CTAs.
    - **Mobile (`md:hidden`):** Renders the same 4-screen `GALLERY_SLIDES` inside `<MobileCarousel>` with browser chrome, `next/image` previews, captions, and dot indicators, followed by a 2-column **Get Started** (`/register`) + **Explore Features** (`#features`) CTA grid.
 3. **Features (`Features.tsx`, `#features`):** 5 core operational modules (Billing & Accounts, Appointments & Live Queue, Doctor and Staff Management, Medicine Inventory Management, Prescriptions & Lab Reports).

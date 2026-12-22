@@ -2,22 +2,15 @@ import Link from "next/link";
 import { ChevronRight, LogIn, PlusSquare, ShieldPlus } from "lucide-react";
 import BrandLogo from "@/components/brand/BrandLogo";
 import { BRAND_CONFIG } from "@/config/brand.config";
+import { LANDING_FOOTER_QUICK_LINKS } from "@/components/landing/landingConfig";
 
 export default function Footer() {
   const domain = BRAND_CONFIG.domain?.trim() || "example.com";
   const supportEmail =
     BRAND_CONFIG.contact?.supportEmail?.trim() || `support@${domain}`;
 
-  const quickLinks = [
-    { label: "Home", href: "/#top" },
-    { label: "Features", href: "/#features" },
-    { label: "How It Works", href: "/#how-it-works" },
-    { label: "Testimonials", href: "/#testimonials" },
-    { label: "FAQ", href: "/#faq" },
-  ];
-
   return (
-    <footer className="relative overflow-hidden bg-slate-900 text-slate-50 border-t border-slate-700">
+    <footer className="relative overflow-hidden bg-hospital-darkSurface text-hospital-darkText border-t border-hospital-darkBorder">
       {/* Top-left soft brand wave */}
       <svg
         className="pointer-events-none absolute top-0 left-0 w-72 h-24 text-brand-900"
@@ -66,7 +59,7 @@ export default function Footer() {
         {/* Brand Column */}
         <div className="md:col-span-5 flex flex-col gap-3">
           <BrandLogo size="md" variant="dark" />
-          <p className="text-sm text-slate-300 leading-relaxed max-w-xs text-pretty">
+          <p className="text-sm text-hospital-darkTextMuted leading-relaxed max-w-xs text-pretty">
             {BRAND_CONFIG.description}
           </p>
           {/* Heartbeat / ECG line */}
@@ -92,15 +85,15 @@ export default function Footer() {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 mb-1">
               <span className="w-1 h-4 rounded-full bg-brand-400" />
-              <span className="text-[15px] font-semibold text-slate-50">
+              <span className="text-[15px] font-semibold text-hospital-darkText">
                 Quick Links
               </span>
             </div>
-            {quickLinks.map((link) => (
+            {LANDING_FOOTER_QUICK_LINKS.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
-                className="inline-flex items-center gap-1 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+                className="inline-flex items-center gap-1 text-sm text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
               >
                 <ChevronRight className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
                 <span>{link.label}</span>
@@ -111,20 +104,20 @@ export default function Footer() {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 mb-1">
               <span className="w-1 h-4 rounded-full bg-brand-400" />
-              <span className="text-[15px] font-semibold text-slate-50">
+              <span className="text-[15px] font-semibold text-hospital-darkText">
                 Clinic Portals
               </span>
             </div>
             <Link
               href="/register"
-              className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              className="inline-flex items-center gap-2 text-sm text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
             >
               <ShieldPlus className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
               <span>Clinic Registration</span>
             </Link>
             <Link
               href="/login"
-              className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              className="inline-flex items-center gap-2 text-sm text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
             >
               <LogIn className="w-4 h-4 text-brand-400 shrink-0" aria-hidden="true" />
               <span>Clinic Login</span>
@@ -134,15 +127,15 @@ export default function Footer() {
       </div>
 
       {/* Bottom Copyright Bar */}
-      <div className="relative bg-slate-800 border-t border-slate-700">
+      <div className="relative bg-hospital-darkElevated border-t border-hospital-darkBorder">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span className="text-xs font-semibold text-slate-300">
+          <span className="text-xs font-semibold text-hospital-darkTextMuted">
             {BRAND_CONFIG.copyright()}
           </span>
           <nav aria-label="Footer legal links" className="flex items-center gap-3">
             <Link
               href="/terms"
-              className="text-xs font-semibold text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              className="text-xs font-semibold text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
             >
               Terms
             </Link>
@@ -151,7 +144,7 @@ export default function Footer() {
             </span>
             <Link
               href="/privacy"
-              className="text-xs font-semibold text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              className="text-xs font-semibold text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
             >
               Privacy and Policy
             </Link>
@@ -160,7 +153,7 @@ export default function Footer() {
             </span>
             <a
               href={`mailto:${supportEmail}`}
-              className="text-xs font-semibold text-slate-300 hover:text-brand-400 transition-colors duration-150 ease-out"
+              className="text-xs font-semibold text-hospital-darkTextMuted hover:text-brand-400 transition-colors duration-150 ease-out"
             >
               Contact
             </a>
