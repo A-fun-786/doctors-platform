@@ -1,5 +1,5 @@
 # Agent Guidelines & Repository Architecture (AGENTS.md)
-*Last updated: December 14, 2026*
+*Last updated: December 23, 2026*
 
 ## Quick Verification Commands
 Always run these before and after changes:
@@ -31,8 +31,8 @@ Always run these before and after changes:
   - Overview Component: [`components/dashboard/OverviewTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/OverviewTab.tsx) (uses O(1) server-side total counting and local calendar date normalization)
   - Shell & Navigation: [`components/dashboard/DashboardShell.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/DashboardShell.tsx)
 - **Owner Portal (`/portal`, Private Workspace):**
-  - Orchestrator & Config: [`components/portal/OwnerPortal.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/OwnerPortal.tsx), [`components/portal/portalConfig.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/portalConfig.ts)
-  - Modular Views: [`components/portal/PortalHeader.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/PortalHeader.tsx), [`components/portal/PortalSetupTab.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/PortalSetupTab.tsx), [`components/portal/PortalOverviewTab.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/PortalOverviewTab.tsx), [`components/portal/PortalAccountTab.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/portal/PortalAccountTab.tsx)
+  - Orchestrator & Config: [`components/portal/OwnerPortal.tsx`](file:///d:/doctors-platform/components/portal/OwnerPortal.tsx), [`components/portal/portalConfig.ts`](file:///d:/doctors-platform/components/portal/portalConfig.ts) (presents `service_video_consultation` as `EMR Service`)
+  - Modular Shell & Views: [`components/portal/PortalHeader.tsx`](file:///d:/doctors-platform/components/portal/PortalHeader.tsx), [`components/portal/PortalSidebar.tsx`](file:///d:/doctors-platform/components/portal/PortalSidebar.tsx), [`components/portal/PortalSetupTab.tsx`](file:///d:/doctors-platform/components/portal/PortalSetupTab.tsx), [`components/portal/PortalOverviewTab.tsx`](file:///d:/doctors-platform/components/portal/PortalOverviewTab.tsx), [`components/portal/PortalAnalyticsRow.tsx`](file:///d:/doctors-platform/components/portal/PortalAnalyticsRow.tsx), [`components/portal/PortalAccountTab.tsx`](file:///d:/doctors-platform/components/portal/PortalAccountTab.tsx)
   - Shared Slug Helpers: [`lib/slugUtils.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/lib/slugUtils.ts) (used by `PortalSetupTab` & `ClinicSubdomainSection`)
 - **Calendar & Appointment UI:**
   - Main Tab: [`components/dashboard/CalendarTab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/CalendarTab.tsx)

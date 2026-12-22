@@ -220,7 +220,7 @@ Existing RBAC inside the dashboard (owner vs staff doctor vs receptionist, see `
   - KPI cards: appointments (today / 7d / 30d), booked vs completed counts, completion rate, active staff count & basic staff utilisation. *(No-show rate and booking-channel breakdown are dropped from v1.)*
   - Real‑time SQL aggregate/count queries (`page_size: 1` / `total` pattern, no item batches), backed by composite `(tenant_id, scheduled_at, status)` indexes.
 - **Clinic Setup / Onboarding tab:** Shown until initial clinic setup is complete (Clinic Name, Location, Official Contact Number, Subdomain Slug with live availability check, `FR-1`).
-- **Plan, Services & Billing tab:** All owner ↔ GoSmartClinic contract and plan management lives here — enabled services (`service_appointment`, `service_video_consultation`, `service_medicine_inventory`, `service_lab_reports`), upsell cards, payment/plan updates, and **clinic suspension / reactivation**.
+- **Plan, Services & Billing tab:** All owner ↔ GoSmartClinic contract and plan management lives here — enabled services (`service_appointment`, `service_video_consultation` [presented in the Clinic Portal UI as **EMR Service**], `service_medicine_inventory`, `service_lab_reports`), expandable module capability cards, and **clinic suspension / reactivation** *(implemented on the live `/portal` route in `components/portal/*` following the 5-viewport Clinic Dashboard Overview shell and analytics layout; the static `Standard Clinic Plan` card was retired in favor of expandable `Clinic Services & Modules` cards)*.
 - **Primary CTA:** **Open clinic dashboard** (`FR-9` handoff to `{slug}.gosmartclinic.com/dashboard`; disabled while `pending` or `suspended`).
 
 ### 5.5 Suspension & Reactivation
