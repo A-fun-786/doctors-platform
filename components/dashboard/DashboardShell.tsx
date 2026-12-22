@@ -1019,7 +1019,7 @@ export default function DashboardShell({
           ref={mainRef}
           onScroll={handleMainScroll}
           className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
-            isMobileCustomHeaderTab
+            isMobileCustomHeaderTab || activeTab === "inventory"
               ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
               : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
           }`}

@@ -21,7 +21,7 @@ The **Pharmacy & Inventory** module (`components/dashboard/inventory-v2/`) is a 
   - [`types.ts`](../../components/dashboard/inventory-v2/types.ts) — Shared types, `INVENTORY_CATEGORIES`, and `INVENTORY_UNITS`.
   - [`inventoryV2Utils.ts`](../../components/dashboard/inventory-v2/inventoryV2Utils.ts) — Pure helpers (`formatExpiryMonth`, `monthInputToLastDayIso`, `toLocalDateKey`, `groupHistoryEntriesByDay`, `getDispenseStep`, `stepDispenseQty`, `formatPackRuleLabel`, `pluralizeUnit`, `createIdempotencyKey`, `rupeesInputToPaise`, `paiseToRupeesInput`, `paiseToRupeesNumber`, `formatPaise`).
   - [`useEscapeKey.ts`](../../components/dashboard/inventory-v2/useEscapeKey.ts) — Shared Escape-to-close hook for modals/drawers.
-  - [`inventory-v2.css`](../../components/dashboard/inventory-v2/inventory-v2.css) — Scoped `.inv2-*` styles imported in `app/layout.tsx` (kept out of `app/dashboard/page.tsx` for Node test harness compatibility).
+  - [`inventory-v2.css`](../../components/dashboard/inventory-v2/inventory-v2.css) — Scoped `.inv2-*` styles imported in `app/layout.tsx` (kept out of `app/dashboard/page.tsx` for Node test harness compatibility). Uses a height-bounded flex chain (`height: 100%; flex: 1; min-height: 0; overflow: hidden;` paired with `overflow-hidden flex flex-col` on `<main>` in `DashboardShell.tsx` and the tab wrapper in `app/dashboard/page.tsx`) so **only `.inv2-list` (with sticky `.inv2-row.head`) and `.inv2-entries` scroll**, using `overscroll-behavior: contain` to prevent outer-page scroll chaining.
 
 ### Backend & Schema
 - **Migrations:**

@@ -445,7 +445,13 @@ export default function DashboardPage() {
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
     >
       <Toast message={sessionToast} type="info" />
-      <div className="space-y-6">
+      <div
+        className={
+          activeTab === "inventory"
+            ? "flex-1 h-full min-h-0 flex flex-col gap-4 overflow-hidden"
+            : "space-y-6"
+        }
+      >
         {/* Incomplete Onboarding Alert Banner (Doctors only) */}
         {!doctor.onboarding_completed && doctor.user_type !== "staff" && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
