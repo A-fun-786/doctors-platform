@@ -11,18 +11,22 @@ import {
   summarizeAppointments,
 } from "./overviewUtils";
 import {
+  InventorySnapshotCard,
   OverviewCard,
   OverviewInfoRow,
   OverviewQueueItem,
   OverviewStatCard,
+  StaffOnDutyCard,
 } from "./OverviewPrimitives";
 
 export default function DoctorOverview({
   data,
+  permissions,
   stageOverrides,
   actionLoadingId,
   onSetStage,
   onCompleteAppointment,
+  onNavigateTab,
 }: RoleOverviewProps) {
   const myAppointments = useMemo(
     () => sortAppointmentsByTime(data.appointments),
@@ -80,14 +84,16 @@ export default function DoctorOverview({
                 appointment={currentPatient}
                 stage="With doctor"
                 actions={
-                  <button
-                    type="button"
-                    className="ov-btn p"
-                    disabled={actionLoadingId === currentPatient.id}
-                    onClick={() => void onCompleteAppointment(currentPatient.id)}
-                  >
-                    {actionLoadingId === currentPatient.id ? "Finishing..." : "Finish"}
-                  </button>
+                  permissions.canCompleteAppointments ? (
+                    <button
+                      type="button"
+                      className="ov-btn p"
+                      disabled={actionLoadingId === currentPatient.id}
+                      onClick={() => void onCompleteAppointment(currentPatient.id)}
+                    >
+                      {actionLoadingId === currentPatient.id ? "Finishing..." : "Finish"}
+                    </button>
+                  ) : undefined
                 }
               />
             ) : (
@@ -165,6 +171,19 @@ export default function DoctorOverview({
               ))
             )}
           </OverviewCard>
+
+          {permissions.canViewInventory && (
+            <InventorySnapshotCard
+              summary={data.inventorySummary}
+              items={data.inventoryAlerts}
+              canDispatch={permissions.canDispatchInventory}
+              onNavigateTab={onNavigateTab}
+            />
+          )}
+
+          {permissions.canManageStaff && (
+            <StaffOnDutyCard staffMembers={data.staffMembers} />
+          )}
         </div>
       </div>
     </>

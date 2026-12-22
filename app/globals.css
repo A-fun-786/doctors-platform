@@ -8,27 +8,27 @@
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
 
-  /* Master Hospital Single Color Scale (Clinical Emerald & Vitality Mint) */
-  --brand-50: #ecfdf5;
-  --brand-100: #d1fae5;
-  --brand-200: #a7f3d0;
-  --brand-300: #6ee7b7;
-  --brand-400: #34d399;
-  --brand-500: #10b981;
-  --brand-600: #059669;
-  --brand-700: #047857;
-  --brand-800: #065f46;
-  --brand-900: #064e3b;
-  --brand-950: #022c22;
+  /* Master Hospital Single Color Scale (Deep Clinical Teal) */
+  --brand-50: #E0F1EF;
+  --brand-100: #CDEBE8;
+  --brand-200: #BFE0DB;
+  --brand-300: #8FD0C7;
+  --brand-400: #4BB2A5;
+  --brand-500: #14877D;
+  --brand-600: #0F6E66;
+  --brand-700: #0C5B54;
+  --brand-800: #0A4D47;
+  --brand-900: #073834;
+  --brand-950: #042421;
 
   /* Hospital Surfaces & Clean Slates */
-  --hospital-surface: #f8fafc;
+  --hospital-surface: #F6F8F9;
   --hospital-card: #ffffff;
-  --hospital-border: #e2e8f0;
-  --hospital-border-dark: #cbd5e1;
-  --hospital-text-main: #0f172a;
-  --hospital-text-muted: #475569;
-  --hospital-text-subtle: #64748b;
+  --hospital-border: #D5DCE1;
+  --hospital-border-dark: #BFC9D1;
+  --hospital-text-main: #17212B;
+  --hospital-text-muted: #53616C;
+  --hospital-text-subtle: #53616C;
 }
 
 html {

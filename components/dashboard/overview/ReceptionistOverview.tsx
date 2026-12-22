@@ -9,16 +9,20 @@ import {
 } from "./overviewUtils";
 import {
   DoctorsOnDutyCard,
+  InventorySnapshotCard,
   OverviewCard,
   OverviewQueueItem,
   OverviewStatCard,
+  StaffOnDutyCard,
 } from "./OverviewPrimitives";
 
 export default function ReceptionistOverview({
   data,
+  permissions,
   stageOverrides,
   onSetStage,
   onNavigateTab,
+  onOpenBookModal,
 }: RoleOverviewProps) {
   const activeAppointments = useMemo(
     () => sortAppointmentsByTime(data.appointments),
@@ -95,13 +99,19 @@ export default function ReceptionistOverview({
         <div className="ov-stack">
           <OverviewCard title="Quick actions">
             <div className="ov-acts">
-              <button
-                type="button"
-                className="ov-btn p"
-                onClick={() => onNavigateTab("appointment")}
-              >
-                + Book appointment
-              </button>
+              {permissions.canBookAppointments && (
+                <button
+                  type="button"
+                  className="ov-btn p"
+                  onClick={() =>
+                    onOpenBookModal
+                      ? onOpenBookModal()
+                      : onNavigateTab("appointment")
+                  }
+                >
+                  + Book appointment
+                </button>
+              )}
               <button
                 type="button"
                 className="ov-btn"
@@ -109,10 +119,32 @@ export default function ReceptionistOverview({
               >
                 Open schedule
               </button>
+              {permissions.canViewInventory && (
+                <button
+                  type="button"
+                  className="ov-btn"
+                  onClick={() => onNavigateTab("inventory")}
+                >
+                  Open inventory
+                </button>
+              )}
             </div>
           </OverviewCard>
 
           <DoctorsOnDutyCard practitioners={data.practitioners} />
+
+          {permissions.canViewInventory && (
+            <InventorySnapshotCard
+              summary={data.inventorySummary}
+              items={data.inventoryAlerts}
+              canDispatch={permissions.canDispatchInventory}
+              onNavigateTab={onNavigateTab}
+            />
+          )}
+
+          {permissions.canManageStaff && (
+            <StaffOnDutyCard staffMembers={data.staffMembers} />
+          )}
         </div>
       </div>
     </>

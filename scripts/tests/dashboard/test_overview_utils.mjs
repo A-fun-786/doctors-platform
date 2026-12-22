@@ -34,6 +34,17 @@ const utils = loadTsModule("components/dashboard/overview/overviewUtils.ts", {
       return r === "doctor" || r === "specialist" || r === "consultant";
     },
     isPharmacistRole: (role) => (role || "").trim().toLowerCase().includes("pharmacist"),
+    hasInventoryAccess: (doctor) => {
+      if (doctor.user_type !== "staff") return true;
+      return Boolean(doctor.can_manage_inventory);
+    },
+    canDispatchInventory: (doctor) => {
+      if (doctor.user_type !== "staff") return true;
+      return (
+        Boolean(doctor.can_manage_inventory) &&
+        (doctor.role || "").trim().toLowerCase().includes("pharmacist")
+      );
+    },
   },
   "../calendar/calendarUtils": {
     format12Hour: (hhmm) => {
@@ -63,7 +74,7 @@ console.log("\n============================================================");
 console.log("🧪 SUITE: Role-Based Overview Utils Unit Tests");
 console.log("============================================================");
 
-test("resolveOverviewRole maps owner, doctor, nurse, pharmacist, and receptionist accurately", () => {
+test("resolveOverviewRole maps owner, doctor, nurse, pharmacist, receptionist, and custom Other roles", () => {
   assert.equal(utils.resolveOverviewRole({ user_type: "doctor", role: "Clinic Admin" }), "Admin");
   assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Doctor" }), "Doctor");
   assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Specialist" }), "Doctor");
@@ -71,6 +82,80 @@ test("resolveOverviewRole maps owner, doctor, nurse, pharmacist, and receptionis
   assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Pharmacist" }), "Pharmacist");
   assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Receptionist" }), "Receptionist");
   assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Front Desk" }), "Receptionist");
+  assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Technician" }), "Other");
+  assert.equal(utils.resolveOverviewRole({ user_type: "staff", role: "Lab Assistant" }), "Other");
+});
+
+test("resolveOverviewPermissions enforces role and permission boundaries across staff configurations", () => {
+  const owner = utils.resolveOverviewPermissions({
+    user_type: "doctor",
+    role: "Clinic Admin",
+    can_manage_staff: true,
+    can_manage_inventory: true,
+  });
+  assert.equal(owner.role, "Admin");
+  assert.equal(owner.isOwner, true);
+  assert.equal(owner.canBookAppointments, true);
+  assert.equal(owner.canCompleteAppointments, false);
+  assert.equal(owner.canViewInventory, true);
+  assert.equal(owner.canDispatchInventory, true);
+  assert.equal(owner.canManageStaff, true);
+  assert.equal(owner.canManageSettings, true);
+
+  const staffDocWithInv = utils.resolveOverviewPermissions({
+    user_type: "staff",
+    role: "Doctor",
+    can_manage_staff: false,
+    can_manage_inventory: true,
+  });
+  assert.equal(staffDocWithInv.role, "Doctor");
+  assert.equal(staffDocWithInv.canBookAppointments, false);
+  assert.equal(staffDocWithInv.canCompleteAppointments, true);
+  assert.equal(staffDocWithInv.canViewInventory, true);
+  assert.equal(staffDocWithInv.canDispatchInventory, false);
+  assert.equal(staffDocWithInv.canManageStaff, false);
+
+  const pharmWithInv = utils.resolveOverviewPermissions({
+    user_type: "staff",
+    role: "Pharmacist",
+    can_manage_staff: false,
+    can_manage_inventory: true,
+  });
+  assert.equal(pharmWithInv.role, "Pharmacist");
+  assert.equal(pharmWithInv.canViewAppointments, false);
+  assert.equal(pharmWithInv.canViewInventory, true);
+  assert.equal(pharmWithInv.canDispatchInventory, true);
+
+  const pharmNoInv = utils.resolveOverviewPermissions({
+    user_type: "staff",
+    role: "Pharmacist",
+    can_manage_staff: false,
+    can_manage_inventory: false,
+  });
+  assert.equal(pharmNoInv.canViewInventory, false);
+  assert.equal(pharmNoInv.canDispatchInventory, false);
+  assert.deepStrictEqual(pharmNoInv.accessibleModules, []);
+
+  const nurseWithInv = utils.resolveOverviewPermissions({
+    user_type: "staff",
+    role: "Nurse",
+    can_manage_staff: false,
+    can_manage_inventory: true,
+  });
+  assert.equal(nurseWithInv.canViewAppointments, true);
+  assert.equal(nurseWithInv.canViewInventory, true);
+  assert.equal(nurseWithInv.canDispatchInventory, false);
+
+  const tech = utils.resolveOverviewPermissions({
+    user_type: "staff",
+    role: "Technician",
+    can_manage_staff: false,
+    can_manage_inventory: false,
+  });
+  assert.equal(tech.role, "Other");
+  assert.equal(tech.canViewAppointments, true);
+  assert.equal(tech.canViewInventory, false);
+  assert.equal(tech.canManageStaff, false);
 });
 
 test("getTimeGreeting returns morning/afternoon/evening by local hour", () => {
@@ -149,6 +234,43 @@ test("buildTodaySessions formats shifts and inter-shift break", () => {
     { label: "Evening", range: "4:00 PM – 8:00 PM" },
     { label: "Break", range: "1:00 PM – 4:00 PM", isBreak: true },
   ]);
+});
+
+test("computePharmacySaleTotals clamps discounts and calculates subtotal, GST, and total", () => {
+  const res = utils.computePharmacySaleTotals(
+    [
+      { qty: 2, rateRupees: 100 },
+      { qty: 1, rateRupees: 50 },
+    ],
+    10
+  );
+  assert.equal(res.subtotal, 250);
+  assert.equal(res.totalRupees, 225);
+  assert.equal(res.discountRupees, 25);
+  assert.ok(Math.abs(res.gstRupees - (225 - 225 / 1.05)) < 1e-6);
+
+  const clamped = utils.computePharmacySaleTotals([{ qty: 1, rateRupees: 100 }], 150);
+  assert.equal(clamped.totalRupees, 0);
+  assert.equal(clamped.discountRupees, 100);
+});
+
+test("validatePharmacySale enforces customer name, non-empty cart, and stock bounds", () => {
+  assert.equal(
+    utils.validatePharmacySale("  ", [{ name: "Paracetamol", qty: 1, rateRupees: 10, availableStock: 5 }]),
+    "Enter a patient or customer name at the top."
+  );
+  assert.equal(
+    utils.validatePharmacySale("Rahul Mehta", []),
+    "Add at least one medicine."
+  );
+  assert.equal(
+    utils.validatePharmacySale("Rahul Mehta", [{ name: "Paracetamol", qty: 6, rateRupees: 10, availableStock: 5 }]),
+    "Quantity for Paracetamol exceeds available stock."
+  );
+  assert.equal(
+    utils.validatePharmacySale("Rahul Mehta", [{ name: "Paracetamol", qty: 2, rateRupees: 10, availableStock: 5 }]),
+    null
+  );
 });
 
 console.log(`\n🏁 Overview Utils Scorecard: ${passed}/${passed + failed} passed\n`);

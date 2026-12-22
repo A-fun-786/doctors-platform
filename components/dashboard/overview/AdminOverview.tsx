@@ -11,14 +11,17 @@ import {
   summarizeAppointments,
 } from "./overviewUtils";
 import {
+  InventorySnapshotCard,
   OverviewCard,
   OverviewInfoRow,
   OverviewQueueItem,
   OverviewStatCard,
+  StaffOnDutyCard,
 } from "./OverviewPrimitives";
 
 export default function AdminOverview({
   data,
+  permissions,
   stageOverrides,
   onNavigateTab,
 }: RoleOverviewProps) {
@@ -64,11 +67,11 @@ export default function AdminOverview({
           value={stageCounts.checkedIn + stageCounts.withDoctor}
         />
         <OverviewStatCard label="Booked" value={stageCounts.booked} />
-        {data.canManageInventory && data.inventorySummary ? (
+        {permissions.canViewInventory && data.inventorySummary ? (
           <OverviewStatCard label="Stock alerts" value={lowOrOutCount} />
-        ) : (
+        ) : permissions.canManageStaff ? (
           <OverviewStatCard label="Active staff" value={activeStaff.length} />
-        )}
+        ) : null}
       </div>
 
       <div className="ov-cols">
@@ -136,49 +139,18 @@ export default function AdminOverview({
             )}
           </OverviewCard>
 
-          {data.canManageInventory && data.inventorySummary && (
-            <OverviewCard title="Pharmacy & inventory">
-              <OverviewInfoRow
-                left="Total active items"
-                badge={String(data.inventorySummary.total_items)}
-                variant="g"
-              />
-              <OverviewInfoRow
-                left="Low or out of stock"
-                badge={String(lowOrOutCount)}
-                variant={lowOrOutCount > 0 ? "w" : "g"}
-              />
-              <OverviewInfoRow
-                left="Expiring soon"
-                badge={String(data.inventorySummary.expiring_soon_count)}
-                variant={data.inventorySummary.expiring_soon_count > 0 ? "w" : "g"}
-              />
-              <div className="ov-acts" style={{ marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="ov-btn"
-                  onClick={() => onNavigateTab("inventory")}
-                >
-                  Open inventory
-                </button>
-              </div>
-            </OverviewCard>
+          {permissions.canViewInventory && (
+            <InventorySnapshotCard
+              summary={data.inventorySummary}
+              items={data.inventoryAlerts}
+              canDispatch={permissions.canDispatchInventory}
+              onNavigateTab={onNavigateTab}
+            />
           )}
 
-          <OverviewCard title="Staff on duty">
-            {activeStaff.length === 0 ? (
-              <div className="ov-empty">No active staff members yet.</div>
-            ) : (
-              activeStaff.slice(0, 8).map((member) => (
-                <OverviewInfoRow
-                  key={member.id}
-                  left={`${member.full_name} \u00b7 ${member.role}`}
-                  badge="On duty"
-                  variant="g"
-                />
-              ))
-            )}
-          </OverviewCard>
+          {permissions.canManageStaff && (
+            <StaffOnDutyCard staffMembers={data.staffMembers} />
+          )}
         </div>
       </div>
     </>

@@ -584,12 +584,11 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
     assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Portal block must use focus-visible:ring-brand-500");
   }
 
-  // 3. Targeted booking URL block in OverviewTab.tsx
+  // 3. OverviewTab.tsx uses brand tokens and no hardcoded palette/hex literals
   const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
-  const bookingUrlBlock = extractBlock(overviewSrc, "{bookingUrl && (", "          )}", "OverviewTab booking URL banner");
-  assert.ok(!HARDCODED_PALETTE_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has hardcoded palette class");
-  assert.ok(!HARDCODED_HEX_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has raw hex color");
-  assert.ok(bookingUrlBlock.includes("text-brand-600"), "OverviewTab booking URL copy checkmark must use text-brand-600");
+  assert.ok(!HARDCODED_PALETTE_RE.test(overviewSrc), "OverviewTab.tsx has hardcoded palette class");
+  assert.ok(!HARDCODED_HEX_RE.test(overviewSrc), "OverviewTab.tsx has raw hex color");
+  assert.ok(overviewSrc.includes("text-brand-600"), "OverviewTab.tsx loading spinner must use text-brand-600");
 
   // 4. StaffResetPasswordForm.tsx subdomain additions
   const staffResetSrc = fs.readFileSync(path.join(root, "components/auth/StaffResetPasswordForm.tsx"), "utf8");

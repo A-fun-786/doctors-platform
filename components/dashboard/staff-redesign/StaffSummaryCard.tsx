@@ -32,7 +32,7 @@ export default function StaffSummaryCard({
       unitDesktop: "care team",
       unitMobile: "team",
       Icon: Stethoscope,
-      iconClass: "bg-brand-50 text-brand-700",
+      iconClass: "bg-brand-50 text-brand-600",
       unitHighlight: false,
     },
     {
@@ -70,7 +70,7 @@ export default function StaffSummaryCard({
                 <span
                   className={`text-[10px] sm:text-xs truncate ${
                     item.unitHighlight
-                      ? "text-brand-700 font-semibold"
+                      ? "text-brand-600 font-semibold"
                       : "text-hospital-textMuted"
                   }`}
                 >

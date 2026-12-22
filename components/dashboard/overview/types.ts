@@ -3,6 +3,7 @@ import {
   DoctorWorkingHoursResponse,
   InventoryItem,
   InventorySummaryResponse,
+  InventoryTransaction,
   Practitioner,
   StaffMember,
 } from "@/lib/api";
@@ -13,7 +14,8 @@ export type OverviewRole =
   | "Doctor"
   | "Nurse"
   | "Receptionist"
-  | "Pharmacist";
+  | "Pharmacist"
+  | "Other";
 
 export type OverviewQueueStage =
   | "Booked"
@@ -21,6 +23,19 @@ export type OverviewQueueStage =
   | "With doctor"
   | "Done"
   | "Cancelled";
+
+export interface OverviewPermissions {
+  role: OverviewRole;
+  isOwner: boolean;
+  canViewAppointments: boolean;
+  canBookAppointments: boolean;
+  canCompleteAppointments: boolean;
+  canViewInventory: boolean;
+  canDispatchInventory: boolean;
+  canManageStaff: boolean;
+  canManageSettings: boolean;
+  accessibleModules: string[];
+}
 
 export interface OverviewData {
   todayStr: string;
@@ -31,12 +46,12 @@ export interface OverviewData {
   workingHours: DoctorWorkingHoursResponse | null;
   inventorySummary: InventorySummaryResponse | null;
   inventoryAlerts: InventoryItem[];
-  canManageStaff: boolean;
-  canManageInventory: boolean;
+  inventoryTransactions: InventoryTransaction[];
 }
 
 export interface RoleOverviewProps {
   data: OverviewData;
+  permissions: OverviewPermissions;
   stageOverrides: Record<string, "Checked in" | "With doctor">;
   vitalsDoneIds: Record<string, boolean>;
   actionLoadingId: string | null;
@@ -44,4 +59,6 @@ export interface RoleOverviewProps {
   onMarkVitalsDone: (appointmentId: string) => void;
   onCompleteAppointment: (appointmentId: string) => Promise<void>;
   onNavigateTab: (tab: DashboardTabId) => void;
+  onOpenNewSale?: (item?: InventoryItem) => void;
+  onOpenBookModal?: () => void;
 }

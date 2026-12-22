@@ -1,10 +1,21 @@
 "use client";
 
 import React from "react";
-import { AppointmentEntry, Practitioner } from "@/lib/api";
+import {
+  AppointmentEntry,
+  InventoryItem,
+  InventorySummaryResponse,
+  Practitioner,
+  StaffMember,
+} from "@/lib/api";
 import { format12Hour } from "../calendar/calendarUtils";
+import { DashboardTabId } from "../DashboardShell";
 import { OverviewQueueStage } from "./types";
-import { getStageTagVariant } from "./overviewUtils";
+import {
+  buildStockAlerts,
+  getLowOrOutStockCount,
+  getStageTagVariant,
+} from "./overviewUtils";
 
 export function OverviewStatCard({
   label,
@@ -115,5 +126,110 @@ export function DoctorsOnDutyCard({
         ))
       )}
     </OverviewCard>
+  );
+}
+
+export function InventorySnapshotCard({
+  summary,
+  items,
+  canDispatch,
+  onNavigateTab,
+}: {
+  summary: InventorySummaryResponse | null;
+  items: InventoryItem[];
+  canDispatch: boolean;
+  onNavigateTab: (tab: DashboardTabId) => void;
+}) {
+  const lowOrOutCount = getLowOrOutStockCount(summary);
+  const stockAlerts = buildStockAlerts(items);
+
+  return (
+    <OverviewCard title="Pharmacy & inventory">
+      {summary ? (
+        <>
+          <OverviewInfoRow
+            left="Total active items"
+            badge={String(summary.total_items)}
+            variant="g"
+          />
+          <OverviewInfoRow
+            left="Low or out of stock"
+            badge={String(lowOrOutCount)}
+            variant={lowOrOutCount > 0 ? "w" : "g"}
+          />
+          <OverviewInfoRow
+            left="Expiring soon"
+            badge={String(summary.expiring_soon_count)}
+            variant={summary.expiring_soon_count > 0 ? "w" : "g"}
+          />
+          {stockAlerts.slice(0, 3).map((alert) => (
+            <OverviewInfoRow
+              key={alert.id}
+              left={alert.name}
+              badge={alert.badge}
+              variant="w"
+            />
+          ))}
+        </>
+      ) : (
+        <div className="ov-empty">No inventory summary available yet.</div>
+      )}
+      <div className="ov-acts" style={{ marginTop: 4 }}>
+        {canDispatch && (
+          <button
+            type="button"
+            className="ov-btn p"
+            onClick={() => onNavigateTab("inventory")}
+          >
+            Dispatch stock
+          </button>
+        )}
+        <button
+          type="button"
+          className="ov-btn"
+          onClick={() => onNavigateTab("inventory")}
+        >
+          {canDispatch ? "View inventory" : "Open inventory"}
+        </button>
+      </div>
+    </OverviewCard>
+  );
+}
+
+export function StaffOnDutyCard({
+  staffMembers,
+}: {
+  staffMembers: StaffMember[];
+}) {
+  const activeStaff = staffMembers.filter((s) => s.status === "active");
+  return (
+    <OverviewCard title="Staff on duty">
+      {activeStaff.length === 0 ? (
+        <div className="ov-empty">No active staff members yet.</div>
+      ) : (
+        activeStaff.slice(0, 8).map((member) => (
+          <OverviewInfoRow
+            key={member.id}
+            left={`${member.full_name} \u00b7 ${member.role}`}
+            badge="On duty"
+            variant="g"
+          />
+        ))
+      )}
+    </OverviewCard>
+  );
+}
+
+export function NoModulesAssignedCard({ message }: { message?: string }) {
+  return (
+    <div className="ov-cols">
+      <div className="ov-card ov-full">
+        <h3>No modules assigned</h3>
+        <div className="ov-empty" style={{ textAlign: "left", padding: "4px 0 6px" }}>
+          {message ||
+            "No modules are enabled for this role yet. Ask the clinic owner to grant module access in Manage Staff."}
+        </div>
+      </div>
+    </div>
   );
 }

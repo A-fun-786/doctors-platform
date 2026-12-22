@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, Copy, ExternalLink, Globe, Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import {
   AppointmentEntry,
   buildClinicSubdomainUrl,
@@ -14,9 +14,10 @@ import {
   getDoctorWorkingHours,
   getInventoryItems,
   getInventorySummary,
-  hasInventoryAccess,
+  getInventoryTransactions,
   InventoryItem,
   InventorySummaryResponse,
+  InventoryTransaction,
   isDoctorRole,
   listStaff,
   Practitioner,
@@ -26,8 +27,11 @@ import { logger } from "@/lib/logger";
 import { formatDateToYYYYMMDD } from "./calendar/calendarUtils";
 import { DashboardTabId } from "./DashboardShell";
 import AdminOverview from "./overview/AdminOverview";
+import CustomRoleOverview from "./overview/CustomRoleOverview";
 import DoctorOverview from "./overview/DoctorOverview";
 import NurseOverview from "./overview/NurseOverview";
+import OverviewBookModal from "./overview/OverviewBookModal";
+import PharmacySaleView from "./overview/PharmacySaleView";
 import ReceptionistOverview from "./overview/ReceptionistOverview";
 import PharmacistOverview from "./overview/PharmacistOverview";
 import { OverviewData, OverviewRole, RoleOverviewProps } from "./overview/types";
@@ -35,7 +39,7 @@ import {
   formatOverviewDate,
   getRoleSubtitleLabel,
   getTimeGreeting,
-  resolveOverviewRole,
+  resolveOverviewPermissions,
 } from "./overview/overviewUtils";
 
 const ROLE_VIEW_MAP: Record<OverviewRole, React.ComponentType<RoleOverviewProps>> = {
@@ -44,6 +48,7 @@ const ROLE_VIEW_MAP: Record<OverviewRole, React.ComponentType<RoleOverviewProps>
   Nurse: NurseOverview,
   Receptionist: ReceptionistOverview,
   Pharmacist: PharmacistOverview,
+  Other: CustomRoleOverview,
 };
 
 interface OverviewTabProps {
@@ -59,17 +64,26 @@ export default function OverviewTab({
 }: OverviewTabProps) {
   const isStaff = doctor.user_type === "staff";
   const isStaffDoctor = isStaff && isDoctorRole(doctor.role);
-  const canManageStaff = doctor.can_manage_staff !== false;
-  const canManageInventory = hasInventoryAccess(doctor);
-  const overviewRole = useMemo(
-    () => resolveOverviewRole({ user_type: doctor.user_type, role: doctor.role }),
-    [doctor.user_type, doctor.role]
+  const permissions = useMemo(
+    () =>
+      resolveOverviewPermissions({
+        user_type: doctor.user_type,
+        role: doctor.role,
+        can_manage_staff: doctor.can_manage_staff,
+        can_manage_inventory: doctor.can_manage_inventory,
+        scope: doctor.scope,
+      }),
+    [
+      doctor.user_type,
+      doctor.role,
+      doctor.can_manage_staff,
+      doctor.can_manage_inventory,
+      doctor.scope,
+    ]
   );
+  const overviewRole = permissions.role;
 
   const clinicSlug = doctor.tenant?.slug || profile?.tenant_slug || "";
-  const bookingUrl = clinicSlug ? buildClinicSubdomainUrl(clinicSlug, "/") : "";
-  const [copiedBookingUrl, setCopiedBookingUrl] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [todayStr, setTodayStr] = useState<string>(() =>
     formatDateToYYYYMMDD(new Date())
@@ -83,21 +97,19 @@ export default function OverviewTab({
   const [workingHours, setWorkingHours] = useState<DoctorWorkingHoursResponse | null>(null);
   const [inventorySummary, setInventorySummary] = useState<InventorySummaryResponse | null>(null);
   const [inventoryAlerts, setInventoryAlerts] = useState<InventoryItem[]>([]);
+  const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransaction[]>([]);
   const [stageOverrides, setStageOverrides] = useState<
     Record<string, "Checked in" | "With doctor">
   >({});
   const [vitalsDoneIds, setVitalsDoneIds] = useState<Record<string, boolean>>({});
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [saleMode, setSaleMode] = useState<{
+    open: boolean;
+    initialItem?: InventoryItem | null;
+  }>({ open: false, initialItem: null });
+  const [bookModalOpen, setBookModalOpen] = useState(false);
 
   const fetchSeqRef = useRef(0);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
 
   const formattedDoctorName = useMemo(() => {
     const name = doctor.full_name?.trim() || (isStaff ? "User" : "Admin");
@@ -114,18 +126,16 @@ export default function OverviewTab({
       const currentToday = formatDateToYYYYMMDD(new Date());
       setTodayStr(currentToday);
 
-      const needsAppointments = overviewRole !== "Pharmacist";
+      const needsAppointments = permissions.canViewAppointments;
       const needsPractitioners =
-        overviewRole === "Admin" ||
-        overviewRole === "Nurse" ||
-        overviewRole === "Receptionist";
-      const needsStaff = overviewRole === "Admin" && canManageStaff;
+        permissions.canViewAppointments && overviewRole !== "Doctor";
+      const needsStaff = permissions.canManageStaff;
       const needsWorkingHours = overviewRole === "Doctor";
-      const needsInventory =
-        canManageInventory &&
-        (overviewRole === "Admin" || overviewRole === "Pharmacist");
+      const needsInventory = permissions.canViewInventory;
+      const needsInventoryTx =
+        permissions.canViewInventory && overviewRole === "Pharmacist";
 
-      const [apptsRes, practRes, staffRes, whRes, invSumRes, invItemsRes] =
+      const [apptsRes, practRes, staffRes, whRes, invSumRes, invItemsRes, invTxRes] =
         await Promise.allSettled([
           needsAppointments
             ? getDoctorAppointments({
@@ -139,7 +149,10 @@ export default function OverviewTab({
           needsWorkingHours ? getDoctorWorkingHours() : Promise.resolve(null),
           needsInventory ? getInventorySummary() : Promise.resolve(null),
           needsInventory
-            ? getInventoryItems({ include_inactive: false, page_size: 50 })
+            ? getInventoryItems({ include_inactive: false, page_size: 100 })
+            : Promise.resolve(null),
+          needsInventoryTx
+            ? getInventoryTransactions({ page_size: 100 })
             : Promise.resolve(null),
         ]);
 
@@ -167,10 +180,20 @@ export default function OverviewTab({
 
       if (invSumRes.status === "fulfilled" && invSumRes.value) {
         setInventorySummary(invSumRes.value);
+      } else if (invSumRes.status === "rejected" && overviewRole === "Pharmacist") {
+        setError(invSumRes.reason?.message || "Failed to load inventory summary");
       }
 
       if (invItemsRes.status === "fulfilled" && invItemsRes.value) {
         setInventoryAlerts(invItemsRes.value.items || []);
+      } else if (invItemsRes.status === "rejected" && overviewRole === "Pharmacist") {
+        setError(invItemsRes.reason?.message || "Failed to load inventory items");
+      }
+
+      if (invTxRes.status === "fulfilled" && invTxRes.value) {
+        setInventoryTransactions(invTxRes.value.items || []);
+      } else if (invTxRes.status === "rejected" && overviewRole === "Pharmacist") {
+        setError(invTxRes.reason?.message || "Failed to load sales history");
       }
     } catch (err: unknown) {
       if (seq !== fetchSeqRef.current) return;
@@ -183,7 +206,12 @@ export default function OverviewTab({
         setLoading(false);
       }
     }
-  }, [overviewRole, canManageStaff, canManageInventory]);
+  }, [
+    overviewRole,
+    permissions.canViewAppointments,
+    permissions.canManageStaff,
+    permissions.canViewInventory,
+  ]);
 
   useEffect(() => {
     void loadOverviewData();
@@ -242,8 +270,7 @@ export default function OverviewTab({
       workingHours,
       inventorySummary,
       inventoryAlerts,
-      canManageStaff,
-      canManageInventory,
+      inventoryTransactions,
     }),
     [
       todayStr,
@@ -254,13 +281,17 @@ export default function OverviewTab({
       workingHours,
       inventorySummary,
       inventoryAlerts,
-      canManageStaff,
-      canManageInventory,
+      inventoryTransactions,
     ]
   );
 
+  const handleOpenNewSale = useCallback((item?: InventoryItem) => {
+    setSaleMode({ open: true, initialItem: item ?? null });
+  }, []);
+
   const roleProps: RoleOverviewProps = {
     data: overviewData,
+    permissions,
     stageOverrides,
     vitalsDoneIds,
     actionLoadingId,
@@ -268,43 +299,23 @@ export default function OverviewTab({
     onMarkVitalsDone: handleMarkVitalsDone,
     onCompleteAppointment: handleCompleteAppointment,
     onNavigateTab,
+    onOpenNewSale: permissions.canDispatchInventory ? handleOpenNewSale : undefined,
+    onOpenBookModal: permissions.canBookAppointments
+      ? () => setBookModalOpen(true)
+      : undefined,
   };
 
   const renderTopActions = () => {
-    if (overviewRole === "Admin") {
-      return (
-        <>
-          <button
-            type="button"
-            className="ov-btn p"
-            onClick={() => onNavigateTab("appointment")}
-          >
-            + Book appointment
-          </button>
-          {canManageStaff && (
-            <button
-              type="button"
-              className="ov-btn"
-              onClick={() => onNavigateTab("staff")}
-            >
-              + Add staff
-            </button>
-          )}
-          {canManageInventory && (
-            <button
-              type="button"
-              className="ov-btn"
-              onClick={() => onNavigateTab("inventory")}
-            >
-              Inventory
-            </button>
-          )}
-        </>
-      );
+    if (saleMode.open || overviewRole === "Admin") {
+      return null;
     }
+
+    const actions: React.ReactNode[] = [];
+
     if (overviewRole === "Doctor") {
-      return (
+      actions.push(
         <button
+          key="schedule"
           type="button"
           className="ov-btn p"
           onClick={() => onNavigateTab("appointment")}
@@ -312,10 +323,10 @@ export default function OverviewTab({
           My schedule
         </button>
       );
-    }
-    if (overviewRole === "Nurse") {
-      return (
+    } else if (overviewRole === "Nurse") {
+      actions.push(
         <button
+          key="schedule"
           type="button"
           className="ov-btn p"
           onClick={() => onNavigateTab("appointment")}
@@ -323,104 +334,109 @@ export default function OverviewTab({
           Open schedule
         </button>
       );
-    }
-    if (overviewRole === "Pharmacist") {
-      return (
-        <>
+    } else if (overviewRole === "Pharmacist") {
+      if (permissions.canDispatchInventory) {
+        actions.push(
           <button
+            key="dispatch"
             type="button"
             className="ov-btn p"
-            onClick={() => onNavigateTab("inventory")}
+            onClick={() => handleOpenNewSale()}
           >
-            Dispatch stock
+            + New sale
           </button>
+        );
+      }
+      if (permissions.canViewInventory) {
+        actions.push(
           <button
+            key="inventory"
             type="button"
-            className="ov-btn"
+            className={permissions.canDispatchInventory ? "ov-btn" : "ov-btn p"}
             onClick={() => onNavigateTab("inventory")}
           >
             View inventory
           </button>
-        </>
+        );
+      }
+    } else if (overviewRole === "Other") {
+      if (permissions.canBookAppointments) {
+        actions.push(
+          <button
+            key="book"
+            type="button"
+            className="ov-btn p"
+            onClick={() => setBookModalOpen(true)}
+          >
+            + Book appointment
+          </button>
+        );
+      }
+    }
+
+    if (overviewRole !== "Pharmacist" && permissions.canViewInventory) {
+      actions.push(
+        <button
+          key="inventory"
+          type="button"
+          className="ov-btn"
+          onClick={() => onNavigateTab("inventory")}
+        >
+          {permissions.canDispatchInventory ? "Inventory" : "View inventory"}
+        </button>
       );
     }
-    return null;
+
+    if (permissions.canManageStaff) {
+      actions.push(
+        <button
+          key="staff"
+          type="button"
+          className={actions.length === 0 ? "ov-btn p" : "ov-btn"}
+          onClick={() => onNavigateTab("staff")}
+        >
+          + Add staff
+        </button>
+      );
+    }
+
+    return actions.length > 0 ? actions : null;
   };
 
   return (
     <div className="ov-wrap">
       <div className="ov-hd">
-        <div>
-          <h1>
-            {getTimeGreeting()}, {formattedDoctorName}
-          </h1>
-          <div className="ov-s">
-            {getRoleSubtitleLabel(overviewRole, doctor.role)} {"\u00b7"}{" "}
-            {formatOverviewDate(todayStr)}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          {saleMode.open && (
+            <button
+              type="button"
+              className="ov-btn"
+              onClick={() => setSaleMode({ open: false, initialItem: null })}
+            >
+              {"\u2190"} Back to overview
+            </button>
+          )}
+          <div>
+            <h1>
+              {saleMode.open
+                ? "New sale"
+                : `${getTimeGreeting()}, ${formattedDoctorName}`}
+            </h1>
+            <div className="ov-s">
+              {getRoleSubtitleLabel(overviewRole, doctor.role)} {"\u00b7"}{" "}
+              {formatOverviewDate(todayStr)}
+            </div>
           </div>
         </div>
         <div className="ov-acts">{renderTopActions()}</div>
       </div>
-
-      {bookingUrl && (
-        <div className="bg-white border border-hospital-border rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0">
-              <Globe className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-hospital-textSubtle">
-                Patient Booking Link
-              </div>
-              <a
-                href={bookingUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs font-semibold text-brand-700 hover:underline truncate block"
-              >
-                {bookingUrl}
-              </a>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(bookingUrl).then(() => {
-                  setCopiedBookingUrl(true);
-                  if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-                  copyTimerRef.current = setTimeout(() => {
-                    setCopiedBookingUrl(false);
-                    copyTimerRef.current = null;
-                  }, 2000);
-                });
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-hospital-border bg-white hover:bg-hospital-surface text-xs font-semibold text-hospital-textMain transition-colors"
-            >
-              {copiedBookingUrl ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-brand-600" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-hospital-textMuted" />
-                  <span>Copy link</span>
-                </>
-              )}
-            </button>
-            <a
-              href={bookingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-50 text-brand-700 hover:bg-brand-100 text-xs font-semibold transition-colors"
-            >
-              <span>Open</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        </div>
-      )}
 
       {error && (
         <div
@@ -439,8 +455,37 @@ export default function OverviewTab({
             <span>Loading overview...</span>
           </div>
         </div>
+      ) : saleMode.open ? (
+        <PharmacySaleView
+          clinicName={
+            profile?.clinic_name ||
+            doctor.tenant?.clinic_name ||
+            doctor.tenant?.slug ||
+            "Clinic"
+          }
+          clinicDomain={clinicSlug ? buildClinicSubdomainUrl(clinicSlug, "/") : undefined}
+          inventoryItems={inventoryAlerts}
+          initialItem={saleMode.initialItem}
+          onSaleCompleted={() => {
+            setSaleMode({ open: false, initialItem: null });
+            void loadOverviewData();
+          }}
+        />
       ) : (
         React.createElement(ROLE_VIEW_MAP[overviewRole], roleProps)
+      )}
+
+      {permissions.canBookAppointments && (
+        <OverviewBookModal
+          isOpen={bookModalOpen}
+          onClose={() => setBookModalOpen(false)}
+          defaultDate={todayStr}
+          practitioners={practitioners}
+          onSuccess={() => {
+            setBookModalOpen(false);
+            void loadOverviewData();
+          }}
+        />
       )}
     </div>
   );

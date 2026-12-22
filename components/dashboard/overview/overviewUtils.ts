@@ -1,7 +1,9 @@
 import {
   AppointmentEntry,
+  canDispatchInventory,
   DoctorMeResponse,
   DoctorWorkingHoursResponse,
+  hasInventoryAccess,
   InventoryItem,
   InventorySummaryResponse,
   isDoctorRole,
@@ -9,7 +11,7 @@ import {
   Practitioner,
 } from "@/lib/api";
 import { format12Hour } from "../calendar/calendarUtils";
-import { OverviewQueueStage, OverviewRole } from "./types";
+import { OverviewPermissions, OverviewQueueStage, OverviewRole } from "./types";
 
 const SHORT_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SHORT_MONTHS = [
@@ -33,7 +35,58 @@ export function resolveOverviewRole(
   if (normalized.includes("nurse")) {
     return "Nurse";
   }
-  return "Receptionist";
+  if (
+    normalized.includes("reception") ||
+    normalized.includes("front desk") ||
+    normalized.includes("frontdesk")
+  ) {
+    return "Receptionist";
+  }
+  return "Other";
+}
+
+/**
+ * Derive exact UI capabilities and visible modules from both the user's role
+ * and their granted permission flags (`can_manage_inventory`, `can_manage_staff`, `user_type`).
+ */
+export function resolveOverviewPermissions(
+  doctor: Pick<
+    DoctorMeResponse,
+    "user_type" | "role" | "can_manage_staff" | "can_manage_inventory" | "scope"
+  >
+): OverviewPermissions {
+  const role = resolveOverviewRole(doctor);
+  const isOwner = doctor.user_type !== "staff";
+  const isStaffDoctor = !isOwner && role === "Doctor";
+
+  const canViewAppointments = role !== "Pharmacist";
+  const canBookAppointments = canViewAppointments && !isStaffDoctor;
+  const canCompleteAppointments = isStaffDoctor;
+  const canViewInventory = hasInventoryAccess(doctor);
+  const canDispatch = canDispatchInventory(doctor);
+  const canManageStaff = doctor.can_manage_staff !== false;
+  const canManageSettings = isOwner;
+
+  const accessibleModules: string[] = [];
+  if (canViewAppointments) accessibleModules.push("Appointments");
+  if (canViewInventory) {
+    accessibleModules.push(canDispatch ? "Inventory & Dispatch" : "Inventory (View)");
+  }
+  if (canManageStaff) accessibleModules.push("Manage Staff");
+  if (canManageSettings) accessibleModules.push("Settings");
+
+  return {
+    role,
+    isOwner,
+    canViewAppointments,
+    canBookAppointments,
+    canCompleteAppointments,
+    canViewInventory,
+    canDispatchInventory: canDispatch,
+    canManageStaff,
+    canManageSettings,
+    accessibleModules,
+  };
 }
 
 export function getRoleSubtitleLabel(
@@ -55,6 +108,21 @@ export function formatOverviewDate(dateStr: string): string {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
   return `${SHORT_WEEKDAYS[dt.getDay()]}, ${dt.getDate()} ${SHORT_MONTHS[dt.getMonth()]} ${dt.getFullYear()}`;
+}
+
+export function formatOverviewInr(amountRupees: number): string {
+  return `\u20b9${Math.round(amountRupees).toLocaleString("en-IN")}`;
+}
+
+export function formatOverviewTxTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return dt.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function resolveAppointmentStage(
@@ -233,4 +301,52 @@ export function buildTodaySessions(
   }
 
   return rows;
+}
+
+export interface PharmacySaleLineInput {
+  name: string;
+  qty: number;
+  rateRupees: number;
+  availableStock: number;
+}
+
+export interface PharmacySaleTotals {
+  subtotal: number;
+  discountRupees: number;
+  gstRupees: number;
+  totalRupees: number;
+}
+
+export function computePharmacySaleTotals(
+  lines: Pick<PharmacySaleLineInput, "qty" | "rateRupees">[],
+  discountPct: number | string
+): PharmacySaleTotals {
+  const subtotal = lines.reduce(
+    (sum, line) => sum + Math.max(0, line.qty) * Math.max(0, line.rateRupees),
+    0
+  );
+  const clampedDiscount = Math.min(100, Math.max(0, Number(discountPct) || 0));
+  const totalRupees = Math.round(subtotal * (1 - clampedDiscount / 100));
+  const discountRupees = subtotal - totalRupees;
+  const gstRupees = totalRupees - totalRupees / 1.05;
+  return { subtotal, discountRupees, gstRupees, totalRupees };
+}
+
+export function validatePharmacySale(
+  customerName: string,
+  lines: PharmacySaleLineInput[]
+): string | null {
+  if (!customerName.trim()) {
+    return "Enter a patient or customer name at the top.";
+  }
+  if (lines.length === 0) {
+    return "Add at least one medicine.";
+  }
+  const overStock = lines.find(
+    (line) => line.qty <= 0 || line.qty > line.availableStock
+  );
+  if (overStock) {
+    return `Quantity for ${overStock.name} exceeds available stock.`;
+  }
+  return null;
 }

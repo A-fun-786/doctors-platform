@@ -10,17 +10,21 @@ import {
 } from "./overviewUtils";
 import {
   DoctorsOnDutyCard,
+  InventorySnapshotCard,
   OverviewCard,
   OverviewQueueItem,
   OverviewStatCard,
+  StaffOnDutyCard,
 } from "./OverviewPrimitives";
 
 export default function NurseOverview({
   data,
+  permissions,
   stageOverrides,
   vitalsDoneIds,
   onSetStage,
   onMarkVitalsDone,
+  onNavigateTab,
 }: RoleOverviewProps) {
   const activeAppointments = useMemo(
     () => sortAppointmentsByTime(data.appointments),
@@ -110,6 +114,19 @@ export default function NurseOverview({
 
         <div className="ov-stack">
           <DoctorsOnDutyCard practitioners={data.practitioners} />
+
+          {permissions.canViewInventory && (
+            <InventorySnapshotCard
+              summary={data.inventorySummary}
+              items={data.inventoryAlerts}
+              canDispatch={permissions.canDispatchInventory}
+              onNavigateTab={onNavigateTab}
+            />
+          )}
+
+          {permissions.canManageStaff && (
+            <StaffOnDutyCard staffMembers={data.staffMembers} />
+          )}
 
           <OverviewCard title="Clinical care scope">
             <div className="ov-s">
