@@ -573,3 +573,51 @@ Updated the clinic Settings workspace across Desktop, Tablet Portrait, Tablet La
 - **Mobile Sign Out Action ([`SettingsTab.tsx`](../../components/dashboard/SettingsTab.tsx) & [`app/dashboard/page.tsx`](../../app/dashboard/page.tsx))**:
   - Passed `onLogout` from `DashboardPage` to `SettingsTab`, rendering a mobile-only (`md:hidden`) full-width `Sign Out` button below the accordion stack for Mobile Portrait and Mobile Landscape viewports.
 - **Verification**: Updated [`scripts/test_settings_tab.mjs`](../../scripts/test_settings_tab.mjs) (`22/22` passing); verified `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`.
+
+---
+
+## 📱 22. Stitch-Aligned Clinic Inventory 5-Viewport Redesign & Shared UI Primitives (Dec 22, 2026)
+
+Refactored the Clinic Inventory workspace across Desktop, Tablet Portrait, Tablet Landscape, Mobile Portrait, and Mobile Landscape, wired Inventory sub-navigation into `DashboardSidebar`, and extracted reusable UI primitives into `components/ui/`.
+
+### A. Sidebar Inventory Submenu & Mobile Navigation
+- **`DashboardSidebar.tsx`, `DashboardShell.tsx` & `app/dashboard/page.tsx`**:
+  - Renamed the sidebar section header to `Menu` and added an expandable `INVENTORY_SUB_ITEMS` group (`Dispatch`, owner-only `Stock Intake`, `History`) synced to `inventorySubTab` state in `app/dashboard/page.tsx` (with staff guard forcing `"intake"` back to `"dispatch"`).
+  - Updated the mobile header title in `DashboardShell.tsx` to `"Clinic Inventory"`.
+- **[`InventoryMobileFab.tsx`](../../components/dashboard/inventory/InventoryMobileFab.tsx)**:
+  - Mobile-only (`md:hidden`) floating action button with dismissable menu (`useDismissable`) to switch between `Dispatch`, owner-only `Stock Intake`, and `History` (hidden while `DispatchDetailsSubview` is open).
+- **[`InventoryTab.tsx`](../../components/dashboard/inventory/InventoryTab.tsx)**:
+  - Supports controlled (`activeSubTab` / `onSubTabChange`) and uncontrolled tab state while retaining an `sr-only` `SegmentedTabs` bar for keyboard/screen-reader accessibility and existing test contracts.
+
+### B. 5-Viewport Dispatch Workspace & In-Screen Checkout
+- **Controls & Summary (`InventoryFilterPopover.tsx` & `InventorySummaryBar.tsx`)**:
+  - `InventoryFilterPopover.tsx` wraps the shared `SearchFilterPopover` with `Category` and `Status` sections, `Show Inactive` toggle, `Refresh Inventory` action, and visually hidden synced `<select>` controls.
+  - `InventorySummaryBar.tsx` wraps the shared collapsible `SummarySection` (`Total Items`, clickable `Low Stock` / `Out of Stock` filters, `Expired Stock`) with `.inv-summary-carousel` and `.inv-summary-grid` rules in `app/globals.css`.
+- **Adaptive Table & Mobile Cards (`DispatchItemsTable.tsx`, `DispatchMobileCards.tsx` & `app/globals.css`)**:
+  - Desktop/tablet (`md+`, plus mobile landscape via `@media (orientation: landscape) and (max-height: 520px)` `.inv-desktop-table-wrap`): `table-fixed w-full` table with responsive column visibility (`.inv-desktop-only-col` for `Category` at `xl+`, `.inv-tablet-landscape-col` for `Batch & Expiry` at `lg+`, `.inv-tablet-portrait-sub` subtitle below `lg`).
+  - Mobile portrait (`< md`, hidden in mobile landscape via `.inv-mobile-cards`): compact card list with `SelectionDot` and `QuantityStepper`.
+- **Sticky Cart Bar & Dispatch Details (`DispatchSelectionBar.tsx` & `DispatchDetailsSubview.tsx`)**:
+  - `DispatchSelectionBar.tsx` shows a sticky shopping-cart footer with live total unit badge, `Clear`, and `Checkout` (mobile) / `Confirm` (`sm+`) triggers.
+  - [`DispatchDetailsSubview.tsx`](../../components/dashboard/inventory/DispatchDetailsSubview.tsx) provides an in-screen checkout view with FEFO batch preview, editable `QuantityStepper` rows, remove controls, patient/prescribing doctor fields, payment mode selector (`Cash`, `UPI`, `Card`, `Insurance`), `Idempotency-Key` submission, and `submitLockRef` double-submit guard.
+
+### C. Stock Intake & History Refactors
+- **[`StockIntakeTab.tsx`](../../components/dashboard/inventory/StockIntakeTab.tsx) & [`StockIntakeItemSearch.tsx`](../../components/dashboard/inventory/StockIntakeItemSearch.tsx)**:
+  - Extracted the searchable item combobox (`useDismissable` outside-click / Escape dismissal) and `"Other (Fill Item Name)"` registration trigger into `StockIntakeItemSearch.tsx`.
+- **[`InventoryHistoryTab.tsx`](../../components/dashboard/inventory/InventoryHistoryTab.tsx)**:
+  - Adopted `SearchFilterPopover`, `EmptyState`, and `PaginationBar` (`HISTORY_PAGE_SIZE = 25`), preserving `linear` and `grouped` views, direction filters, and reversal controls.
+
+### D. Extracted Shared UI Primitives & Hook
+- Added barrel export [`components/ui/index.ts`](../../components/ui/index.ts) and extracted reusable SSOT-compliant primitives:
+  - [`EmptyState.tsx`](../../components/ui/EmptyState.tsx) (`card`, `dashed`, `inline` variants)
+  - [`PaginationBar.tsx`](../../components/ui/PaginationBar.tsx) (ellipsized page tokens + optional page-size select; `InventoryPaginationBar.tsx` re-exports as a compatibility shim)
+  - [`QuantityStepper.tsx`](../../components/ui/QuantityStepper.tsx) (`outlined` / `solid` variants, optional editable numeric input, `+ Add` pill when `value <= 0`)
+  - [`SearchFilterPopover.tsx`](../../components/ui/SearchFilterPopover.tsx) (multi-section popover with `footer` and `hiddenExtras` slots)
+  - [`SegmentedTabs.tsx`](../../components/ui/SegmentedTabs.tsx) (accessible pill tab switcher with optional `fullWidthOnMobile`)
+  - [`SelectionDot.tsx`](../../components/ui/SelectionDot.tsx) (`aria-pressed` circular multi-select button)
+  - [`SummarySection.tsx`](../../components/ui/SummarySection.tsx) (collapsible KPI strip backed by `MobileCarousel` on mobile and responsive grid on `md+`)
+  - [`hooks/useDismissable.ts`](../../hooks/useDismissable.ts) (shared outside-pointer / `Escape` dismissal hook)
+- Registered all 7 new `components/ui/*` primitives and 6 new `components/dashboard/inventory/*` modules in both `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs).
+
+### E. Verification (Working Tree)
+- `npm run test:inventory`: `Phase 3 Scorecard: 7/7 checks passed`, `Phase 4 Scorecard: 47/47 checks passed`.
+- `npm run test:subdomains`: `14/14`, `22/22`, `8/8`, and `8/8` checks passed.
