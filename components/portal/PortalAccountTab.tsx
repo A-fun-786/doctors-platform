@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { Clock, PauseCircle, PlayCircle, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  PauseCircle,
+  PlayCircle,
+  Trash2,
+} from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import {
@@ -35,6 +42,9 @@ export default function PortalAccountTab({
   onError,
 }: PortalAccountTabProps) {
   const [savingServiceKey, setSavingServiceKey] = useState<string | null>(null);
+  const [expandedModuleKey, setExpandedModuleKey] = useState<string | null>(
+    "service_appointment"
+  );
   const [statusReason, setStatusReason] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [showSuspendConfirm, setShowSuspendConfirm] = useState(false);
@@ -92,103 +102,120 @@ export default function PortalAccountTab({
   };
 
   return (
-    <div className="space-y-6">
-      <Card className="border-hospital-border bg-hospital-card shadow-2xs p-6 space-y-5">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Clinic Services & Modules (Matches Stitch #tab-services expandable cards) */}
+      <Card className="rounded-xl border-hospital-border bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-hospital-textMain">
               Clinic Services &amp; Modules
             </h2>
             <p className="text-xs text-hospital-textMuted mt-0.5">
-              Control which internal workflows and clinical capabilities are active in your clinic dashboard.
+              Control which internal workflows and clinical capabilities are active in{" "}
+              {workspaceDomain || `*.${baseDomain}`}.
             </p>
           </div>
-          <Badge variant="outline" className="rounded-full px-3 py-1 self-start sm:self-auto">
+          <Badge
+            variant="default"
+            className="rounded-full px-3 py-1 font-semibold self-start sm:self-auto"
+          >
             {enabledModulesCount} of {SERVICE_MODULES.length} enabled
           </Badge>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3.5">
+        <div className="grid sm:grid-cols-2 gap-3.5 items-start">
           {SERVICE_MODULES.map((item) => {
             const enabled = portal.services[item.key];
+            const isExpanded = expandedModuleKey === item.key;
             const Icon = item.icon;
+
             return (
-              <label
+              <div
                 key={item.key}
-                className={`flex items-start justify-between gap-3 p-4 rounded-xl border transition-colors cursor-pointer ${
+                className={`rounded-xl border transition-colors ${
                   enabled
-                    ? "bg-brand-50/40 border-brand-200 hover:bg-brand-50/70"
-                    : "bg-white border-hospital-border hover:bg-slate-50/70"
+                    ? "bg-brand-50/40 border-brand-200"
+                    : "bg-white border-hospital-border"
                 }`}
               >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
-                      enabled
-                        ? "bg-brand-50 border-brand-200 text-brand-700"
-                        : "bg-slate-50 border-slate-200 text-slate-500"
-                    }`}
+                <div className="flex items-center justify-between gap-3 p-3.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedModuleKey((prev) =>
+                        prev === item.key ? null : item.key
+                      )
+                    }
+                    aria-expanded={isExpanded}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded-lg"
                   >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-semibold text-hospital-textMain">
-                        {item.label}
-                      </p>
-                      <Badge
-                        variant={enabled ? "default" : "outline"}
-                        className="rounded-full text-[10px]"
-                      >
-                        {enabled ? "Active" : "Off"}
-                      </Badge>
+                    <div
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                        enabled
+                          ? "bg-brand-50 border-brand-200 text-brand-700"
+                          : "bg-slate-50 border-slate-200 text-hospital-textSubtle"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
                     </div>
-                    <p className="text-xs text-hospital-textMuted mt-1">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-hospital-textMain">
+                          {item.label}
+                        </p>
+                        <Badge
+                          variant={enabled ? "default" : "outline"}
+                          className="rounded-full text-[10px]"
+                        >
+                          {enabled ? "Active" : "Off"}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-hospital-textMuted truncate mt-0.5">
+                        {item.benefit}
+                      </p>
+                    </div>
+                    {isExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-hospital-textSubtle shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-hospital-textSubtle shrink-0" />
+                    )}
+                  </button>
+
+                  <input
+                    type="checkbox"
+                    aria-label={`Enable ${item.label}`}
+                    checked={enabled}
+                    disabled={savingServiceKey === item.key}
+                    onChange={(e) =>
+                      void handleToggleService(item.key, e.target.checked)
+                    }
+                    className="h-4 w-4 accent-brand-600 shrink-0 cursor-pointer"
+                  />
+                </div>
+
+                {isExpanded && (
+                  <div className="px-3.5 pb-3.5 pt-2.5 border-t border-hospital-border/70 space-y-1.5 text-xs">
+                    <p className="font-medium text-hospital-textMain">
                       {item.desc}
                     </p>
+                    <p className="text-hospital-textMuted">{item.detail}</p>
                   </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  disabled={savingServiceKey === item.key}
-                  onChange={(e) => void handleToggleService(item.key, e.target.checked)}
-                  className="h-4 w-4 accent-brand-600 mt-1 shrink-0 cursor-pointer"
-                />
-              </label>
+                )}
+              </div>
             );
           })}
         </div>
 
-        <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-hospital-border text-xs text-hospital-textMuted">
+        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-hospital-surface border border-hospital-border text-xs text-hospital-textMuted">
           <Clock className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-0.5" />
           <span>
-            These toggles configure your clinic workspace modules, team workflows, and patient-facing booking features.
+            Changes apply immediately across your clinic dashboard and staff workspace.
           </span>
         </div>
       </Card>
 
-      {/* Plan Card */}
-      <Card className="border-hospital-border bg-hospital-card shadow-2xs p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <Badge variant="default" className="rounded-full px-2.5 font-semibold">
-            Standard Clinic Plan
-          </Badge>
-          <h3 className="text-base font-bold text-hospital-textMain">
-            Private Clinic Workspace &amp; Team Portal
-          </h3>
-          <p className="text-xs text-hospital-textMuted">
-            Includes {workspaceDomain || `*.${baseDomain}`}, isolated staff access, audit logging, and your public clinic booking website.
-          </p>
-        </div>
-        <div className="text-left sm:text-right shrink-0">
-          <p className="text-sm font-semibold text-hospital-textMain">Active Plan</p>
-          <p className="text-xs text-hospital-textSubtle">Billing managed cleanly on apex</p>
-        </div>
-      </Card>
-
-      {/* Account Suspension & Deletion */}
-      <Card className="border-rose-200/80 bg-hospital-card shadow-2xs p-6 space-y-5">
+      {/* Clinic Workspace Status (Suspend / Reactivate / Delete) */}
+      <Card className="rounded-xl border-rose-200/80 bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4">
         <div>
           <h2 className="text-base font-bold text-hospital-textMain">
             Clinic Workspace Status
@@ -260,7 +287,7 @@ export default function PortalAccountTab({
             <button
               type="button"
               onClick={() => setShowDeleteConfirm(true)}
-              className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition-colors cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
               <span>Delete Clinic Account</span>

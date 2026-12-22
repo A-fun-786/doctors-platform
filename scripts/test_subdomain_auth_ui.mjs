@@ -292,8 +292,10 @@ check("OwnerPortal, handoff callers & STAFF_USERNAME_REGEX align with backend co
   const portalModuleSrc = [
     "components/portal/OwnerPortal.tsx",
     "components/portal/PortalHeader.tsx",
+    "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
     "components/portal/PortalOverviewTab.tsx",
+    "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
     "components/portal/portalConfig.ts",
   ]
@@ -329,8 +331,10 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
   const portalFiles = [
     "components/portal/OwnerPortal.tsx",
     "components/portal/PortalHeader.tsx",
+    "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
     "components/portal/PortalOverviewTab.tsx",
+    "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
     "components/portal/portalConfig.ts",
   ];
@@ -390,21 +394,48 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     __esModule: true,
     default: () => React.createElement("span", { "data-testid": "brand-logo" }, "TestMed Clinic"),
   };
+  const mobileCarouselMock = {
+    __esModule: true,
+    default: ({ children, ariaLabel }) =>
+      React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
+  };
+  const userAvatarMod = loadComponent("components/dashboard/UserAvatar.tsx", {});
+  const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", {
+    "@/lib/utils": cnMock,
+  });
+  const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
+    "@/lib/utils": cnMock,
+    "@/components/landing/MobileCarousel": mobileCarouselMock,
+  });
   const portalConfigMod = loadComponent("components/portal/portalConfig.ts", {
     "@/lib/api": apiMock,
   });
+  const portalSidebarMod = loadComponent("components/portal/PortalSidebar.tsx", {
+    "./portalConfig": portalConfigMod,
+  });
   const portalHeaderMod = loadComponent("components/portal/PortalHeader.tsx", {
     "@/components/brand/BrandLogo": brandLogoMock,
+    "@/components/dashboard/UserAvatar": userAvatarMod,
     "@/components/ui/Badge": badgeMod,
+    "./PortalSidebar": portalSidebarMod,
+    "./portalConfig": portalConfigMod,
   });
   const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
     "@/components/ui/Card": cardMod,
     "@/lib/api": apiMock,
     "@/lib/slugUtils": slugUtilsMod,
   });
+  const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
+    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/Card": cardMod,
+    "./portalConfig": portalConfigMod,
+  });
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/SegmentedTabs": segmentedTabsMod,
+    "@/components/ui/SummarySection": summarySectionMod,
+    "./PortalAnalyticsRow": portalAnalyticsMod,
     "./portalConfig": portalConfigMod,
   });
   const portalAccountMod = loadComponent("components/portal/PortalAccountTab.tsx", {
@@ -538,7 +569,28 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
   const activeHtml = activeHarness.render();
   assert.ok(activeHtml.includes("bg-hospital-surface"));
   assert.ok(activeHtml.includes("bg-brand-50 text-brand-700 border-brand-200"), "Active status Badge must use default brand-* styling");
-  assert.ok(activeHtml.includes("bg-brand-50 border border-brand-100"), "Completed/Utilisation tiles must use brand-50/brand-100");
+  assert.ok(activeHtml.includes("bg-brand-50 border border-brand-100"), "Workspace emblem box must use brand-50/brand-100");
+  assert.ok(activeHtml.includes("Portal Summary"), "Overview must render collapsible Portal Summary section");
+  assert.ok(
+    activeHtml.includes("Weekly Visit Volume") &&
+      activeHtml.includes("30-Day Visit Mix") &&
+      activeHtml.includes("Workspace Health"),
+    "Overview must render Dashboard-matched analytics row (Area Line Chart + 2 Donut Charts)"
+  );
+  assert.ok(
+    activeHtml.includes("Team &amp; Practitioner Utilisation") &&
+      activeHtml.includes("Service Benefits (2/4)"),
+    "Overview must render 2-column Team Utilisation & Service Benefits cards"
+  );
+  assert.ok(
+    activeHtml.includes("EMR Service") && !activeHtml.includes("Video Consultation"),
+    "Overview Service Benefits must display EMR Service instead of Video Consultation"
+  );
+  assert.ok(
+    activeHtml.includes("Collapse sidebar") &&
+      activeHtml.includes("Open navigation menu"),
+    "Portal shell must render responsive desktop sidebar collapse toggle and mobile drawer trigger"
+  );
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(activeHtml), "Active overview HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
   // Interactive StatusBanner onDismiss verification + sibling state preservation
@@ -596,7 +648,16 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     portal: samplePortal,
     activeTab: "billing",
   }).render();
-  assert.ok(billingHtml.includes("Standard Clinic Plan") && billingHtml.includes("bg-brand-50 text-brand-700 border-brand-200"), "Plan pill must use Badge default variant");
+  assert.ok(
+    billingHtml.includes("Clinic Services &amp; Modules") &&
+      billingHtml.includes("2 of 4 enabled") &&
+      billingHtml.includes("bg-brand-50 text-brand-700 border-brand-200"),
+    "Services pill must use Badge default variant"
+  );
+  assert.ok(
+    billingHtml.includes("EMR Service") && !billingHtml.includes("Video Consultation"),
+    "Plan & Services tab must display EMR Service instead of Video Consultation"
+  );
   assert.ok(billingHtml.includes("accent-brand-600"), "Service checkboxes must use accent-brand-600");
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(billingHtml), "Billing tab HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
@@ -690,6 +751,234 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     checkingSlug: true,
   });
   assert.ok(setupCheckingHtml.includes("Checking availability"), "Checking slug indicator must render");
+});
+
+check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series, EMR Service & delete slug guard", () => {
+  const cnMock = { cn: (...parts) => parts.filter(Boolean).join(" ") };
+  const badgeMod = loadComponent("components/ui/Badge.tsx", { "@/lib/utils": cnMock });
+  const cardMod = loadComponent("components/ui/Card.tsx", { "@/lib/utils": cnMock });
+  const mobileCarouselMock = {
+    __esModule: true,
+    default: ({ children, ariaLabel }) =>
+      React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
+  };
+  const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", { "@/lib/utils": cnMock });
+  const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
+    "@/lib/utils": cnMock,
+    "@/components/landing/MobileCarousel": mobileCarouselMock,
+  });
+  const apiMock = {
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.testmedclinic.com${p === "/" ? "" : p}`,
+    getOwnerPortal: async () => ({}),
+    updateOwnerClinicStatus: async () => ({}),
+    updateOwnerServices: async () => ({}),
+  };
+  const portalConfigMod = loadComponent("components/portal/portalConfig.ts", {
+    "@/lib/api": apiMock,
+  });
+  const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
+    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/Card": cardMod,
+    "./portalConfig": portalConfigMod,
+  });
+  const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+    "@/components/ui/SegmentedTabs": segmentedTabsMod,
+    "@/components/ui/SummarySection": summarySectionMod,
+    "./PortalAnalyticsRow": portalAnalyticsMod,
+    "./portalConfig": portalConfigMod,
+  });
+
+  // 1. getOwnerInitials edge cases
+  assert.equal(portalConfigMod.getOwnerInitials(null), "CA");
+  assert.equal(portalConfigMod.getOwnerInitials("   "), "CA");
+  assert.equal(portalConfigMod.getOwnerInitials("Dr. Priya Nair"), "PN");
+  assert.equal(portalConfigMod.getOwnerInitials("Dr.   Single"), "SI");
+  assert.equal(portalConfigMod.getOwnerInitials("A"), "A");
+
+  // 2. computePortalMetrics: zero KPIs & out-of-bounds clamping
+  const zeroPortal = {
+    status: "pending",
+    clinic: { clinic_name: "", slug: "", clinic_url: "", location: null, clinic_phone: null, clinic_logo_url: null },
+    suggested_slugs: [],
+    kpis: {
+      appointments_today: 0,
+      appointments_7d: 0,
+      appointments_30d: 0,
+      completion_rate_30d: 0,
+      booked_30d: 0,
+      completed_30d: 0,
+      cancelled_30d: 0,
+      active_staff_count: 0,
+      active_doctors_count: 0,
+      staff_utilisation_30d: 0,
+    },
+    services: {
+      service_appointment: false,
+      service_video_consultation: false,
+      service_medicine_inventory: false,
+      service_lab_reports: false,
+    },
+  };
+  const zeroMetrics = portalConfigMod.computePortalMetrics(zeroPortal, "testmedclinic.com");
+  assert.equal(zeroMetrics.workspaceDomain, null);
+  assert.equal(zeroMetrics.staffLoginUrl, null);
+  assert.equal(zeroMetrics.total30dBreakdown, 0);
+  assert.equal(zeroMetrics.bookedPct, 0);
+  assert.equal(zeroMetrics.completedPct, 0);
+  assert.equal(zeroMetrics.cancelledPct, 0);
+  assert.equal(zeroMetrics.doctorSharePct, 0);
+  assert.equal(zeroMetrics.enabledModulesCount, 0);
+
+  const clampedMetrics = portalConfigMod.computePortalMetrics(
+    {
+      ...zeroPortal,
+      status: "active",
+      clinic: { ...zeroPortal.clinic, slug: "apollo" },
+      kpis: {
+        ...zeroPortal.kpis,
+        active_staff_count: 3,
+        active_doctors_count: 5,
+        completion_rate_30d: -12,
+        staff_utilisation_30d: 145,
+      },
+    },
+    "testmedclinic.com"
+  );
+  assert.equal(clampedMetrics.workspaceDomain, "apollo.testmedclinic.com");
+  assert.equal(clampedMetrics.staffLoginUrl, "https://apollo.testmedclinic.com/login");
+  assert.equal(clampedMetrics.doctorSharePct, 100);
+  assert.equal(clampedMetrics.clampedCompletion, 0);
+  assert.equal(clampedMetrics.clampedUtilisation, 100);
+
+  // 3. buildPortalVolumeSeries across day/week/month (zero & non-zero totals)
+  for (const [period, expectedLen, expectedTitle] of [
+    ["day", 6, "Today Visit Volume"],
+    ["week", 7, "Weekly Visit Volume"],
+    ["month", 4, "Monthly Visit Volume"],
+  ]) {
+    const emptySeries = portalConfigMod.buildPortalVolumeSeries(zeroPortal.kpis, period);
+    assert.equal(emptySeries.title, expectedTitle);
+    assert.equal(emptySeries.coords.length, expectedLen);
+    assert.ok(!emptySeries.linePath.includes("NaN") && !emptySeries.areaPath.includes("NaN"));
+    assert.ok(emptySeries.coords.every((c) => c.y === 122), `Zero ${period} series must sit on baseline y=122`);
+
+    const nonZeroKpis = { ...zeroPortal.kpis, appointments_today: 7, appointments_7d: 25, appointments_30d: 103 };
+    const filledSeries = portalConfigMod.buildPortalVolumeSeries(nonZeroKpis, period);
+    const sum = filledSeries.coords.reduce((acc, c) => acc + c.point.count, 0);
+    const expectedSum = period === "day" ? 7 : period === "week" ? 25 : 103;
+    assert.equal(sum, expectedSum, `Distributed ${period} buckets must sum exactly to ${expectedSum}`);
+    assert.ok(filledSeries.coords.some((c) => c.point.isHighlight));
+  }
+
+  // 4. computeServiceBenefitMetric singular/plural & EMR Service label
+  assert.deepEqual(
+    portalConfigMod.computeServiceBenefitMetric("service_video_consultation", false, zeroPortal.kpis, "week"),
+    { statLabel: "Off", pct: 0 }
+  );
+  assert.equal(
+    portalConfigMod.computeServiceBenefitMetric("service_appointment", true, { ...zeroPortal.kpis, appointments_today: 1 }, "day").statLabel,
+    "1 visit"
+  );
+  assert.equal(
+    portalConfigMod.computeServiceBenefitMetric("service_appointment", true, { ...zeroPortal.kpis, appointments_today: 2 }, "day").statLabel,
+    "2 visits"
+  );
+  const emrMetric = portalConfigMod.computeServiceBenefitMetric("service_video_consultation", true, zeroPortal.kpis, "week");
+  assert.equal(emrMetric.statLabel, "Records synced");
+  assert.ok(emrMetric.pct >= 70);
+
+  // 5. PortalOverviewTab & PortalAnalyticsRow SSR with zero KPIs, 0/4 modules, and day/month periods
+  const zeroOverviewHtml = renderToStaticMarkup(
+    React.createElement(portalOverviewMod.default, {
+      portal: zeroPortal,
+      metrics: zeroMetrics,
+      copiedUrl: false,
+      launchingDashboard: false,
+      onCopyUrl: () => {},
+      onOpenClinicDashboard: () => {},
+      onNavigateSetup: () => {},
+      onNavigateAccount: () => {},
+    })
+  );
+  assert.ok(zeroOverviewHtml.includes("Your Clinic Workspace"));
+  assert.ok(zeroOverviewHtml.includes("Service Benefits (0/4)"));
+  assert.ok(zeroOverviewHtml.includes("Activate setup to unlock staff login"));
+  assert.ok(!zeroOverviewHtml.includes("NaN") && !zeroOverviewHtml.includes("undefined"));
+
+  const dayAnalyticsHtml = renderToStaticMarkup(
+    React.createElement(portalAnalyticsMod.default, {
+      portal: zeroPortal,
+      metrics: zeroMetrics,
+      period: "day",
+    })
+  );
+  assert.ok(dayAnalyticsHtml.includes("Today Visit Volume"));
+
+  const monthAnalyticsHtml = renderToStaticMarkup(
+    React.createElement(portalAnalyticsMod.default, {
+      portal: zeroPortal,
+      metrics: zeroMetrics,
+      period: "month",
+    })
+  );
+  assert.ok(monthAnalyticsHtml.includes("Monthly Visit Volume"));
+
+  // 6. PortalAccountTab delete confirmation slug guard (case-insensitive trimmed match vs mismatch)
+  const accountSrc = fs.readFileSync(path.join(root, "components/portal/PortalAccountTab.tsx"), "utf8");
+  const accountStateNames = [...accountSrc.matchAll(/const\s+\[(\w+),\s*set\w+\]\s*=\s*useState/g)].map((m) => m[1]);
+  const renderAccountWithState = (initialOverrides = {}) => {
+    const slots = [];
+    let cursor = 0;
+    const mod = loadComponent("components/portal/PortalAccountTab.tsx", {
+      "@/components/ui/Badge": badgeMod,
+      "@/components/ui/Card": cardMod,
+      "@/lib/api": apiMock,
+      "./portalConfig": portalConfigMod,
+      react: {
+        ...React,
+        __esModule: true,
+        default: React,
+        useState: (init) => {
+          const idx = cursor++;
+          const key = accountStateNames[idx];
+          if (!key) throw new Error(`Unexpected useState hook at index ${idx} in PortalAccountTab`);
+          if (!(idx in slots)) {
+            slots[idx] = Object.prototype.hasOwnProperty.call(initialOverrides, key) ? initialOverrides[key] : init;
+          }
+          return [slots[idx], (next) => { slots[idx] = typeof next === "function" ? next(slots[idx]) : next; }];
+        },
+      },
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(mod.default, {
+        portal: {
+          ...zeroPortal,
+          status: "active",
+          clinic: { ...zeroPortal.clinic, clinic_name: "Apollo Care", slug: "apollo-care" },
+        },
+        baseDomain: "testmedclinic.com",
+        workspaceDomain: "apollo-care.testmedclinic.com",
+        enabledModulesCount: 0,
+        onPortalUpdated: () => {},
+        onAccountDeleted: async () => {},
+        onError: () => {},
+      })
+    );
+    assert.equal(cursor, accountStateNames.length, "All PortalAccountTab useState hooks must execute");
+    return html;
+  };
+
+  const deleteMismatchHtml = renderAccountWithState({ showDeleteConfirm: true, deleteConfirmSlug: "wrong-slug" });
+  assert.ok(deleteMismatchHtml.includes('disabled=""') && deleteMismatchHtml.includes("Permanently Delete Clinic"));
+
+  const deleteMatchHtml = renderAccountWithState({ showDeleteConfirm: true, deleteConfirmSlug: "  APOLLO-CARE " });
+  assert.ok(
+    deleteMatchHtml.includes("Permanently Delete Clinic") &&
+      !/disabled=""[^>]*>Permanently Delete Clinic/.test(deleteMatchHtml),
+    "Permanently Delete Clinic button must enable on case-insensitive trimmed slug match"
+  );
 });
 
 check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes Owner Portal link & Log out everywhere", () => {

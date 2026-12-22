@@ -74,6 +74,7 @@ Per strict design principles, there is **no multi-color clutter** (no conflictin
 | **Phase 7** | **Auth & Onboarding** | `app/login/page.tsx`, `app/register/page.tsx`, `app/onboarding/page.tsx` | ✅ **DONE** |
 | **Phase 8** | **Automated QA & Regression Verification** | `npm test`, `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint` | ✅ **100% PASS** |
 | **Phase 9** | **Stitch Appointments Workspace & Global UI Palette SSOT Cleanup (Dec 2026)** | `AppointmentsSummaryStrip.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `CalendarDrawer.tsx`, `AppointmentDetailsPanel.tsx`, `components/ui/*`, `components/auth/*`, `components/layout/*`, `app/error.tsx` | ✅ **DONE** |
+| **Phase 10** | **Stitch Clinic Portal (`/portal`) 5-Viewport Redesign & EMR Service Alignment (Dec 2026)** | `OwnerPortal.tsx`, `PortalHeader.tsx`, `PortalSidebar.tsx`, `PortalOverviewTab.tsx`, `PortalAnalyticsRow.tsx`, `PortalAccountTab.tsx`, `PortalSetupTab.tsx`, `portalConfig.ts` | ✅ **DONE** |
 
 ---
 
@@ -224,6 +225,11 @@ Updated all landing page components to reflect Option 2 (Clinical Emerald & Vita
 - **Appointments Workspace (`AppointmentsSummaryStrip.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `CalendarDrawer.tsx`, `AppointmentDetailsPanel.tsx`, `AddAppointmentModal.tsx`, `SlotActionModal.tsx`, `LeaveDetailsPanel.tsx`, `RescheduleConfirmModal.tsx`):** Migrated all surfaces, borders, text, icons, and interactive states strictly to `brand-*`, `hospital-*`, `amber-*` (warning/upcoming), and `rose-*` (error/cancel) tokens. Registered `AppointmentsSummaryStrip.tsx` in `scripts/test_subdomain_config_ssot.mjs` (`SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`).
 - **Global UI Primitives, Auth Forms & Public Booking (`app/error.tsx`, `components/ui/*`, `components/layout/*`, `components/auth/ForgotPasswordForm.tsx`, `ResetPasswordForm.tsx`, `StaffResetPasswordForm.tsx`, `MandatoryChangePasswordModal.tsx`, `components/dashboard/AndroidAppTab.tsx`, `PortalLoginAccessCard.tsx`, `StaffResetCodeCard.tsx`, `components/public-booking/*`):** Eliminated remaining off-theme `emerald-*`, `sky-*`, `blue-*`, `red-*`, and raw `slate-*` / `bg-white` classes in favor of semantic `brand-*`, `hospital-*`, and `rose-*` tokens.
 - **Automated Enforcement:** Verified with zero off-theme token matches across all calendar and global refactored files in `scripts/tests/calendar/test_calendar_responsive_ui.mjs` (Suite 6 & Suite 8) and `scripts/test_subdomain_config_ssot.mjs`.
+
+### ✅ Phase 10: Stitch Clinic Portal (`/portal`) 5-Viewport Redesign & EMR Service Alignment (December 2026)
+- **Dashboard-Matched 5-Viewport Portal Shell & Analytics (`PortalHeader.tsx`, `PortalSidebar.tsx`, `PortalOverviewTab.tsx`, `PortalAnalyticsRow.tsx`):** Rebuilt `/portal` to match the Clinic Dashboard Overview shell (`w-64` collapsible sidebar / `w-20` default tablet-portrait icon-rail, frosted `h-16` top bar with `BrandLogo` + status `Badge` + `UserAvatar` dropdown, `h-14` mobile header + `PortalMobileDrawer`), compact workspace context & `SegmentedTabs` (`Day` / `Week` / `Month`) bar, collapsible `SummarySection` (`Portal Summary`), SVG Area Line Chart + 2 SVG Donut Charts (`var(--brand-*)` / `var(--hospital-*)` & `stroke-brand-*` tokens with zero `#hex` literals), and 2-column `Team & Practitioner Utilisation` + `Service Benefits` cards.
+- **EMR Service Module Alignment (`portalConfig.ts`, `PortalAccountTab.tsx`):** Replaced `Video Consultation` with **`EMR Service`** across all 5 Stitch Clinic Portal viewports and local `/portal` views (while preserving the wire `service_video_consultation` API flag key) and replaced the legacy `Standard Clinic Plan` card with expandable `Clinic Services & Modules` cards.
+- **Automated Enforcement:** Registered `PortalSidebar.tsx` and `PortalAnalyticsRow.tsx` in `scripts/test_subdomain_config_ssot.mjs` (`14/14` passed) and expanded SSR assertions in `scripts/test_subdomain_auth_ui.mjs` (`8/8` passed).
 
 ---
 

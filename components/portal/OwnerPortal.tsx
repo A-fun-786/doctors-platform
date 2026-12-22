@@ -21,7 +21,7 @@ import {
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import PortalAccountTab from "./PortalAccountTab";
-import PortalHeader, { PortalTabBar } from "./PortalHeader";
+import PortalHeader from "./PortalHeader";
 import PortalOverviewTab from "./PortalOverviewTab";
 import PortalSetupTab from "./PortalSetupTab";
 import {
@@ -33,6 +33,9 @@ export default function OwnerPortal() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [portal, setPortal] = useState<OwnerPortalResponse | null>(null);
+  const [ownerName, setOwnerName] = useState("");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [ownerAvatarUrl, setOwnerAvatarUrl] = useState<string | null>(null);
   const [ownerPhoneFallback, setOwnerPhoneFallback] = useState("");
   const [activeTab, setActiveTab] = useState<PortalTab>("overview");
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +58,9 @@ export default function OwnerPortal() {
 
       const data = await getOwnerPortal();
       setPortal(data);
+      setOwnerName(me.full_name || "");
+      setOwnerEmail(me.email || "");
+      setOwnerAvatarUrl(me.avatar_url || null);
       setOwnerPhoneFallback(me.phone || "");
       setActiveTab(data.status === "pending" ? "setup" : "overview");
     } catch (err: unknown) {
@@ -182,23 +188,24 @@ export default function OwnerPortal() {
   const metrics = computePortalMetrics(portal, baseDomain);
 
   return (
-    <div className="min-h-screen bg-hospital-surface relative">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-brand-50/60 via-brand-50/20 to-transparent"
-      />
-
-      <PortalHeader
-        clinicName={portal.clinic.clinic_name}
-        status={portal.status}
-        launchingDashboard={launchingDashboard}
-        onOpenClinicDashboard={() => void handleOpenClinicDashboard()}
-        onSignOut={() => void handleSignOut()}
-      />
-
-      <main className="relative w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <PortalHeader
+      clinicName={portal.clinic.clinic_name}
+      clinicLogoUrl={portal.clinic.clinic_logo_url}
+      workspaceDomain={metrics.workspaceDomain}
+      ownerName={ownerName}
+      ownerEmail={ownerEmail}
+      ownerAvatarUrl={ownerAvatarUrl}
+      status={portal.status}
+      activeTab={activeTab}
+      enabledModulesCount={metrics.enabledModulesCount}
+      launchingDashboard={launchingDashboard}
+      onSelectTab={setActiveTab}
+      onOpenClinicDashboard={() => void handleOpenClinicDashboard()}
+      onSignOut={() => void handleSignOut()}
+    >
+      <div className="space-y-4 sm:space-y-5">
         {portal.status === "suspended" && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+          <div className="p-4 sm:p-5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
@@ -216,7 +223,7 @@ export default function OwnerPortal() {
               type="button"
               onClick={() => void handleReactivateClinic()}
               disabled={reactivating}
-              className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
             >
               <PlayCircle className="w-4 h-4" />
               <span>{reactivating ? "Reactivating…" : "Reactivate Clinic"}</span>
@@ -240,17 +247,13 @@ export default function OwnerPortal() {
           />
         )}
 
-        <PortalTabBar
-          status={portal.status}
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-        />
-
         {activeTab === "setup" && portal.status === "pending" && (
           <PortalSetupTab
             initialClinicName={portal.clinic.clinic_name || ""}
             initialLocation={portal.clinic.location || ""}
-            initialClinicPhone={portal.clinic.clinic_phone || ownerPhoneFallback}
+            initialClinicPhone={
+              portal.clinic.clinic_phone || ownerPhoneFallback
+            }
             initialSlug={portal.suggested_slugs?.[0] || ""}
             baseDomain={baseDomain}
             onSetupComplete={(refreshed, successMessage) => {
@@ -289,7 +292,7 @@ export default function OwnerPortal() {
             onError={setError}
           />
         )}
-      </main>
-    </div>
+      </div>
+    </PortalHeader>
   );
 }
