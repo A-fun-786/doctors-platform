@@ -57,7 +57,8 @@ jobs:
 
       - name: Security Audit (Python)
         run: |
-          pip-audit -r backend/requirements.txt
+          # Temporary ignore for CVE-2026-137940 (pillow 13.0.0) until an upstream fix is released
+          pip-audit -r backend/requirements.txt --ignore-vuln CVE-2026-137940
 
       - name: Verify Alembic Migrations on PostgreSQL
         env:
