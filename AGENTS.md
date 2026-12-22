@@ -1,5 +1,5 @@
 # Agent Guidelines & Repository Architecture (AGENTS.md)
-*Last updated: December 14, 2026*
+*Last updated: December 23, 2026*
 
 ## Quick Verification Commands
 Always run these before and after changes:
@@ -39,6 +39,11 @@ Always run these before and after changes:
   - Header & Date Picker: [`components/dashboard/calendar/views/CalendarHeader.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/views/CalendarHeader.tsx)
   - Agenda View: [`components/dashboard/calendar/views/AgendaView.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/views/AgendaView.tsx)
   - Details Drawer: [`components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx)
+- **Pharmacy & Inventory (Full-Screen Module):**
+  - Orchestrator & Views: [`components/dashboard/inventory-v2/InventoryV2Tab.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/InventoryV2Tab.tsx), [`components/dashboard/inventory-v2/InventoryStockSection.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/InventoryStockSection.tsx), [`components/dashboard/inventory-v2/InventoryHistorySection.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/InventoryHistorySection.tsx)
+  - Dialogs & Drawer: [`components/dashboard/inventory-v2/AddMedicineDialogV2.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/AddMedicineDialogV2.tsx), [`components/dashboard/inventory-v2/AddStockDialogV2.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/AddStockDialogV2.tsx), [`components/dashboard/inventory-v2/DispenseDialogV2.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/DispenseDialogV2.tsx), [`components/dashboard/inventory-v2/ItemDetailDrawerV2.tsx`](file:///Users/emanur/doctors-platform/components/dashboard/inventory-v2/ItemDetailDrawerV2.tsx)
+  - Backend & Pack Rules: [`backend/app/models/inventory.py`](file:///Users/emanur/doctors-platform/backend/app/models/inventory.py), [`backend/app/api/routes/inventory.py`](file:///Users/emanur/doctors-platform/backend/app/api/routes/inventory.py), [`backend/app/services/inventory_service.py`](file:///Users/emanur/doctors-platform/backend/app/services/inventory_service.py), [`backend/alembic/versions/034_inventory_pack_and_loose_sale.py`](file:///Users/emanur/doctors-platform/backend/alembic/versions/034_inventory_pack_and_loose_sale.py)
+  - Tests & Deep Doc: `npm run test:inventory` ([`scripts/test_inventory_phase3.mjs`](file:///Users/emanur/doctors-platform/scripts/test_inventory_phase3.mjs), [`scripts/tests/dashboard/test_inventory_v2_utils.mjs`](file:///Users/emanur/doctors-platform/scripts/tests/dashboard/test_inventory_v2_utils.mjs)), [`docs/features/INVENTORY_PHARMACY_V2.md`](file:///Users/emanur/doctors-platform/docs/features/INVENTORY_PHARMACY_V2.md)
 - **Frontend Configuration, Branding, Theme & Domain SSOT:**
   - Brand, Assets, Metadata & Storage Keys: [`config/brand.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/config/brand.config.ts) (`PRIMARY_BRAND_NAME`, `BRAND_CONFIG`), [`components/brand/BrandLogo.tsx`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/components/brand/BrandLogo.tsx)
   - Theme & Color Tokens: [`config/theme.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/config/theme.config.ts) (`HOSPITAL_THEME_COLORS`), [`tailwind.config.ts`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/tailwind.config.ts), [`app/globals.css`](file:///Users/mdaffanahmed/VS%20Code/Full%20stack/Doctors%20Platform/app/globals.css)

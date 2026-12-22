@@ -199,6 +199,18 @@ class InventoryItem(Base, TimestampMixin):
         default=True,
         server_default=true(),
     )
+    pack_size: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    allow_loose_sale: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=true(),
+    )
     description: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
@@ -238,6 +250,10 @@ class InventoryItem(Base, TimestampMixin):
         CheckConstraint(
             "min_stock_threshold >= 0",
             name="ck_inventory_items_min_stock_non_negative",
+        ),
+        CheckConstraint(
+            "pack_size >= 1",
+            name="ck_inventory_items_pack_size_positive",
         ),
         Index(
             "uq_inventory_items_doctor_sku_lower",

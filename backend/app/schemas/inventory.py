@@ -134,6 +134,8 @@ class InventoryItemCreate(BaseModel):
     sku: Optional[str] = Field(None, max_length=64)
     min_stock_threshold: Decimal = Field(Decimal("0"), ge=Decimal("0"))
     is_expiry_controlled: bool = True
+    pack_size: int = Field(default=1, ge=1, le=1000)
+    allow_loose_sale: bool = True
     description: Optional[str] = Field(None, max_length=2000)
     generic_name: Optional[str] = Field(None, max_length=200)
     composition: Optional[str] = Field(None, max_length=2000)
@@ -175,6 +177,8 @@ class InventoryItemUpdate(BaseModel):
     sku: Optional[str] = Field(None, max_length=64)
     min_stock_threshold: Optional[Decimal] = Field(None, ge=Decimal("0"))
     is_expiry_controlled: Optional[bool] = None
+    pack_size: Optional[int] = Field(None, ge=1, le=1000)
+    allow_loose_sale: Optional[bool] = None
     description: Optional[str] = Field(None, max_length=2000)
     generic_name: Optional[str] = Field(None, max_length=200)
     composition: Optional[str] = Field(None, max_length=2000)
@@ -218,6 +222,8 @@ class InventoryItemUpdate(BaseModel):
             "unit",
             "min_stock_threshold",
             "is_expiry_controlled",
+            "pack_size",
+            "allow_loose_sale",
             "is_active",
         ):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
@@ -263,6 +269,8 @@ class InventoryItemResponse(BaseModel):
     sku: Optional[str] = None
     min_stock_threshold: Decimal
     is_expiry_controlled: bool
+    pack_size: int = 1
+    allow_loose_sale: bool = True
     description: Optional[str] = None
     generic_name: Optional[str] = None
     composition: Optional[str] = None

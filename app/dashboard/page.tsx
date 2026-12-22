@@ -34,7 +34,7 @@ const TabLoader = () => (
 );
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
-const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
+const InventoryTab = dynamic(() => import("@/components/dashboard/inventory-v2/InventoryV2Tab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
 const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
 const ProfileTab = dynamic(() => import("@/components/dashboard/ProfileTab"), { loading: TabLoader });
@@ -419,7 +419,7 @@ export default function DashboardPage() {
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
     >
       <Toast message={sessionToast} type="info" />
-      <div className="space-y-6">
+      <div className={activeTab === "inventory" ? "h-full" : "space-y-6"}>
         {/* Incomplete Onboarding Alert Banner (Doctors only) */}
         {!doctor.onboarding_completed && doctor.user_type !== "staff" && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -465,7 +465,7 @@ export default function DashboardPage() {
           )}
 
           {activeTab === "inventory" && hasInventoryAccess(doctor) && (
-            <InventoryTab doctor={doctor} />
+            <InventoryTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
           {activeTab === "staff" && (

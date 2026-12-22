@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "@/components/dashboard/inventory-v2/inventory-v2.css";
 import { BRAND_CONFIG } from "@/config/brand.config";
 import { SITE_URL } from "@/lib/seo";
 
