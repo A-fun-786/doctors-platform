@@ -76,7 +76,31 @@ export default function DashboardPage() {
     serialize: (tab) => (tab === "overview" ? null : tab),
     stateKey: "__dpTab",
   });
+  const [inventorySection, setInventorySection] = useState<"items" | "history">(() => {
+    if (typeof window === "undefined") return "items";
+    const param = new URLSearchParams(window.location.search).get("section");
+    return param === "history" ? "history" : "items";
+  });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (activeTab === "inventory" && inventorySection === "history") {
+      if (url.searchParams.get("section") !== "history") {
+        url.searchParams.set("section", "history");
+        window.history.replaceState(window.history.state, "", url.toString());
+      }
+    } else {
+      if (activeTab !== "inventory" && inventorySection !== "items") {
+        setInventorySection("items");
+      }
+      if (url.searchParams.has("section")) {
+        url.searchParams.delete("section");
+        window.history.replaceState(window.history.state, "", url.toString());
+      }
+    }
+  }, [activeTab, inventorySection]);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -415,11 +439,13 @@ export default function DashboardPage() {
       profile={profile}
       activeTab={activeTab}
       onTabChange={handleTabChange}
+      activeInventorySection={inventorySection}
+      onInventorySectionChange={setInventorySection}
       onLogout={handleLogout}
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
     >
       <Toast message={sessionToast} type="info" />
-      <div className={activeTab === "inventory" ? "h-full" : "space-y-6"}>
+      <div className="space-y-6">
         {/* Incomplete Onboarding Alert Banner (Doctors only) */}
         {!doctor.onboarding_completed && doctor.user_type !== "staff" && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -465,7 +491,10 @@ export default function DashboardPage() {
           )}
 
           {activeTab === "inventory" && hasInventoryAccess(doctor) && (
-            <InventoryTab doctor={doctor} onNavigateTab={handleTabChange} />
+            <InventoryTab
+              doctor={doctor}
+              section={inventorySection}
+            />
           )}
 
           {activeTab === "staff" && (

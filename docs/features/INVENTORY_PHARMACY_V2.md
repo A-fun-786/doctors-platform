@@ -3,12 +3,12 @@
 *Last updated: December 23, 2026*
 
 ## Overview
-The **Pharmacy & Inventory** module (`components/dashboard/inventory-v2/`) is a full-screen, plain-language stock management workspace designed for non-technical clinic staff and pharmacists. It replaces the legacy `components/dashboard/inventory/` implementation completely.
+The **Pharmacy & Inventory** module (`components/dashboard/inventory-v2/`) is a plain-language stock management workspace designed for non-technical clinic staff and pharmacists. It renders inside the normal dashboard layout with a YouTube-style collapsible submodule tree (`My stock`, `Past entries`) in the main left sidebar (`DashboardShell.tsx`). It replaces the legacy `components/dashboard/inventory/` implementation completely.
 
 ## Module Structure
 
 ### Frontend (`components/dashboard/inventory-v2/`)
-- **Orchestrator:** [`InventoryV2Tab.tsx`](../../components/dashboard/inventory-v2/InventoryV2Tab.tsx) — Full-screen workspace with left section rail (`My stock`, `Past entries`), toolbar (`← Back`, `+ New medicine`, `+ Add stock`), decoupled summary fetching, stale-request sequence guards, and server-backed pagination.
+- **Orchestrator:** [`InventoryV2Tab.tsx`](../../components/dashboard/inventory-v2/InventoryV2Tab.tsx) — Renders the active submodule (`My stock` or `Past entries`, driven by the sidebar tree and synced via `?tab=inventory&section=history`), action toolbar (`+ New medicine`, `+ Add stock`), decoupled summary fetching, stale-request sequence guards, and server-backed pagination.
 - **Views:**
   - [`InventoryStockSection.tsx`](../../components/dashboard/inventory-v2/InventoryStockSection.tsx) — Compact KPI filter pills (`All items`, `Expiring soon`, `Running low`, `Finished`), search + category filter bar, stock progress meters, expiry pills, pack-rule badges, and pagination.
   - [`InventoryHistorySection.tsx`](../../components/dashboard/inventory-v2/InventoryHistorySection.tsx) — Local-timezone day-grouped transaction log (`Today`, `Yesterday`, formatted dates), range filters (`All`, `Today`, `This week`, `This month`), pagination, and inline dispatch reversal (`Return some` / `Cancel full entry`).

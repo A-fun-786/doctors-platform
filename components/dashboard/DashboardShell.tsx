@@ -12,12 +12,14 @@ import {
   PanelLeftOpen,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Activity,
   Users,
   Settings,
   BarChart3,
   ExternalLink,
   Package,
+  History,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -31,6 +33,7 @@ import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
+import type { InventoryV2SectionId } from "./inventory-v2/types";
 
 export type DashboardTabId =
   | "overview"
@@ -40,6 +43,125 @@ export type DashboardTabId =
   | "settings"
   | "profile"
   | "android";
+
+export type InventorySubSectionId = InventoryV2SectionId;
+
+const INVENTORY_SUB_ITEMS: {
+  id: InventorySubSectionId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "items", label: "My stock", icon: Package },
+  { id: "history", label: "Past entries", icon: History },
+];
+
+interface CollapsibleNavGroupProps {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  isActive: boolean;
+  isExpanded: boolean;
+  activeSubId: InventorySubSectionId;
+  variant: "desktop" | "mobile";
+  onSelectParent: () => void;
+  onToggleExpand: () => void;
+  onSelectSub: (subId: InventorySubSectionId) => void;
+}
+
+function CollapsibleNavGroup({
+  label,
+  icon: Icon,
+  isActive,
+  isExpanded,
+  activeSubId,
+  variant,
+  onSelectParent,
+  onToggleExpand,
+  onSelectSub,
+}: CollapsibleNavGroupProps) {
+  const isMobile = variant === "mobile";
+  return (
+    <div className={isMobile ? "space-y-0.5" : "flex flex-col gap-0.5"}>
+      <div
+        className={`flex items-center rounded-xl transition-all shrink-0 ${
+          isActive
+            ? "bg-brand-50/70 text-brand-800"
+            : isMobile
+            ? "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+            : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={onSelectParent}
+          title={label}
+          aria-current={isActive ? "page" : undefined}
+          className={`flex-1 min-w-0 flex items-center gap-3 px-3.5 text-sm text-left rounded-l-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+            isMobile ? "py-3" : "py-2.5"
+          } ${isActive ? "font-bold" : "font-medium"}`}
+        >
+          <Icon
+            className={`${isMobile ? "w-5 h-5" : "w-4 h-4"} shrink-0 ${
+              isActive ? "text-brand-600" : "text-slate-400"
+            }`}
+            aria-hidden="true"
+          />
+          <span className="truncate">{label}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          aria-label={isExpanded ? `Collapse ${label} submenu` : `Expand ${label} submenu`}
+          aria-expanded={isExpanded}
+          className={`${
+            isMobile ? "p-2.5" : "p-1.5"
+          } mr-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500`}
+        >
+          {isExpanded ? (
+            <ChevronUp className={isMobile ? "w-4 h-4" : "w-3.5 h-3.5"} aria-hidden="true" />
+          ) : (
+            <ChevronDown className={isMobile ? "w-4 h-4" : "w-3.5 h-3.5"} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      {isExpanded && (
+        <div
+          className={`${
+            isMobile ? "ml-6 space-y-0.5" : "ml-5 flex flex-col gap-0.5"
+          } pl-3 border-l border-slate-200 py-0.5`}
+        >
+          {INVENTORY_SUB_ITEMS.map((sub) => {
+            const SubIcon = sub.icon;
+            const isSubActive = isActive && activeSubId === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => onSelectSub(sub.id)}
+                aria-current={isSubActive ? "page" : undefined}
+                className={`flex items-center gap-2.5 px-3 rounded-xl transition-all text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                  isMobile ? "py-2.5 text-sm" : "py-2 text-[13px]"
+                } ${
+                  isSubActive
+                    ? "bg-brand-50 text-brand-800 font-bold"
+                    : "text-slate-600 font-medium hover:text-slate-900 hover:bg-slate-50"
+                }`}
+              >
+                <SubIcon
+                  className={`${isMobile ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 ${
+                    isSubActive ? "text-brand-600" : "text-slate-400"
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{sub.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function buildDashboardNavItems(
   doctor: Pick<
@@ -108,6 +230,8 @@ interface DashboardShellProps {
   profile: DoctorProfileResponse | null;
   activeTab: DashboardTabId;
   onTabChange: (tab: DashboardTabId) => void;
+  activeInventorySection?: InventorySubSectionId;
+  onInventorySectionChange?: (section: InventorySubSectionId) => void;
   onLogout: () => void;
   onOpenDiagnostics?: () => void;
   enableAndroidBuild: boolean;
@@ -276,6 +400,8 @@ export default function DashboardShell({
   profile,
   activeTab,
   onTabChange,
+  activeInventorySection = "items",
+  onInventorySectionChange,
   onLogout,
   onOpenDiagnostics,
   enableAndroidBuild,
@@ -284,8 +410,17 @@ export default function DashboardShell({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isInventoryExpanded, setIsInventoryExpanded] = useState(
+    activeTab === "inventory"
+  );
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
+
+  useEffect(() => {
+    if (activeTab === "inventory") {
+      setIsInventoryExpanded(true);
+    }
+  }, [activeTab]);
 
   const handleOpenOwnerPortal = async () => {
     if (isStaff || openingPortal) return;
@@ -665,6 +800,34 @@ export default function DashboardShell({
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
+                const hasSubItems = item.id === "inventory";
+
+                if (hasSubItems) {
+                  return (
+                    <CollapsibleNavGroup
+                      key={item.id}
+                      label={item.label}
+                      icon={Icon}
+                      isActive={isActive}
+                      isExpanded={isInventoryExpanded}
+                      activeSubId={activeInventorySection}
+                      variant="mobile"
+                      onSelectParent={() => {
+                        setIsInventoryExpanded(true);
+                        if (activeTab !== "inventory") {
+                          onInventorySectionChange?.("items");
+                        }
+                        handleTabSelect(item.id);
+                      }}
+                      onToggleExpand={() => setIsInventoryExpanded((prev) => !prev)}
+                      onSelectSub={(subId) => {
+                        onInventorySectionChange?.(subId);
+                        handleTabSelect("inventory");
+                      }}
+                    />
+                  );
+                }
+
                 return (
                   <button
                     key={item.id}
@@ -729,18 +892,11 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div
-        className={`w-full flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden ${
-          activeTab === "inventory"
-            ? "px-0 gap-0"
-            : "px-3 sm:px-6 lg:px-8 gap-6"
-        }`}
-      >
+      <div className="w-full flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden px-3 sm:px-6 lg:px-8 gap-6">
         {/* =========================================================================
             DESKTOP / TABLET SIDEBAR (>= md)
             Persistent, collapsible (compact icon-rail or full width) navigation panel
             ========================================================================= */}
-        {activeTab !== "inventory" && (
         <aside
           className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
             isSidebarCollapsed ? "w-20" : "w-60"
@@ -778,6 +934,34 @@ export default function DashboardShell({
             {desktopNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
+              const hasSubItems = item.id === "inventory" && !isSidebarCollapsed;
+
+              if (hasSubItems) {
+                return (
+                  <CollapsibleNavGroup
+                    key={item.id}
+                    label={item.label}
+                    icon={Icon}
+                    isActive={isActive}
+                    isExpanded={isInventoryExpanded}
+                    activeSubId={activeInventorySection}
+                    variant="desktop"
+                    onSelectParent={() => {
+                      setIsInventoryExpanded(true);
+                      if (activeTab !== "inventory") {
+                        onInventorySectionChange?.("items");
+                      }
+                      onTabChange(item.id);
+                    }}
+                    onToggleExpand={() => setIsInventoryExpanded((prev) => !prev)}
+                    onSelectSub={(subId) => {
+                      onInventorySectionChange?.(subId);
+                      onTabChange("inventory");
+                    }}
+                  />
+                );
+              }
+
               return (
                 <button
                   key={item.id}
@@ -823,7 +1007,6 @@ export default function DashboardShell({
             )}
           </nav>
         </aside>
-        )}
 
         {/* =========================================================================
             DYNAMIC CONTENT VIEWPORT
@@ -835,15 +1018,11 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className={
-            activeTab === "inventory"
-              ? "flex-1 min-w-0 min-h-0 h-full overflow-hidden pt-14 md:pt-16"
-              : `flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
-                  isMobileCustomHeaderTab
-                    ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
-                    : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
-                }`
-          }
+          className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
+            isMobileCustomHeaderTab
+              ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
+              : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
+          }`}
         >
           {children}
         </main>

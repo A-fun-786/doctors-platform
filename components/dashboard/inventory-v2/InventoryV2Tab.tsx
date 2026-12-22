@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { History, Package } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   canDispatchInventory,
   DoctorMeResponse,
@@ -16,7 +15,6 @@ import {
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { formatDateToYYYYMMDD } from "../calendar/calendarUtils";
-import type { DashboardTabId } from "../DashboardShell";
 import AddMedicineDialogV2 from "./AddMedicineDialogV2";
 import AddStockDialogV2 from "./AddStockDialogV2";
 import DispenseDialogV2 from "./DispenseDialogV2";
@@ -27,7 +25,7 @@ import type { InventoryV2Filter, InventoryV2SectionId } from "./types";
 
 interface InventoryV2TabProps {
   doctor: DoctorMeResponse;
-  onNavigateTab?: (tab: DashboardTabId) => void;
+  section?: InventoryV2SectionId;
 }
 
 const PAGE_SIZE = 50;
@@ -35,13 +33,11 @@ const HISTORY_PAGE_SIZE = 50;
 
 export default function InventoryV2Tab({
   doctor,
-  onNavigateTab,
+  section = "items",
 }: InventoryV2TabProps) {
   const isOwner = isInventoryOwner(doctor);
   const canDispatch = canDispatchInventory(doctor);
-  const todayStr = useMemo(() => formatDateToYYYYMMDD(new Date()), []);
-
-  const [section, setSection] = useState<InventoryV2SectionId>("items");
+  const todayStr = formatDateToYYYYMMDD(new Date());
   const [summary, setSummary] = useState<InventorySummaryResponse | null>(null);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [totalItems, setTotalItems] = useState(0);
@@ -176,47 +172,16 @@ export default function InventoryV2Tab({
     setRefreshSignal((n) => n + 1);
   }, []);
 
-  const sections: {
-    id: InventoryV2SectionId;
-    label: string;
-    Icon: React.ComponentType<{ className?: string }>;
-  }[] = [
-    { id: "items", label: "My stock", Icon: Package },
-    { id: "history", label: "Past entries", Icon: History },
-  ];
-
   return (
     <div className="inv2-root">
       <div className="inv2-shell">
-        <nav className="inv2-sub" aria-label="Inventory sections">
-          <div className="inv2-sub-title">Inventory</div>
-          <div className="inv2-tabs">
-            {sections.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className={section === id ? "on" : ""}
-                aria-current={section === id ? "page" : undefined}
-                onClick={() => setSection(id)}
-              >
-                <Icon className="w-5 h-5 shrink-0" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-        </nav>
-
-        <main className="inv2-main">
+        <div className="inv2-main">
           <div className="inv2-toolbar">
-            {onNavigateTab && (
-              <button
-                type="button"
-                className="inv2-btn"
-                onClick={() => onNavigateTab("overview")}
-              >
-                {"\u2190"} Back
-              </button>
-            )}
+            <div>
+              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--inv2-ink)" }}>
+                {section === "items" ? "My stock" : "Past entries"}
+              </h1>
+            </div>
 
             <div className="inv2-toolbar-right">
               {isOwner && (
@@ -292,7 +257,7 @@ export default function InventoryV2Tab({
               onMutated={triggerRefresh}
             />
           )}
-        </main>
+        </div>
       </div>
 
       {isOwner && (
