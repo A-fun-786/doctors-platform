@@ -44,8 +44,8 @@ def test_ci_and_dr_workflow_yaml_validation():
 
     # PyYAML parses unquoted `on:` as boolean True
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production", "staging"}
+    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production", "staging"}
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text
     assert "alembic check" in ci_text
@@ -1333,8 +1333,8 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     """Verify ci.yml pushes GHCR images on both main and production with expected tags."""
     ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production", "staging"}
+    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production", "staging"}
 
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text

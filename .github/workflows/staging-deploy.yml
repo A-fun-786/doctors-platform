@@ -111,11 +111,17 @@ jobs:
           STAGING_BACKEND_URL: ${{ vars.STAGING_BACKEND_URL }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
           CURL_AUTH=()
           if [ -n "$CF_ACCESS_CLIENT_ID" ] && [ -n "$CF_ACCESS_CLIENT_SECRET" ]; then
             CURL_AUTH+=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID")
             CURL_AUTH+=(-H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+          fi
+
+          CURL_FRONTEND_AUTH=("${CURL_AUTH[@]}")
+          if [ -n "$VERCEL_AUTOMATION_BYPASS_SECRET" ]; then
+            CURL_FRONTEND_AUTH+=(-H "x-vercel-protection-bypass: $VERCEL_AUTOMATION_BYPASS_SECRET")
           fi
 
           if [ -n "$STAGING_BACKEND_URL" ]; then
@@ -132,7 +138,7 @@ jobs:
             FRONTEND_CLEAN="${STAGING_FRONTEND_URL%/}"
 
             echo "Checking X-Robots-Tag: noindex, nofollow on ${FRONTEND_CLEAN}/..."
-            HEADERS="$(curl --silent --show-error --retry 5 --retry-delay 5 -I "${CURL_AUTH[@]}" "${FRONTEND_CLEAN}/")"
+            HEADERS="$(curl --silent --show-error --retry 5 --retry-delay 5 -I "${CURL_FRONTEND_AUTH[@]}" "${FRONTEND_CLEAN}/")"
             echo "$HEADERS" | grep -i "^x-robots-tag:.*noindex" || {
               echo "::error::Staging frontend is missing 'X-Robots-Tag: noindex' header!"
               echo "$HEADERS"
@@ -140,7 +146,7 @@ jobs:
             }
 
             echo "Checking /robots.txt blocks all crawlers on staging..."
-            ROBOTS="$(curl --fail --silent --show-error --retry 5 --retry-delay 5 "${CURL_AUTH[@]}" "${FRONTEND_CLEAN}/robots.txt")"
+            ROBOTS="$(curl --fail --silent --show-error --retry 5 --retry-delay 5 "${CURL_FRONTEND_AUTH[@]}" "${FRONTEND_CLEAN}/robots.txt")"
             echo "$ROBOTS" | grep -i "Disallow: /" || {
               echo "::error::Staging /robots.txt does not disallow crawling!"
               echo "$ROBOTS"

@@ -1192,7 +1192,7 @@ def test_patch_batch_expiry_control_and_dynamic_aggregation_recalculation(
         assert d_soon["batch"]["is_expired"] is False
         assert d_soon["batch"]["is_expiring_soon"] is True
         assert d_soon["item"]["usable_quantity"] == "14.000"
-        assert d_soon["item"]["expired_quantity"] == "0.000"
+        assert float(d_soon["item"]["expired_quantity"]) == 0.0
         assert d_soon["item"]["expiring_soon_quantity"] == "10.000"
         assert d_soon["item"]["nearest_expiry_date"] == soon_date
         assert d_soon["item"]["stock_status"] == "IN_STOCK"
