@@ -215,7 +215,7 @@ Browser → GET "/dashboard"
         └── Renders <DashboardShell> (components/dashboard/DashboardShell.tsx):
               ├── Full-Height Desktop Sidebar (DashboardSidebar.tsx, md+, w-64 / w-20 collapsed):
               │     ├── Clinic brand block (logo + clinicName + subdomain host → navigates to "overview")
-              │     ├── Workspace nav (Overview, Appointments [today's BOOKED badge], Inventory, Manage Staff, Settings)
+              │     ├── Menu nav (Overview, Appointments [today's BOOKED badge], expandable Inventory submenu [Dispatch / owner-only Stock Intake / History], Manage Staff, Settings)
               │     └── Footer: Owner Portal (owners) + Sign Out
               ├── Top Bars + Slide-Out Mobile Drawer:
               │     ├── Mobile (< md, fixed): MobileTopBar on non-overview tabs / ClinicHeaderBrand + menu toggle
@@ -223,7 +223,7 @@ Browser → GET "/dashboard"
               └── Active Tab Workspace (URL-synced via useUrlTabState ?tab=...):
                     ├── "overview" ──── OverviewTab.tsx → overview/* (KPI grid, weekly volume & donut analytics,
                     │                   staff load & inventory alerts, Today's Appointments)
-                    ├── "inventory" ─── InventoryTab.tsx (lazy-loaded, hasInventoryAccess: Dispatch / Stock Intake / History)
+                    ├── "inventory" ─── InventoryTab.tsx (lazy-loaded, hasInventoryAccess: 5-viewport Dispatch + DispatchDetailsSubview / owner-only Stock Intake / History, mobile FAB)
                     ├── "appointment" ─ CalendarTab.tsx (lazy-loaded: Month/Week/Day/Agenda, slots, modals)
                     ├── "staff" ─────── StaffTab.tsx (lazy-loaded: 5-viewport StaffDirectory, StaffCalendarPopover, centered Add/Edit Staff modals, reset codes)
                     ├── "settings" ──── SettingsTab.tsx (lazy-loaded, owner-only: 5-viewport Clinic Identity, Profile Edit, Clinic Hours & Subdomain accordions, mobile Sign Out)
@@ -1185,12 +1185,12 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
 | **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand` (mobile), `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, nav item RBAC & mobile drawer |
-| **Desktop Sidebar & Nav Badges** | [`DashboardSidebar.tsx`](../components/dashboard/DashboardSidebar.tsx) | Clinic brand block, `Workspace` nav, `navBadges` pills, collapse toggle, Owner Portal & Sign Out footer |
+| **Desktop Sidebar & Nav Badges** | [`DashboardSidebar.tsx`](../components/dashboard/DashboardSidebar.tsx) | Clinic brand block, `Menu` nav, expandable Inventory submenu (`Dispatch`, owner-only `Stock Intake`, `History`), `navBadges` pills, collapse toggle, Owner Portal & Sign Out footer |
 | **Dashboard Overview & Analytics** | [`OverviewTab.tsx`](../components/dashboard/OverviewTab.tsx) & [`overview/*`](../components/dashboard/overview/) | Data fetching (orchestrator), `OverviewKpiGrid`, `OverviewAnalyticsRow` (weekly area chart, donuts), `OverviewOperationsRow`, `OverviewTodayAppointments`, pure helpers in `overviewTypes.ts` |
-| **Inventory & Pharmacy Dispatch** | [`InventoryTab.tsx`](../components/dashboard/inventory/InventoryTab.tsx) & [`inventory/*`](../components/dashboard/inventory/) | `DispatchItemsTable` (FEFO dispatch), owner-only `StockIntakeTab`, `InventoryHistoryTab` (reversals), `InventoryItemDrawer` |
+| **Inventory & Pharmacy Dispatch** | [`InventoryTab.tsx`](../components/dashboard/inventory/InventoryTab.tsx) & [`inventory/*`](../components/dashboard/inventory/) | 5-viewport `InventorySummaryBar`, `InventoryFilterPopover`, `DispatchItemsTable` + `DispatchMobileCards`, `DispatchSelectionBar`, in-screen `DispatchDetailsSubview`, `InventoryMobileFab`, owner-only `StockIntakeTab` + `StockIntakeItemSearch`, `InventoryHistoryTab` (reversals), `InventoryItemDrawer` |
 | **Fonts (sans / display / mono)** | [`app/layout.tsx`](../app/layout.tsx) & [`tailwind.config.ts`](../tailwind.config.ts) | `next/font/google` loaders and `fontFamily` mapping |
 | **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | 5-viewport `StaffDirectory`, `StaffCalendarPopover`, centered Add/Edit Staff modals (`StaffMemberForm` / `StaffTab`), `StaffResetCodeCard`, and `PortalLoginAccessCard` |
-| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `DatePickerPopover`, `MobileCarousel`, `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
+| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) & [`hooks/useDismissable.ts`](../hooks/useDismissable.ts) | Barrel `index.ts`: `Badge`, `Card`, `EmptyState`, `PaginationBar`, `QuantityStepper`, `SearchFilterPopover`, `SegmentedTabs`, `SelectionDot`, `StatusBanner`, `SummarySection`, `Toast`; plus `DatePickerPopover`, `MobileCarousel`, `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
 | **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
 | **Public Appointment Booking Flow** | [`AppointmentBookingForm.tsx`](../components/public-booking/AppointmentBookingForm.tsx) | Practitioner picker, `TimeSlotPicker`, and `BookingConfirmationCard` |

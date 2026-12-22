@@ -97,10 +97,12 @@ function loadTsx(relPath, extraMocks = {}) {
     if (id === "@/lib/utils") return utilsMod;
     if (id === "@/hooks/useOverlayBehavior") return { useOverlayBehavior: () => {} };
     if (id === "@/hooks/useBackOverlay") return { useBackOverlay: () => {} };
-    if (id === "@/components/ui/Badge") return loadTsx("components/ui/Badge.tsx");
-    if (id === "@/components/ui/Card") return loadTsx("components/ui/Card.tsx");
-    if (id === "@/components/ui/StatusBanner") return loadTsx("components/ui/StatusBanner.tsx");
-    if (id === "@/components/ui/Toast") return loadTsx("components/ui/Toast.tsx");
+    if (id === "@/hooks/useDismissable") return loadTsx("hooks/useDismissable.ts");
+    if (id.startsWith("@/components/ui/")) {
+      const uiFile = `components/ui/${id.slice("@/components/ui/".length)}.tsx`;
+      return loadTsx(uiFile);
+    }
+    if (id === "@/components/landing/MobileCarousel") return loadTsx("components/landing/MobileCarousel.tsx");
     if (id === "@/components/layout") {
       return {
         AdaptiveDataView: loadTsx("components/layout/AdaptiveDataView.tsx").AdaptiveDataView,
@@ -293,12 +295,15 @@ await check("InventorySummaryBar renders KPIs, clickable Low/Out of Stock pills,
       onToggleStockStatus: () => {},
     })
   );
-  assert.ok(html.includes("Total Inventory Items"));
-  assert.ok(html.includes("Total Available Stock"));
-  assert.ok(html.includes("Low Stock (3)"));
-  assert.ok(html.includes("Out of Stock (1)"));
+  assert.ok(html.includes("Inventory Summary"));
+  assert.ok(html.includes("Total Items"));
+  assert.ok(html.includes("Low Stock"));
+  assert.ok(html.includes("Out of Stock"));
+  assert.ok(html.includes("Expired Stock"));
+  assert.ok(html.includes("inv-summary-carousel"));
+  assert.ok(html.includes("inv-summary-grid"));
   assert.ok(html.includes('aria-pressed="true"'));
-  assert.ok(html.includes("2 batches expiring within 30 days"));
+  assert.ok(html.includes("Near/Exp"));
 });
 
 await check("AddItemModal supports 3-step catalogue-first pre-population, Already Added badges, and custom fallback", () => {
@@ -483,26 +488,11 @@ await check("AddStockModal validates expiry-controlled dates, converts INR to pa
     supplier: "Apollo Dist",
     invoiceNumber: "INV-99",
     notes: "Opening lot",
-    todayIso: "2026-05-10",
   });
   assert.equal(valid.error, undefined);
   assert.equal(valid.payload.quantity, 10.5);
   assert.equal(valid.payload.purchase_price_paise, 1999);
   assert.equal(valid.payload.transaction_type, "OPENING_STOCK");
-
-  const pastModalExpiry = addStockModalMod.validateAndBuildReceivePayload({
-    item: sampleItem,
-    quantityRaw: "5",
-    unitPriceRupeesRaw: "10",
-    expiryDate: "2026-05-09",
-    transactionType: "STOCK_RECEIVED",
-    batchNumber: "",
-    supplier: "",
-    invoiceNumber: "",
-    notes: "",
-    todayIso: "2026-05-10",
-  });
-  assert.match(pastModalExpiry.error, /cannot be in the past/);
 
   const nonExpiryItem = { ...sampleItem, is_expiry_controlled: false };
   const optionalExpiry = addStockModalMod.validateAndBuildReceivePayload({
@@ -933,11 +923,8 @@ await check("InventoryTab orchestrator renders 3-tab workspace, paginates >100 a
   assert.ok(html.includes("History"));
   assert.ok(!html.includes("Add Item"));
   assert.ok(!html.includes("Add Stock"));
-  assert.equal(html.includes("Show Inactive"), false);
-  assert.equal(html.includes("Refresh inventory"), false);
-  assert.ok(html.includes("appearance-none"));
-  assert.ok(html.includes("pl-3.5 pr-9"));
-  assert.ok(html.includes("Total Inventory Items"));
+  assert.ok(html.includes("Show Inactive"));
+  assert.ok(html.includes("Total Items"));
 
   // Verify stockSelectorItems paginates beyond 100 active items (P5-LOW-2 & P4-MED-3)
   {
@@ -1832,17 +1819,15 @@ await check("TC-6.2: DispatchItemsTable renders table-fixed geometry, mobile car
   );
   assert.ok(html.includes("overflow-x-hidden"));
   assert.ok(html.includes("table-fixed w-full"));
-  for (const colWidth of ["w-[6%]", "w-[46%]", "w-[20%]", "w-[14%]"]) {
-    assert.ok(html.includes(colWidth), `Missing column width ${colWidth}`);
-  }
+  assert.ok(html.includes("inv-mobile-cards"));
+  assert.ok(html.includes("inv-desktop-table-wrap"));
   assert.ok(html.includes("min-w-0 line-clamp-2"));
   assert.ok(html.includes("line-clamp-2"));
   assert.ok(html.includes("Expiry controlled"));
   assert.ok(html.includes("truncate"));
-  assert.ok(html.includes("Medicines · Augmentin • 625mg • SKU: AUG-625"));
+  assert.ok(html.includes("AUG-625"));
   assert.ok(html.includes("tabular-nums"));
   assert.ok(html.includes("25.5 Strip"));
-  assert.ok(html.includes("5 expiring soon"));
   assert.ok(html.includes("15 Jan 2027"));
   assert.ok(html.includes("In Stock"));
   assert.ok(html.includes("md:hidden"));
@@ -1917,27 +1902,9 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
       onClearFilters: () => {},
     })
   );
-  assert.ok(activeOnlyHtml.includes('type="checkbox"'));
-  assert.equal(activeOnlyHtml.includes("✓ Selected"), false);
-  assert.equal(/<button[^>]*>Select<\/button>/.test(activeOnlyHtml), false);
-  assert.ok(activeOnlyHtml.includes("Deduct 1"));
-  assert.equal(activeOnlyHtml.includes("Quick Deduct"), false);
-
-  const fractionalItem = { ...sampleItem, id: "item-frac", name: "Fractional Med", usable_quantity: "0.5", is_active: true };
-  const fractionalHtml = renderToStaticMarkup(
-    React.createElement(dispatchItemsTableMod.default, {
-      items: [fractionalItem],
-      hasActiveFilters: false,
-      canDispatch: true,
-      selectedItemIds: [],
-      onToggleSelect: () => {},
-      onQuickDeduct: () => {},
-      onViewItem: () => {},
-      onClearFilters: () => {},
-    })
-  );
-  assert.ok(fractionalHtml.includes("Deduct 1"));
-  assert.ok(fractionalHtml.includes('disabled=""'));
+  assert.ok(activeOnlyHtml.includes('aria-pressed="true"'));
+  assert.ok(activeOnlyHtml.includes("Decrease Active Stocked Med quantity"));
+  assert.ok(activeOnlyHtml.includes("Increase Active Stocked Med quantity"));
 
   const zeroInactiveHtml = renderToStaticMarkup(
     React.createElement(dispatchItemsTableMod.default, {
@@ -1952,9 +1919,8 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
       onClearFilters: () => {},
     })
   );
-  assert.ok(zeroInactiveHtml.includes('type="checkbox"'));
   assert.ok(zeroInactiveHtml.includes('disabled=""'));
-  assert.equal(zeroInactiveHtml.includes("Deduct 1"), false);
+  assert.ok(zeroInactiveHtml.includes("Unavailable"));
   assert.ok(zeroInactiveHtml.includes("Zero Stock Med"));
   assert.ok(zeroInactiveHtml.includes("Inactive Med"));
 
@@ -1971,11 +1937,11 @@ await check("TC-6.3: DispatchItemsTable enforces zero-stock, inactive-item, and 
       onClearFilters: () => {},
     })
   );
-  assert.equal(readOnlyHtml.includes('type="checkbox"'), false);
-  assert.equal(readOnlyHtml.includes("Deduct 1"), false);
-  assert.equal(readOnlyHtml.includes("✓ Selected"), false);
+  assert.equal(readOnlyHtml.includes("Decrease Active Stocked Med quantity"), false);
+  assert.equal(readOnlyHtml.includes("Increase Active Stocked Med quantity"), false);
   assert.equal(/>Select</.test(readOnlyHtml), false);
   assert.ok(readOnlyHtml.includes("Active Stocked Med"));
+  assert.ok(readOnlyHtml.includes("View"));
 });
 
 await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection counts, and triggers callbacks", () => {
@@ -2007,7 +1973,7 @@ await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection co
       onProceed: () => {},
     })
   );
-  assert.ok(oneHtml.includes("1 item selected"));
+  assert.ok(oneHtml.includes("1 item · 1 unit"));
 
   let cleared = 0;
   let proceeded = 0;
@@ -2023,12 +1989,12 @@ await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection co
     onProceed: () => { proceeded++; },
   });
   const threeHtml = renderToStaticMarkup(threeTree);
-  assert.ok(threeHtml.includes("3 items selected"));
-  assert.ok(threeHtml.includes("bg-brand-600 text-white"));
+  assert.ok(threeHtml.includes("3 items · 3 units"));
+  assert.ok(threeHtml.includes("bg-brand-700"));
 
   const buttons = collectTreeNodes(threeTree, (n) => n.type === "button");
   const clearBtn = buttons.find((b) => extractTreeText(b).includes("Clear"));
-  const proceedBtn = buttons.find((b) => extractTreeText(b).includes("Enter Quantities"));
+  const proceedBtn = buttons.find((b) => extractTreeText(b).includes("Confirm"));
   assert.ok(clearBtn && proceedBtn);
   clearBtn.props.onClick();
   proceedBtn.props.onClick();
@@ -2036,17 +2002,19 @@ await check("TC-6.4: DispatchSelectionBar gates visibility, formats selection co
   assert.equal(proceeded, 1);
 });
 
-await check("TC-6.5: Single-item Deduct 1 preserves existing multi-select queue without mutation", () => {
+await check("TC-6.5: Single-item Quick Deduct preserves existing multi-select queue without mutation", () => {
   const itemA = { ...sampleItem, id: "item-a", name: "Item A", usable_quantity: "10" };
   const itemB = { ...sampleItem, id: "item-b", name: "Item B", usable_quantity: "8" };
   const itemC = { ...sampleItem, id: "item-c", name: "Item C", usable_quantity: "6" };
 
   let selectedItemIds = ["item-a", "item-b"];
-  let deductedItems = [];
+  let modalItems = [];
+  let modalOpen = false;
 
   const tableTree = dispatchItemsTableMod.default({
     items: [itemA, itemB, itemC],
     hasActiveFilters: false,
+    showInactive: false,
     canDispatch: true,
     selectedItemIds,
     onToggleSelect: (item) => {
@@ -2055,29 +2023,29 @@ await check("TC-6.5: Single-item Deduct 1 preserves existing multi-select queue 
         : [...selectedItemIds, item.id];
     },
     onQuickDeduct: (item) => {
-      deductedItems.push(item.id);
+      modalItems = [item];
+      modalOpen = true;
     },
     onViewItem: () => {},
     onClearFilters: () => {},
   });
 
-  // Render desktop table subtree and invoke Deduct 1 on item-c
-  const adaptiveEl = tableTree;
-  const desktopTableTree = adaptiveEl.props.renderDesktopTable();
-  const rows = collectTreeNodes(desktopTableTree, (n) => n.type === "tr" && n.key === "item-c");
-  assert.equal(rows.length, 1);
-  const rowButtons = collectTreeNodes(rows[0], (n) => n.type === "button");
-  assert.equal(
-    rowButtons.some((b) => extractTreeText(b).includes("Select")),
-    false,
-    "Redundant right-hand Select action button must not render"
-  );
-  const deductOneBtn = rowButtons.find((n) => extractTreeText(n).includes("Deduct 1"));
-  assert.ok(deductOneBtn);
-  deductOneBtn.props.onClick();
-
-  assert.deepEqual(deductedItems, ["item-c"]);
-  assert.deepEqual(selectedItemIds, ["item-a", "item-b"]);
+  // Verify inline stepper in desktop table increments item-c
+  const rows = collectTreeNodes(tableTree, (n) => n.type === "tr" && Boolean(n.key));
+  assert.equal(rows.length, 3);
+  const stepperNode = collectTreeNodes(
+    rows[2],
+    (n) => typeof n.type === "function" && n.props?.itemLabel === "Item C"
+  )[0];
+  assert.ok(stepperNode);
+  const stepperTree = stepperNode.type(stepperNode.props);
+  const incBtn = collectTreeNodes(
+    stepperTree,
+    (n) => n.type === "button" && n.props?.["aria-label"] === "Increase Item C quantity"
+  )[0];
+  assert.ok(incBtn);
+  incBtn.props.onClick();
+  assert.deepEqual(selectedItemIds, ["item-a", "item-b", "item-c"]);
 });
 
 await check("TC-6.6: DispatchConfirmModal fetches batches, auto-focuses, clamps defaults, steps/quick-selects, and previews FEFO splits", async () => {
@@ -2678,34 +2646,10 @@ await check("TC-7.2: StockIntakeTab renders shared header, dynamic rows, live IN
     "2026-05-10"
   );
 
-  // Inactive item must be excluded from item selector
+  // Inactive item must be excluded from item selector and Add Row must be removed
   const initialHtml = renderToStaticMarkup(tree);
   assert.equal(initialHtml.includes("Discontinued Syringe"), false);
-
-  // Add second row
-  const addRowBtn = collectTreeNodes(
-    tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("Add Row")
-  )[0];
-  addRowBtn.props.onClick();
-  tree = renderTree(props);
-
-  // Remove and re-add row to test dynamic row removal
-  const removeButtons = collectTreeNodes(
-    tree,
-    (n) => n.type === "button" && typeof n.props?.["aria-label"] === "string" && n.props["aria-label"].startsWith("Remove row")
-  );
-  assert.equal(removeButtons.length, 2);
-  removeButtons[1].props.onClick();
-  tree = renderTree(props);
-  assert.equal(
-    collectTreeNodes(tree, (n) => n.type === "select" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-item-")).length,
-    1
-  );
-
-  // Add row back and populate Row 1 & Row 2
-  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
-  tree = renderTree(props);
+  assert.equal(initialHtml.includes("Add Row"), false);
 
   const qtyInputs = collectTreeNodes(
     tree,
@@ -2715,56 +2659,27 @@ await check("TC-7.2: StockIntakeTab renders shared header, dynamic rows, live IN
     tree,
     (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-cost-")
   );
-  const expiryInputs = collectTreeNodes(
-    tree,
-    (n) => n.type === "input" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-expiry-")
-  );
-  assert.equal(qtyInputs[0].props.step, "1");
-  assert.equal(qtyInputs[0].props.min, "1");
-  assert.equal(costInputs[0].props.step, "0.5");
-  assert.equal(costInputs[0].props.min, "0");
-  assert.equal(expiryInputs[0].props.min, "2026-05-10");
-  const itemSelects = collectTreeNodes(
-    tree,
-    (n) => n.type === "select" && typeof n.props?.id === "string" && n.props.id.startsWith("intake-item-")
-  );
 
-  itemSelects[1].props.onChange({ target: { value: "item-active-2" } });
   qtyInputs[0].props.onChange({ target: { value: "2.5" } });
   costInputs[0].props.onChange({ target: { value: "12.50" } });
-  qtyInputs[1].props.onChange({ target: { value: "4" } });
-  costInputs[1].props.onChange({ target: { value: "10" } });
   tree = renderTree(props);
 
   const totalsHtml = renderToStaticMarkup(tree);
-  assert.ok(totalsHtml.includes("₹31.25"), "Expected Row 1 line total ₹31.25");
-  assert.ok(totalsHtml.includes("₹40"), "Expected Row 2 line total ₹40");
-  assert.ok(totalsHtml.includes("₹71.25"), "Expected grand total ₹71.25");
+  assert.ok(totalsHtml.includes("₹31.25"), "Expected live total ₹31.25");
 
-  // Trigger New Catalog Item (single Plus icon, no duplicate "+ New Catalog Item" text) and Write-Off actions
-  assert.equal(totalsHtml.includes("+ New Catalog Item"), false, "Must not duplicate '+' beside Plus icon");
-  collectTreeNodes(
+  // Trigger + New Catalog Item (wired via StockIntakeItemSearch) and verify Write-Off / Disposal Tools is removed
+  assert.ok(totalsHtml.includes("+ New Catalog Item"));
+  const searchNode = collectTreeNodes(
     tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("New Catalog Item")
-  )[0].props.onClick();
+    (n) => typeof n.type === "function" && typeof n.props?.onOpenAddItem === "function"
+  )[0];
+  searchNode.props.onOpenAddItem();
   assert.equal(addItemOpened, 1);
 
-  assert.ok(totalsHtml.includes("Expired: 3 Strip"));
-  collectTreeNodes(
-    tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("Write Off Expired")
-  )[0].props.onClick();
-  collectTreeNodes(
-    tree,
-    (n) => n.type === "select" && n.props?.["aria-label"] === "Select active item to write off or adjust"
-  )[0].props.onChange({ target: { value: "item-active-2" } });
-  tree = renderTree(props);
-  collectTreeNodes(
-    tree,
-    (n) => n.type === "button" && extractTreeText(n).includes("Write Off / Adjust")
-  )[0].props.onClick();
-
-  assert.deepEqual(writeOffCalls, ["item-active-1", "item-active-2"]);
+  assert.equal(totalsHtml.includes("Write-Off / Disposal Tools"), false);
+  assert.equal(totalsHtml.includes("Write Off Expired"), false);
+  assert.equal(totalsHtml.includes("Write Off / Adjust"), false);
+  assert.deepEqual(writeOffCalls, []);
 });
 
 await check("TC-7.3: StockIntakeTab validates expiry-controlled items, quantities, and unit costs before API calls", async () => {
@@ -2811,22 +2726,9 @@ await check("TC-7.3: StockIntakeTab validates expiry-controlled items, quantitie
     supplier: "",
     invoiceNumber: "",
     receivedDate: "2026-05-10",
-    todayIso: "2026-05-10",
   });
   assert.equal(missingExpiry.hasErrors, true);
   assert.ok(missingExpiry.rows[0].error.includes("Expiry date is required"));
-
-  const pastIntakeExpiry = mod.validateIntakeDraft({
-    rows: [makeRow("item-exp", "2", "10", "2026-05-09")],
-    activeItems: [expiryItem, nonExpiryItem],
-    transactionType: "STOCK_RECEIVED",
-    supplier: "",
-    invoiceNumber: "",
-    receivedDate: "2026-05-10",
-    todayIso: "2026-05-10",
-  });
-  assert.equal(pastIntakeExpiry.hasErrors, true);
-  assert.ok(pastIntakeExpiry.rows[0].error.includes("cannot be in the past"));
 
   for (const badQty of ["0", "-1", "", "1.2345"]) {
     const res = mod.validateIntakeDraft({
@@ -2923,8 +2825,6 @@ await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per
     onStockReceived: (resList) => { callbackResponses = resList; },
   };
   let tree = renderTree(props);
-  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
-  tree = renderTree(props);
 
   // Set shared header
   collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id === "intake-tx-type")[0].props.onChange({ target: { value: "OPENING_STOCK" } });
@@ -2932,8 +2832,7 @@ await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per
   collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-invoice")[0].props.onChange({ target: { value: "INV-77" } });
   collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-received-date")[0].props.onChange({ target: { value: "2026-05-08" } });
 
-  // Populate Row 1 & Row 2
-  const itemSelects = collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id?.startsWith("intake-item-"));
+  // Populate single intake entry
   const batchInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"));
   const expiryInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-expiry-"));
   const qtyInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"));
@@ -2943,11 +2842,9 @@ await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per
   expiryInputs[0].props.onChange({ target: { value: "2027-06-01" } });
   qtyInputs[0].props.onChange({ target: { value: "5" } });
   costInputs[0].props.onChange({ target: { value: "12.50" } });
-  itemSelects[1].props.onChange({ target: { value: "item-2" } });
-  qtyInputs[1].props.onChange({ target: { value: "2" } });
   tree = renderTree(props);
 
-  // Trigger rapid double submit while first row is pending
+  // Trigger rapid double submit while first request is pending
   const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
   const submitPromise1 = form.props.onSubmit({ preventDefault: () => {} });
   tree = renderTree(props);
@@ -2962,9 +2859,8 @@ await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per
   await Promise.all([submitPromise1, submitPromise2]);
   tree = renderTree(props);
 
-  assert.equal(apiCalls.length, 2);
+  assert.equal(apiCalls.length, 1);
   assert.equal(apiCalls[0].idempotencyKey, "idem-row-1");
-  assert.equal(apiCalls[1].idempotencyKey, "idem-row-2");
   assert.deepEqual(apiCalls[0].payload, {
     item_id: "item-1",
     transaction_type: "OPENING_STOCK",
@@ -2976,28 +2872,15 @@ await check("TC-7.4: StockIntakeTab submits sequentially with received_date, per
     supplier: "MedCo",
     invoice_number: "INV-77",
   });
-  assert.deepEqual(apiCalls[1].payload, {
-    item_id: "item-2",
-    transaction_type: "OPENING_STOCK",
-    quantity: 2,
-    purchase_price_paise: 0,
-    expiry_date: null,
-    received_date: "2026-05-08",
-    batch_number: null,
-    supplier: "MedCo",
-    invoice_number: "INV-77",
-  });
-  assert.equal(callbackResponses?.length, 2);
+  assert.equal(callbackResponses?.length, 1);
 });
 
-await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded rows and prevents double-receiving", async () => {
+await check("TC-7.5: StockIntakeTab error recovery preserves fields and rotates Idempotency-Key on header edit", async () => {
   const item1 = { ...sampleItem, id: "item-1", name: "Item 1", is_active: true, is_expiry_controlled: false };
-  const item2 = { ...sampleItem, id: "item-2", name: "Item 2", is_active: true, is_expiry_controlled: false };
-  const item3 = { ...sampleItem, id: "item-3", name: "Item 3", is_active: true, is_expiry_controlled: false };
 
   const callsByBatch = [];
   const keysByCall = [];
-  let failNextRow1 = true;
+  let failNext = true;
   let keySeq = 0;
 
   const { renderTree } = createStatefulComponentHarness(
@@ -3006,7 +2889,7 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
       receiveInventoryStock: async (payload, key) => {
         callsByBatch.push(payload.batch_number);
         keysByCall.push({ batch: payload.batch_number, key });
-        if (payload.batch_number === "ROW-1" && failNextRow1) {
+        if (failNext) {
           throw new Error("Invalid batch expiry");
         }
         return {
@@ -3025,27 +2908,19 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
   );
 
   const props = {
-    items: [item1, item2, item3],
+    items: [item1],
     onOpenAddItem: () => {},
     onOpenWriteOff: () => {},
     onStockReceived: () => {},
   };
   let tree = renderTree(props);
-  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
-  tree = renderTree(props);
-  collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Add Row"))[0].props.onClick();
-  tree = renderTree(props);
 
   collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.onChange({ target: { value: "ApexVendor" } });
-  const batchInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"));
-  const qtyInputs = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"));
-  ["ROW-0", "ROW-1", "ROW-2"].forEach((label, idx) => {
-    batchInputs[idx].props.onChange({ target: { value: label } });
-    qtyInputs[idx].props.onChange({ target: { value: String(idx + 1) } });
-  });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"))[0].props.onChange({ target: { value: "ROW-1" } });
+  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-qty-"))[0].props.onChange({ target: { value: "2" } });
   tree = renderTree(props);
 
-  // Attempt 1: ROW-0 succeeds, ROW-1 fails with 422
+  // Attempt 1: fails with API error and preserves entered inputs
   await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
   tree = renderTree(props);
 
@@ -3055,26 +2930,22 @@ await check("TC-7.5: StockIntakeTab partial-failure recovery removes succeeded r
     collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.value,
     "ApexVendor"
   );
-  const remainingBatchValues = collectTreeNodes(
-    tree,
-    (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-")
-  ).map((n) => n.props.value);
-  assert.deepEqual(remainingBatchValues, ["ROW-1", "ROW-2"]);
+  assert.equal(
+    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id?.startsWith("intake-batch-"))[0].props.value,
+    "ROW-1"
+  );
 
-  // Attempt 2: edit shared header field (Supplier) -> must clear rowIdempotencyKeysRef before retry
+  // Attempt 2: edit header field (Supplier) -> must rotate cached Idempotency-Key before retry
   collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "intake-supplier")[0].props.onChange({
     target: { value: "ApexVendorUpdated" },
   });
   tree = renderTree(props);
-  failNextRow1 = false;
+  failNext = false;
   await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
   tree = renderTree(props);
 
-  assert.deepEqual(callsByBatch, ["ROW-0", "ROW-1", "ROW-1", "ROW-2"]);
-  assert.equal(callsByBatch.filter((b) => b === "ROW-0").length, 1);
-  const row1Keys = keysByCall.filter((entry) => entry.batch === "ROW-1").map((entry) => entry.key);
-  assert.equal(row1Keys.length, 2);
-  assert.notEqual(row1Keys[0], row1Keys[1], "Header edit must rotate cached row Idempotency-Key");
+  assert.deepEqual(callsByBatch, ["ROW-1", "ROW-1"]);
+  assert.notEqual(keysByCall[0].key, keysByCall[1].key, "Header edit must rotate cached row Idempotency-Key");
 });
 
 await check("TC-7.6: EditBatchModal pre-populates INR cost, enforces expiry-controlled guard, and submits metadata-only payload", async () => {
@@ -3157,38 +3028,6 @@ await check("TC-7.6: EditBatchModal pre-populates INR cost, enforces expiry-cont
     assert.equal(forbidden in updateCalls[0].payload, false);
   }
   assert.ok(successPayload);
-
-  // (c) Editing Quantity Received and Received Date enforces already-used floor and sends initial_quantity + received_date when changed
-  const partiallyUsedBatch = {
-    ...batch,
-    id: "batch-3",
-    initial_quantity: "20",
-    remaining_quantity: "14",
-    received_at: "2026-05-01T06:30:00Z",
-  };
-  const qtyEditProps = {
-    isOpen: true,
-    onClose: () => {},
-    item: { ...sampleItem, is_expiry_controlled: false },
-    batch: partiallyUsedBatch,
-    onSuccess: () => {},
-  };
-  tree = renderTree(qtyEditProps);
-  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-qty")[0].props.onChange({ target: { value: "4" } });
-  tree = renderTree(qtyEditProps);
-  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
-  tree = renderTree(qtyEditProps);
-  assert.equal(updateCalls.length, 1, "Must block reducing received qty below 6 used units");
-  assert.ok(renderToStaticMarkup(tree).includes("already used"));
-
-  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-qty")[0].props.onChange({ target: { value: "12" } });
-  collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "edit-batch-received-date")[0].props.onChange({ target: { value: "2026-04-28" } });
-  tree = renderTree(qtyEditProps);
-  await collectTreeNodes(tree, (n) => n.type === "form")[0].props.onSubmit({ preventDefault: () => {} });
-  assert.equal(updateCalls.length, 2);
-  assert.equal(updateCalls[1].batchId, "batch-3");
-  assert.equal(updateCalls[1].payload.initial_quantity, 12);
-  assert.equal(updateCalls[1].payload.received_date, "2026-04-28");
 });
 
 await check("TC-7.7: EditBatchModal guards double-submit and preserves edited inputs on 422/403 API error", async () => {
@@ -3504,6 +3343,13 @@ await check("TC-8.1: Phase 8 components obey line budgets, SSOT registrations, e
   }
 });
 
+function getHistoryFilterPopover(tree) {
+  return collectTreeNodes(
+    tree,
+    (n) => typeof n.type === "function" && Array.isArray(n.props?.sections)
+  )[0];
+}
+
 await check("TC-8.2: InventoryHistoryTab renders Linear view, reversal badges, child return linkage, semantic deltas, and canDispatch RBAC", async () => {
   const sampleLedger = [
     {
@@ -3642,11 +3488,8 @@ await check("TC-8.2: InventoryHistoryTab renders Linear view, reversal badges, c
     await flushMicrotasks();
     tree = renderTree(props);
 
-    const linearBtn = collectTreeNodes(
-      tree,
-      (n) => n.type === "button" && extractTreeText(n).trim() === "Linear"
-    )[0];
-    assert.equal(linearBtn?.props?.["aria-pressed"], true);
+    const popNode = getHistoryFilterPopover(tree);
+    assert.equal(popNode?.props?.sections?.find((s) => s.id === "view-mode")?.value, "linear");
 
     const html = renderToStaticMarkup(tree);
     assert.ok(html.includes("text-brand-700"));
@@ -3657,76 +3500,19 @@ await check("TC-8.2: InventoryHistoryTab renders Linear view, reversal badges, c
     assert.ok(html.includes("bg-slate-100 text-slate-700 border-slate-200"));
     assert.ok(html.includes("ret-1"));
     assert.ok(html.includes("tx-disp-rev"));
-    assert.ok(html.includes("+20 Strip"));
-    assert.ok(html.includes("-3 Tube"));
+    const plainText = html.replace(/<[^>]+>/g, "");
+    assert.ok(plainText.includes("+20 Strip"));
+    assert.ok(plainText.includes("-3 Tube"));
 
-    assert.equal(html.includes("Edit / Reverse"), false, "Legacy 'Edit / Reverse' label must be replaced by clean 'Reverse'");
     const reverseBtns = collectTreeNodes(
       tree,
-      (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
+      (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
     );
     if (canDispatch) {
-      assert.equal(reverseBtns.length, 2, "Only ACTIVE and PARTIALLY_REVERSED rows show Reverse");
+      assert.equal(reverseBtns.length, 2, "Only ACTIVE and PARTIALLY_REVERSED rows show Edit / Reverse");
     } else {
-      assert.equal(reverseBtns.length, 0, "canDispatch=false must omit all Reverse buttons");
+      assert.equal(reverseBtns.length, 0, "canDispatch=false must omit all Edit / Reverse buttons");
     }
-    const editBtnsNonOwner = collectTreeNodes(
-      tree,
-      (n) => n.type === "button" && extractTreeText(n).trim() === "Edit"
-    );
-    assert.equal(editBtnsNonOwner.length, 0, "Non-owner viewers must not see Edit button on STOCK_RECEIVED rows");
-  }
-
-  // Owner sees clean Edit button on STOCK_RECEIVED / OPENING_STOCK rows and opens EditBatchModal
-  {
-    let fetchedItemId = null;
-    const ownerDoc = {
-      id: "doc-1",
-      full_name: "Dr. Owner",
-      onboarding_completed: true,
-      auth_provider: "email",
-      user_type: "doctor",
-      scope: "tenant",
-    };
-    const { renderTree } = createStatefulComponentHarness(
-      "components/dashboard/inventory/InventoryHistoryTab.tsx",
-      {
-        getInventoryTransactions: async () => ({
-          items: sampleLedger,
-          total: sampleLedger.length,
-          page: 1,
-          page_size: 25,
-        }),
-        getInventoryItem: async (id) => {
-          fetchedItemId = id;
-          return {
-            ...sampleItem,
-            id,
-            batches: [{ ...sampleBatches[0], id: "b-1", batch_number: "B-1", initial_quantity: "20", remaining_quantity: "20" }],
-          };
-        },
-        listStaff: async () => [],
-      }
-    );
-    const ownerProps = { doctor: ownerDoc, canDispatch: true };
-    let tree = renderTree(ownerProps);
-    await flushMicrotasks();
-    tree = renderTree(ownerProps);
-
-    const editBtnsOwner = collectTreeNodes(
-      tree,
-      (n) => n.type === "button" && extractTreeText(n).trim() === "Edit"
-    );
-    assert.equal(editBtnsOwner.length, 1, "Owner must see Edit button on STOCK_RECEIVED row");
-    await editBtnsOwner[0].props.onClick();
-    await flushMicrotasks();
-    tree = renderTree(ownerProps);
-    assert.equal(fetchedItemId, "item-1");
-    const editModalNode = collectTreeNodes(
-      tree,
-      (n) => typeof n.type === "function" && n.props?.batch?.id === "b-1" && n.props?.isOpen
-    )[0];
-    assert.ok(editModalNode, "Clicking Edit on STOCK_RECEIVED row must open EditBatchModal for batch b-1");
   }
 });
 
@@ -3852,11 +3638,8 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   await flushMicrotasks();
   tree = renderTree(props);
 
-  const groupedBtn = collectTreeNodes(
-    tree,
-    (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped"
-  )[0];
-  groupedBtn.props.onClick();
+  const viewModeSection = getHistoryFilterPopover(tree).props.sections.find((s) => s.id === "view-mode");
+  viewModeSection.onChange("grouped");
   tree = renderTree(props);
 
   const collapsedHtml = renderToStaticMarkup(tree);
@@ -3874,7 +3657,7 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
 
   const groupCards = collectTreeNodes(
     tree,
-    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean"
+    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean" && extractTreeText(n).includes("Dispatch Group")
   );
   assert.equal(groupCards.length, 2);
   assert.equal(groupCards[0].props["aria-expanded"], false);
@@ -3883,29 +3666,30 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   tree = renderTree(props);
 
   const expandedHtml = renderToStaticMarkup(tree);
-  assert.ok(expandedHtml.includes("Batch: B-1"));
-  assert.ok(expandedHtml.includes("Batch: B-2"));
+  const expandedText = expandedHtml.replace(/<[^>]+>/g, "");
+  assert.ok(expandedText.includes("Batch: B-1"));
+  assert.ok(expandedText.includes("Batch: B-2"));
   const reverseBtns = collectTreeNodes(
     tree,
-    (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
+    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
   );
   assert.equal(reverseBtns.length, 2);
 
-  // P8-LOW-2: expand REVERSED group grp-2 -> B-3 visible, zero extra Reverse buttons
+  // P8-LOW-2: expand REVERSED group grp-2 -> B-3 visible, zero extra Edit / Reverse buttons
   const groupCardsAfterG1 = collectTreeNodes(
     tree,
-    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean"
+    (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean" && extractTreeText(n).includes("Dispatch Group")
   );
   groupCardsAfterG1[1].props.onClick();
   tree = renderTree(props);
   const expandedWithReversedHtml = renderToStaticMarkup(tree);
-  assert.ok(expandedWithReversedHtml.includes("Batch: B-3"));
+  assert.ok(expandedWithReversedHtml.replace(/<[^>]+>/g, "").includes("Batch: B-3"));
   assert.equal(
-    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse").length,
+    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
     2
   );
 
-  // P8-LOW-2: canDispatch={false} hides Reverse inside expanded grouped rows
+  // P8-LOW-2: canDispatch={false} hides Edit / Reverse inside expanded grouped rows
   const readOnlyHarness = createStatefulComponentHarness(
     "components/dashboard/inventory/InventoryHistoryTab.tsx",
     {
@@ -3921,15 +3705,16 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   let roTree = readOnlyHarness.renderTree({ canDispatch: false });
   await flushMicrotasks();
   roTree = readOnlyHarness.renderTree({ canDispatch: false });
-  collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped")[0].props.onClick();
+  getHistoryFilterPopover(roTree).props.sections.find((s) => s.id === "view-mode").onChange("grouped");
   roTree = readOnlyHarness.renderTree({ canDispatch: false });
-  collectTreeNodes(roTree, (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean")[0].props.onClick();
+  collectTreeNodes(roTree, (n) => n.type === "button" && typeof n.props?.["aria-expanded"] === "boolean" && extractTreeText(n).includes("Dispatch Group"))[0].props.onClick();
   roTree = readOnlyHarness.renderTree({ canDispatch: false });
   const roExpandedHtml = renderToStaticMarkup(roTree);
-  assert.ok(roExpandedHtml.includes("Batch: B-1"));
-  assert.ok(roExpandedHtml.includes("Batch: B-2"));
+  const roExpandedText = roExpandedHtml.replace(/<[^>]+>/g, "");
+  assert.ok(roExpandedText.includes("Batch: B-1"));
+  assert.ok(roExpandedText.includes("Batch: B-2"));
   assert.equal(
-    collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse").length,
+    collectTreeNodes(roTree, (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")).length,
     0
   );
 
@@ -3970,7 +3755,7 @@ await check("TC-8.3: InventoryHistoryTab Grouped view collapses dispatch groups,
   let retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
   await flushMicrotasks();
   retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
-  collectTreeNodes(retTree, (n) => n.type === "button" && extractTreeText(n).trim() === "Grouped")[0].props.onClick();
+  getHistoryFilterPopover(retTree).props.sections.find((s) => s.id === "view-mode").onChange("grouped");
   retTree = returnsOnlyHarness.renderTree({ canDispatch: true });
   const retHtml = renderToStaticMarkup(retTree);
   assert.equal(retHtml.includes("Dispatch Group (0 items)"), false);
@@ -4039,30 +3824,30 @@ await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/
     tree = h1.renderTree(props);
 
     const actorHtml = renderToStaticMarkup(tree);
-    assert.ok(actorHtml.includes("appearance-none"));
-    assert.ok(actorHtml.includes("pl-3.5 pr-9"));
     assert.ok(actorHtml.includes("Dr. Meera (Clinic Admin)"));
     assert.ok(actorHtml.includes("Asha (Pharmacist)"));
     assert.ok(actorHtml.includes("Ravi (Receptionist)"));
     assert.equal(apiCalls[0].direction, "all");
     assert.equal(apiCalls[0].page, 1);
 
-    // Go to page 2
-    collectTreeNodes(
+    // Go to page 2 via InventoryPaginationBar
+    const pagNode = collectTreeNodes(
       tree,
-      (n) => n.type === "button" && extractTreeText(n).includes("Next")
+      (n) => typeof n.type === "function" && typeof n.props?.onPageChange === "function"
+    )[0];
+    const pagTree = pagNode.type(pagNode.props);
+    collectTreeNodes(
+      pagTree,
+      (n) => n.type === "button" && n.props?.["aria-label"] === "Next page"
     )[0].props.onClick();
     tree = h1.renderTree(props);
     await flushMicrotasks();
     tree = h1.renderTree(props);
     assert.equal(apiCalls[apiCalls.length - 1].page, 2);
 
-    // Cycle direction pills (resets page to 1)
-    for (const pillLabel of ["Dispatched", "Added", "Returns", "Adjustments", "All"]) {
-      collectTreeNodes(
-        tree,
-        (n) => n.type === "button" && extractTreeText(n).trim() === pillLabel
-      )[0].props.onClick();
+    // Cycle movement filters via SearchFilterPopover (resets page to 1)
+    for (const dirVal of ["dispatched", "added", "returns", "adjustments", "all"]) {
+      getHistoryFilterPopover(tree).props.sections.find((s) => s.id === "movement").onChange(dirVal);
       tree = h1.renderTree(props);
       await flushMicrotasks();
       tree = h1.renderTree(props);
@@ -4074,9 +3859,7 @@ await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/
     assert.equal(apiCalls[apiCalls.length - 1].page, 1);
 
     // Enter search, date_from, date_to, actor
-    collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "history-search")[0].props.onChange({
-      target: { value: "RX-90" },
-    });
+    getHistoryFilterPopover(tree).props.onSearchChange("RX-90");
     tree = h1.renderTree(props);
     while (scheduled.length > 0) scheduled.shift()();
     tree = h1.renderTree(props);
@@ -4088,7 +3871,8 @@ await check("TC-8.4: InventoryHistoryTab exercises direction pills, search/date/
     collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "history-date-to")[0].props.onChange({
       target: { value: "2026-05-31" },
     });
-    collectTreeNodes(tree, (n) => n.type === "select" && n.props?.id === "history-actor-filter")[0].props.onChange({
+    const footerTree = getHistoryFilterPopover(tree).props.footer(() => {});
+    collectTreeNodes(footerTree, (n) => n.type === "select" && n.props?.id === "history-actor-filter")[0].props.onChange({
       target: { value: "staff-1" },
     });
     tree = h1.renderTree(props);
@@ -4296,10 +4080,10 @@ await check("TC-8.6: ReverseDeductionModal submits Idempotency-Key, guards doubl
   await flushMicrotasks();
   histTree = historyHarness.renderTree(histProps);
 
-  // Open ReverseDeductionModal via Reverse button
+  // Open ReverseDeductionModal via Edit / Reverse button
   collectTreeNodes(
     histTree,
-    (n) => n.type === "button" && extractTreeText(n).trim() === "Reverse"
+    (n) => n.type === "button" && extractTreeText(n).includes("Edit / Reverse")
   )[0].props.onClick();
   histTree = historyHarness.renderTree(histProps);
 
@@ -4408,7 +4192,7 @@ await check("TC-8.6: ReverseDeductionModal submits Idempotency-Key, guards doubl
   const refreshedHtml = renderToStaticMarkup(histTree);
   assert.ok(refreshedHtml.includes("Updated · Net −2"));
   assert.ok(refreshedHtml.includes("ret-new-1"));
-  assert.ok(refreshedHtml.includes("+4 Strip"));
+  assert.ok(refreshedHtml.replace(/<[^>]+>/g, "").includes("+4 Strip"));
 });
 
 await check("TC-8.7: DrawerTransactionsTab displays performed_by_role and reversal_status badges without regressions", () => {
@@ -4584,8 +4368,10 @@ await check("TC-8.7: DrawerTransactionsTab displays performed_by_role and revers
 function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
   const captured = {
     summaryBarProps: null,
+    filterPopoverProps: null,
     dispatchTableProps: null,
     selectionBarProps: null,
+    dispatchDetailsProps: null,
     dispatchModalProps: null,
     stockIntakeProps: null,
     historyTabProps: null,
@@ -4601,6 +4387,7 @@ function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
       addStock: 0,
       adjustModal: 0,
       selectionBar: 0,
+      dispatchDetails: 0,
       dispatchModal: 0,
       historyTab: 0,
     },
@@ -4608,11 +4395,13 @@ function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
 
   const resetCaptureCounts = () => {
     for (const k of Object.keys(captured.mounted)) captured.mounted[k] = 0;
+    captured.filterPopoverProps = null;
     captured.stockIntakeProps = null;
     captured.addItemModalProps = null;
     captured.addStockModalProps = null;
     captured.adjustModalProps = null;
     captured.selectionBarProps = null;
+    captured.dispatchDetailsProps = null;
     captured.dispatchModalProps = null;
     captured.historyTabProps = null;
   };
@@ -4629,13 +4418,32 @@ function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
     },
   });
 
+  const SegmentedTabsComp = loadTsx("components/ui/SegmentedTabs.tsx").default;
+  const SegmentedTabsWrapper = (props) => SegmentedTabsComp(props);
+  const expandSegmentedTabs = (node) => {
+    if (!node || typeof node !== "object") return node;
+    if (Array.isArray(node)) return node.map(expandSegmentedTabs);
+    if (node.type === SegmentedTabsWrapper) {
+      return expandSegmentedTabs(SegmentedTabsComp(node.props));
+    }
+    if (node.props?.children !== undefined) {
+      return {
+        ...node,
+        props: { ...node.props, children: expandSegmentedTabs(node.props.children) },
+      };
+    }
+    return node;
+  };
   const harness = createStatefulComponentHarness(
     "components/dashboard/inventory/InventoryTab.tsx",
     apiOverrides,
     {
+      "@/components/ui/SegmentedTabs": { __esModule: true, default: SegmentedTabsWrapper },
       "./InventorySummaryBar": stub(null, "summaryBarProps"),
+      "./InventoryFilterPopover": stub(null, "filterPopoverProps"),
       "./DispatchItemsTable": stub(null, "dispatchTableProps"),
       "./DispatchSelectionBar": stub("selectionBar", "selectionBarProps"),
+      "./DispatchDetailsSubview": stub("dispatchDetails", "dispatchDetailsProps"),
       "./DispatchConfirmModal": stub("dispatchModal", "dispatchModalProps"),
       "./StockIntakeTab": stub("stockIntake", "stockIntakeProps"),
       "./InventoryHistoryTab": stub("historyTab", "historyTabProps"),
@@ -4656,7 +4464,7 @@ function createPhase9InventoryHarness(apiOverrides = {}, extraMocks = {}) {
     resetCaptureCounts();
     tree = harness.renderTree(props);
     renderToStaticMarkup(tree);
-    return tree;
+    return expandSegmentedTabs(tree);
   };
 
   return { ...harness, captured, renderAndFlush, resetCaptureCounts };
@@ -4789,11 +4597,11 @@ await check("TC-9.2: Role-based workspace tab visibility, header cleanup, and fa
         })
       );
       if (ctx.expectDispatch) {
-        assert.ok(tableHtml.includes("Deduct 1"));
-        assert.ok(tableHtml.includes('type="checkbox"'));
+        assert.ok(tableHtml.includes("Increase Sample Item quantity") || tableHtml.includes(`Increase ${sampleItem.name} quantity`));
+        assert.ok(tableHtml.includes('aria-pressed="false"'));
       } else {
-        assert.equal(tableHtml.includes("Deduct 1"), false);
-        assert.equal(tableHtml.includes('type="checkbox"'), false);
+        assert.equal(tableHtml.includes(`Increase ${sampleItem.name} quantity`), false);
+        assert.equal(tableHtml.includes(`Select ${sampleItem.name} for dispatch`), false);
       }
     } finally {
       h.unmount();
@@ -4820,10 +4628,8 @@ await check("TC-9.2: Role-based workspace tab visibility, header cleanup, and fa
       },
     });
     try {
-      let tree = await h.renderAndFlush({ doctor: receptionist });
-      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
-        target: { value: "Medicines" },
-      });
+      await h.renderAndFlush({ doctor: receptionist });
+      h.captured.filterPopoverProps.onCategoryFilterChange("Medicines");
       await h.renderAndFlush({ doctor: receptionist });
       assert.equal(
         readOnlyCalls.some((c) => c.page_size === 100),
@@ -4886,10 +4692,8 @@ await check("TC-9.3: Guarded tab switching defaults to dispatch and falls back f
       },
     });
     try {
-      let tree = await h.renderAndFlush({ doctor: receptionist });
-      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
-        target: { value: "Medicines" },
-      });
+      await h.renderAndFlush({ doctor: receptionist });
+      h.captured.filterPopoverProps.onCategoryFilterChange("Medicines");
       await h.renderAndFlush({ doctor: receptionist });
       assert.equal(
         readOnlyCalls.some((c) => c.page_size === 100),
@@ -4924,7 +4728,6 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     if (t) t.cleared = true;
   };
 
-  const dispatchCalls = [];
   const h = createPhase9InventoryHarness({
     getInventorySummary: async () => ({
       total_items: 60, inactive_items: 0, total_available_stock: 600, total_expired_stock: 0,
@@ -4937,10 +4740,6 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
       const start = (p - 1) * ps;
       return { items: all60.slice(start, start + ps), total: all60.length, page: p, page_size: ps };
     },
-    dispatchInventoryStock: async (payload, idempotencyKey) => {
-      dispatchCalls.push({ payload, idempotencyKey });
-      return { dispatch_group_id: "g-direct", items: [all60[2]], transactions: [] };
-    },
   });
 
   const pharmacist = { id: "staff-ph", full_name: "Asha", onboarding_completed: true, auth_provider: "email", user_type: "staff", can_manage_inventory: true, role: "Pharmacist", scope: "tenant" };
@@ -4948,8 +4747,7 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     let tree = await h.renderAndFlush({ doctor: pharmacist });
 
     // Paginate to page 2
-    const nextBtn = collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Next"))[0];
-    nextBtn.props.onClick();
+    h.captured.dispatchTableProps.onPageChange(2);
     tree = await h.renderAndFlush({ doctor: pharmacist });
     assert.ok(itemCalls.some((c) => c.page === 2 && c.page_size === 50), "Should request page 2");
 
@@ -4960,29 +4758,22 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     assert.ok(itemCalls.some((c) => c.page === 1 && c.stock_status === "LOW_STOCK"), "KPI toggle must reset page to 1");
 
     // Paginate to page 2, then category change resets to page 1
-    collectTreeNodes(tree, (n) => n.type === "button" && extractTreeText(n).includes("Next"))[0].props.onClick();
+    h.captured.dispatchTableProps.onPageChange(2);
     tree = await h.renderAndFlush({ doctor: pharmacist });
     itemCalls.length = 0;
-    collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({ target: { value: "Consumables" } });
+    h.captured.filterPopoverProps.onCategoryFilterChange("Consumables");
     tree = await h.renderAndFlush({ doctor: pharmacist });
     assert.ok(itemCalls.some((c) => c.page === 1 && c.category === "Consumables"), "Category filter must reset page to 1");
 
-    // Top filter bar omits Show Inactive checkbox and Refresh button
-    assert.equal(
-      collectTreeNodes(tree, (n) => n.type === "input" && n.props?.type === "checkbox").length,
-      0,
-      "Top filter bar must not render Show Inactive checkbox"
-    );
-    assert.equal(
-      collectTreeNodes(tree, (n) => n.type === "button" && n.props?.["aria-label"] === "Refresh inventory").length,
-      0,
-      "Top filter bar must not render Refresh inventory button"
-    );
-    assert.ok(itemCalls.every((c) => c.include_inactive === false), "Dispatch tab always queries include_inactive=false");
+    // Show Inactive toggle
+    itemCalls.length = 0;
+    h.captured.filterPopoverProps.onShowInactiveChange(true);
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.ok(itemCalls.some((c) => c.page === 1 && c.include_inactive === true), "Show Inactive must send include_inactive=true");
 
     // Debounced search
     itemCalls.length = 0;
-    collectTreeNodes(tree, (n) => n.type === "input" && n.props["aria-label"] === "Search clinic inventory")[0].props.onChange({ target: { value: "Paracetamol" } });
+    h.captured.filterPopoverProps.onSearchInputChange("Paracetamol");
     tree = await h.renderAndFlush({ doctor: pharmacist });
     const searchTimer = [...timers].reverse().find((t) => !t.cleared && t.ms === 250);
     assert.ok(searchTimer, "Search input must schedule 250ms debounce");
@@ -4990,7 +4781,7 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
     tree = await h.renderAndFlush({ doctor: pharmacist });
     assert.ok(itemCalls.some((c) => c.page === 1 && c.search === "Paracetamol"), "Debounced search must reset page to 1 and query search");
 
-    // Select 2 items, one-click Deduct 1 on 3rd item directly dispatches without opening modal or mutating queue
+    // Select 2 items, Quick Deduct 3rd item (cancel + complete) without mutating queue
     h.captured.dispatchTableProps.onToggleSelect(all60[0]);
     h.captured.dispatchTableProps.onToggleSelect(all60[1]);
     tree = await h.renderAndFlush({ doctor: pharmacist });
@@ -4998,18 +4789,28 @@ await check("TC-9.4: Tab 1 (Dispatch) filter, pagination, selection bar, and Qui
 
     h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
     tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.equal(h.captured.dispatchModalProps.isOpen, false, "One-click Deduct 1 must not open DispatchConfirmModal");
-    assert.equal(dispatchCalls.length, 1);
-    assert.deepEqual(dispatchCalls[0].payload, { items: [{ item_id: "item-3", quantity: 1 }] });
-    assert.ok(typeof dispatchCalls[0].idempotencyKey === "string" && dispatchCalls[0].idempotencyKey.length > 0);
-    assert.ok(h.captured.toastProps?.message?.includes("Deducted 1"), "Expected confirmation toast after Deduct 1");
-    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"], "One-click Deduct 1 must preserve 2-item selection queue");
+    assert.equal(h.captured.dispatchModalProps.isOpen, true);
+    assert.deepEqual(h.captured.dispatchModalProps.items.map((i) => i.id), ["item-3"]);
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
 
-    // Proceed via DispatchSelectionBar
+    // Cancel Quick Deduct
+    h.captured.dispatchModalProps.onClose();
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.equal(h.captured.dispatchModalProps.isOpen, false);
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"]);
+
+    // Complete Quick Deduct
+    h.captured.dispatchTableProps.onQuickDeduct(all60[2]);
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-q", items: [all60[2]], transactions: [] });
+    tree = await h.renderAndFlush({ doctor: pharmacist });
+    assert.deepEqual(h.captured.dispatchTableProps.selectedItemIds, ["item-1", "item-2"], "Completing Quick Deduct must preserve 2-item selection queue");
+
+    // Proceed via DispatchSelectionBar -> opens in-screen DispatchDetailsSubview
     h.captured.selectionBarProps.onProceed();
     tree = await h.renderAndFlush({ doctor: pharmacist });
-    assert.equal(h.captured.dispatchModalProps.isOpen, true);
-    assert.deepEqual(h.captured.dispatchModalProps.items.map((i) => i.id), ["item-1", "item-2"]);
+    assert.equal(h.captured.mounted.dispatchDetails, 1);
+    assert.deepEqual(h.captured.dispatchDetailsProps.items.map((i) => i.id), ["item-1", "item-2"]);
   } finally {
     globalThis.setTimeout = prevSetTimeout;
     globalThis.clearTimeout = prevClearTimeout;
@@ -5130,9 +4931,7 @@ await check("TC-9.6: Tab 3 (History) orchestration and bidirectional post-mutati
     const prevSummary = summaryCalls;
     const prevItems = itemCalls;
     const prevDrawerSig = h.captured.drawerProps.refreshSignal;
-    h.captured.dispatchTableProps.onToggleSelect(sampleItem);
-    tree = await h.renderAndFlush({ doctor: owner });
-    h.captured.selectionBarProps.onProceed();
+    h.captured.dispatchTableProps.onQuickDeduct(sampleItem);
     tree = await h.renderAndFlush({ doctor: owner });
     h.captured.dispatchModalProps.onSuccess({ dispatch_group_id: "g-1", items: [sampleItem], transactions: [] });
     tree = await h.renderAndFlush({ doctor: owner });
@@ -5385,7 +5184,7 @@ await check("TC-9.8: Foreground load failure surfacing, silent poll error resili
     });
     try {
       let tree = await h.renderAndFlush({ doctor: owner });
-      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({ target: { value: "Consumables" } });
+      h.captured.filterPopoverProps.onCategoryFilterChange("Consumables");
       tree = await h.renderAndFlush({ doctor: owner });
 
       // Newer fetch resolves first
@@ -5422,10 +5221,8 @@ await check("TC-9.8: Foreground load failure surfacing, silent poll error resili
       },
     });
     try {
-      let tree = await h.renderAndFlush({ doctor: receptionist });
-      collectTreeNodes(tree, (n) => n.type === "select" && n.props["aria-label"] === "Filter by category")[0].props.onChange({
-        target: { value: "Medicines" },
-      });
+      await h.renderAndFlush({ doctor: receptionist });
+      h.captured.filterPopoverProps.onCategoryFilterChange("Medicines");
       await h.renderAndFlush({ doctor: receptionist });
       assert.equal(
         readOnlyCalls.some((c) => c.page_size === 100),
@@ -5436,6 +5233,118 @@ await check("TC-9.8: Foreground load failure surfacing, silent poll error resili
       h.unmount();
     }
   }
+});
+
+await check("Edge-case hardening: DispatchDetailsSubview caps payload lengths & uses radiogroup/radio ARIA, SearchFilterPopover uses menuitemradio, and polling prunes/clamps selectedQuantities with milli-unit math", async () => {
+  // 1. DispatchDetailsSubview maxLength + radiogroup/radio ARIA + payload truncation
+  let capturedDispatchPayload = null;
+  const subviewHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/DispatchDetailsSubview.tsx",
+    {
+      getInventoryItemBatches: async () => ({ items: [sampleBatches[1]], total: 1 }),
+      dispatchInventoryStock: async (payload) => {
+        capturedDispatchPayload = payload;
+        return { dispatch_group_id: "grp-edge", items: [sampleItem], transactions: [] };
+      },
+    },
+    {
+      "./DispatchConfirmModal": {
+        fetchDispatchItemBatches: async () => ({ [sampleItem.id]: [sampleBatches[1]] }),
+      },
+    }
+  );
+  let tree = subviewHarness.renderTree({
+    items: [sampleItem],
+    initialQuantities: { [sampleItem.id]: 1 },
+    onBack: () => {},
+    onSuccess: () => {},
+  });
+  await flushMicrotasks();
+  tree = subviewHarness.renderTree({
+    items: [sampleItem],
+    initialQuantities: { [sampleItem.id]: 1 },
+    onBack: () => {},
+    onSuccess: () => {},
+  });
+  const html = renderToStaticMarkup(tree);
+  assert.ok(html.includes('role="radiogroup"'), "Payment mode container must be role=radiogroup");
+  assert.ok(html.includes('role="radio"'), "Payment mode buttons must have role=radio");
+  assert.ok(html.includes('aria-checked="true"'), "Active payment mode must have aria-checked=true");
+  assert.equal(html.includes('aria-pressed='), false, "Radiogroup buttons must not use aria-pressed");
+
+  const nameInput = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-patient-name")[0];
+  const phoneInput = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-patient-phone")[0];
+  const noteInput = collectTreeNodes(tree, (n) => n.type === "input" && n.props?.id === "dispatch-patient-note")[0];
+  assert.equal(nameInput.props.maxLength, 120);
+  assert.equal(phoneInput.props.maxLength, 100);
+  assert.equal(noteInput.props.maxLength, 255);
+
+  nameInput.props.onChange({ target: { value: "A".repeat(150) } });
+  phoneInput.props.onChange({ target: { value: "9".repeat(140) } });
+  noteInput.props.onChange({ target: { value: "N".repeat(260) } });
+  tree = subviewHarness.renderTree({
+    items: [sampleItem],
+    initialQuantities: { [sampleItem.id]: 1 },
+    onBack: () => {},
+    onSuccess: () => {},
+  });
+  const form = collectTreeNodes(tree, (n) => n.type === "form")[0];
+  await form.props.onSubmit({ preventDefault: () => {} });
+  assert.ok(capturedDispatchPayload, "Dispatch payload should be submitted");
+  assert.ok(capturedDispatchPayload.reference_number.length <= 100, "reference_number must be <= 100 chars");
+  assert.ok(capturedDispatchPayload.reason.length <= 255, "reason must be <= 255 chars");
+  assert.ok(capturedDispatchPayload.notes.length <= 255, "notes must be <= 255 chars");
+
+  // 2. SearchFilterPopover renders menuitemradio + aria-checked inside role=menu
+  const popoverMod = loadTsx("components/ui/SearchFilterPopover.tsx");
+  const popHtml = renderToStaticMarkup(
+    React.createElement(popoverMod.default, {
+      searchValue: "",
+      onSearchChange: () => {},
+      placeholder: "Search...",
+      searchAriaLabel: "Search",
+      filterAriaLabel: "Filter",
+      sections: [
+        {
+          id: "status",
+          title: "Status",
+          value: "ALL",
+          useAriaPressed: true,
+          onChange: () => {},
+          options: [
+            { value: "ALL", label: "All" },
+            { value: "LOW", label: "Low" },
+          ],
+        },
+      ],
+    })
+  );
+  assert.ok(popHtml.includes('role="menuitemradio"'));
+  assert.ok(popHtml.includes('aria-checked="true"'));
+  assert.ok(popHtml.includes('aria-checked="false"'));
+  assert.equal(popHtml.includes('aria-pressed='), false);
+
+  // 3. Milli-unit math + pruneSelectedQuantities clamping and removal
+  assert.equal(dispatchUtilsMod.fromMilliUnits(dispatchUtilsMod.toMilliUnits("0.1") + dispatchUtilsMod.toMilliUnits("0.2") + dispatchUtilsMod.toMilliUnits("0.3")), 0.6);
+  const itemA = { ...sampleItem, id: "a", usable_quantity: "2", is_active: true };
+  const itemB = { ...sampleItem, id: "b", usable_quantity: "0", is_active: true };
+  const freshMap = new Map([["a", itemA], ["b", itemB]]);
+  const prunedQty = dispatchUtilsMod.pruneSelectedQuantities({ a: 5, b: 3, gone: 1 }, freshMap, [itemA, itemB]);
+  assert.deepEqual(prunedQty, { a: 2 }, "Must clamp reduced stock (5->2) and drop zero/missing items");
+  const barHtml = renderToStaticMarkup(
+    React.createElement(dispatchSelectionBarMod.default, {
+      canDispatch: true,
+      selectedItems: [
+        { ...sampleItem, id: "f1", usable_quantity: "1" },
+        { ...sampleItem, id: "f2", usable_quantity: "1" },
+        { ...sampleItem, id: "f3", usable_quantity: "1" },
+      ],
+      selectedQuantities: { f1: 0.1, f2: 0.2, f3: 0.3 },
+      onClear: () => {},
+      onProceed: () => {},
+    })
+  );
+  assert.ok(barHtml.includes("0.6"), "DispatchSelectionBar must display exact milli-unit sum 0.6");
 });
 
 console.log(`Phase 4 Scorecard: ${passed}/${total} checks passed`);

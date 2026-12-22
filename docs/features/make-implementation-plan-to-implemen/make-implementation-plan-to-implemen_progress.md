@@ -345,3 +345,15 @@
 - **Files:** `backend/tests/test_migrations_populated.py`, `backend/app/services/inventory_service.py`, `backend/tests/test_inventory_rbac_and_rls.py`, `backend/tests/test_inventory_dispatch_and_reversals.py`, `components/dashboard/inventory/inventoryDispatchUtils.ts`, `components/dashboard/inventory/DispatchConfirmModal.tsx`, `components/dashboard/inventory/DispatchItemsTable.tsx`, `components/dashboard/inventory/StockIntakeTab.tsx`, `components/dashboard/inventory/ReverseDeductionModal.tsx`, `components/dashboard/inventory/InventoryHistoryTab.tsx`, `components/dashboard/inventory/DrawerTransactionsTab.tsx`, `components/dashboard/inventory/InventoryTab.tsx`, `scripts/test_inventory_phase4.mjs`, `docs/features/make-implementation-plan-to-implemen/issues.md`, `docs/features/make-implementation-plan-to-implemen/make-implementation-plan-to-implemen_progress.md`.
 - **Tests:** `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/test_migrations_populated.py backend/tests/test_inventory_*.py` (`56 passed, 1 skipped`); `npm run test:inventory` (`Phase 3: 7/7`, `Phase 4: 47/47`), `npm run test:subdomains` (`14/14`, `22/22`, `8/8`, `8/8`), `npx tsc --noEmit`, `npm run lint` all exited `0`.
 - QA P9 R4 (PASS): None
+
+## Post-Feature Updates (Dec 20–22, 2026)
+- **PostgreSQL & CI Test Compatibility (`fc5053d`, `740654c`):**
+  - Removed unused lint binding in `backend/tests/test_inventory_dispatch_and_reversals.py` (`ruff` F841).
+  - Updated `backend/tests/test_inventory_stock_ledger.py` `Decimal` assertions for PostgreSQL compatibility.
+- **Stitch 5-Viewport Inventory UI Redesign & Shared Primitives (uncommitted working tree):**
+  - Wired expandable Inventory submenu (`Dispatch`, owner-only `Stock Intake`, `History`) into `DashboardSidebar.tsx`, `DashboardShell.tsx` (mobile title `"Clinic Inventory"`), and `app/dashboard/page.tsx`, plus controlled/uncontrolled `activeSubTab` props and mobile `InventoryMobileFab.tsx` in `InventoryTab.tsx`.
+  - Refactored Dispatch (`InventorySummaryBar.tsx`, `InventoryFilterPopover.tsx`, `DispatchItemsTable.tsx`, `DispatchMobileCards.tsx`, `DispatchSelectionBar.tsx`, in-screen `DispatchDetailsSubview.tsx`), Stock Intake (`StockIntakeTab.tsx`, `StockIntakeItemSearch.tsx`), and History (`InventoryHistoryTab.tsx`), adding mobile-landscape `.inv-*` rules in `app/globals.css`.
+  - Extracted shared primitives under `components/ui/` (`index.ts`, `EmptyState.tsx`, `PaginationBar.tsx`, `QuantityStepper.tsx`, `SearchFilterPopover.tsx`, `SegmentedTabs.tsx`, `SelectionDot.tsx`, `SummarySection.tsx`) and `hooks/useDismissable.ts`; converted `InventoryPaginationBar.tsx` into a re-export shim.
+  - Updated `scripts/test_inventory_phase4.mjs` and registered all new modules in `scripts/test_subdomain_config_ssot.mjs`.
+  - Verified: `npm run test:inventory` (`Phase 3: 7/7`, `Phase 4: 47/47`), `npm run test:subdomains` (`14/14`, `22/22`, `8/8`, `8/8`).
+  - See [`docs/ui-progress/RESPONSIVE_UI_TRANSFORMATION.md`](../../ui-progress/RESPONSIVE_UI_TRANSFORMATION.md) §22 for the full responsive UI breakdown.
