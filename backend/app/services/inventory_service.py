@@ -346,6 +346,8 @@ def _serialize_aggregated_item(row: Any) -> InventoryItemResponse:
         sku=item.sku,
         min_stock_threshold=threshold,
         is_expiry_controlled=bool(item.is_expiry_controlled),
+        pack_size=int(getattr(item, "pack_size", 1) or 1),
+        allow_loose_sale=bool(getattr(item, "allow_loose_sale", True)),
         description=item.description,
         generic_name=item.generic_name,
         composition=item.composition,
@@ -618,6 +620,7 @@ def list_items(
     search: Optional[str] = None,
     category: Optional[str] = None,
     stock_status: Optional[InventoryStockStatus] = None,
+    expiring_soon: bool = False,
     include_inactive: bool = False,
     page: int = 1,
     page_size: int = 20,
@@ -671,6 +674,9 @@ def list_items(
         )
     elif stock_status == "IN_STOCK":
         query = query.filter(usable_col > InventoryItem.min_stock_threshold)
+
+    if expiring_soon:
+        query = query.filter(func.coalesce(batch_agg.c.expiring_soon_qty, 0) > 0)
 
     total = int(query.with_entities(func.count(InventoryItem.id)).scalar() or 0)
     offset = max(0, (page - 1) * page_size)
@@ -740,6 +746,8 @@ def create_item(
         sku=payload.sku,
         min_stock_threshold=payload.min_stock_threshold,
         is_expiry_controlled=payload.is_expiry_controlled,
+        pack_size=payload.pack_size,
+        allow_loose_sale=payload.allow_loose_sale,
         description=payload.description,
         generic_name=payload.generic_name,
         composition=payload.composition,
@@ -1854,6 +1862,15 @@ def _load_and_validate_dispatch_items(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot dispatch stock for an inactive inventory item.",
             )
+        pack_size = int(getattr(item, "pack_size", 1) or 1)
+        allow_loose = bool(getattr(item, "allow_loose_sale", True))
+        if not allow_loose and pack_size > 1:
+            qty = _to_decimal(line.quantity)
+            if qty % Decimal(pack_size) != Decimal("0"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"{item.name} must be dispensed in whole packs of {pack_size}.",
+                )
     return items_by_id
 
 

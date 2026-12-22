@@ -2392,6 +2392,8 @@ export interface InventoryItem {
   sku?: string | null;
   min_stock_threshold: string | number;
   is_expiry_controlled: boolean;
+  pack_size?: number;
+  allow_loose_sale?: boolean;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;
@@ -2441,6 +2443,8 @@ export interface InventoryItemCreatePayload {
   sku?: string | null;
   min_stock_threshold?: string | number;
   is_expiry_controlled?: boolean;
+  pack_size?: number;
+  allow_loose_sale?: boolean;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;
@@ -2456,6 +2460,8 @@ export interface InventoryItemUpdatePayload {
   sku?: string | null;
   min_stock_threshold?: string | number;
   is_expiry_controlled?: boolean;
+  pack_size?: number;
+  allow_loose_sale?: boolean;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;
@@ -2637,6 +2643,7 @@ export async function getInventoryItems(params?: {
   search?: string;
   category?: InventoryCategory;
   stock_status?: InventoryStockStatus;
+  expiring_soon?: boolean;
   include_inactive?: boolean;
   page?: number;
   page_size?: number;
@@ -2645,6 +2652,7 @@ export async function getInventoryItems(params?: {
   if (params?.search) qs.set("search", params.search);
   if (params?.category) qs.set("category", params.category);
   if (params?.stock_status) qs.set("stock_status", params.stock_status);
+  if (params?.expiring_soon) qs.set("expiring_soon", "true");
   if (params?.include_inactive !== undefined) {
     qs.set("include_inactive", String(params.include_inactive));
   }

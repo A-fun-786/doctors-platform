@@ -74,7 +74,11 @@ export function buildDashboardNavItems(
   ];
 
   if (canManageInventory) {
-    desktopNavItems.push({ id: "inventory", label: "Inventory", icon: Package });
+    desktopNavItems.push({
+      id: "inventory",
+      label: "Pharmacy & Inventory",
+      icon: Package,
+    });
   }
 
   if (canManageStaff) {
@@ -725,11 +729,18 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
+      <div
+        className={`w-full flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden ${
+          activeTab === "inventory"
+            ? "px-0 gap-0"
+            : "px-3 sm:px-6 lg:px-8 gap-6"
+        }`}
+      >
         {/* =========================================================================
             DESKTOP / TABLET SIDEBAR (>= md)
             Persistent, collapsible (compact icon-rail or full width) navigation panel
             ========================================================================= */}
+        {activeTab !== "inventory" && (
         <aside
           className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
             isSidebarCollapsed ? "w-20" : "w-60"
@@ -812,6 +823,7 @@ export default function DashboardShell({
             )}
           </nav>
         </aside>
+        )}
 
         {/* =========================================================================
             DYNAMIC CONTENT VIEWPORT
@@ -823,11 +835,15 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className={`flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
-            isMobileCustomHeaderTab
-              ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
-              : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
-          }`}
+          className={
+            activeTab === "inventory"
+              ? "flex-1 min-w-0 min-h-0 h-full overflow-hidden pt-14 md:pt-16"
+              : `flex-1 min-w-0 min-h-0 h-full overscroll-contain auto-hide-scrollbar pr-1 ${
+                  isMobileCustomHeaderTab
+                    ? "overflow-hidden flex flex-col pt-[72px] md:pt-20 pb-2 md:pb-4"
+                    : "overflow-y-auto pt-16 md:pt-20 pb-4 md:pb-8"
+                }`
+          }
         >
           {children}
         </main>

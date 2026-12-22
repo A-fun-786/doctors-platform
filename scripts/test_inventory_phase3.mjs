@@ -26,7 +26,7 @@ const staffTabSource = fs.readFileSync(
   "utf8"
 );
 const inventoryTabSource = fs.readFileSync(
-  path.join(root, "components/dashboard/inventory/InventoryTab.tsx"),
+  path.join(root, "components/dashboard/inventory-v2/InventoryV2Tab.tsx"),
   "utf8"
 );
 
@@ -193,7 +193,7 @@ await check("DashboardShell nav visibility & rendered markup match inventory per
           can_manage_inventory: true,
         },
         profile: null,
-        activeTab: "inventory",
+        activeTab: "overview",
         onTabChange: () => {},
         onLogout: () => {},
         enableAndroidBuild: false,
@@ -224,13 +224,14 @@ await check("DashboardShell nav visibility & rendered markup match inventory per
       React.createElement("div", null, "content")
     )
   );
+  assert.equal(unpermittedHtml.includes("Pharmacy &amp; Inventory"), false);
   assert.equal(unpermittedHtml.includes(">Inventory<"), false);
 });
 
-await check("app/dashboard/page.tsx dynamically imports InventoryTab and redirects unauthorized ?tab=inventory", async () => {
+await check("app/dashboard/page.tsx dynamically imports InventoryV2Tab and redirects unauthorized ?tab=inventory", async () => {
   assert.ok(
-    dashboardPageSource.includes('import("@/components/dashboard/inventory/InventoryTab")'),
-    "DashboardPage must dynamically import InventoryTab"
+    dashboardPageSource.includes('import("@/components/dashboard/inventory-v2/InventoryV2Tab")'),
+    "DashboardPage must dynamically import InventoryV2Tab"
   );
 
   const runDashboardHarness = async (doctorPayload, initialTab = "inventory") => {
@@ -296,7 +297,7 @@ await check("app/dashboard/page.tsx dynamically imports InventoryTab and redirec
       if (id === "lucide-react") return lucideReact;
       if (id === "next/navigation") return { useRouter: () => ({ replace: () => {}, push: () => {} }) };
       if (id === "next/dynamic") {
-        return (loader) => (loader.toString().includes("InventoryTab") ? InventoryStub : () => null);
+        return (loader) => (loader.toString().includes("InventoryV2Tab") ? InventoryStub : () => null);
       }
       if (id === "@/lib/api") {
         return {
