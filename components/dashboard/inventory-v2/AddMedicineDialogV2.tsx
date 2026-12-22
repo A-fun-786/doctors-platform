@@ -8,6 +8,7 @@ import {
   InventoryUnit,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
+import { rupeesInputToPaise } from "./inventoryV2Utils";
 import { INVENTORY_CATEGORIES, INVENTORY_UNITS } from "./types";
 import { useEscapeKey } from "./useEscapeKey";
 
@@ -26,6 +27,8 @@ export default function AddMedicineDialogV2({
   const [category, setCategory] = useState<InventoryCategory>("Medicines");
   const [unit, setUnit] = useState<InventoryUnit>("Strip");
   const [packSize, setPackSize] = useState("10");
+  const [purchasePriceRupees, setPurchasePriceRupees] = useState("");
+  const [sellingPriceRupees, setSellingPriceRupees] = useState("");
   const [allowLooseSale, setAllowLooseSale] = useState(true);
   const [minThreshold, setMinThreshold] = useState("10");
   const [isExpiryControlled, setIsExpiryControlled] = useState(true);
@@ -42,6 +45,8 @@ export default function AddMedicineDialogV2({
     setCategory("Medicines");
     setUnit("Strip");
     setPackSize("10");
+    setPurchasePriceRupees("");
+    setSellingPriceRupees("");
     setAllowLooseSale(true);
     setMinThreshold("10");
     setIsExpiryControlled(true);
@@ -66,6 +71,18 @@ export default function AddMedicineDialogV2({
       return;
     }
 
+    const purchasePaise = rupeesInputToPaise(purchasePriceRupees);
+    const sellingPaise = rupeesInputToPaise(sellingPriceRupees);
+
+    if (purchasePaise === null) {
+      setErrorMsg("Enter a valid item price (0 or more).");
+      return;
+    }
+    if (sellingPaise === null) {
+      setErrorMsg("Enter a valid selling price (0 or more).");
+      return;
+    }
+
     const parsedMin = Math.max(0, Number(minThreshold) || 0);
     setSubmitting(true);
     try {
@@ -75,6 +92,8 @@ export default function AddMedicineDialogV2({
         unit,
         pack_size: parsedPackSize,
         allow_loose_sale: allowLooseSale,
+        purchase_price_paise: purchasePaise,
+        selling_price_paise: sellingPaise,
         min_stock_threshold: parsedMin,
         is_expiry_controlled: isExpiryControlled,
         brand: brand.trim() || null,
@@ -173,6 +192,55 @@ export default function AddMedicineDialogV2({
               </select>
             </label>
           </div>
+
+          <div className="inv2-pair">
+            <label>
+              Item price ({"\u20b9"}) *
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="e.g. 25.00"
+                value={purchasePriceRupees}
+                onChange={(e) => setPurchasePriceRupees(e.target.value)}
+                required
+              />
+            </label>
+
+            <label>
+              Selling price ({"\u20b9"}) *
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="e.g. 35.00"
+                value={sellingPriceRupees}
+                onChange={(e) => setSellingPriceRupees(e.target.value)}
+                required
+              />
+            </label>
+          </div>
+
+          {(() => {
+            const p = rupeesInputToPaise(purchasePriceRupees);
+            const s = rupeesInputToPaise(sellingPriceRupees);
+            return p !== null && s !== null && s < p ? (
+              <div
+                role="status"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--inv2-warn)",
+                  background: "var(--inv2-wbg)",
+                  border: "1px solid var(--inv2-wbd)",
+                  borderRadius: 10,
+                  padding: "7px 10px",
+                }}
+              >
+                Selling price is lower than item price. Double-check before saving.
+              </div>
+            ) : null;
+          })()}
 
           <div className="inv2-pair">
             <label>

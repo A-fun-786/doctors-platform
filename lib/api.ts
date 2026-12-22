@@ -2394,6 +2394,8 @@ export interface InventoryItem {
   is_expiry_controlled: boolean;
   pack_size?: number;
   allow_loose_sale?: boolean;
+  purchase_price_paise?: number;
+  selling_price_paise?: number;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;
@@ -2445,6 +2447,8 @@ export interface InventoryItemCreatePayload {
   is_expiry_controlled?: boolean;
   pack_size?: number;
   allow_loose_sale?: boolean;
+  purchase_price_paise?: number;
+  selling_price_paise?: number;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;
@@ -2462,6 +2466,8 @@ export interface InventoryItemUpdatePayload {
   is_expiry_controlled?: boolean;
   pack_size?: number;
   allow_loose_sale?: boolean;
+  purchase_price_paise?: number;
+  selling_price_paise?: number;
   description?: string | null;
   generic_name?: string | null;
   composition?: string | null;

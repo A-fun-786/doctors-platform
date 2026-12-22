@@ -136,6 +136,8 @@ class InventoryItemCreate(BaseModel):
     is_expiry_controlled: bool = True
     pack_size: int = Field(default=1, ge=1, le=1000)
     allow_loose_sale: bool = True
+    purchase_price_paise: int = Field(default=0, ge=0, le=MAX_PAISE_INT)
+    selling_price_paise: int = Field(default=0, ge=0, le=MAX_PAISE_INT)
     description: Optional[str] = Field(None, max_length=2000)
     generic_name: Optional[str] = Field(None, max_length=200)
     composition: Optional[str] = Field(None, max_length=2000)
@@ -179,6 +181,8 @@ class InventoryItemUpdate(BaseModel):
     is_expiry_controlled: Optional[bool] = None
     pack_size: Optional[int] = Field(None, ge=1, le=1000)
     allow_loose_sale: Optional[bool] = None
+    purchase_price_paise: Optional[int] = Field(None, ge=0, le=MAX_PAISE_INT)
+    selling_price_paise: Optional[int] = Field(None, ge=0, le=MAX_PAISE_INT)
     description: Optional[str] = Field(None, max_length=2000)
     generic_name: Optional[str] = Field(None, max_length=200)
     composition: Optional[str] = Field(None, max_length=2000)
@@ -224,6 +228,8 @@ class InventoryItemUpdate(BaseModel):
             "is_expiry_controlled",
             "pack_size",
             "allow_loose_sale",
+            "purchase_price_paise",
+            "selling_price_paise",
             "is_active",
         ):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
@@ -271,6 +277,8 @@ class InventoryItemResponse(BaseModel):
     is_expiry_controlled: bool
     pack_size: int = 1
     allow_loose_sale: bool = True
+    purchase_price_paise: int = 0
+    selling_price_paise: int = 0
     description: Optional[str] = None
     generic_name: Optional[str] = None
     composition: Optional[str] = None

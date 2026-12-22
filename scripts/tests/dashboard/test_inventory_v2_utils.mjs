@@ -150,5 +150,22 @@ test("toLocalDateKey, pluralizeUnit, and createIdempotencyKey handle edge cases 
   assert.notEqual(k1, k2);
 });
 
+test("rupees/paise helpers validate bounds, finiteness, and formatting cleanly", () => {
+  assert.equal(utils.rupeesInputToPaise("25.5"), 2550);
+  assert.equal(utils.rupeesInputToPaise("0"), 0);
+  assert.equal(utils.rupeesInputToPaise(""), null);
+  assert.equal(utils.rupeesInputToPaise("-1"), null);
+  assert.equal(utils.rupeesInputToPaise("Infinity"), null);
+  assert.equal(utils.rupeesInputToPaise("999999999999"), null);
+
+  assert.equal(utils.paiseToRupeesInput(2550), "25.50");
+  assert.equal(utils.paiseToRupeesInput(0), "");
+  assert.equal(utils.paiseToRupeesInput(null), "");
+  assert.equal(utils.paiseToRupeesNumber(3525), 35.25);
+  assert.equal(utils.paiseToRupeesNumber(undefined), 0);
+  assert.equal(utils.formatPaise(3500), "\u20b935.00");
+  assert.equal(utils.formatPaise(0), "\u2014");
+});
+
 console.log(`\n🏁 Inventory V2 Utils Scorecard: ${passed}/${passed + failed} passed\n`);
 if (failed > 0) process.exit(1);

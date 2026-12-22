@@ -233,3 +233,30 @@ export function createIdempotencyKey(prefix: string): string {
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+const MAX_PAISE_INT = 2_147_483_647;
+
+export function rupeesInputToPaise(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  const paise = Math.round(parsed * 100);
+  if (!Number.isFinite(paise) || paise < 0 || paise > MAX_PAISE_INT) return null;
+  return paise;
+}
+
+export function paiseToRupeesInput(paise?: number | null): string {
+  if (paise == null || !Number.isFinite(paise) || paise <= 0) return "";
+  return (paise / 100).toFixed(2);
+}
+
+export function paiseToRupeesNumber(paise?: number | null): number {
+  if (paise == null || !Number.isFinite(paise) || paise <= 0) return 0;
+  return Number((paise / 100).toFixed(2));
+}
+
+export function formatPaise(paise?: number | null): string {
+  const formatted = paiseToRupeesInput(paise);
+  return formatted ? `\u20b9${formatted}` : "\u2014";
+}

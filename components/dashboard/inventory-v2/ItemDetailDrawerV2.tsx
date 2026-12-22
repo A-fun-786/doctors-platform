@@ -10,6 +10,7 @@ import {
 import { logger } from "@/lib/logger";
 import {
   formatExpiryMonth,
+  formatPaise,
   formatPackRuleLabel,
   getItemStatusDisplay,
 } from "./inventoryV2Utils";
@@ -196,6 +197,32 @@ export default function ItemDetailDrawerV2({
                       {getItemStatusDisplay(detail).label}
                     </span>
                   </div>
+                </div>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 12,
+                    background: "var(--inv2-bg)",
+                    border: "1px solid var(--inv2-line)",
+                  }}
+                >
+                  <small style={{ color: "var(--inv2-mute)" }}>Item price</small>
+                  <strong style={{ fontSize: 16 }}>
+                    {formatPaise(detail.purchase_price_paise)}
+                  </strong>
+                </div>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 12,
+                    background: "var(--inv2-bg)",
+                    border: "1px solid var(--inv2-line)",
+                  }}
+                >
+                  <small style={{ color: "var(--inv2-mute)" }}>Selling price</small>
+                  <strong style={{ fontSize: 16 }}>
+                    {formatPaise(detail.selling_price_paise)}
+                  </strong>
                 </div>
               </div>
 

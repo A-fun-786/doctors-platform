@@ -19,12 +19,14 @@ The **Pharmacy & Inventory** module (`components/dashboard/inventory-v2/`) is a 
   - [`ItemDetailDrawerV2.tsx`](../../components/dashboard/inventory-v2/ItemDetailDrawerV2.tsx) — Right slide-over drawer showing item stock summary, individual batches (`getInventoryItem`), quick actions, and owner-only safe deletion (when 0 batches and 0 transactions).
 - **Shared Helpers & Styles:**
   - [`types.ts`](../../components/dashboard/inventory-v2/types.ts) — Shared types, `INVENTORY_CATEGORIES`, and `INVENTORY_UNITS`.
-  - [`inventoryV2Utils.ts`](../../components/dashboard/inventory-v2/inventoryV2Utils.ts) — Pure helpers (`formatExpiryMonth`, `monthInputToLastDayIso`, `toLocalDateKey`, `groupHistoryEntriesByDay`, `getDispenseStep`, `stepDispenseQty`, `formatPackRuleLabel`, `pluralizeUnit`, `createIdempotencyKey`).
+  - [`inventoryV2Utils.ts`](../../components/dashboard/inventory-v2/inventoryV2Utils.ts) — Pure helpers (`formatExpiryMonth`, `monthInputToLastDayIso`, `toLocalDateKey`, `groupHistoryEntriesByDay`, `getDispenseStep`, `stepDispenseQty`, `formatPackRuleLabel`, `pluralizeUnit`, `createIdempotencyKey`, `rupeesInputToPaise`, `paiseToRupeesInput`, `paiseToRupeesNumber`, `formatPaise`).
   - [`useEscapeKey.ts`](../../components/dashboard/inventory-v2/useEscapeKey.ts) — Shared Escape-to-close hook for modals/drawers.
   - [`inventory-v2.css`](../../components/dashboard/inventory-v2/inventory-v2.css) — Scoped `.inv2-*` styles imported in `app/layout.tsx` (kept out of `app/dashboard/page.tsx` for Node test harness compatibility).
 
 ### Backend & Schema
-- **Migration:** [`backend/alembic/versions/034_inventory_pack_and_loose_sale.py`](../../backend/alembic/versions/034_inventory_pack_and_loose_sale.py) — Adds `pack_size` (`INTEGER NOT NULL DEFAULT 1`, `CHECK (pack_size >= 1)`) and `allow_loose_sale` (`BOOLEAN NOT NULL DEFAULT TRUE`) to `inventory_items`.
+- **Migrations:**
+  - [`backend/alembic/versions/034_inventory_pack_and_loose_sale.py`](../../backend/alembic/versions/034_inventory_pack_and_loose_sale.py) — Adds `pack_size` (`INTEGER NOT NULL DEFAULT 1`, `CHECK (pack_size >= 1)`) and `allow_loose_sale` (`BOOLEAN NOT NULL DEFAULT TRUE`) to `inventory_items`.
+  - [`backend/alembic/versions/035_inventory_item_prices.py`](../../backend/alembic/versions/035_inventory_item_prices.py) — Adds `purchase_price_paise` (item/cost price) and `selling_price_paise` (patient selling price) (`INTEGER NOT NULL DEFAULT 0`, `CHECK >= 0`) to `inventory_items`. Both are required in **New medicine** (with a non-blocking below-cost warning when selling < item price) and pre-fill **Add stock** cost and **+ New sale** rates.
 - **Models & Schemas:** [`backend/app/models/inventory.py`](../../backend/app/models/inventory.py), [`backend/app/schemas/inventory.py`](../../backend/app/schemas/inventory.py).
 - **Routes & Service:** [`backend/app/api/routes/inventory.py`](../../backend/app/api/routes/inventory.py), [`backend/app/services/inventory_service.py`](../../backend/app/services/inventory_service.py):
   - `GET /api/v1/inventory/items` supports `expiring_soon=true` server-side filtering matching `summary.expiring_soon_count`.

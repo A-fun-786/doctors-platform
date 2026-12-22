@@ -12,6 +12,7 @@ import {
   createIdempotencyKey,
   formatPackRuleLabel,
   getDispenseStep,
+  paiseToRupeesNumber,
   stepDispenseQty,
 } from "../inventory-v2/inventoryV2Utils";
 import {
@@ -54,7 +55,8 @@ export default function PharmacySaleView({
     if (!initialItem) return [];
     const avail = Number(initialItem.usable_quantity) || 0;
     const step = getDispenseStep(initialItem);
-    return avail >= step ? [{ item: initialItem, qty: step, rateRupees: 0 }] : [];
+    const defaultRate = paiseToRupeesNumber(initialItem.selling_price_paise);
+    return avail >= step ? [{ item: initialItem, qty: step, rateRupees: defaultRate }] : [];
   });
   const [discountPct, setDiscountPct] = useState<string>("");
   const [mode, setMode] = useState<PharmacyPaymentMode>("Cash");
@@ -116,7 +118,8 @@ export default function PharmacySaleView({
             : c
         );
       }
-      return [...prev, { item, qty: step, rateRupees: 0 }];
+      const defaultRate = paiseToRupeesNumber(item.selling_price_paise);
+      return [...prev, { item, qty: step, rateRupees: defaultRate }];
     });
     setSearchQuery("");
     setError(null);

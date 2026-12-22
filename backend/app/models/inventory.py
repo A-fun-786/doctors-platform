@@ -211,6 +211,18 @@ class InventoryItem(Base, TimestampMixin):
         default=True,
         server_default=true(),
     )
+    purchase_price_paise: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    selling_price_paise: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     description: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
@@ -254,6 +266,14 @@ class InventoryItem(Base, TimestampMixin):
         CheckConstraint(
             "pack_size >= 1",
             name="ck_inventory_items_pack_size_positive",
+        ),
+        CheckConstraint(
+            "purchase_price_paise >= 0",
+            name="ck_inventory_items_purchase_price_non_negative",
+        ),
+        CheckConstraint(
+            "selling_price_paise >= 0",
+            name="ck_inventory_items_selling_price_non_negative",
         ),
         Index(
             "uq_inventory_items_doctor_sku_lower",

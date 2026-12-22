@@ -10,6 +10,7 @@ import { logger } from "@/lib/logger";
 import {
   createIdempotencyKey,
   monthInputToLastDayIso,
+  paiseToRupeesInput,
   pluralizeUnit,
 } from "./inventoryV2Utils";
 import { useEscapeKey } from "./useEscapeKey";
@@ -59,7 +60,7 @@ export default function AddStockDialogV2({
     setSupplier("");
     setInvoiceNumber("");
     setReceivedDate(todayStr);
-    setUnitPriceRupees("");
+    setUnitPriceRupees(paiseToRupeesInput(initialItem?.purchase_price_paise));
     setStatusMsg(null);
     setErrorMsg(null);
     idempotencyKeyRef.current = null;
@@ -288,6 +289,7 @@ export default function AddStockDialogV2({
                         className="inv2-picker-item"
                         onClick={() => {
                           setSelectedItem(item);
+                          setUnitPriceRupees(paiseToRupeesInput(item.purchase_price_paise));
                           setStatusMsg(null);
                         }}
                       >
