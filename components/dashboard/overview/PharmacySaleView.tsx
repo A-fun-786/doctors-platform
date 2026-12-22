@@ -1,8 +1,19 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dispatchInventoryStock, InventoryItem } from "@/lib/api";
+import {
+  dispatchInventoryStock,
+  getInventoryItems,
+  InventoryItem,
+} from "@/lib/api";
 import { logger } from "@/lib/logger";
+import { formatDateToYYYYMMDD } from "../calendar/calendarUtils";
+import {
+  createIdempotencyKey,
+  formatPackRuleLabel,
+  getDispenseStep,
+  stepDispenseQty,
+} from "../inventory-v2/inventoryV2Utils";
 import {
   computePharmacySaleTotals,
   formatOverviewInr,
@@ -37,11 +48,14 @@ export default function PharmacySaleView({
   const [customerName, setCustomerName] = useState("");
   const [prescribingDoctor, setPrescribingDoctor] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [cart, setCart] = useState<CartLine[]>(() =>
-    initialItem && Number(initialItem.usable_quantity) > 0
-      ? [{ item: initialItem, qty: 1, rateRupees: 0 }]
-      : []
-  );
+  const [searchHits, setSearchHits] = useState<InventoryItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [cart, setCart] = useState<CartLine[]>(() => {
+    if (!initialItem) return [];
+    const avail = Number(initialItem.usable_quantity) || 0;
+    const step = getDispenseStep(initialItem);
+    return avail >= step ? [{ item: initialItem, qty: step, rateRupees: 0 }] : [];
+  });
   const [discountPct, setDiscountPct] = useState<string>("");
   const [mode, setMode] = useState<PharmacyPaymentMode>("Cash");
   const [cashReceived, setCashReceived] = useState<string>("");
@@ -52,37 +66,57 @@ export default function PharmacySaleView({
 
   const medInputRef = useRef<HTMLInputElement | null>(null);
   const idempotencyKeyRef = useRef<string | null>(null);
+  const searchSeqRef = useRef(0);
 
-  const searchHits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return inventoryItems
-      .filter((item) => {
-        const hay = [
-          item.name,
-          item.generic_name || "",
-          item.composition || "",
-          item.brand || "",
-          item.sku || "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return hay.includes(q);
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchHits([]);
+      setSearching(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      getInventoryItems({
+        search: q,
+        include_inactive: false,
+        page: 1,
+        page_size: 12,
       })
-      .slice(0, 8);
-  }, [inventoryItems, searchQuery]);
+        .then((res) => {
+          if (seq === searchSeqRef.current) {
+            setSearchHits(res.items || []);
+          }
+        })
+        .catch((err: unknown) => {
+          if (seq !== searchSeqRef.current) return;
+          logger.warn("PharmacySaleView", "Failed to search medicines", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          setSearchHits([]);
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) setSearching(false);
+        });
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const addItemToCart = useCallback((item: InventoryItem) => {
     const avail = Number(item.usable_quantity) || 0;
-    if (avail <= 0) return;
+    const step = getDispenseStep(item);
+    if (avail < step) return;
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.item.id === item.id);
       if (idx >= 0) {
         return prev.map((c, i) =>
-          i === idx ? { ...c, qty: Math.min(avail, c.qty + 1) } : c
+          i === idx
+            ? { ...c, qty: stepDispenseQty(c.qty, 1, item, avail) }
+            : c
         );
       }
-      return [...prev, { item, qty: 1, rateRupees: 0 }];
+      return [...prev, { item, qty: step, rateRupees: 0 }];
     });
     setSearchQuery("");
     setError(null);
@@ -95,19 +129,25 @@ export default function PharmacySaleView({
   );
   const parsedCash = Number(cashReceived) || 0;
 
-  const validationError = useMemo(
-    () =>
-      validatePharmacySale(
-        customerName,
-        cart.map((c) => ({
-          name: c.item.name,
-          qty: c.qty,
-          rateRupees: c.rateRupees,
-          availableStock: Number(c.item.usable_quantity) || 0,
-        }))
-      ),
-    [customerName, cart]
-  );
+  const validationError = useMemo(() => {
+    const baseErr = validatePharmacySale(
+      customerName,
+      cart.map((c) => ({
+        name: c.item.name,
+        qty: c.qty,
+        rateRupees: c.rateRupees,
+        availableStock: Number(c.item.usable_quantity) || 0,
+      }))
+    );
+    if (baseErr) return baseErr;
+    for (const c of cart) {
+      const step = getDispenseStep(c.item);
+      if (c.item.allow_loose_sale === false && step > 1 && c.qty % step !== 0) {
+        return `${c.item.name} must be sold in whole packs of ${step}.`;
+      }
+    }
+    return null;
+  }, [customerName, cart]);
 
   // Clear idempotency key whenever the dispatch payload changes so retries after
   // validation/409 edits never reuse a key generated for an earlier cart.
@@ -123,17 +163,14 @@ export default function PharmacySaleView({
     setError(null);
 
     if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? `pos-${crypto.randomUUID()}`
-          : `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      idempotencyKeyRef.current = createIdempotencyKey("pos");
     }
 
     const suffix =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID().slice(0, 6).toUpperCase()
         : Math.random().toString(36).slice(2, 8).toUpperCase();
-    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const dateStamp = formatDateToYYYYMMDD(new Date()).replace(/-/g, "");
     const invoiceNo = `INV-${dateStamp}-${suffix}`;
     const cleanCustomer = customerName.trim();
     const cleanDoctor = prescribingDoctor.trim();
@@ -287,7 +324,7 @@ export default function PharmacySaleView({
             if (e.key === "Enter") {
               e.preventDefault();
               const firstAvailable = searchHits.find(
-                (item) => (Number(item.usable_quantity) || 0) > 0
+                (item) => (Number(item.usable_quantity) || 0) >= getDispenseStep(item)
               );
               if (firstAvailable) addItemToCart(firstAvailable);
             }
@@ -296,19 +333,25 @@ export default function PharmacySaleView({
 
         {searchQuery.trim() && (
           <div>
-            {searchHits.length === 0 ? (
+            {searching ? (
+              <div className="ov-s" style={{ padding: "4px 2px" }}>
+                Searching medicines...
+              </div>
+            ) : searchHits.length === 0 ? (
               <div className="ov-s" style={{ padding: "4px 2px" }}>
                 No match. Try the medicine name, salt, or SKU.
               </div>
             ) : (
               searchHits.map((item) => {
                 const avail = Number(item.usable_quantity) || 0;
+                const step = getDispenseStep(item);
+                const packRule = formatPackRuleLabel(item);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     className="ov-btn ov-hit"
-                    disabled={avail <= 0}
+                    disabled={avail < step}
                     onClick={() => addItemToCart(item)}
                   >
                     <span>
@@ -316,9 +359,16 @@ export default function PharmacySaleView({
                       {item.generic_name && (
                         <span className="ov-s">{item.generic_name}</span>
                       )}
+                      {packRule && (
+                        <span className="ov-s"> {"\u00b7"} {packRule}</span>
+                      )}
                     </span>
                     <span className="ov-s">
-                      {avail > 0 ? `${avail} ${item.unit} in stock` : "Out of stock"}
+                      {avail >= step
+                        ? `${avail} ${item.unit} in stock`
+                        : avail > 0
+                        ? `Only ${avail} left (needs ${step})`
+                        : "Out of stock"}
                     </span>
                   </button>
                 );
@@ -352,6 +402,8 @@ export default function PharmacySaleView({
               ) : (
                 cart.map((line, idx) => {
                   const avail = Number(line.item.usable_quantity) || 0;
+                  const step = getDispenseStep(line.item);
+                  const packRule = formatPackRuleLabel(line.item);
                   const over = line.qty > avail;
                   return (
                     <tr key={line.item.id}>
@@ -360,26 +412,64 @@ export default function PharmacySaleView({
                         <b>{line.item.name}</b>
                         <div className="ov-s">
                           {line.item.generic_name || line.item.category}
+                          {packRule ? ` \u00b7 ${packRule}` : ""}
                         </div>
                       </td>
                       <td>{line.item.nearest_expiry_date?.slice(0, 7) || "\u2014"}</td>
                       <td>
-                        <input
-                          type="number"
-                          min={1}
-                          className="ov-search"
-                          style={{ width: 72, height: 34 }}
-                          aria-label={`Quantity for ${line.item.name}`}
-                          value={line.qty}
-                          onChange={(e) => {
-                            const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                            setCart((prev) =>
-                              prev.map((c, i) =>
-                                i === idx ? { ...c, qty: val } : c
+                        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <button
+                            type="button"
+                            className="ov-btn"
+                            style={{ height: 34, padding: "0 8px" }}
+                            aria-label={`Decrease quantity for ${line.item.name}`}
+                            onClick={() =>
+                              setCart((prev) =>
+                                prev.map((c, i) =>
+                                  i === idx
+                                    ? { ...c, qty: stepDispenseQty(c.qty, -1, c.item, avail) }
+                                    : c
+                                )
                               )
-                            );
-                          }}
-                        />
+                            }
+                          >
+                            {"\u2212"}
+                          </button>
+                          <input
+                            type="number"
+                            min={step}
+                            step={step}
+                            className="ov-search"
+                            style={{ width: 64, height: 34, textAlign: "center" }}
+                            aria-label={`Quantity for ${line.item.name}`}
+                            value={line.qty}
+                            onChange={(e) => {
+                              const val = Math.max(step, parseInt(e.target.value, 10) || step);
+                              setCart((prev) =>
+                                prev.map((c, i) =>
+                                  i === idx ? { ...c, qty: val } : c
+                                )
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="ov-btn"
+                            style={{ height: 34, padding: "0 8px" }}
+                            aria-label={`Increase quantity for ${line.item.name}`}
+                            onClick={() =>
+                              setCart((prev) =>
+                                prev.map((c, i) =>
+                                  i === idx
+                                    ? { ...c, qty: stepDispenseQty(c.qty, 1, c.item, avail) }
+                                    : c
+                                )
+                              )
+                            }
+                          >
+                            +
+                          </button>
+                        </div>
                         {over && (
                           <div className="ov-tag w" style={{ marginTop: 4 }}>
                             Only {avail}

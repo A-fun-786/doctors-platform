@@ -24,6 +24,7 @@ export default function AdminOverview({
   permissions,
   stageOverrides,
   onNavigateTab,
+  onOpenNewSale,
 }: RoleOverviewProps) {
   const activeAppointments = useMemo(
     () => sortAppointmentsByTime(data.appointments),
@@ -145,6 +146,7 @@ export default function AdminOverview({
               items={data.inventoryAlerts}
               canDispatch={permissions.canDispatchInventory}
               onNavigateTab={onNavigateTab}
+              onOpenNewSale={onOpenNewSale ? () => onOpenNewSale() : undefined}
             />
           )}
 

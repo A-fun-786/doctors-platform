@@ -134,11 +134,13 @@ export function InventorySnapshotCard({
   items,
   canDispatch,
   onNavigateTab,
+  onOpenNewSale,
 }: {
   summary: InventorySummaryResponse | null;
   items: InventoryItem[];
   canDispatch: boolean;
   onNavigateTab: (tab: DashboardTabId) => void;
+  onOpenNewSale?: () => void;
 }) {
   const lowOrOutCount = getLowOrOutStockCount(summary);
   const stockAlerts = buildStockAlerts(items);
@@ -179,9 +181,11 @@ export function InventorySnapshotCard({
           <button
             type="button"
             className="ov-btn p"
-            onClick={() => onNavigateTab("inventory")}
+            onClick={() =>
+              onOpenNewSale ? onOpenNewSale() : onNavigateTab("inventory")
+            }
           >
-            Dispatch stock
+            + New sale
           </button>
         )}
         <button
