@@ -4,12 +4,13 @@
 This document summarizes the dashboard navigation menu and Settings tab UI structure.
 
 ## Navigation Menu (`components/dashboard/DashboardShell.tsx`)
-The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "staff" | "settings" | "profile" | "android"`):
+The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "inventory" | "staff" | "settings" | "profile" | "android"`):
 
 - **Desktop Sidebar & Mobile Bottom Bar (`desktopNavItems`):**
   - `Overview` (`overview`)
   - `Appointments` (`appointment`)
-  - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`
+  - `Inventory` (`inventory`) — shown when `hasInventoryAccess(doctor)` is true
+  - `Manage Staff` (`staff`) — shown when `doctor.can_manage_staff !== false`. On mobile (`< md`), switches the top bar to `← Manage Staff`, hides the bottom nav bar, and locks `<main>` scroll (`overflow-hidden`) so only the directory list scrolls.
   - `Settings` (`settings`) — shown for clinic owners (`!isStaff`); `app/dashboard/page.tsx` also blocks staff from switching to or rendering `settings`
 - **Mobile Slide-Out Drawer (`navItems`):**
   - Includes all `desktopNavItems`, plus `Android App` (`android`) when `enableAndroidBuild && !isStaff`, keeping the mobile bottom bar uncluttered on narrow screens.
@@ -23,6 +24,14 @@ The dashboard shell defines `DashboardTabId` (`"overview" | "appointment" | "sta
 - Displays `doctor.role` badge (`BadgeCheck`) for staff accounts.
 - Shows **User ID** (`doctor.username`) instead of **Registered Email** for staff when `username` is present, and filters out legacy `@staff.clinic` fallback emails (showing `"Not specified"` when no real email is set).
 - Hides bio and clinical service edit actions for staff accounts.
+
+## Manage Staff Tab (`components/dashboard/StaffRedesignTab.tsx`)
+- Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "staff"`.
+- **Modular Subcomponents (`components/dashboard/staff-redesign/`):**
+  - `StaffToolbar.tsx`: Single-row (`flex-nowrap`) search bar, role/duty filter dropdown with live counts, date picker popover, and `Add Staff` CTA (replaced by a floating `+` FAB on mobile `< md`).
+  - `StaffSummaryCard.tsx`: Compact 3-column KPI strip (`Members`, `Doctors`, `On Duty`).
+  - `StaffDirectoryCard.tsx`: Independently scrollable staff directory (`flex-1 min-h-0 overflow-y-auto` inside a viewport-locked container) with a 4-column sticky-header table on desktop/tablet (`md:table-fixed`), stacked cards on mobile, and a shared `DutyStatusButton` (guarding `"terminated"` staff).
+  - `StaffFormDrawer.tsx`: Fixed-header/fixed-footer `440px` slide-over drawer (`z-[60]`, `Escape`-key support) with `Doctor` speciality selector, `YYYY-MM-DD` joining date normalization, `StaffResetCodeCard` (`compact` mode) below User ID, **Can access** (`Appointments` + `Inventory Management`), and a confirmation dialog (`role="alertdialog"`, `z-[70]`) for deletion.
 
 ## Settings Tab (`components/dashboard/SettingsTab.tsx`)
 - Dynamically loaded in `app/dashboard/page.tsx` via `next/dynamic` when `activeTab === "settings"` and `doctor.user_type !== "staff"`.
