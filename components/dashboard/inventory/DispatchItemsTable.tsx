@@ -1,422 +1,292 @@
 "use client";
 
 import React from "react";
-import {
-  AlertCircle,
-  Loader2,
-  Minus,
-  Package,
-  SearchX,
-  ShieldCheck,
-} from "lucide-react";
+import { Package, SearchX, ShieldCheck } from "lucide-react";
 import type { InventoryItem } from "@/lib/api";
-import { AdaptiveDataView } from "@/components/layout";
 import Badge from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
-import {
-  formatDisplayDate,
-  formatQuantity,
-  getStockStatusMeta,
-  toNumericQuantity,
-} from "./inventoryConstants";
+import EmptyState from "@/components/ui/EmptyState";
+import PaginationBar from "@/components/ui/PaginationBar";
+import QuantityStepper from "@/components/ui/QuantityStepper";
+import SelectionDot from "@/components/ui/SelectionDot";
+import DispatchMobileCards, { deriveDispatchRowMeta } from "./DispatchMobileCards";
+import { formatQuantity } from "./inventoryConstants";
 
 export interface DispatchItemsTableProps {
   items: InventoryItem[];
   loading?: boolean;
   hasActiveFilters: boolean;
-  showInactive?: boolean;
+  showInactive: boolean;
   canDispatch: boolean;
   selectedItemIds: readonly string[];
-  deductingItemIds?: readonly string[];
+  selectedQuantities?: Readonly<Record<string, number>>;
   onToggleSelect: (item: InventoryItem) => void;
-  onQuickDeduct: (item: InventoryItem) => void;
+  onStepQuantity?: (item: InventoryItem, delta: number) => void;
+  onQuickDeduct?: (item: InventoryItem) => void;
   onViewItem: (item: InventoryItem) => void;
   onClearFilters: () => void;
+  page?: number;
+  pageSize?: number;
+  totalItems?: number;
+  onPageChange?: (nextPage: number) => void;
+  onPageSizeChange?: (nextSize: number) => void;
 }
 
-function buildCategorySubline(item: InventoryItem): string {
-  const details: string[] = [];
-  if (item.brand) details.push(item.brand);
-  if (item.strength) details.push(item.strength);
-  if (item.sku) details.push(`SKU: ${item.sku}`);
-  return details.length > 0
-    ? `${item.category} · ${details.join(" • ")}`
-    : item.category;
-}
-
-function deriveRowMeta(
-  item: InventoryItem,
-  selectedSet: ReadonlySet<string>,
-  deductingSet: ReadonlySet<string>
-) {
-  const usableQty = toNumericQuantity(item.usable_quantity);
-  const dispatchable = item.is_active && usableQty > 0;
-  return {
-    dispatchable,
-    canDeductOne: dispatchable && usableQty >= 1,
-    isDeducting: deductingSet.has(item.id),
-    selected: dispatchable && selectedSet.has(item.id),
-    subline: buildCategorySubline(item),
-    expiredQty: toNumericQuantity(item.expired_quantity),
-    expiringSoonQty: toNumericQuantity(item.expiring_soon_quantity),
-    statusMeta: getStockStatusMeta(item.stock_status),
-  };
-}
-
+/**
+ * Integrated Stitch Inventory List Card across all 5 viewports,
+ * powered by shared SelectionDot, QuantityStepper, EmptyState, and PaginationBar primitives.
+ */
 export default function DispatchItemsTable({
   items,
   loading = false,
   hasActiveFilters,
+  showInactive,
   canDispatch,
   selectedItemIds,
-  deductingItemIds = [],
+  selectedQuantities,
   onToggleSelect,
-  onQuickDeduct,
+  onStepQuantity,
   onViewItem,
   onClearFilters,
+  page = 1,
+  pageSize = 50,
+  totalItems,
+  onPageChange,
+  onPageSizeChange,
 }: DispatchItemsTableProps) {
   if (loading && items.length === 0) {
     return (
       <Card className="p-6 bg-hospital-card border-hospital-border space-y-3">
         {[1, 2, 3, 4].map((row) => (
-          <div
-            key={row}
-            className="h-12 rounded-xl bg-slate-100 animate-pulse"
-            aria-hidden="true"
-          />
+          <div key={row} className="h-12 rounded-xl bg-slate-100 animate-pulse" aria-hidden="true" />
         ))}
-        <p className="text-center text-xs text-hospital-textSubtle">
-          Loading clinic inventory...
-        </p>
+        <p className="text-center text-xs text-hospital-textSubtle">Loading clinic inventory...</p>
       </Card>
     );
   }
 
-  const selectedSet = new Set(selectedItemIds);
-  const deductingSet = new Set(deductingItemIds);
+  if (items.length === 0) {
+    return hasActiveFilters ? (
+      <EmptyState
+        icon={<SearchX className="w-5 h-5" aria-hidden="true" />}
+        title="No matching inventory items"
+        description={
+          showInactive
+            ? "No active or inactive items matched your search or filters."
+            : "Try clearing your search or filters, or enable Show Inactive to check deactivated items."
+        }
+        action={
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="px-4 py-2 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
+          >
+            Clear Filters
+          </button>
+        }
+      />
+    ) : (
+      <EmptyState
+        icon={<Package className="w-6 h-6" aria-hidden="true" />}
+        title="No clinic inventory items yet"
+        description="Items received into clinic stock will appear here for counter dispatch and batch inspection."
+      />
+    );
+  }
 
-  const emptyState = hasActiveFilters ? (
-    <Card className="p-8 text-center bg-hospital-card border-hospital-border">
-      <div className="mx-auto w-11 h-11 rounded-2xl bg-slate-100 text-hospital-textMuted flex items-center justify-center mb-3">
-        <SearchX className="w-5 h-5" aria-hidden="true" />
-      </div>
-      <h3 className="text-sm font-bold text-hospital-textMain">
-        No matching inventory items
-      </h3>
-      <p className="mt-1 text-xs text-hospital-textSubtle max-w-sm mx-auto">
-        Try clearing your search or adjusting your category and stock status filters.
-      </p>
-      <div className="mt-4 flex justify-center">
-        <button
-          type="button"
-          onClick={onClearFilters}
-          className="px-4 py-2 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
-        >
-          Clear Filters
-        </button>
-      </div>
-    </Card>
-  ) : (
-    <Card className="p-8 text-center bg-hospital-card border-hospital-border">
-      <div className="mx-auto w-12 h-12 rounded-2xl bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center mb-3">
-        <Package className="w-6 h-6" aria-hidden="true" />
-      </div>
-      <h3 className="text-base font-bold text-hospital-textMain">
-        No clinic inventory items yet
-      </h3>
-      <p className="mt-1 text-xs text-hospital-textSubtle max-w-md mx-auto">
-        Items received into clinic stock will appear here for counter dispatch and batch inspection.
-      </p>
-    </Card>
-  );
+  const selectedSet = new Set(selectedItemIds);
+  const resolvedTotal = totalItems ?? items.length;
 
   return (
-    <AdaptiveDataView<InventoryItem>
-      data={items}
-      emptyState={emptyState}
-      renderDesktopTable={() => (
-        <div className="w-full overflow-x-hidden">
-          <table className="table-fixed w-full text-left border-collapse">
-            <colgroup>
-              <col className="w-[6%]" />
-              <col className="w-[46%]" />
-              <col className="w-[20%]" />
-              <col className="w-[14%]" />
-              <col className="w-[14%]" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-hospital-border bg-hospital-surface text-[11px] font-semibold uppercase tracking-wider text-hospital-textSubtle">
-                <th className="py-3 px-3 text-center" scope="col">
-                  {canDispatch ? <span className="sr-only">Select</span> : null}
-                </th>
-                <th className="py-3 px-4" scope="col">
-                  Item
-                </th>
-                <th className="py-3 px-3 text-right" scope="col">
-                  Available
-                </th>
-                <th className="py-3 px-3" scope="col">
-                  Status
-                </th>
-                <th className="py-3 px-3 text-right" scope="col">
-                  {canDispatch ? "Actions" : "Details"}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-hospital-border text-sm">
-              {items.map((item) => {
-                const { dispatchable, canDeductOne, isDeducting, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
-                  deriveRowMeta(item, selectedSet, deductingSet);
+    <section
+      aria-label="Inventory List"
+      className="bg-hospital-card border border-hospital-border rounded-2xl shadow-2xs overflow-hidden"
+    >
+      <DispatchMobileCards
+        items={items}
+        canDispatch={canDispatch}
+        selectedSet={selectedSet}
+        selectedQuantities={selectedQuantities}
+        onToggleSelect={onToggleSelect}
+        onStepQuantity={onStepQuantity}
+        onViewItem={onViewItem}
+      />
 
-                return (
-                  <tr
-                    key={item.id}
-                    className={`transition-colors hover:bg-hospital-surface/70 ${
-                      canDispatch && selected ? "bg-brand-50/40" : ""
-                    } ${!item.is_active ? "opacity-70 bg-slate-50/60" : ""}`}
-                  >
-                    <td className="py-3.5 px-3 align-top text-center">
-                      {canDispatch ? (
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          disabled={!dispatchable}
-                          onChange={() => {
-                            if (dispatchable) onToggleSelect(item);
-                          }}
-                          aria-label={`Select ${item.name}`}
-                          className="mt-1 h-4 w-4 rounded border-hospital-borderDark accent-brand-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        />
-                      ) : null}
+      <div className="inv-desktop-table-wrap hidden md:block w-full overflow-x-hidden">
+        <table className="table-fixed w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-hospital-border bg-hospital-surface/60 text-[11px] font-semibold uppercase tracking-wider text-hospital-textSubtle">
+              {canDispatch && (
+                <th className="w-14 pl-4 pr-1 py-3" scope="col">
+                  Select
+                </th>
+              )}
+              <th className="px-4 py-3 w-[32%] lg:w-[29%] xl:w-[26%]" scope="col">
+                <span className="lg:hidden">Item &amp; Batch</span>
+                <span className="hidden lg:inline">Item &amp; SKU</span>
+              </th>
+              <th className="inv-desktop-only-col hidden xl:table-cell px-3 py-3 w-[13%]" scope="col">
+                Category
+              </th>
+              <th className="inv-tablet-landscape-col hidden lg:table-cell px-3 py-3 w-[16%]" scope="col">
+                Batch &amp; Expiry
+              </th>
+              <th className="px-3 py-3 w-[14%]" scope="col">
+                Stock
+              </th>
+              {canDispatch && (
+                <th className="px-3 py-3 w-[17%] xl:w-[15%]" scope="col">
+                  Quantity
+                </th>
+              )}
+              <th className="px-4 py-3 text-right w-[15%] xl:w-[12%]" scope="col">
+                {canDispatch ? "Status" : "Status / View"}
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-hospital-border text-sm">
+            {items.map((item) => {
+              const m = deriveDispatchRowMeta(item, selectedSet, selectedQuantities);
+
+              return (
+                <tr
+                  key={item.id}
+                  className={`transition-colors ${
+                    canDispatch && m.selected
+                      ? "bg-brand-50/40 hover:bg-brand-50/60"
+                      : "hover:bg-hospital-surface/70"
+                  } ${!item.is_active ? "opacity-70 bg-slate-50/60" : ""}`}
+                >
+                  {canDispatch && (
+                    <td className="pl-4 pr-1 py-3 align-middle">
+                      <SelectionDot
+                        selected={m.selected}
+                        disabled={!m.dispatchable}
+                        ariaLabel={`Select ${item.name} for dispatch`}
+                        onToggle={() => onToggleSelect(item)}
+                      />
                     </td>
+                  )}
 
-                    <td className="py-3.5 px-4 align-top min-w-0">
-                      <div className="flex items-start gap-1.5 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => onViewItem(item)}
-                          className="min-w-0 line-clamp-2 font-semibold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
+                  <td className="px-4 py-3 align-middle min-w-0">
+                    <div className="flex items-start gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onViewItem(item)}
+                        className="min-w-0 line-clamp-2 text-sm font-semibold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
+                      >
+                        {item.name}
+                      </button>
+                      {item.is_expiry_controlled && (
+                        <span
+                          title="Expiry controlled"
+                          aria-label="Expiry controlled"
+                          className="mt-0.5 shrink-0 text-brand-600"
                         >
-                          {item.name}
-                        </button>
-                        {item.is_expiry_controlled && (
-                          <span
-                            title="Expiry controlled"
-                            aria-label="Expiry controlled"
-                            className="mt-0.5 shrink-0 text-brand-600"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                          </span>
-                        )}
-                        {!item.is_active && (
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 text-[10px] px-1.5 py-0 bg-slate-100 text-slate-600 border-slate-300"
-                          >
-                            Inactive
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-xs text-hospital-textSubtle truncate">
-                        {subline}
-                      </p>
-                    </td>
+                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                      )}
+                      {!item.is_active && (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 text-[10px] px-1.5 py-0 bg-slate-100 text-slate-600 border-slate-300"
+                        >
+                          Inactive
+                        </Badge>
+                      )}
+                    </div>
 
-                    <td className="py-3.5 px-3 align-top text-right">
-                      <div className="font-semibold text-hospital-textMain tabular-nums truncate">
-                        {formatQuantity(item.usable_quantity)} {item.unit}
-                      </div>
-                      {item.nearest_expiry_date && (
-                        <div className="mt-0.5 text-[11px] text-hospital-textSubtle truncate">
-                          Exp: {formatDisplayDate(item.nearest_expiry_date)}
-                        </div>
-                      )}
-                      {expiringSoonQty > 0 && (
-                        <div className="mt-0.5 text-[11px] font-medium text-amber-700 truncate">
-                          {formatQuantity(expiringSoonQty)} expiring soon
-                        </div>
-                      )}
-                      {expiredQty > 0 && (
-                        <div className="mt-0.5 inline-flex items-center justify-end gap-1 text-[11px] font-medium text-rose-700 max-w-full truncate">
-                          <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                          <span className="truncate">
-                            {formatQuantity(expiredQty)} expired
-                          </span>
-                        </div>
-                      )}
-                    </td>
+                    <p className="inv-tablet-portrait-sub lg:hidden mt-0.5 font-mono text-xs text-hospital-textSubtle truncate">
+                      {m.skuLabel} • {item.category} •{" "}
+                      <span className={m.hasExpiryAlert ? "text-rose-700 font-medium" : ""}>
+                        {m.expText.replace("Exp: ", "Exp ")}
+                      </span>
+                    </p>
+                    <p className="hidden lg:block xl:hidden mt-0.5 font-mono text-xs text-hospital-textSubtle truncate">
+                      {m.skuLabel} • {item.category}
+                    </p>
+                    <p className="hidden xl:block mt-0.5 font-mono text-xs text-hospital-textSubtle truncate">
+                      {m.skuLabel}
+                    </p>
+                  </td>
 
-                    <td className="py-3.5 px-3 align-top">
+                  <td className="inv-desktop-only-col hidden xl:table-cell px-3 py-3 align-middle text-xs font-medium text-hospital-textMuted truncate">
+                    {item.category}
+                  </td>
+
+                  <td className="inv-tablet-landscape-col hidden lg:table-cell px-3 py-3 align-middle min-w-0">
+                    <p className="font-mono text-xs text-hospital-textMain truncate">
+                      {item.batch_count} {item.batch_count === 1 ? "batch" : "batches"}
+                    </p>
+                    <p
+                      className={`text-xs truncate ${
+                        m.hasExpiryAlert ? "text-rose-700 font-semibold" : "text-hospital-textSubtle"
+                      }`}
+                    >
+                      {m.expText}
+                    </p>
+                  </td>
+
+                  <td className="px-3 py-3 align-middle text-xs lg:text-sm font-bold text-hospital-textMain tabular-nums truncate">
+                    {formatQuantity(item.usable_quantity)} {item.unit}
+                  </td>
+
+                  {canDispatch && (
+                    <td className="px-3 py-3 align-middle">
+                      <QuantityStepper
+                        value={m.qtySelected}
+                        displayValue={formatQuantity(m.qtySelected)}
+                        min={0}
+                        max={m.usable}
+                        disabled={!m.dispatchable}
+                        itemLabel={item.name}
+                        onDecrease={() => {
+                          if (onStepQuantity) onStepQuantity(item, -1);
+                          else if (m.qtySelected > 0) onToggleSelect(item);
+                        }}
+                        onIncrease={() => {
+                          if (onStepQuantity) onStepQuantity(item, 1);
+                          else if (m.qtySelected === 0) onToggleSelect(item);
+                        }}
+                      />
+                    </td>
+                  )}
+
+                  <td className="px-4 py-3 align-middle text-right">
+                    <div className="inline-flex items-center justify-end gap-2">
                       <Badge
                         variant="outline"
-                        className={`gap-1.5 max-w-full ${statusMeta.badgeClassName}`}
+                        className={`gap-1 max-w-full text-[11px] font-semibold px-2.5 py-0.5 ${m.statusMeta.badgeClassName}`}
                       >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClassName}`}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{statusMeta.label}</span>
+                        <span className="truncate">{m.statusMeta.label}</span>
                       </Badge>
-                    </td>
-
-                    <td className="py-3.5 px-3 align-top text-right">
-                      {canDispatch ? (
-                        dispatchable ? (
-                          <button
-                            type="button"
-                            onClick={() => onQuickDeduct(item)}
-                            disabled={!canDeductOne || isDeducting}
-                            title={
-                              !canDeductOne
-                                ? "Less than 1 unit available — select checkbox on left to enter fractional quantity"
-                                : undefined
-                            }
-                            className="inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-lg border border-brand-200 bg-brand-50 text-brand-700 text-xs font-semibold hover:bg-brand-100 hover:border-brand-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            {isDeducting ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                            ) : (
-                              <Minus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            )}
-                            <span>{isDeducting ? "Deducting..." : "Deduct 1"}</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] font-medium text-hospital-textSubtle">
-                            {!item.is_active ? "Inactive" : "Out of stock"}
-                          </span>
-                        )
-                      ) : (
+                      {!canDispatch && (
                         <button
                           type="button"
                           onClick={() => onViewItem(item)}
-                          className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg border border-hospital-borderDark bg-white text-[11px] font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer whitespace-nowrap"
+                          className="px-2.5 py-1 rounded-lg border border-hospital-borderDark bg-white text-[11px] font-semibold text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
                         >
                           View
                         </button>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {onPageChange && (
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          totalItems={resolvedTotal}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+        />
       )}
-      renderMobileCard={(item) => {
-        const { dispatchable, canDeductOne, isDeducting, selected, subline, expiredQty, expiringSoonQty, statusMeta } =
-          deriveRowMeta(item, selectedSet, deductingSet);
-
-        return (
-          <Card
-            className={`p-4 bg-hospital-card border-hospital-border ${
-              canDispatch && selected ? "ring-1 ring-brand-500 border-brand-300" : ""
-            } ${!item.is_active ? "opacity-75 bg-slate-50/70" : ""}`}
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2.5 min-w-0">
-                {canDispatch && (
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    disabled={!dispatchable}
-                    onChange={() => {
-                      if (dispatchable) onToggleSelect(item);
-                    }}
-                    aria-label={`Select ${item.name}`}
-                    className="mt-1 h-4 w-4 shrink-0 rounded border-hospital-borderDark accent-brand-600 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                  />
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-start gap-1.5 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => onViewItem(item)}
-                      className="min-w-0 line-clamp-2 text-sm font-bold text-hospital-textMain hover:text-brand-700 text-left cursor-pointer break-words"
-                    >
-                      {item.name}
-                    </button>
-                    {item.is_expiry_controlled && (
-                      <ShieldCheck
-                        className="w-3.5 h-3.5 mt-0.5 shrink-0 text-brand-600"
-                        aria-label="Expiry controlled"
-                      />
-                    )}
-                    {!item.is_active && (
-                      <Badge
-                        variant="outline"
-                        className="shrink-0 text-[10px] px-1.5 py-0 bg-slate-100 text-slate-600 border-slate-300"
-                      >
-                        Inactive
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="mt-0.5 text-xs text-hospital-textSubtle truncate">
-                    {subline}
-                  </p>
-                </div>
-              </div>
-
-              <Badge
-                variant="outline"
-                className={`shrink-0 gap-1.5 ${statusMeta.badgeClassName}`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClassName}`}
-                  aria-hidden="true"
-                />
-                {statusMeta.label}
-              </Badge>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-hospital-surface border border-hospital-border px-3 py-2 text-xs">
-              <div>
-                <span className="text-[11px] text-hospital-textSubtle block">
-                  Available Qty
-                </span>
-                <span className="font-bold text-hospital-textMain tabular-nums">
-                  {formatQuantity(item.usable_quantity)} {item.unit}
-                </span>
-                {expiringSoonQty > 0 && (
-                  <span className="block text-[11px] font-medium text-amber-700">
-                    {formatQuantity(expiringSoonQty)} expiring soon
-                  </span>
-                )}
-                {expiredQty > 0 && (
-                  <span className="block text-[11px] font-medium text-rose-700">
-                    {formatQuantity(expiredQty)} expired
-                  </span>
-                )}
-              </div>
-              <div className="text-right">
-                <span className="text-[11px] text-hospital-textSubtle block">
-                  Nearest Expiry
-                </span>
-                <span className="font-medium text-hospital-textMain">
-                  {formatDisplayDate(item.nearest_expiry_date)}
-                </span>
-              </div>
-            </div>
-
-            {canDispatch && dispatchable && (
-              <div className="mt-3">
-                <button
-                  type="button"
-                  onClick={() => onQuickDeduct(item)}
-                  disabled={!canDeductOne || isDeducting}
-                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-semibold hover:bg-brand-100 hover:border-brand-300 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  {isDeducting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Minus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{isDeducting ? "Deducting..." : "Deduct 1"}</span>
-                </button>
-              </div>
-            )}
-          </Card>
-        );
-      }}
-    />
+    </section>
   );
 }

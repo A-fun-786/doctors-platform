@@ -76,15 +76,15 @@ export const REVERSAL_STATUS_META: Record<
   },
 };
 
-const MILLI_FACTOR = 1000;
+export const MILLI_FACTOR = 1000;
 
-function toMilliUnits(value: string | number | null | undefined): number {
+export function toMilliUnits(value: string | number | null | undefined): number {
   const num = toNumericQuantity(value);
   if (!Number.isFinite(num) || num <= 0) return 0;
   return Math.round(num * MILLI_FACTOR);
 }
 
-function fromMilliUnits(milli: number): number {
+export function fromMilliUnits(milli: number): number {
   return milli / MILLI_FACTOR;
 }
 
@@ -367,6 +367,41 @@ export function selectQuickDispatchQuantity(chipQty: number, maxAvailable: numbe
   const chipMilli = Math.max(0, Math.round(chipQty * MILLI_FACTOR));
   const maxMilli = toMilliUnits(maxAvailable);
   return String(fromMilliUnits(maxMilli > 0 ? Math.min(chipMilli, maxMilli) : chipMilli));
+}
+
+export function pruneSelectedItems(prev: InventoryItem[], freshById: Map<string, InventoryItem>): InventoryItem[] {
+  if (prev.length === 0) return prev;
+  let changed = false;
+  const next: InventoryItem[] = [];
+  for (const sel of prev) {
+    const fresh = freshById.get(sel.id);
+    if (!fresh || !fresh.is_active || toMilliUnits(fresh.usable_quantity) <= 0) { changed = true; continue; }
+    if (fresh !== sel) changed = true;
+    next.push(fresh);
+  }
+  return changed ? next : prev;
+}
+
+export function pruneSelectedQuantities(
+  prev: Record<string, number>,
+  freshById: Map<string, InventoryItem>,
+  selectedItems: readonly InventoryItem[]
+): Record<string, number> {
+  const keys = Object.keys(prev);
+  if (keys.length === 0) return prev;
+  const activeIds = new Set(
+    selectedItems.filter((it) => { const f = freshById.get(it.id); return Boolean(f && f.is_active && toMilliUnits(f.usable_quantity) > 0); }).map((it) => it.id)
+  );
+  let changed = false;
+  const next: Record<string, number> = {};
+  for (const id of keys) {
+    const fresh = activeIds.has(id) ? freshById.get(id) : undefined;
+    const clampedMilli = fresh ? Math.min(toMilliUnits(prev[id]), toMilliUnits(fresh.usable_quantity)) : 0;
+    if (clampedMilli <= 0) { changed = true; continue; }
+    if (clampedMilli !== toMilliUnits(prev[id])) changed = true;
+    next[id] = fromMilliUnits(clampedMilli);
+  }
+  return changed ? next : prev;
 }
 
 export function validateDispatchDraft(params: {

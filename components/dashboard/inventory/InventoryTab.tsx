@@ -1,32 +1,36 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Package, Search } from "lucide-react";
 import {
-  canDispatchInventory, dispatchInventoryStock, getInventoryItem, getInventoryItems, getInventorySummary, isInventoryOwner,
+  canDispatchInventory, getInventoryItem, getInventoryItems, getInventorySummary, isInventoryOwner,
   type DoctorMeResponse, type InventoryBatch, type InventoryCategory, type InventoryDispatchResponse,
   type InventoryItem, type InventoryItemDetail, type InventoryReceiveType,
   type InventoryStockMutationResponse, type InventoryStockStatus, type InventorySummaryResponse,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import { Card } from "@/components/ui/Card";
+import SegmentedTabs from "@/components/ui/SegmentedTabs";
 import StatusBanner from "@/components/ui/StatusBanner";
 import Toast from "@/components/ui/Toast";
 import AddItemModal from "./AddItemModal";
 import AddStockModal from "./AddStockModal";
 import DispatchConfirmModal from "./DispatchConfirmModal";
+import DispatchDetailsSubview from "./DispatchDetailsSubview";
 import DispatchItemsTable from "./DispatchItemsTable";
 import DispatchSelectionBar from "./DispatchSelectionBar";
+import InventoryFilterPopover from "./InventoryFilterPopover";
 import InventoryHistoryTab from "./InventoryHistoryTab";
 import InventoryItemDrawer from "./InventoryItemDrawer";
+import InventoryMobileFab from "./InventoryMobileFab";
 import InventorySummaryBar from "./InventorySummaryBar";
 import StockAdjustmentModal from "./StockAdjustmentModal";
 import StockIntakeTab from "./StockIntakeTab";
-import { formatQuantity, generateIdempotencyKey, INVENTORY_CATEGORIES, toNumericQuantity } from "./inventoryConstants";
-import { INVENTORY_WORKSPACE_TABS, type InventoryWorkspaceTabId } from "./inventoryDispatchUtils";
+import { formatQuantity, toNumericQuantity } from "./inventoryConstants";
+import { fromMilliUnits, INVENTORY_WORKSPACE_TABS, MILLI_FACTOR, pruneSelectedItems, pruneSelectedQuantities, toMilliUnits, type InventoryWorkspaceTabId } from "./inventoryDispatchUtils";
 
 export interface InventoryTabProps {
   doctor?: DoctorMeResponse;
+  activeSubTab?: InventoryWorkspaceTabId;
+  onSubTabChange?: (nextTab: InventoryWorkspaceTabId) => void;
 }
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -34,15 +38,9 @@ const SELECTOR_PAGE_SIZE = 100;
 const POLL_INTERVAL_MS = 10_000;
 
 async function fetchAllActiveInventoryItems(): Promise<InventoryItem[]> {
-  const firstPage = await getInventoryItems({
-    include_inactive: false,
-    page: 1,
-    page_size: SELECTOR_PAGE_SIZE,
-  });
+  const firstPage = await getInventoryItems({ include_inactive: false, page: 1, page_size: SELECTOR_PAGE_SIZE });
   const totalPages = Math.max(1, Math.ceil(firstPage.total / SELECTOR_PAGE_SIZE));
-  if (totalPages === 1) {
-    return firstPage.items.filter((item) => item.is_active);
-  }
+  if (totalPages === 1) return firstPage.items.filter((item) => item.is_active);
   const restPages = await Promise.all(
     Array.from({ length: totalPages - 1 }, (_, idx) =>
       getInventoryItems({ include_inactive: false, page: idx + 2, page_size: SELECTOR_PAGE_SIZE })
@@ -61,27 +59,17 @@ async function fetchAllActiveInventoryItems(): Promise<InventoryItem[]> {
   return combined;
 }
 
-function pruneSelectedItems(prev: InventoryItem[], freshById: Map<string, InventoryItem>): InventoryItem[] {
-  if (prev.length === 0) return prev;
-  const next: InventoryItem[] = [];
-  let changed = false;
-  for (const sel of prev) {
-    const fresh = freshById.get(sel.id);
-    if (!fresh || !fresh.is_active || toNumericQuantity(fresh.usable_quantity) <= 0) {
-      changed = true;
-      continue;
-    }
-    if (fresh !== sel) changed = true;
-    next.push(fresh);
-  }
-  return changed ? next : prev;
-}
-
-export default function InventoryTab({ doctor }: InventoryTabProps) {
+export default function InventoryTab({ doctor, activeSubTab, onSubTabChange }: InventoryTabProps) {
   const isOwner = isInventoryOwner(doctor);
   const canDispatch = canDispatchInventory(doctor);
   const visibleTabs = useMemo(() => INVENTORY_WORKSPACE_TABS.filter((tab) => !tab.ownerOnly || isOwner), [isOwner]);
-  const [activeTab, setActiveTab] = useState<InventoryWorkspaceTabId>("dispatch");
+  const [internalTab, setInternalTab] = useState<InventoryWorkspaceTabId>("dispatch");
+  const isControlled = activeSubTab !== undefined;
+  const activeTab: InventoryWorkspaceTabId = isControlled ? activeSubTab : internalTab;
+  const setActiveTab = useCallback((nextTab: InventoryWorkspaceTabId) => {
+    if (!isControlled) setInternalTab(nextTab);
+    onSubTabChange?.(nextTab);
+  }, [isControlled, onSubTabChange]);
   const effectiveTab: InventoryWorkspaceTabId = activeTab === "intake" && !isOwner ? "dispatch" : activeTab;
 
   const [summary, setSummary] = useState<InventorySummaryResponse | null>(null);
@@ -89,6 +77,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const [stockSelectorItems, setStockSelectorItems] = useState<InventoryItem[]>([]);
   const [totalItems, setTotalItems] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
@@ -96,8 +85,11 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<InventoryCategory | "ALL">("ALL");
   const [stockStatusFilter, setStockStatusFilter] = useState<InventoryStockStatus | "ALL">("ALL");
+  const [showInactive, setShowInactive] = useState<boolean>(false);
+
   const [selectedItems, setSelectedItems] = useState<InventoryItem[]>([]);
-  const [deductingItemIds, setDeductingItemIds] = useState<string[]>([]);
+  const [selectedQuantities, setSelectedQuantities] = useState<Record<string, number>>({});
+  const [showDispatchDetails, setShowDispatchDetails] = useState<boolean>(false);
   const [dispatchModalState, setDispatchModalState] = useState<{ items: InventoryItem[]; fromQueue: boolean } | null>(null);
   const [isAddItemOpen, setIsAddItemOpen] = useState<boolean>(false);
   const [addStockState, setAddStockState] = useState<{ item: InventoryItem | null; defaultType: InventoryReceiveType } | null>(null);
@@ -109,7 +101,6 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const fetchSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadInventorySilentRef = useRef<() => void>(() => {});
-  const deductingSetRef = useRef<Set<string>>(new Set());
   const selectedItemsRef = useRef<InventoryItem[]>([]);
   selectedItemsRef.current = selectedItems;
   const selectedItemIds = useMemo(() => selectedItems.map((item) => item.id), [selectedItems]);
@@ -128,9 +119,9 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
       setIsAddItemOpen(false); setAddStockState(null); setAdjustState(null);
     }
     if (!canDispatch) {
-      setSelectedItems([]); setDispatchModalState(null);
+      setSelectedItems([]); setSelectedQuantities({}); setShowDispatchDetails(false); setDispatchModalState(null);
     }
-  }, [isOwner, canDispatch, activeTab]);
+  }, [isOwner, canDispatch, activeTab, setActiveTab]);
 
   useEffect(() => {
     const trimmed = searchInput.trim();
@@ -145,25 +136,23 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     if (!silent) { setLoading(true); setErrorMsg(null); }
     try {
       const needsAllActive = isOwner || (canDispatch && selectedItemsRef.current.length > 0);
-      const filtersApplied = Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || page > 1;
+      const filtersApplied = Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || showInactive || page > 1 || pageSize !== DEFAULT_PAGE_SIZE;
       const [summaryRes, itemsRes, selectorItems] = await Promise.all([
         getInventorySummary(),
         getInventoryItems({
           search: debouncedSearch || undefined,
           category: categoryFilter === "ALL" ? undefined : categoryFilter,
           stock_status: stockStatusFilter === "ALL" ? undefined : stockStatusFilter,
-          include_inactive: false, page, page_size: DEFAULT_PAGE_SIZE,
+          include_inactive: showInactive, page, page_size: pageSize,
         }),
         needsAllActive && filtersApplied ? fetchAllActiveInventoryItems() : Promise.resolve(null),
       ]);
       if (seq !== fetchSeqRef.current) return;
 
       let nextSelectorItems: InventoryItem[];
-      if (!needsAllActive) {
-        nextSelectorItems = [];
-      } else if (selectorItems) {
-        nextSelectorItems = selectorItems;
-      } else if (itemsRes.total > DEFAULT_PAGE_SIZE) {
+      if (!needsAllActive) nextSelectorItems = [];
+      else if (selectorItems) nextSelectorItems = selectorItems;
+      else if (itemsRes.total > pageSize) {
         const allActive = await fetchAllActiveInventoryItems();
         if (seq !== fetchSeqRef.current) return;
         nextSelectorItems = allActive;
@@ -180,6 +169,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
       setTotalItems(itemsRes.total);
       setStockSelectorItems(nextSelectorItems);
       setSelectedItems((prev) => pruneSelectedItems(prev, freshById));
+      setSelectedQuantities((qPrev) => pruneSelectedQuantities(qPrev, freshById, selectedItemsRef.current));
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       if (silent) { logger.warn("InventoryTab", "Background inventory poll failed", { error: err instanceof Error ? err.message : String(err) }); }
@@ -190,7 +180,7 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     } finally {
       if (seq === fetchSeqRef.current) setLoading((prev) => (prev ? false : prev));
     }
-  }, [debouncedSearch, categoryFilter, stockStatusFilter, page, isOwner, canDispatch]);
+  }, [debouncedSearch, categoryFilter, stockStatusFilter, showInactive, page, pageSize, isOwner, canDispatch]);
 
   useEffect(() => { void loadInventoryData(); }, [loadInventoryData]);
   useEffect(() => { loadInventorySilentRef.current = () => { void loadInventoryData({ silent: true }); }; }, [loadInventoryData]);
@@ -207,11 +197,11 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   }, []);
 
   const hasActiveFilters = useMemo(
-    () => Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL",
-    [debouncedSearch, categoryFilter, stockStatusFilter]
+    () => Boolean(debouncedSearch) || categoryFilter !== "ALL" || stockStatusFilter !== "ALL" || showInactive,
+    [debouncedSearch, categoryFilter, stockStatusFilter, showInactive]
   );
 
-  const handleClearFilters = () => { setSearchInput(""); setDebouncedSearch(""); setCategoryFilter("ALL"); setStockStatusFilter("ALL"); setPage(1); };
+  const handleClearFilters = () => { setSearchInput(""); setDebouncedSearch(""); setCategoryFilter("ALL"); setStockStatusFilter("ALL"); setShowInactive(false); setPage(1); };
 
   const triggerPostMutationRefresh = useCallback((message: string, affectedItemIds?: readonly string[], refreshHistory = true) => {
     showToast(message, "success");
@@ -223,39 +213,52 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
   const handleToggleSelect = useCallback((item: InventoryItem) => {
     if (!canDispatch) return;
     setSelectedItems((prev) => {
-      if (prev.some((entry) => entry.id === item.id)) return prev.filter((entry) => entry.id !== item.id);
-      if (!item.is_active || toNumericQuantity(item.usable_quantity) <= 0) return prev;
+      if (prev.some((entry) => entry.id === item.id)) {
+        setSelectedQuantities((qPrev) => { const next = { ...qPrev }; delete next[item.id]; return next; });
+        return prev.filter((entry) => entry.id !== item.id);
+      }
+      const usable = toNumericQuantity(item.usable_quantity);
+      if (!item.is_active || usable <= 0) return prev;
+      setSelectedQuantities((qPrev) => ({ ...qPrev, [item.id]: usable < 1 ? usable : 1 }));
       return [...prev, item];
     });
   }, [canDispatch]);
 
-  const handleQuickDeduct = useCallback(async (item: InventoryItem) => {
-    if (!canDispatch || !item.is_active || toNumericQuantity(item.usable_quantity) < 1) return;
-    if (deductingSetRef.current.has(item.id)) return;
-    deductingSetRef.current.add(item.id);
-    setDeductingItemIds(Array.from(deductingSetRef.current));
-    try {
-      await dispatchInventoryStock(
-        { items: [{ item_id: item.id, quantity: 1 }] },
-        generateIdempotencyKey()
-      );
-      triggerPostMutationRefresh(`Deducted 1 ${item.unit} of ${item.name}.`, [item.id], true);
-    } catch (err) {
-      logger.error("Failed to quick-deduct 1 inventory unit", err);
-      showToast(err instanceof Error ? err.message : "Failed to deduct stock.", "error");
-      void loadInventoryData({ silent: true });
-    } finally {
-      deductingSetRef.current.delete(item.id);
-      setDeductingItemIds(Array.from(deductingSetRef.current));
+  const handleStepQuantity = useCallback((item: InventoryItem, delta: number) => {
+    if (!canDispatch) return;
+    const usableMilli = toMilliUnits(item.usable_quantity);
+    if (!item.is_active || usableMilli <= 0) return;
+    const currentMilli = toMilliUnits(selectedQuantities[item.id] ?? 0);
+    const deltaMilli = Math.round(delta * MILLI_FACTOR);
+    const nextMilli =
+      currentMilli === 0 && deltaMilli > 0
+        ? Math.min(usableMilli, MILLI_FACTOR)
+        : Math.min(usableMilli, Math.max(0, currentMilli + deltaMilli));
+    if (nextMilli <= 0) {
+      setSelectedItems((prev) => prev.filter((entry) => entry.id !== item.id));
+      setSelectedQuantities((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+      return;
     }
-  }, [canDispatch, loadInventoryData, showToast, triggerPostMutationRefresh]);
+    const nextQty = fromMilliUnits(nextMilli);
+    setSelectedItems((prev) => (prev.some((entry) => entry.id === item.id) ? prev : [...prev, item]));
+    setSelectedQuantities((prev) => ({ ...prev, [item.id]: nextQty }));
+  }, [canDispatch, selectedQuantities]);
+
+  const handleQuickDeduct = useCallback((item: InventoryItem) => {
+    if (!canDispatch || !item.is_active || toNumericQuantity(item.usable_quantity) <= 0) return;
+    setDispatchModalState({ items: [item], fromQueue: false });
+  }, [canDispatch]);
 
   const handleDispatchSuccess = useCallback((res: InventoryDispatchResponse) => {
     const count = res.items?.length ?? 0;
-    if (dispatchModalState?.fromQueue) setSelectedItems([]);
+    if (dispatchModalState?.fromQueue || showDispatchDetails) {
+      setSelectedItems([]);
+      setSelectedQuantities({});
+      setShowDispatchDetails(false);
+    }
     setDispatchModalState(null);
     triggerPostMutationRefresh(count === 1 ? `Dispatched ${res.items[0].name}.` : `Dispatched ${count} inventory items.`, res.items?.map((it) => it.id), true);
-  }, [dispatchModalState, triggerPostMutationRefresh]);
+  }, [dispatchModalState, showDispatchDetails, triggerPostMutationRefresh]);
 
   const handleStockIntakeSuccess = useCallback((responses: InventoryStockMutationResponse[]) => {
     const count = responses.length;
@@ -291,100 +294,82 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
     triggerPostMutationRefresh("Inventory ledger updated.", undefined, false);
   }, [triggerPostMutationRefresh]);
 
-  const totalPages = Math.max(1, Math.ceil(totalItems / DEFAULT_PAGE_SIZE));
-  const selectCls = "w-full sm:w-auto h-10 pl-3.5 pr-9 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500";
-
   return (
-    <div className="space-y-5">
-      <Card className="p-5 bg-hospital-card border-hospital-border">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-brand-50 text-brand-700 border border-brand-100 flex items-center justify-center shrink-0">
-              <Package className="w-5 h-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className="text-lg sm:text-xl font-bold text-hospital-textMain tracking-tight">Clinic Inventory</h1>
-              <p className="text-xs text-hospital-textSubtle mt-0.5">Track medicines, consumables, batch expiries, and stock ledger movements.</p>
-            </div>
-          </div>
-          <div role="tablist" aria-label="Inventory workspace tabs" className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-hospital-border bg-hospital-surface p-1 self-start md:self-auto">
-            {visibleTabs.map((tab) => {
-              const active = effectiveTab === tab.id;
-              return (
-                <button
-                  key={tab.id} type="button" role="tab" aria-selected={active} onClick={() => setActiveTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${active ? "bg-brand-600 text-white shadow-xs" : "text-hospital-textMuted hover:text-hospital-textMain hover:bg-white"}`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </Card>
+    <div className="space-y-4 pb-16 md:pb-0">
+      <h1 className="sr-only">Clinic Inventory</h1>
+
+      <div className="sr-only">
+        <SegmentedTabs options={visibleTabs} value={effectiveTab} onChange={(nextTab) => { setActiveTab(nextTab); if (nextTab !== "dispatch") setShowDispatchDetails(false); }} ariaLabel="Inventory workspace tabs" />
+      </div>
 
       {errorMsg && <StatusBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
 
       {effectiveTab === "dispatch" && (
-        <>
-          <InventorySummaryBar summary={summary} loading={loading} activeStockStatus={stockStatusFilter} onToggleStockStatus={(s) => { setStockStatusFilter((prev) => (prev === s ? "ALL" : s)); setPage(1); }} />
-
-          <Card className="p-4 bg-hospital-card border-hospital-border">
-            <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-hospital-textSubtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-                <input
-                  type="text" value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Search items by name, brand, generic name, or SKU..." aria-label="Search clinic inventory"
-                  className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative inline-flex items-center w-full sm:w-auto">
-                  <select aria-label="Filter by category" value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value as InventoryCategory | "ALL"); setPage(1); }} className={selectCls}>
-                    <option value="ALL">All Categories</option>
-                    {INVENTORY_CATEGORIES.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-hospital-textSubtle absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-                </div>
-                <div className="relative inline-flex items-center w-full sm:w-auto">
-                  <select aria-label="Filter by stock status" value={stockStatusFilter} onChange={(e) => { setStockStatusFilter(e.target.value as InventoryStockStatus | "ALL"); setPage(1); }} className={selectCls}>
-                    <option value="ALL">All Statuses</option>
-                    <option value="IN_STOCK">In Stock</option>
-                    <option value="LOW_STOCK">Low Stock</option>
-                    <option value="OUT_OF_STOCK">Out of Stock</option>
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-hospital-textSubtle absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <DispatchItemsTable
-            items={items} loading={loading} hasActiveFilters={hasActiveFilters}
-            canDispatch={canDispatch} selectedItemIds={selectedItemIds} deductingItemIds={deductingItemIds}
-            onToggleSelect={handleToggleSelect} onQuickDeduct={(item) => { void handleQuickDeduct(item); }}
-            onViewItem={(item) => setDrawerItemId(item.id)} onClearFilters={handleClearFilters}
+        showDispatchDetails ? (
+          <DispatchDetailsSubview
+            items={selectedItems}
+            initialQuantities={selectedQuantities}
+            onBack={() => setShowDispatchDetails(false)}
+            onRemoveItem={(itemId) => {
+              setSelectedItems((prev) => prev.filter((it) => it.id !== itemId));
+              setSelectedQuantities((prev) => { const next = { ...prev }; delete next[itemId]; return next; });
+            }}
+            onSuccess={handleDispatchSuccess}
           />
+        ) : (
+          <div className="space-y-4 md:bg-hospital-card md:border md:border-hospital-border md:rounded-2xl md:p-5 md:shadow-2xs">
+            <InventoryFilterPopover
+              searchInput={searchInput}
+              onSearchInputChange={setSearchInput}
+              categoryFilter={categoryFilter}
+              onCategoryFilterChange={(cat) => { setCategoryFilter(cat); setPage(1); }}
+              stockStatusFilter={stockStatusFilter}
+              onStockStatusFilterChange={(st) => { setStockStatusFilter(st); setPage(1); }}
+              showInactive={showInactive}
+              onShowInactiveChange={(checked) => { setShowInactive(checked); setPage(1); }}
+              loading={loading}
+              onRefresh={() => void loadInventoryData()}
+            />
 
-          {totalItems > DEFAULT_PAGE_SIZE && (
-            <div className="flex items-center justify-between gap-3 px-1 text-xs text-hospital-textSubtle">
-              <span>Showing page {page} of {totalPages} ({totalItems} total items)</span>
-              <div className="flex items-center gap-2">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-hospital-borderDark bg-white font-semibold text-hospital-textMain disabled:opacity-45 cursor-pointer">
-                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" /><span>Prev</span>
-                </button>
-                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-hospital-borderDark bg-white font-semibold text-hospital-textMain disabled:opacity-45 cursor-pointer">
-                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
+            <InventorySummaryBar
+              summary={summary}
+              loading={loading}
+              activeStockStatus={stockStatusFilter}
+              onToggleStockStatus={(s) => { setStockStatusFilter((prev) => (prev === s ? "ALL" : s)); setPage(1); }}
+              onResetStockStatus={() => { setStockStatusFilter("ALL"); setPage(1); }}
+            />
 
-          {canDispatch && (
-            <DispatchSelectionBar canDispatch={canDispatch} selectedItems={selectedItems} onClear={() => setSelectedItems([])} onProceed={() => setDispatchModalState({ items: selectedItems, fromQueue: true })} />
-          )}
-        </>
+            <DispatchItemsTable
+              items={items}
+              loading={loading}
+              hasActiveFilters={hasActiveFilters}
+              showInactive={showInactive}
+              canDispatch={canDispatch}
+              selectedItemIds={selectedItemIds}
+              selectedQuantities={selectedQuantities}
+              onToggleSelect={handleToggleSelect}
+              onStepQuantity={handleStepQuantity}
+              onQuickDeduct={handleQuickDeduct}
+              onViewItem={(item) => setDrawerItemId(item.id)}
+              onClearFilters={handleClearFilters}
+              page={page}
+              pageSize={pageSize}
+              totalItems={totalItems}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => { setPageSize(nextSize); setPage(1); }}
+            />
+
+            {canDispatch && (
+              <DispatchSelectionBar
+                canDispatch={canDispatch}
+                selectedItems={selectedItems}
+                selectedQuantities={selectedQuantities}
+                onClear={() => { setSelectedItems([]); setSelectedQuantities({}); }}
+                onProceed={() => setShowDispatchDetails(true)}
+              />
+            )}
+          </div>
+        )
       )}
 
       {isOwner && effectiveTab === "intake" && (
@@ -392,7 +377,11 @@ export default function InventoryTab({ doctor }: InventoryTabProps) {
       )}
 
       {effectiveTab === "history" && (
-        <InventoryHistoryTab doctor={doctor} canDispatch={canDispatch} refreshSignal={historyRefreshSignal} onTransactionsUpdated={handleTransactionsUpdated} />
+        <InventoryHistoryTab doctor={doctor} canDispatch={canDispatch} refreshSignal={historyRefreshSignal} onTransactionsUpdated={handleTransactionsUpdated} onAddStockClick={isOwner ? () => setActiveTab("intake") : undefined} />
+      )}
+
+      {!showDispatchDetails && (
+        <InventoryMobileFab activeTab={effectiveTab} showIntake={isOwner} onSelectTab={(nextTab) => { setActiveTab(nextTab); if (nextTab !== "dispatch") setShowDispatchDetails(false); }} />
       )}
 
       {isOwner && (

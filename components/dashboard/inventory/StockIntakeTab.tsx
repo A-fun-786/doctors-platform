@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, PackagePlus, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import {
   receiveInventoryStock,
   type InventoryItem,
@@ -10,31 +10,28 @@ import {
   type InventoryStockReceivePayload,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import Badge from "@/components/ui/Badge";
-import Card from "@/components/ui/Card";
 import StatusBanner from "@/components/ui/StatusBanner";
+import StockIntakeItemSearch from "./StockIntakeItemSearch";
 import {
   computeLineTotalPaise,
   formatInrFromPaise,
-  formatQuantity,
   generateIdempotencyKey,
   getLocalTodayIso,
   INVENTORY_RECEIVE_TYPES,
   isDateExpired,
   parsePositiveQuantity,
   rupeesToPaise,
-  toNumericQuantity,
 } from "./inventoryConstants";
 
 const FIELD_CLS =
-  "w-full h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-sm text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500";
+  "w-full h-10 px-3 rounded-xl border border-hospital-border bg-white text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500";
 const LABEL_CLS = "block text-xs font-semibold text-hospital-textMain mb-1";
 
 export interface StockIntakeTabProps {
   items: InventoryItem[];
   loading?: boolean;
   onOpenAddItem: () => void;
-  onOpenWriteOff: (item: InventoryItem) => void;
+  onOpenWriteOff?: (item: InventoryItem) => void;
   onStockReceived: (responses: InventoryStockMutationResponse[]) => void;
 }
 
@@ -83,10 +80,9 @@ export function validateIntakeDraft(params: {
   supplier: string;
   invoiceNumber: string;
   receivedDate: string;
-  todayIso?: string;
+  purchaseDate?: string;
 }): IntakeDraftValidation {
-  const { rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, todayIso } = params;
-  const minExpiryIso = todayIso ?? getLocalTodayIso();
+  const { rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, purchaseDate } = params;
   const trimmedDate = receivedDate.trim();
   const headerError =
     !trimmedDate || !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)
@@ -95,6 +91,11 @@ export function validateIntakeDraft(params: {
 
   const trimmedSupplier = supplier.trim() || null;
   const trimmedInvoice = invoiceNumber.trim() || null;
+  const trimmedPurchaseDate = purchaseDate?.trim() || "";
+  const noteText =
+    trimmedPurchaseDate && trimmedPurchaseDate !== trimmedDate
+      ? `Purchase date: ${trimmedPurchaseDate}`
+      : undefined;
   let grandTotalPaise = 0;
 
   const analyzedRows: IntakeRowAnalysis[] = rows.map((row) => {
@@ -105,23 +106,13 @@ export function validateIntakeDraft(params: {
     const trimmedExpiry = row.expiryDate.trim();
 
     let error: string | null = null;
-    if (!item) {
-      error = "Select an active inventory item.";
-    } else if (parsedQty === null) {
-      error = "Quantity must be greater than 0 (up to 3 decimals).";
-    } else if (pricePaise === null) {
-      error = "Unit cost must be a valid non-negative INR amount (up to 2 decimals).";
-    } else if (item.is_expiry_controlled && !trimmedExpiry) {
-      error = "Expiry date is required for expiry-controlled items.";
-    } else if (trimmedExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) {
-      error = "Enter a valid expiry date.";
-    } else if (trimmedExpiry && isDateExpired(trimmedExpiry, minExpiryIso)) {
-      error = "Expiry date cannot be in the past.";
-    }
+    if (!item) error = "Select an active inventory item.";
+    else if (parsedQty === null) error = "Quantity must be greater than 0 (up to 3 decimals).";
+    else if (pricePaise === null) error = "Unit cost must be a valid non-negative INR amount (up to 2 decimals).";
+    else if (item.is_expiry_controlled && !trimmedExpiry) error = "Expiry date is required for expiry-controlled items.";
+    else if (trimmedExpiry && !/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) error = "Enter a valid expiry date.";
 
-    if (lineTotalPaise !== null && lineTotalPaise > 0) {
-      grandTotalPaise += lineTotalPaise;
-    }
+    if (lineTotalPaise !== null && lineTotalPaise > 0) grandTotalPaise += lineTotalPaise;
 
     const payload: InventoryStockReceivePayload | null =
       !error && !headerError && item && parsedQty !== null && pricePaise !== null
@@ -135,6 +126,7 @@ export function validateIntakeDraft(params: {
             batch_number: row.batchNumber.trim() || null,
             supplier: trimmedSupplier,
             invoice_number: trimmedInvoice,
+            ...(noteText ? { notes: noteText } : {}),
           }
         : null;
 
@@ -149,76 +141,35 @@ export default function StockIntakeTab({
   items,
   loading = false,
   onOpenAddItem,
-  onOpenWriteOff,
   onStockReceived,
 }: StockIntakeTabProps) {
   const activeItems = useMemo(() => items.filter((item) => item.is_active), [items]);
-  const expiredItems = useMemo(
-    () => items.filter((item) => toNumericQuantity(item.expired_quantity) > 0),
-    [items]
-  );
 
-  const todayIso = getLocalTodayIso();
   const [transactionType, setTransactionType] = useState<InventoryReceiveType>("STOCK_RECEIVED");
   const [supplier, setSupplier] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [receivedDate, setReceivedDate] = useState(() => todayIso);
-  const [rows, setRows] = useState<IntakeRowDraft[]>(() => [
-    createEmptyIntakeRow(activeItems[0]?.id ?? ""),
-  ]);
-  const [writeOffItemId, setWriteOffItemId] = useState(() => activeItems[0]?.id ?? "");
+  const [purchaseDate, setPurchaseDate] = useState(() => getLocalTodayIso());
+  const [purchaseDateEdited, setPurchaseDateEdited] = useState(false);
+  const [receivedDate, setReceivedDate] = useState(() => getLocalTodayIso());
+  const [rows, setRows] = useState<IntakeRowDraft[]>(() => [createEmptyIntakeRow(activeItems[0]?.id ?? "")]);
   const [showValidation, setShowValidation] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
   const submittingRef = useRef(false);
   const rowIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
-
   useEffect(() => {
     const firstActiveId = activeItems[0]?.id ?? "";
-    setRows((prev) =>
-      prev.map((row) =>
-        row.itemId && activeItems.some((it) => it.id === row.itemId)
-          ? row
-          : { ...row, itemId: firstActiveId }
-      )
-    );
-    setWriteOffItemId((prev) =>
-      prev && activeItems.some((it) => it.id === prev) ? prev : firstActiveId
-    );
+    setRows((prev) => prev.map((row) => (row.itemId && activeItems.some((it) => it.id === row.itemId) ? row : { ...row, itemId: firstActiveId })));
   }, [activeItems]);
-
   const validation = useMemo(
-    () =>
-      validateIntakeDraft({
-        rows,
-        activeItems,
-        transactionType,
-        supplier,
-        invoiceNumber,
-        receivedDate,
-        todayIso,
-      }),
-    [rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, todayIso]
+    () => validateIntakeDraft({ rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, purchaseDate: purchaseDateEdited ? purchaseDate : undefined }),
+    [rows, activeItems, transactionType, supplier, invoiceNumber, receivedDate, purchaseDate, purchaseDateEdited]
   );
-
-  const clearRowIdempotencyKeys = () => {
-    rowIdempotencyKeysRef.current.clear();
-  };
-
+  const clearRowIdempotencyKeys = () => { rowIdempotencyKeysRef.current.clear(); };
   const updateRow = (rowId: string, patch: Partial<IntakeRowDraft>) => {
     rowIdempotencyKeysRef.current.delete(rowId);
     setRows((prev) => prev.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)));
-  };
-
-  const handleAddRow = () => {
-    setRows((prev) => [...prev, createEmptyIntakeRow(activeItems[0]?.id ?? "")]);
-  };
-
-  const handleRemoveRow = (rowId: string) => {
-    rowIdempotencyKeysRef.current.delete(rowId);
-    setRows((prev) => (prev.length > 1 ? prev.filter((row) => row.rowId !== rowId) : prev));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -257,9 +208,7 @@ export default function StockIntakeTab({
 
       setRows([createEmptyIntakeRow(activeItems[0]?.id ?? "")]);
       setShowValidation(false);
-      setSuccessMsg(
-        `Recorded ${responses.length} stock batch receipt${responses.length === 1 ? "" : "s"}.`
-      );
+      setSuccessMsg(`Recorded ${responses.length} stock batch receipt${responses.length === 1 ? "" : "s"}.`);
       onStockReceived(responses);
     } catch (err) {
       logger.error("Failed to record stock intake batch", err);
@@ -267,175 +216,126 @@ export default function StockIntakeTab({
         setRows((prev) => prev.filter((row) => !succeededRowIds.has(row.rowId)));
         onStockReceived(responses);
       }
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to save stock intake batch."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save stock intake batch.");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const selectedWriteOffItem =
-    activeItems.find((item) => item.id === writeOffItemId) ?? activeItems[0] ?? null;
+  const primary = validation.rows[0];
 
   return (
     <div className="space-y-4">
       {errorMsg && <StatusBanner variant="error" message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
       {successMsg && <StatusBanner variant="success" message={successMsg} onDismiss={() => setSuccessMsg(null)} />}
 
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-hospital-textMain">Batch Stock Intake</h2>
-            <p className="text-xs text-hospital-textSubtle">
-              Receive one or more supplier batches against a shared invoice and receipt date.
-            </p>
-          </div>
-          <Badge variant="outline" className="bg-brand-50 text-brand-700 border-brand-200">
-            {rows.length} {rows.length === 1 ? "Row" : "Rows"}
-          </Badge>
+      <section aria-label="Stock Intake" className="bg-hospital-card border border-hospital-border rounded-2xl p-4 sm:p-6 shadow-2xs space-y-5">
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-hospital-textMain">Stock Intake</h2>
+          <p className="text-xs sm:text-sm text-hospital-textSubtle mt-0.5">
+            <span className="sm:hidden">Search an existing item or register a new item.</span>
+            <span className="hidden sm:inline">Search an existing item to replenish stock or register a new inventory item.</span>
+          </p>
         </div>
 
-        <form noValidate onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-2xl border border-hospital-border bg-hospital-surface p-3.5">
-            <div>
-              <label htmlFor="intake-tx-type" className={LABEL_CLS}>Receipt Type</label>
-              <select id="intake-tx-type" value={transactionType} onChange={(e) => { setTransactionType(e.target.value as InventoryReceiveType); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS}>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <StockIntakeItemSearch
+            activeItems={activeItems}
+            selectedItemId={primary?.row.itemId ?? ""}
+            onSelectItem={(itemId) => { if (primary) updateRow(primary.row.rowId, { itemId }); }}
+            onOpenAddItem={onOpenAddItem}
+          />
+
+          <div className="p-4 sm:p-5 rounded-xl border border-hospital-border bg-white space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-hospital-textMain">Stock Entry Details</h3>
+              <select id="intake-tx-type" aria-label="Receipt Type" value={transactionType} onChange={(e) => { setTransactionType(e.target.value as InventoryReceiveType); clearRowIdempotencyKeys(); }} disabled={submitting} className="h-8 px-2.5 rounded-lg border border-hospital-border bg-hospital-surface text-xs font-semibold text-hospital-textMuted focus:outline-none focus:ring-2 focus:ring-brand-500">
                 {INVENTORY_RECEIVE_TYPES.map((opt) => (<option key={opt.value} value={opt.value}>{opt.label}</option>))}
               </select>
             </div>
-            <div>
-              <label htmlFor="intake-supplier" className={LABEL_CLS}>Supplier</label>
-              <input id="intake-supplier" type="text" maxLength={200} value={supplier} onChange={(e) => { setSupplier(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="Distributor / vendor" className={FIELD_CLS} />
-            </div>
-            <div>
-              <label htmlFor="intake-invoice" className={LABEL_CLS}>Invoice #</label>
-              <input id="intake-invoice" type="text" maxLength={100} value={invoiceNumber} onChange={(e) => { setInvoiceNumber(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="e.g., INV-8821" className={FIELD_CLS} />
-            </div>
-            <div>
-              <label htmlFor="intake-received-date" className={LABEL_CLS}>Received Date <span className="text-rose-600">*</span></label>
-              <input id="intake-received-date" type="date" required value={receivedDate} onChange={(e) => { setReceivedDate(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS} />
-            </div>
-          </div>
 
-          <div className="space-y-2.5">
-            {validation.rows.map(({ row, item, lineTotalPaise, error }, idx) => (
-              <div key={row.rowId} className="rounded-2xl border border-hospital-border bg-white p-3.5 space-y-2.5">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-                  <div className="md:col-span-4">
-                    <label htmlFor={`intake-item-${row.rowId}`} className={LABEL_CLS}>Item #{idx + 1} <span className="text-rose-600">*</span></label>
-                    <select id={`intake-item-${row.rowId}`} value={row.itemId} onChange={(e) => updateRow(row.rowId, { itemId: e.target.value })} disabled={submitting || activeItems.length === 0} className={FIELD_CLS}>
-                      {activeItems.length === 0 ? (<option value="">No active items available</option>) : activeItems.map((it) => (<option key={it.id} value={it.id}>{it.name} ({it.unit})</option>))}
-                    </select>
+            {primary && (
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor={`intake-qty-${primary.row.rowId}`} className={LABEL_CLS}>Quantity received <span className="text-rose-600">*</span></label>
+                    <input id={`intake-qty-${primary.row.rowId}`} type="number" min="0.001" step="any" value={primary.row.quantityRaw} onChange={(e) => updateRow(primary.row.rowId, { quantityRaw: e.target.value })} disabled={submitting} placeholder="Enter quantity" className={`${FIELD_CLS} tabular-nums`} />
                   </div>
-                  <div className="md:col-span-2">
-                    <label htmlFor={`intake-batch-${row.rowId}`} className={LABEL_CLS}>Batch #</label>
-                    <input id={`intake-batch-${row.rowId}`} type="text" maxLength={100} value={row.batchNumber} onChange={(e) => updateRow(row.rowId, { batchNumber: e.target.value })} disabled={submitting} placeholder="B-2026-01" className={FIELD_CLS} />
-                  </div>
-                  <div className="md:col-span-2">
-                    <label htmlFor={`intake-expiry-${row.rowId}`} className={LABEL_CLS}>Expiry Date {item?.is_expiry_controlled && <span className="text-rose-600">*</span>}</label>
-                    <input id={`intake-expiry-${row.rowId}`} type="date" min={todayIso} required={Boolean(item?.is_expiry_controlled)} value={row.expiryDate} onChange={(e) => updateRow(row.rowId, { expiryDate: e.target.value })} disabled={submitting} className={FIELD_CLS} />
-                  </div>
-                  <div className="md:col-span-2">
-                    <label htmlFor={`intake-qty-${row.rowId}`} className={LABEL_CLS}>Qty Received {item ? `(${item.unit})` : ""} <span className="text-rose-600">*</span></label>
-                    <input id={`intake-qty-${row.rowId}`} type="number" min="1" step="1" value={row.quantityRaw} onChange={(e) => updateRow(row.rowId, { quantityRaw: e.target.value })} disabled={submitting} placeholder="0" className={`${FIELD_CLS} tabular-nums`} />
-                  </div>
-                  <div className="md:col-span-2">
-                    <label htmlFor={`intake-cost-${row.rowId}`} className={LABEL_CLS}>Unit Cost (₹)</label>
-                    <div className="flex items-center gap-1.5">
-                      <input id={`intake-cost-${row.rowId}`} type="number" min="0" step="0.5" value={row.unitCostRaw} onChange={(e) => updateRow(row.rowId, { unitCostRaw: e.target.value })} disabled={submitting} placeholder="0.00" className={`${FIELD_CLS} tabular-nums`} />
-                      <button
-                        type="button" onClick={() => handleRemoveRow(row.rowId)} disabled={submitting || rows.length <= 1} aria-label={`Remove row ${idx + 1}`}
-                        className="shrink-0 h-10 w-10 rounded-xl border border-hospital-borderDark bg-white text-hospital-textMuted hover:text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
+                  <div>
+                    <label htmlFor={`intake-cost-${primary.row.rowId}`} className={LABEL_CLS}>Purchase price / unit <span className="text-rose-600">*</span></label>
+                    <div className="relative">
+                      <span className="text-xs text-hospital-textSubtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">₹</span>
+                      <input id={`intake-cost-${primary.row.rowId}`} type="number" min="0" step="0.01" value={primary.row.unitCostRaw} onChange={(e) => updateRow(primary.row.rowId, { unitCostRaw: e.target.value })} disabled={submitting} placeholder="0.00" className="w-full h-10 pl-7 pr-3 rounded-xl border border-hospital-border bg-white text-sm text-hospital-textMain tabular-nums placeholder:text-hospital-textSubtle focus:outline-none focus:ring-2 focus:ring-brand-500" />
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(showValidation || isDateExpired(row.expiryDate, todayIso)) && error && (
-                      <span className="font-semibold text-rose-700">{error}</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="intake-supplier" className={LABEL_CLS}>Supplier <span className="text-rose-600">*</span></label>
+                    <input id="intake-supplier" type="text" maxLength={200} value={supplier} onChange={(e) => { setSupplier(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="Select supplier" className={FIELD_CLS} />
+                  </div>
+                  <div>
+                    <label htmlFor="intake-invoice" className={LABEL_CLS}>Invoice number</label>
+                    <input id="intake-invoice" type="text" maxLength={100} value={invoiceNumber} onChange={(e) => { setInvoiceNumber(e.target.value); clearRowIdempotencyKeys(); }} disabled={submitting} placeholder="INV-0001" className={`${FIELD_CLS} font-mono`} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="intake-purchase-date" className={LABEL_CLS}>Purchase date <span className="text-rose-600">*</span></label>
+                    <input id="intake-purchase-date" type="date" value={purchaseDate} onChange={(e) => { setPurchaseDate(e.target.value); setPurchaseDateEdited(true); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS} />
+                  </div>
+                  <div>
+                    <label htmlFor="intake-received-date" className={LABEL_CLS}>Received date <span className="text-rose-600">*</span></label>
+                    <input id="intake-received-date" type="date" required value={receivedDate} onChange={(e) => { const v = e.target.value; setReceivedDate(v); if (!purchaseDateEdited) setPurchaseDate(v); clearRowIdempotencyKeys(); }} disabled={submitting} className={FIELD_CLS} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor={`intake-batch-${primary.row.rowId}`} className={LABEL_CLS}>Batch number</label>
+                    <input id={`intake-batch-${primary.row.rowId}`} type="text" maxLength={100} value={primary.row.batchNumber} onChange={(e) => updateRow(primary.row.rowId, { batchNumber: e.target.value })} disabled={submitting} placeholder="Enter batch number" className={`${FIELD_CLS} font-mono`} />
+                  </div>
+                  <div>
+                    <label htmlFor={`intake-expiry-${primary.row.rowId}`} className={LABEL_CLS}>Expiry date {primary.item?.is_expiry_controlled && <span className="text-rose-600">*</span>}</label>
+                    <input id={`intake-expiry-${primary.row.rowId}`} type="date" required={Boolean(primary.item?.is_expiry_controlled)} value={primary.row.expiryDate} onChange={(e) => updateRow(primary.row.rowId, { expiryDate: e.target.value })} disabled={submitting} className={FIELD_CLS} />
+                  </div>
+                </div>
+
+                <select id={`intake-item-${primary.row.rowId}`} aria-label="Item #1" value={primary.row.itemId} onChange={(e) => updateRow(primary.row.rowId, { itemId: e.target.value })} disabled={submitting || activeItems.length === 0} className="sr-only">
+                  {activeItems.map((it) => (<option key={it.id} value={it.id}>{it.name} ({it.unit})</option>))}
+                </select>
+
+                {(showValidation && primary.error) || isDateExpired(primary.row.expiryDate) ? (
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    {showValidation && primary.error && <span className="font-semibold text-rose-700">{primary.error}</span>}
+                    {isDateExpired(primary.row.expiryDate) && (
+                      <span className="inline-flex items-center gap-1 font-medium text-amber-800">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                        Past expiry date will be recorded as expired stock.
+                      </span>
                     )}
                   </div>
-                  <span className="font-semibold text-hospital-textMuted tabular-nums ml-auto">
-                    Line Total: {formatInrFromPaise(lineTotalPaise ?? 0)}
-                  </span>
-                </div>
+                ) : null}
               </div>
-            ))}
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-hospital-border">
-            <button type="button" onClick={handleAddRow} disabled={submitting || activeItems.length === 0} className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface disabled:opacity-50 transition-colors cursor-pointer">
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Add Row</span>
-            </button>
+          <div className={`flex flex-col-reverse sm:flex-row sm:items-center gap-3 pt-1 ${validation.grandTotalPaise > 0 ? "sm:justify-between" : "sm:justify-end"}`}>
+            {validation.grandTotalPaise > 0 && (
+              <span className="text-xs font-semibold text-hospital-textMuted tabular-nums">
+                Total: <strong className="text-hospital-textMain">{formatInrFromPaise(validation.grandTotalPaise)}</strong>
+              </span>
+            )}
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="text-right">
-                <span className="text-[11px] uppercase tracking-wide text-hospital-textSubtle block">Grand Total</span>
-                <span className="text-sm font-bold text-hospital-textMain tabular-nums">{formatInrFromPaise(validation.grandTotalPaise)}</span>
-              </div>
-              <button type="submit" disabled={submitting || loading || activeItems.length === 0} className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer">
-                {submitting ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /><span>Saving Intake...</span></>
-                ) : (
-                  <><PackagePlus className="w-4 h-4" aria-hidden="true" /><span>Record Stock Intake</span></>
-                )}
-              </button>
-            </div>
+            <button type="submit" disabled={submitting || loading || activeItems.length === 0} className="w-full sm:w-auto inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-2xs cursor-pointer">
+              {submitting ? <><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /><span>Saving Intake...</span></> : <><CheckCircle2 className="w-4 h-4" aria-hidden="true" /><span>Save Stock Intake</span></>}
+            </button>
           </div>
         </form>
-      </Card>
-
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-hospital-textMain">Catalog &amp; Disposal Tools</h3>
-            <p className="text-xs text-hospital-textSubtle">Add new catalog items or jump directly to write-off expired or damaged batches.</p>
-          </div>
-          <button type="button" onClick={onOpenAddItem} className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl border border-brand-200 bg-brand-50 text-xs font-semibold text-brand-700 hover:bg-brand-100 transition-colors cursor-pointer">
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>New Catalog Item</span>
-          </button>
-        </div>
-
-        <div className="rounded-2xl border border-hospital-border bg-hospital-surface p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-xs font-bold text-hospital-textMain">Write-Off Expired / Damaged</h4>
-            <div className="flex items-center gap-2">
-              <select aria-label="Select active item to write off or adjust" value={writeOffItemId} onChange={(e) => setWriteOffItemId(e.target.value)} disabled={activeItems.length === 0} className="h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain focus:outline-none focus:ring-2 focus:ring-brand-500">
-                {activeItems.length === 0 ? (<option value="">No active items</option>) : activeItems.map((it) => (<option key={it.id} value={it.id}>{it.name} ({formatQuantity(it.usable_quantity)} {it.unit})</option>))}
-              </select>
-              <button type="button" disabled={!selectedWriteOffItem} onClick={() => selectedWriteOffItem && onOpenWriteOff(selectedWriteOffItem)} className="h-10 px-3 rounded-xl border border-hospital-borderDark bg-white text-xs font-semibold text-hospital-textMain hover:bg-slate-50 disabled:opacity-50 transition-colors cursor-pointer">
-                Write Off / Adjust
-              </button>
-            </div>
-          </div>
-
-          {expiredItems.length > 0 ? (
-            <div className="divide-y divide-hospital-border rounded-xl border border-rose-200 bg-white">
-              {expiredItems.map((item) => (
-                <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-hospital-textMain truncate">{item.name}</p>
-                    <p className="text-[11px] font-medium text-rose-700 tabular-nums">Expired: {formatQuantity(item.expired_quantity)} {item.unit}</p>
-                  </div>
-                  <button type="button" onClick={() => onOpenWriteOff(item)} className="h-10 px-3 rounded-xl border border-rose-300 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer">
-                    Write Off Expired
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-hospital-textSubtle">No expired stock batches pending write-off.</p>
-          )}
-        </div>
-      </Card>
+      </section>
     </div>
   );
 }
