@@ -2607,6 +2607,93 @@ export function canDispatchInventory(
   return isPharmacistRole(doctor?.role);
 }
 
+// =========================================================================
+// EMR ROLE & PERMISSION HELPERS (mirrors backend/app/models/staff.py)
+// =========================================================================
+
+export const EMR_TRIAGE_ROLE_KEYWORDS = [
+  "receptionist",
+  "front desk",
+  "nurse",
+  "nursing",
+  "medical assistant",
+  "triage",
+] as const;
+
+export const LAB_TECH_ROLE_KEYWORDS = [
+  "lab technician",
+  "lab tech",
+  "laboratory",
+  "pathology",
+  "pathologist assistant",
+  "diagnostic",
+  "phlebotomist",
+  "radiographer",
+  "x-ray technician",
+] as const;
+
+/** Return true if the role string represents laboratory/diagnostics staff. */
+export function isLabTechRole(role?: string | null): boolean {
+  if (!role || isDoctorRole(role) || isPharmacistRole(role)) return false;
+  const r = role.trim().toLowerCase();
+  return LAB_TECH_ROLE_KEYWORDS.some((kw) => r.includes(kw));
+}
+
+/** Return true if the role string represents EMR triage/front-desk/nursing staff. */
+export function isEmrTriageRole(role?: string | null): boolean {
+  if (
+    !role ||
+    isDoctorRole(role) ||
+    isPharmacistRole(role) ||
+    isLabTechRole(role)
+  ) {
+    return false;
+  }
+  const r = role.trim().toLowerCase();
+  return EMR_TRIAGE_ROLE_KEYWORDS.some((kw) => r.includes(kw));
+}
+
+function isTenantScopedActor(
+  doctor?: Pick<DoctorMeResponse, "scope"> | null
+): boolean {
+  return Boolean(doctor && doctor.scope !== "owner_portal");
+}
+
+/** Return true only for a tenant-scoped clinic owner (full Patients directory access). */
+export function canAccessPatientsDirectory(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope"> | null
+): boolean {
+  if (!isTenantScopedActor(doctor)) return false;
+  return doctor?.user_type === "doctor";
+}
+
+/** Return true for tenant-scoped clinic owner or active staff doctor. */
+export function canWriteEmrClinical(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope" | "role"> | null
+): boolean {
+  if (!isTenantScopedActor(doctor)) return false;
+  if (doctor?.user_type === "doctor") return true;
+  return doctor?.user_type === "staff" && isDoctorRole(doctor.role);
+}
+
+/** Return true for tenant-scoped owner, staff doctor, or triage (receptionist/nurse). */
+export function canUseEmrTriage(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope" | "role"> | null
+): boolean {
+  if (canWriteEmrClinical(doctor)) return true;
+  if (!isTenantScopedActor(doctor)) return false;
+  return doctor?.user_type === "staff" && isEmrTriageRole(doctor.role);
+}
+
+/** Return true for tenant-scoped owner, staff doctor, triage, or lab technician. */
+export function canUploadEmrAttachments(
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope" | "role"> | null
+): boolean {
+  if (canUseEmrTriage(doctor)) return true;
+  if (!isTenantScopedActor(doctor)) return false;
+  return doctor?.user_type === "staff" && isLabTechRole(doctor.role);
+}
+
 export async function getInventoryCatalogue(params?: {
   q?: string;
   category?: InventoryCategory;

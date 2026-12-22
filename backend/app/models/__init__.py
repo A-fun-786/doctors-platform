@@ -15,6 +15,15 @@ from app.models.inventory import (
     InventoryItem,
     InventoryTransaction,
 )
+from app.models.patient import Patient, PatientCodeCounter
+from app.models.emr import (
+    EmrAttachment,
+    EmrEncounter,
+    EmrEncounterAmendment,
+    EmrPrescription,
+    EmrPrescriptionItem,
+    EmrVitals,
+)
 
 __all__ = [
     "Base",
@@ -33,4 +42,12 @@ __all__ = [
     "InventoryItem",
     "InventoryBatch",
     "InventoryTransaction",
+    "Patient",
+    "PatientCodeCounter",
+    "EmrEncounter",
+    "EmrEncounterAmendment",
+    "EmrVitals",
+    "EmrPrescription",
+    "EmrPrescriptionItem",
+    "EmrAttachment",
 ]

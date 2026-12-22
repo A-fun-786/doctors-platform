@@ -68,9 +68,47 @@ def is_doctor_role(role: Optional[str]) -> bool:
     return any(kw in r for kw in DOCTOR_ROLE_KEYWORDS)
 
 
+EMR_TRIAGE_ROLE_KEYWORDS = (
+    "receptionist",
+    "front desk",
+    "nurse",
+    "nursing",
+    "medical assistant",
+    "triage",
+)
+
+LAB_TECH_ROLE_KEYWORDS = (
+    "lab technician",
+    "lab tech",
+    "laboratory",
+    "pathology",
+    "pathologist assistant",
+    "diagnostic",
+    "phlebotomist",
+    "radiographer",
+    "x-ray technician",
+)
+
+
 def is_pharmacist_role(role: Optional[str]) -> bool:
     """Return True if the role string represents a pharmacist."""
     return bool(role and "pharmacist" in role.strip().lower())
+
+
+def is_lab_tech_role(role: Optional[str]) -> bool:
+    """Return True if the role string represents laboratory/diagnostics staff."""
+    if not role or is_doctor_role(role) or is_pharmacist_role(role):
+        return False
+    r = role.strip().lower()
+    return any(kw in r for kw in LAB_TECH_ROLE_KEYWORDS)
+
+
+def is_emr_triage_role(role: Optional[str]) -> bool:
+    """Return True if the role string represents EMR triage/front-desk/nursing staff."""
+    if not role or is_doctor_role(role) or is_pharmacist_role(role) or is_lab_tech_role(role):
+        return False
+    r = role.strip().lower()
+    return any(kw in r for kw in EMR_TRIAGE_ROLE_KEYWORDS)
 
 
 class StaffMember(Base, TimestampMixin):
@@ -103,6 +141,8 @@ class StaffMember(Base, TimestampMixin):
     phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     role: Mapped[str] = mapped_column(String(50), nullable=False)  # Doctor, Junior Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Billing Executive, etc.
     speciality: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # Mandatory for doctors: Cardiologist, Pediatrician, General Physician, etc.
+    qualification: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    registration_number: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     department: Mapped[str] = mapped_column(String(50), nullable=False, default="Clinical")  # Clinical, Nursing, Front Desk, Pharmacy, Laboratory, Administration, Emergency, General
     employment_type: Mapped[str] = mapped_column(String(30), nullable=False, default="full_time")  # full_time, part_time, contract, shift
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")  # active, on_leave, inactive, terminated
@@ -140,6 +180,16 @@ class StaffMember(Base, TimestampMixin):
     def is_pharmacist(self) -> bool:
         """Returns True if this staff member holds a pharmacist role."""
         return is_pharmacist_role(self.role)
+
+    @property
+    def is_lab_tech(self) -> bool:
+        """Returns True if this staff member holds a lab/diagnostics role."""
+        return is_lab_tech_role(self.role)
+
+    @property
+    def is_emr_triage(self) -> bool:
+        """Returns True if this staff member holds an EMR triage/front-desk/nursing role."""
+        return is_emr_triage_role(self.role)
 
     @property
     def has_password(self) -> bool:

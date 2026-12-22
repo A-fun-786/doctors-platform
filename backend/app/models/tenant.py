@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.models.base import Base, TimestampMixin
 
@@ -90,6 +90,55 @@ class Tenant(Base, TimestampMixin):
         Boolean,
         default=False,
         nullable=False,
+    )
+    timezone: Mapped[str] = mapped_column(
+        String(64),
+        default="Asia/Kolkata",
+        server_default="Asia/Kolkata",
+        nullable=False,
+    )
+    vitals_temp_unit: Mapped[str] = mapped_column(
+        String(4),
+        default="F",
+        server_default="F",
+        nullable=False,
+    )
+    rx_paper_size: Mapped[str] = mapped_column(
+        String(8),
+        default="A4",
+        server_default="A4",
+        nullable=False,
+    )
+    rx_letterhead_mode: Mapped[str] = mapped_column(
+        String(16),
+        default="digital",
+        server_default="digital",
+        nullable=False,
+    )
+    rx_letterhead_top_margin_mm: Mapped[int] = mapped_column(
+        Integer,
+        default=35,
+        server_default="35",
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "vitals_temp_unit IN ('F', 'C')",
+            name="ck_tenants_vitals_temp_unit",
+        ),
+        CheckConstraint(
+            "rx_paper_size IN ('A4', 'A5')",
+            name="ck_tenants_rx_paper_size",
+        ),
+        CheckConstraint(
+            "rx_letterhead_mode IN ('digital', 'preprinted')",
+            name="ck_tenants_rx_letterhead_mode",
+        ),
+        CheckConstraint(
+            "rx_letterhead_top_margin_mm >= 0",
+            name="ck_tenants_rx_letterhead_top_margin_non_negative",
+        ),
     )
 
     # 1:1 Relationship with Doctor

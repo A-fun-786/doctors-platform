@@ -255,7 +255,9 @@ def _stage_appointment(
         doctor_id=doctor_id,
         tenant_id=staff.tenant_id,
         staff_id=payload.staff_id,
-        patient_id=uuid.uuid4(),
+        # Dashboard patient linking will pass a verified patient_id in Component 3;
+        # if public online booking is enabled later, public bookings stay NULL until check-in linking.
+        patient_id=None,
         patient_name=payload.patient_name,
         patient_contact=payload.patient_contact,
         patient_gender=payload.patient_gender,

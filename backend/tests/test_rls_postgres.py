@@ -663,6 +663,14 @@ def test_postgres_rls_fail_closed_and_cross_tenant_isolation(postgres_rls_urls):
         "inventory_items",
         "inventory_batches",
         "inventory_transactions",
+        "patients",
+        "patient_code_counters",
+        "emr_encounters",
+        "emr_encounter_amendments",
+        "emr_vitals",
+        "emr_prescriptions",
+        "emr_prescription_items",
+        "emr_attachments",
     )
     app_db = AppSession()
     try:
@@ -1505,7 +1513,7 @@ def _run_public_booking_idempotency_and_purge(
             doctor_id=clinic["doctor_id"],
             tenant_id=clinic["tenant_id"],
             staff_id=clinic["staff_id"],
-            patient_id=uuid.uuid4(),
+            patient_id=None,
             patient_name="Commit Race Patient",
             patient_contact="+919900112255",
             date=target_date,

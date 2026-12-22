@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import get_settings
 from app.core.csrf import validate_cookie_csrf
 from app.core.database import get_db, set_db_tenant_context
+from app.core.emr_access import EmrActorRole, resolve_emr_actor_role
 from app.core.host_context import HostContext, build_host_context
 from app.core.security import decode_access_token
 from app.models.doctor import Doctor
@@ -427,6 +428,66 @@ def require_inventory_dispatcher(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the clinic owner or a permitted pharmacist can dispatch or reverse stock.",
+        )
+    return current_doctor
+
+
+def require_emr_owner(
+    current_doctor: Doctor = Depends(require_tenant_scope),
+) -> Doctor:
+    """Guard owner-only EMR endpoints (directory, chart export, amend/void, deactivation)."""
+    if resolve_emr_actor_role(current_doctor) != EmrActorRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the clinic administrator can perform this EMR action.",
+        )
+    return current_doctor
+
+
+def require_emr_doctor(
+    current_doctor: Doctor = Depends(require_tenant_scope),
+) -> Doctor:
+    """Guard clinical EMR endpoints (owner or active staff doctor)."""
+    if resolve_emr_actor_role(current_doctor) not in (
+        EmrActorRole.OWNER,
+        EmrActorRole.STAFF_DOCTOR,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only doctors can access this clinical EMR action.",
+        )
+    return current_doctor
+
+
+def require_emr_triage_or_doctor(
+    current_doctor: Doctor = Depends(require_tenant_scope),
+) -> Doctor:
+    """Guard triage/front-desk/clinical EMR endpoints (owner, staff doctor, or receptionist/nurse)."""
+    if resolve_emr_actor_role(current_doctor) not in (
+        EmrActorRole.OWNER,
+        EmrActorRole.STAFF_DOCTOR,
+        EmrActorRole.TRIAGE,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access EMR triage actions.",
+        )
+    return current_doctor
+
+
+def require_emr_attachment_uploader(
+    current_doctor: Doctor = Depends(require_tenant_scope),
+) -> Doctor:
+    """Guard EMR attachment upload endpoints (owner, staff doctor, triage, or lab technician)."""
+    if resolve_emr_actor_role(current_doctor) not in (
+        EmrActorRole.OWNER,
+        EmrActorRole.STAFF_DOCTOR,
+        EmrActorRole.TRIAGE,
+        EmrActorRole.LAB_TECH,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to upload EMR attachments.",
         )
     return current_doctor
 

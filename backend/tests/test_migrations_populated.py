@@ -677,6 +677,64 @@ def test_postgres_offline_ddl_chain_024_to_head():
     assert "CREATE POLICY tenant_isolation ON inventory_items" in full_sql
     assert "CREATE POLICY tenant_isolation ON inventory_batches" in full_sql
     assert "CREATE POLICY tenant_isolation ON inventory_transactions" in full_sql
+    for tbl in (
+        "patients",
+        "patient_code_counters",
+        "emr_encounters",
+        "emr_encounter_amendments",
+        "emr_vitals",
+        "emr_prescriptions",
+        "emr_prescription_items",
+        "emr_attachments",
+    ):
+        assert f"CREATE TABLE {tbl}" in full_sql
+        assert f"CREATE POLICY tenant_isolation ON {tbl}" in full_sql
+
+
+def test_postgres_offline_ddl_generation_034_and_downgrade():
+    """Verify migration 034 emits clean PostgreSQL DDL, FK/index, constraints, and RLS policies."""
+    cfg = _make_alembic_cfg("postgresql+psycopg://postgres:postgres@localhost:5432/doctor_platform")
+
+    emr_tables = (
+        "patients",
+        "patient_code_counters",
+        "emr_encounters",
+        "emr_encounter_amendments",
+        "emr_vitals",
+        "emr_prescriptions",
+        "emr_prescription_items",
+        "emr_attachments",
+    )
+
+    upgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(upgrade_buf):
+        command.upgrade(cfg, "033_inventory_dispatch_and_reversals:034_emr_foundation", sql=True)
+    upgrade_sql = upgrade_buf.getvalue()
+
+    assert "ADD COLUMN qualification VARCHAR(120)" in upgrade_sql
+    assert "ADD COLUMN registration_number VARCHAR(80)" in upgrade_sql
+    assert "ADD COLUMN timezone VARCHAR(64) DEFAULT 'Asia/Kolkata' NOT NULL" in upgrade_sql
+    assert "fk_appointments_patient_id_patients" in upgrade_sql
+    assert "CREATE INDEX ix_appointments_patient_id ON appointments (patient_id)" in upgrade_sql
+    assert "ix_patients_tenant_name_lower" in upgrade_sql
+    for tbl in emr_tables:
+        assert f"CREATE TABLE {tbl}" in upgrade_sql
+        assert f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY;" in upgrade_sql
+        assert f"ALTER TABLE {tbl} FORCE ROW LEVEL SECURITY;" in upgrade_sql
+        assert f"CREATE POLICY tenant_isolation ON {tbl}" in upgrade_sql
+
+    downgrade_buf = io.StringIO()
+    with contextlib.redirect_stdout(downgrade_buf):
+        command.downgrade(cfg, "034_emr_foundation:033_inventory_dispatch_and_reversals", sql=True)
+    downgrade_sql = downgrade_buf.getvalue()
+
+    for tbl in reversed(emr_tables):
+        assert f"DROP POLICY IF EXISTS tenant_isolation ON {tbl};" in downgrade_sql
+        assert f"ALTER TABLE {tbl} NO FORCE ROW LEVEL SECURITY;" in downgrade_sql
+        assert f"ALTER TABLE {tbl} DISABLE ROW LEVEL SECURITY;" in downgrade_sql
+        assert f"DROP TABLE {tbl}" in downgrade_sql
+    assert "DROP INDEX IF EXISTS ix_appointments_patient_id" in downgrade_sql or "DROP INDEX ix_appointments_patient_id" in downgrade_sql
+    assert "fk_appointments_patient_id_patients" in downgrade_sql
 
 
 def test_postgres_offline_ddl_generation_032_and_downgrade():

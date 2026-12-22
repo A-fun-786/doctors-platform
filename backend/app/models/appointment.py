@@ -40,7 +40,11 @@ class Appointment(Base, TimestampMixin):
     )
     patient_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,
+        ForeignKey("patients.id", ondelete="RESTRICT"),
         nullable=True,
+        index=True,
+        # Kept nullable so future unauthenticated public online bookings can remain
+        # unlinked (patient_id=NULL) until linked to a Patient profile at check-in.
     )
     request_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid,

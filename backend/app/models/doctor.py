@@ -48,6 +48,14 @@ class Doctor(Base, TimestampMixin):
         String(255),
         nullable=True,
     )
+    qualification: Mapped[Optional[str]] = mapped_column(
+        String(120),
+        nullable=True,
+    )
+    registration_number: Mapped[Optional[str]] = mapped_column(
+        String(80),
+        nullable=True,
+    )
     bio: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,

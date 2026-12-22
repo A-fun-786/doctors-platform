@@ -454,7 +454,7 @@ def test_calendar_31_day_avoids_n_plus_one_queries(client, db_session):
             Appointment(
                 doctor_id=doctor.id,
                 staff_id=staff_doctors[0].id,
-                patient_id=uuid.uuid4(),
+                patient_id=None,
                 patient_name=f"Cal Patient {offset}",
                 date=d,
                 start_time=time(9, 0),
@@ -807,7 +807,7 @@ def test_slot_cache_skips_stale_write_when_version_changes_during_db_query(clien
                 Appointment(
                     doctor_id=doctor.id,
                     staff_id=staff_doctors[0].id,
-                    patient_id=uuid.uuid4(),
+                    patient_id=None,
                     patient_name="Concurrent Patient",
                     date=target_date,
                     start_time=time(9, 0),
