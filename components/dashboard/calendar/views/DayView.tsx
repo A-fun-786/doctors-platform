@@ -5,11 +5,14 @@ import { Lock, Calendar, Clock, Plus } from "lucide-react";
 import { CalendarEvent } from "@/lib/api";
 import {
   format12Hour,
+  formatCompact12Hour,
   getTimeRowRange,
   doesEventOverlapSlot,
   getWorkingHoursTimeRows,
   getDayStatus,
+  isBlockingScheduleEvent,
   isSlotWithinWorkingHours,
+  parseYYYYMMDD,
   WorkingHoursConfig,
   WorkingHoursShift,
   timeToMinutes,
@@ -37,10 +40,18 @@ export default function DayView({
   onEventClick,
   onEmptySlotClick,
 }: DayViewProps) {
-  const bookedCount = events.filter((e) => e.type === "APPOINTMENT").length;
-  const leaveCount = events.filter(
-    (e) => e.type === "LEAVE" || e.type === "HOLIDAY"
+  const bookedCount = events.filter(
+    (e) =>
+      (e.type || "").toUpperCase() === "APPOINTMENT" &&
+      (e.status || "").toUpperCase() !== "CANCELLED"
   ).length;
+  const leaveCount = events.filter((e) => {
+    const t = (e.type || "").toUpperCase();
+    return (
+      (t === "LEAVE" || t === "HOLIDAY") &&
+      (e.status || "").toUpperCase() !== "CANCELLED"
+    );
+  }).length;
 
   // Evaluate overall day status (Holiday > Full-day Leave > Weekly Closed Day > No Shifts > Open)
   const dayStatus = useMemo(
@@ -48,7 +59,10 @@ export default function DayView({
     [selectedDate, workingHoursConfig, events]
   );
   // Only show working hours slots (active shifts) or slots that contain scheduled events
-  const dayIndex = new Date(`${selectedDate}T00:00:00`).getDay();
+  const parsedDate = parseYYYYMMDD(selectedDate);
+  const dayIndex = Number.isNaN(parsedDate.getTime())
+    ? new Date().getDay()
+    : parsedDate.getDay();
   const workingTimeRows = useMemo(() => {
     return getWorkingHoursTimeRows(workingHoursConfig, events, dayIndex);
   }, [workingHoursConfig, events, dayIndex]);
@@ -59,7 +73,12 @@ export default function DayView({
       if (!isSlotWithinWorkingHours(selectedDate, slotStart, slotEnd, workingHoursConfig)) {
         return false;
       }
-      return !events.some((ev) => doesEventOverlapSlot(ev, slotStart, slotEnd));
+      return !events.some((ev) => {
+        if ((ev.status || "").toUpperCase() === "CANCELLED") return false;
+        const isActiveAppt = (ev.type || "").toUpperCase() === "APPOINTMENT";
+        if (!isActiveAppt && !isBlockingScheduleEvent(ev)) return false;
+        return doesEventOverlapSlot(ev, slotStart, slotEnd);
+      });
     }).length;
   }, [workingTimeRows, events, selectedDate, workingHoursConfig]);
 
@@ -71,17 +90,23 @@ export default function DayView({
     <div className="w-full select-none">
       {/* Calendar Legend Bar on Top with Dynamic Schedule/Shift indicators */}
       <div className="p-2.5 border-b border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 sm:gap-3 w-full sm:w-auto overflow-x-auto no-scrollbar">
           {activeShifts.map((shift: WorkingHoursShift, idx: number) => {
             const theme = SHIFT_THEME_PALETTES[idx % SHIFT_THEME_PALETTES.length];
+            const label = shift.label || `Schedule ${idx + 1}`;
             return (
               <div
                 key={shift.id || idx}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full border shrink-0 sm:shrink ${theme.pillBg} ${theme.pillText} ${theme.pillBorder}`}
               >
-                <span className={`w-2 h-2 rounded-full ${theme.indicator} shrink-0`} aria-hidden="true" />
-                <span className="font-semibold text-[11px]">
-                  {shift.label || `Schedule ${idx + 1}`} ({format12Hour(shift.start)} – {format12Hour(shift.end)})
+                <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${theme.indicator} shrink-0`} aria-hidden="true" />
+                <span className="font-semibold text-[10px] sm:text-[11px] whitespace-nowrap">
+                  <span className="sm:hidden">
+                    {label} ({formatCompact12Hour(shift.start)}–{formatCompact12Hour(shift.end)})
+                  </span>
+                  <span className="hidden sm:inline">
+                    {label} ({format12Hour(shift.start)} – {format12Hour(shift.end)})
+                  </span>
                 </span>
               </div>
             );
@@ -125,7 +150,7 @@ export default function DayView({
         {/* Summary KPI Cards */}
         <div className="grid grid-cols-3 gap-2 sm:gap-4">
           <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2">
-            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <Calendar className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
             </div>
             <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
@@ -137,7 +162,7 @@ export default function DayView({
           </div>
 
           <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs p-2.5 sm:p-5 flex flex-col items-center text-center gap-1 sm:gap-2">
-            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <Clock className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
             </div>
             <p className="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums leading-none">
@@ -226,7 +251,7 @@ export default function DayView({
                                   <span className="text-slate-500 font-normal truncate">
                                     {" — "}{reason}
                                   </span>
-                                  <span className="ml-auto shrink-0 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full">
+                                  <span className="ml-auto shrink-0 text-[10px] font-semibold text-brand-700 bg-brand-50 border border-brand-200/80 px-2 py-0.5 rounded-full">
                                     {docName}
                                   </span>
                                 </div>

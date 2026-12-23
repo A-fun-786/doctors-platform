@@ -217,7 +217,7 @@ export default function AppointmentRescheduleForm({
           {date} • {format12Hour(event.start)} – {format12Hour(event.end)}
         </div>
         {event.doctor_name && (
-          <div className="text-[11px] text-blue-800 font-semibold mt-1 flex items-center gap-1">
+          <div className="text-[11px] text-brand-800 font-semibold mt-1 flex items-center gap-1">
             <span>Attending Doctor:</span>
             <span className="font-bold">{event.doctor_name}</span>
           </div>

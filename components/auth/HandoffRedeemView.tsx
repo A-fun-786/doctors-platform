@@ -31,7 +31,7 @@ export default function HandoffRedeemView({
 }: HandoffRedeemViewProps) {
   const router = useRouter();
   const [status, setStatus] = useState<"loading" | "error">("loading");
-  const startedRef = useRef(false);
+  const handoffPromiseRef = useRef<Promise<string | null> | null>(null);
 
   const destinationPath = mode === "tenant" ? "/dashboard" : "/portal";
   const displayName =
@@ -39,12 +39,9 @@ export default function HandoffRedeemView({
   const portalHref = buildApexDomainUrl("/portal");
 
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-
     let cancelled = false;
 
-    const runHandoff = async () => {
+    if (!handoffPromiseRef.current) {
       const code = extractHashCode(window.location.hash);
       // Immediately scrub the one-time code from URL fragment / browser history
       window.history.replaceState(
@@ -53,34 +50,37 @@ export default function HandoffRedeemView({
         window.location.pathname + window.location.search
       );
 
-      if (code) {
-        try {
-          await redeemAuthHandoff(code);
-          if (!cancelled) {
-            router.replace(destinationPath);
+      handoffPromiseRef.current = (async () => {
+        if (code) {
+          try {
+            await redeemAuthHandoff(code);
+            return destinationPath;
+          } catch {
+            // Fall through to single /auth/me check in case session already exists on this host
           }
-          return;
-        } catch {
-          // Fall through to single /auth/me check in case session already exists on this host
         }
-      }
 
-      const existing = await getOptionalCurrentDoctor();
+        const existing = await getOptionalCurrentDoctor();
+        if (
+          existing &&
+          ((mode === "tenant" && existing.scope === "tenant") ||
+            (mode === "owner_portal" && existing.scope === "owner_portal"))
+        ) {
+          return destinationPath;
+        }
+
+        return null;
+      })();
+    }
+
+    void handoffPromiseRef.current.then((target) => {
       if (cancelled) return;
-
-      if (
-        existing &&
-        ((mode === "tenant" && existing.scope === "tenant") ||
-          (mode === "owner_portal" && existing.scope === "owner_portal"))
-      ) {
-        router.replace(destinationPath);
-        return;
+      if (target) {
+        router.replace(target);
+      } else {
+        setStatus("error");
       }
-
-      setStatus("error");
-    };
-
-    void runHandoff();
+    });
 
     return () => {
       cancelled = true;

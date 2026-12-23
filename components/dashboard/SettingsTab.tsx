@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { LogOut } from "lucide-react";
 import {
   ClinicSettingsResponse,
   ClinicSettingsUpdateRequest,
   DoctorMeResponse,
   DoctorProfileResponse,
+  buildClinicSubdomainUrl,
   getClinicSettings,
   updateClinicSettings,
   uploadClinicLogo,
@@ -58,6 +60,7 @@ interface SettingsTabProps {
   doctor: DoctorMeResponse;
   profile: DoctorProfileResponse | null;
   onClinicSettingsUpdated?: (updated: ClinicSettingsResponse) => void;
+  onLogout?: () => void;
 }
 
 /**
@@ -69,6 +72,7 @@ export default function SettingsTab({
   doctor,
   profile,
   onClinicSettingsUpdated,
+  onLogout,
 }: SettingsTabProps) {
   const isStaff = doctor.user_type === "staff";
   const [isEditing, setIsEditing] = useState(false);
@@ -101,8 +105,6 @@ export default function SettingsTab({
       doctor.tenant?.clinic_email ??
       (!isStaff ? profile?.email ?? doctor.email : null)
     )?.trim() || "";
-  const initialBio =
-    (clinicSettings?.clinic_bio ?? doctor.tenant?.clinic_bio)?.trim() || "";
   const initialLogoUrl =
     (
       clinicSettings?.clinic_logo_url ?? doctor.tenant?.clinic_logo_url
@@ -112,7 +114,6 @@ export default function SettingsTab({
   const [location, setLocation] = useState(initialLocation);
   const [phone, setPhone] = useState(initialPhone);
   const [email, setEmail] = useState(initialEmail);
-  const [bio, setBio] = useState(initialBio);
   const [clinicLogoUrl, setClinicLogoUrl] = useState<string | null>(
     initialLogoUrl
   );
@@ -125,7 +126,6 @@ export default function SettingsTab({
     location: string;
     phone: string;
     email: string;
-    bio: string;
     clinicLogoUrl: string | null;
   } | null>(null);
 
@@ -197,7 +197,6 @@ export default function SettingsTab({
     setLocation(initialLocation);
     setPhone(initialPhone);
     setEmail(initialEmail);
-    setBio(initialBio);
     setClinicLogoUrl(initialLogoUrl);
   }, [
     isEditing,
@@ -205,7 +204,6 @@ export default function SettingsTab({
     initialLocation,
     initialPhone,
     initialEmail,
-    initialBio,
     initialLogoUrl,
   ]);
 
@@ -237,7 +235,6 @@ export default function SettingsTab({
       location: initialLocation,
       phone: initialPhone,
       email: initialEmail,
-      bio: initialBio,
       clinicLogoUrl: initialLogoUrl,
     };
     setUploadedLogoStoragePath(null);
@@ -253,7 +250,6 @@ export default function SettingsTab({
     setLocation(baseline ? baseline.location : initialLocation);
     setPhone(baseline ? baseline.phone : initialPhone);
     setEmail(baseline ? baseline.email : initialEmail);
-    setBio(baseline ? baseline.bio : initialBio);
     setClinicLogoUrl(baseline ? baseline.clinicLogoUrl : initialLogoUrl);
     editBaselineRef.current = null;
     setSaveError(null);
@@ -290,7 +286,6 @@ export default function SettingsTab({
       location: initialLocation,
       phone: initialPhone,
       email: initialEmail,
-      bio: initialBio,
       clinicLogoUrl: initialLogoUrl,
     };
 
@@ -325,9 +320,6 @@ export default function SettingsTab({
       }
       if (trimmedEmail !== baseline.email) {
         payload.clinic_email = trimmedEmail;
-      }
-      if (bio.trim() !== baseline.bio) {
-        payload.clinic_bio = bio.trim();
       }
       if ((finalLogoUrl || "") !== (baseline.clinicLogoUrl || "")) {
         payload.clinic_logo_url = finalLogoPayloadValue || "";
@@ -365,26 +357,27 @@ export default function SettingsTab({
   };
 
   const displayLogoUrl = previewLogoUrl || clinicLogoUrl;
+  const activeSlug =
+    clinicSettings?.tenant_slug ||
+    doctor.tenant?.slug ||
+    profile?.tenant_slug ||
+    "";
+  const subdomainHost = activeSlug
+    ? buildClinicSubdomainUrl(activeSlug)
+        .replace(/^https?:\/\//, "")
+        .replace(/\/+$/, "")
+    : "";
+
+  const handleToggleEditMode = () => {
+    if (isEditing) {
+      handleCancelEdit();
+    } else {
+      handleEnterEditMode();
+    }
+  };
 
   return (
-    <div className="space-y-2.5">
-      {/* Settings Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-            Settings
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage clinic-wide configuration and account preferences.
-          </p>
-        </div>
-        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-600 self-start sm:self-auto">
-          Clinic Workspace
-        </span>
-      </div>
-
-      <hr className="border-0 border-t border-slate-200/80" />
-
+    <div className="max-w-4xl flex flex-col gap-4">
       {saveSuccess && (
         <StatusBanner
           variant="success"
@@ -401,37 +394,36 @@ export default function SettingsTab({
         />
       )}
 
-      {isEditing && !isStaff ? (
+      <ClinicViewCard
+        isStaff={isStaff}
+        loading={isLoadingSettings}
+        clinicName={clinicName}
+        email={email}
+        clinicLogoUrl={clinicLogoUrl}
+        subdomainHost={subdomainHost}
+        isEditing={isEditing}
+        profileControlsId="clinic-profile-drawer"
+        onEditClick={handleToggleEditMode}
+      />
+
+      {isEditing && !isStaff && (
         <ClinicEditForm
+          id="clinic-profile-drawer"
           clinicName={clinicName}
           location={location}
           phone={phone}
           email={email}
-          bio={bio}
           displayLogoUrl={displayLogoUrl}
           saving={saving}
           onClinicNameChange={setClinicName}
           onLocationChange={setLocation}
           onPhoneChange={setPhone}
           onEmailChange={setEmail}
-          onBioChange={setBio}
           onSelectLogoFile={handleSelectLogoFile}
           onResetLogo={handleResetLogo}
           onCancel={handleCancelEdit}
           onSubmit={handleSaveClinic}
           onLogoError={setSaveError}
-        />
-      ) : (
-        <ClinicViewCard
-          isStaff={isStaff}
-          loading={isLoadingSettings}
-          clinicName={clinicName}
-          location={location}
-          phone={phone}
-          email={email}
-          bio={bio}
-          clinicLogoUrl={clinicLogoUrl}
-          onEditClick={handleEnterEditMode}
         />
       )}
 
@@ -451,7 +443,6 @@ export default function SettingsTab({
       />
 
       <hr className="border-0 border-t border-slate-200/80" />
-
       <WorkingHoursSection
         isStaff={isStaff}
         onSuccess={showSaveSuccess}
@@ -459,20 +450,23 @@ export default function SettingsTab({
       />
 
       {!isStaff && (
-        <>
-          <hr className="border-0 border-t border-slate-200/80" />
-          <ClinicSubdomainSection
-            currentSlug={
-              clinicSettings?.tenant_slug ||
-              doctor.tenant?.slug ||
-              profile?.tenant_slug ||
-              ""
-            }
-            isStaff={isStaff}
-            onSuccess={showSaveSuccess}
-            onError={(msg) => setSaveError(msg || null)}
-          />
-        </>
+        <ClinicSubdomainSection
+          currentSlug={activeSlug}
+          isStaff={isStaff}
+          onSuccess={showSaveSuccess}
+          onError={(msg) => setSaveError(msg || null)}
+        />
+      )}
+
+      {onLogout && (
+        <button
+          type="button"
+          onClick={onLogout}
+          className="md:hidden w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 shadow-2xs inline-flex items-center justify-center gap-2 text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+        >
+          <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Sign Out</span>
+        </button>
       )}
     </div>
   );

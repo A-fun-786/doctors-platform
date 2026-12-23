@@ -189,7 +189,7 @@ export default function StaffResetCodeCard({
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-slate-900">Password Status:</span>
               {staff.has_password ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-800 border border-brand-200">
                   Password set
                 </span>
               ) : (
@@ -300,16 +300,16 @@ export default function StaffResetCodeCard({
                   <button
                     type="button"
                     onClick={() => handleCopy(codeData.code, "code")}
-                    className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-300 shadow-2xs transition-colors cursor-pointer"
+                    className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-white hover:bg-brand-50 text-brand-800 text-xs font-semibold rounded-xl border border-brand-300 shadow-2xs transition-colors cursor-pointer"
                   >
                     {copiedKey === "code" ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span className="font-bold text-emerald-700">Copied!</span>
+                        <Check className="w-3.5 h-3.5 text-brand-600" />
+                        <span className="font-bold text-brand-700">Copied!</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-emerald-600" />
+                        <Copy className="w-3.5 h-3.5 text-brand-600" />
                         <span>Copy code</span>
                       </>
                     )}
@@ -336,8 +336,8 @@ export default function StaffResetCodeCard({
                 >
                   {copiedKey === "instructions" ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="text-emerald-700 font-bold">Copied!</span>
+                      <Check className="w-3.5 h-3.5 text-brand-600" />
+                      <span className="text-brand-700 font-bold">Copied!</span>
                     </>
                   ) : (
                     <>

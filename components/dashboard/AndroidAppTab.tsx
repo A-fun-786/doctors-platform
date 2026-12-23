@@ -316,7 +316,7 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
                 </div>
 
                 {iconUploadSuccess && (
-                  <p className="text-xs text-emerald-600 font-medium">
+                  <p className="text-xs text-brand-600 font-medium">
                     {iconUploadSuccess}
                   </p>
                 )}
@@ -423,10 +423,10 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
 
           {/* Completed APK Ready State */}
           {buildStatus?.status === "completed" && (
-            <div className="mt-6 p-4 sm:p-6 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-4">
+            <div className="mt-6 p-4 sm:p-6 rounded-xl bg-brand-50/70 border border-brand-200 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <div className="w-10 h-10 rounded-lg bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                     <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <div>
@@ -446,7 +446,7 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
                   <a
                     href={getAppDownloadUrl(buildStatus.task_id)}
                     download
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer text-center"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer text-center"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Download APK</span>
@@ -459,7 +459,7 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
                   >
                     {copiedApkUrl ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <Check className="w-3.5 h-3.5 text-brand-600" />
                         <span>Copied</span>
                       </>
                     ) : (

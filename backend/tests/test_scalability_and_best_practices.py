@@ -1196,5 +1196,130 @@ def test_best_effort_token_purge_savepoint_preserves_outer_transaction(db_sessio
     assert doctor.email_verified is True
 
 
+def test_is_local_hostname_rejects_nip_io_spoofing():
+    """Verify is_local_hostname only matches exact localhost/127.0.0.1 or .localhost/.nip.io suffixes."""
+    from app.core.config import is_local_hostname
+
+    assert is_local_hostname("localhost") is True
+    assert is_local_hostname("localhost:3000") is True
+    assert is_local_hostname("127.0.0.1:8000") is True
+    assert is_local_hostname("clinic.localhost:3000") is True
+    assert is_local_hostname("192.168.1.5.nip.io:3000") is True
+
+    assert is_local_hostname("foo.nip.io.attacker.com") is False
+    assert is_local_hostname("localhost.attacker.com") is False
+    assert is_local_hostname("clinic.gosmartclinic.com") is False
+    assert is_local_hostname("") is False
+
+
+def test_appointment_state_transitions_acquire_lock_before_loading_row(db_session, monkeypatch):
+    """
+    Verify cancel_appointment, complete_appointment, and reschedule_appointment
+    acquire lock_doctor_for_scheduling before loading/validating Appointment.status.
+    """
+    from app.services import appointment_service
+    from app.schemas.appointment import AppointmentRescheduleRequest
+
+    doctor, _, _, _ = _seed_practice_with_appointments(db_session, booked_count=1, completed_count=0)
+    appt = db_session.query(Appointment).filter(Appointment.doctor_id == doctor.id).first()
+    assert appt is not None
+
+    events_log = []
+    orig_lock = appointment_service.lock_doctor_for_scheduling
+
+    def tracked_lock(db, doc_id):
+        events_log.append(("lock", doc_id))
+        return orig_lock(db, doc_id)
+
+    monkeypatch.setattr(appointment_service, "lock_doctor_for_scheduling", tracked_lock)
+
+    # 1. complete_appointment
+    events_log.clear()
+    completed = appointment_service.complete_appointment(doctor.id, appt.id, db_session)
+    assert completed.status == "COMPLETED"
+    assert events_log == [("lock", doctor.id)]
+
+    # 2. cancel_appointment on a fresh BOOKED appointment
+    appt2 = Appointment(
+        doctor_id=doctor.id,
+        tenant_id=appt.tenant_id,
+        staff_id=appt.staff_id,
+        patient_name="Lock Test Patient",
+        patient_contact="+919876500001",
+        date=appt.date + timedelta(days=1),
+        start_time=time(10, 0),
+        end_time=time(10, 30),
+        status="BOOKED",
+    )
+    db_session.add(appt2)
+    db_session.commit()
+    db_session.refresh(appt2)
+
+    events_log.clear()
+    cancelled = appointment_service.cancel_appointment(doctor.id, appt2.id, db_session)
+    assert cancelled.status == "CANCELLED"
+    assert events_log == [("lock", doctor.id)]
+
+    # 3. reschedule_appointment on a fresh BOOKED appointment
+    appt3 = Appointment(
+        doctor_id=doctor.id,
+        tenant_id=appt.tenant_id,
+        staff_id=appt.staff_id,
+        patient_name="Reschedule Lock Patient",
+        patient_contact="+919876500002",
+        date=appt.date + timedelta(days=2),
+        start_time=time(10, 0),
+        end_time=time(10, 30),
+        status="BOOKED",
+    )
+    db_session.add(appt3)
+    db_session.commit()
+    db_session.refresh(appt3)
+
+    events_log.clear()
+    rescheduled = appointment_service.reschedule_appointment(
+        doctor.id,
+        appt3.id,
+        AppointmentRescheduleRequest(
+            date=appt.date + timedelta(days=3),
+            start_time=time(10, 0),
+            end_time=time(10, 30),
+        ),
+        db_session,
+    )
+    assert rescheduled.status == "BOOKED"
+    assert events_log == [("lock", doctor.id)]
+
+
+def test_s3_storage_config_sets_explicit_timeouts(monkeypatch):
+    """Verify S3Storage configures explicit connect_timeout and read_timeout on botocore Config."""
+    import boto3
+    from app.core import storage as storage_mod
+
+    captured_configs = []
+
+    def fake_boto_client(**kwargs):
+        captured_configs.append(kwargs.get("config"))
+        return object()
+
+    class FakeSettings:
+        S3_BUCKET_NAME = "test-bucket"
+        S3_PUBLIC_CUSTOM_DOMAIN = "https://cdn.example.com"
+        S3_ACCESS_KEY_ID = "key"
+        S3_SECRET_ACCESS_KEY = "secret"
+        S3_ENDPOINT_URL = ""
+        S3_REGION_NAME = "ap-south-1"
+
+    monkeypatch.setattr(boto3, "client", fake_boto_client)
+    monkeypatch.setattr(storage_mod, "get_settings", lambda: FakeSettings())
+
+    storage_mod.S3Storage()
+    assert len(captured_configs) == 1
+    cfg = captured_configs[0]
+    assert cfg.connect_timeout == 5
+    assert cfg.read_timeout == 10
+
+
+
 
 

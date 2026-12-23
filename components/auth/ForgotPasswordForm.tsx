@@ -202,8 +202,8 @@ export default function ForgotPasswordForm({ initialEmail = "" }: ForgotPassword
             </div>
 
             {infoMessage && (
-              <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+              <div className="p-3.5 rounded-lg bg-brand-50 border border-brand-200 text-brand-800 text-sm flex items-start gap-2.5">
+                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-brand-600" />
                 <p className="leading-tight">{infoMessage}</p>
               </div>
             )}

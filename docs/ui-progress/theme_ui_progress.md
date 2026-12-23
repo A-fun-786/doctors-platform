@@ -72,7 +72,8 @@ Per strict design principles, there is **no multi-color clutter** (no conflictin
 | **Phase 5.3** | **Appointment Modals & Reschedule Panels (Batch 3/4)**| `AddAppointmentModal.tsx`, `BlockTimeModal.tsx`, `EventDetailsModal.tsx`, `SlotActionModal.tsx`, `SlotSelectorGrid.tsx`, `RescheduleConfirmModal.tsx` | ✅ **DONE (Local)** |
 | **Phase 6** | **Patient Booking Webpage & Shared Globals (Batch 4/4)**| `app/[slug]/page.tsx`, `Badge.tsx`, `Toast.tsx`, `global-error.tsx` | ✅ **DONE (Local)** |
 | **Phase 7** | **Auth & Onboarding** | `app/login/page.tsx`, `app/register/page.tsx`, `app/onboarding/page.tsx` | ✅ **DONE** |
-| **Phase 8** | **Automated QA & Regression Verification** | `npm run test`, `npm run test:theme`, `npx tsc --noEmit` | ✅ **100% PASS** |
+| **Phase 8** | **Automated QA & Regression Verification** | `npm test`, `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint` | ✅ **100% PASS** |
+| **Phase 9** | **Stitch Appointments Workspace & Global UI Palette SSOT Cleanup (Dec 2026)** | `AppointmentsSummaryStrip.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `CalendarDrawer.tsx`, `AppointmentDetailsPanel.tsx`, `components/ui/*`, `components/auth/*`, `components/layout/*`, `app/error.tsx` | ✅ **DONE** |
 
 ---
 
@@ -155,7 +156,7 @@ The remaining components have been categorized into a structured 4-phase rollout
   4. [`app/global-error.tsx`](../app/global-error.tsx)
   5. [`scripts/test_commit4_best_practices.mjs`](../scripts/test_commit4_best_practices.mjs) (Automated QA verification)
 - **Scope, Tokens & Best Practice Fixes Applied:**
-  - `Toast.tsx`: Restored semantic status color integrity by updating info toast icon to standard `text-sky-400`, eliminating conflation between informational notifications and clinical emerald tokens.
+  - `Toast.tsx`: Uses `bg-hospital-textMain`, `text-brand-400` (success), `text-brand-300` (info), and `text-rose-400` (error) to stay 100% compliant with the strict `brand-*` / `hospital-*` / `amber-*` / `rose-*` palette SSOT gate.
   - `app/[slug]/page.tsx`:
     - Replaced untokenized diagnostic banner gradient (`from-purple-700 to-slate-900`) with Clinical Emerald brand gradient (`from-brand-600 to-brand-800 text-brand-100`).
     - Harmonized diagnostic report submission form and service cards (`Diagnostics` card, confidentiality badge, input focus states `focus:ring-brand-500`, file upload dropzone `border-brand-200 bg-brand-50/40 text-brand-600`, and submit CTA `bg-brand-600 hover:bg-brand-700`).
@@ -216,8 +217,13 @@ Updated all landing page components to reflect Option 2 (Clinical Emerald & Vita
   - Day / Week / Month view toggle buttons unified with `bg-brand-600 hover:bg-brand-700 text-white` active state and `focus-visible:ring-brand-500` accessibility rings.
 
 ### ✅ Phase 7: Auth & Onboarding Flow (Completed)
-- **Email & Google Auth Forms ([`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx), [`GoogleAuthForm.tsx`](../components/auth/GoogleAuthForm.tsx)):** Radial background glow (`ellipse 80% 60%`), clinical top accent bar, input focus rings (`focus:ring-brand-500/25 focus:border-brand-600`), primary CTA buttons (`shadow-brand-600/25`), reassurance security badges.
+- **Split-Panel Auth Architecture ([`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx), [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx), [`AuthInput.tsx`](../components/auth/AuthInput.tsx), [`PasswordStrengthChecklist.tsx`](../components/auth/PasswordStrengthChecklist.tsx)):** Full-screen split-panel layout with curved dark-brand welcome panel (`from-brand-700 to-brand-900`), soft-surface `AuthInput` fields (`bg-hospital-surface`, `focus:ring-brand-600`), 4-segment `PasswordStrengthMeter` and `PasswordStrengthChecklist`, `StatusBanner` alerts, Google Identity Services integration, and `BRAND_CONFIG` SSOT header/footer.
 - **Onboarding Multi-Step Flow ([`page.tsx`](../app/onboarding/page.tsx)):** Frosted glassmorphism header, dual-tone gradient progress indicator, doctor photo container (`border-brand-200`), clinical services selector (`ring-brand-500/20 border-brand-600`), and launch success CTAs.
+
+### ✅ Phase 9: Stitch Appointments Workspace & Global UI Palette SSOT Cleanup (December 2026)
+- **Appointments Workspace (`AppointmentsSummaryStrip.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `CalendarDrawer.tsx`, `AppointmentDetailsPanel.tsx`, `AddAppointmentModal.tsx`, `SlotActionModal.tsx`, `LeaveDetailsPanel.tsx`, `RescheduleConfirmModal.tsx`):** Migrated all surfaces, borders, text, icons, and interactive states strictly to `brand-*`, `hospital-*`, `amber-*` (warning/upcoming), and `rose-*` (error/cancel) tokens. Registered `AppointmentsSummaryStrip.tsx` in `scripts/test_subdomain_config_ssot.mjs` (`SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`).
+- **Global UI Primitives, Auth Forms & Public Booking (`app/error.tsx`, `components/ui/*`, `components/layout/*`, `components/auth/ForgotPasswordForm.tsx`, `ResetPasswordForm.tsx`, `StaffResetPasswordForm.tsx`, `MandatoryChangePasswordModal.tsx`, `components/dashboard/AndroidAppTab.tsx`, `PortalLoginAccessCard.tsx`, `StaffResetCodeCard.tsx`, `components/public-booking/*`):** Eliminated remaining off-theme `emerald-*`, `sky-*`, `blue-*`, `red-*`, and raw `slate-*` / `bg-white` classes in favor of semantic `brand-*`, `hospital-*`, and `rose-*` tokens.
+- **Automated Enforcement:** Verified with zero off-theme token matches across all calendar and global refactored files in `scripts/tests/calendar/test_calendar_responsive_ui.mjs` (Suite 6 & Suite 8) and `scripts/test_subdomain_config_ssot.mjs`.
 
 ---
 

@@ -1,14 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
-  Clock,
   Plus,
   Trash2,
   Check,
   AlertCircle,
   Loader2,
-  Calendar,
   Copy,
 } from "lucide-react";
 import { TIME_OPTIONS_30M } from "../calendar/constants";
@@ -16,7 +14,6 @@ import {
   WorkingHoursConfig,
   WorkingHoursShift,
   calculateShiftSlotCount,
-  format12Hour,
   saveDoctorWorkingHours,
   timeToMinutes,
 } from "../calendar/calendarUtils";
@@ -49,7 +46,7 @@ function getDefaultFallbackShifts(
   config: WorkingHoursConfig
 ): WorkingHoursShift[] {
   if (config.shifts && config.shifts.length > 0) {
-    return config.shifts.map((s) => ({ ...s }));
+    return config.shifts.map((s) => ({ ...s, enabled: s.enabled !== false }));
   }
   return [
     {
@@ -72,12 +69,18 @@ function normalizeDaySchedules(
     const key = String(d);
     const existing = config.day_schedules?.[key];
     if (Array.isArray(existing) && existing.length > 0) {
-      result[key] = existing.map((s) => ({ ...s }));
+      result[key] = existing.map((s) => ({ ...s, enabled: s.enabled !== false }));
     } else {
       result[key] = fallback.map((s) => ({ ...s }));
     }
   }
   return result;
+}
+
+function formatDuration(totalMins: number): string {
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${h}h ${m < 10 ? "0" : ""}${m}m`;
 }
 
 /**
@@ -101,6 +104,18 @@ export default function WorkingHoursForm({
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [mobileScrollDot, setMobileScrollDot] = useState<0 | 1>(0);
+  const mobileTrackRef = useRef<HTMLDivElement | null>(null);
+  const shiftCounterRef = useRef(0);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setDaySchedules(normalizeDaySchedules(initialConfig));
@@ -138,9 +153,23 @@ export default function WorkingHoursForm({
     setError(null);
   };
 
+  const handleOpenAllDays = () => {
+    setClosedDays([]);
+    setError(null);
+  };
+
   const handleToggleShift = (shiftId: string) => {
     updateCurrentDayShifts((prev) =>
-      prev.map((s) => (s.id === shiftId ? { ...s, enabled: !s.enabled } : s))
+      prev.map((s) =>
+        s.id === shiftId ? { ...s, enabled: s.enabled === false } : s
+      )
+    );
+    setError(null);
+  };
+
+  const handleLabelChange = (shiftId: string, value: string) => {
+    updateCurrentDayShifts((prev) =>
+      prev.map((s) => (s.id === shiftId ? { ...s, label: value } : s))
     );
   };
 
@@ -151,12 +180,6 @@ export default function WorkingHoursForm({
   ) => {
     updateCurrentDayShifts((prev) =>
       prev.map((s) => (s.id === shiftId ? { ...s, [field]: value } : s))
-    );
-  };
-
-  const handleLabelChange = (shiftId: string, value: string) => {
-    updateCurrentDayShifts((prev) =>
-      prev.map((s) => (s.id === shiftId ? { ...s, label: value } : s))
     );
   };
 
@@ -219,7 +242,7 @@ export default function WorkingHoursForm({
     }
 
     const newShift: WorkingHoursShift = {
-      id: `shift_${Date.now()}`,
+      id: `shift_${Date.now()}_${++shiftCounterRef.current}`,
       label: `Schedule ${currentDayShifts.length + 1}`,
       start: defStart,
       end: defEnd,
@@ -251,70 +274,79 @@ export default function WorkingHoursForm({
       return next;
     });
     setCopiedFeedback(true);
-    setTimeout(() => setCopiedFeedback(false), 2000);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => setCopiedFeedback(false), 2000);
   };
 
-  const { totalSlots, shiftSlotCounts, validationError } = useMemo(() => {
-    let total = 0;
-    const counts: Record<string, number> = {};
-    let err: string | null = null;
+  const { totalSlots, totalMinutes, enabledCount, shiftSlotCounts, validationError } =
+    useMemo(() => {
+      let total = 0;
+      let mins = 0;
+      let activeSessions = 0;
+      const counts: Record<string, number> = {};
+      let err: string | null = null;
 
-    // Calculate slot counts for currently selected day
-    if (!isSelectedDayClosed) {
-      for (const shift of currentDayShifts) {
-        if (shift.enabled) {
-          const count = calculateShiftSlotCount(shift.start, shift.end);
-          counts[shift.id] = count;
-          total += count;
-        } else {
-          counts[shift.id] = 0;
-        }
-      }
-    }
-
-    // Validate all open days across the week
-    for (const dayMeta of DAYS_MON_TO_SUN) {
-      if (closedDays.includes(dayMeta.index)) continue;
-      const shiftsForDay = daySchedules[String(dayMeta.index)] ?? [];
-      for (const shift of shiftsForDay) {
-        if (!shift.enabled) continue;
-        const startM = timeToMinutes(shift.start);
-        const endM = timeToMinutes(shift.end);
-        if (endM <= startM) {
-          err = `${dayMeta.full} (${shift.label || "Schedule"}): End time must be after start time`;
-          break;
-        }
-      }
-      if (err) break;
-
-      const enabledShifts = shiftsForDay.filter((s) => s.enabled);
-      if (enabledShifts.length > 1) {
-        for (let i = 0; i < enabledShifts.length; i++) {
-          for (let j = i + 1; j < enabledShifts.length; j++) {
-            const s1 = enabledShifts[i];
-            const s2 = enabledShifts[j];
-            if (
-              timeToMinutes(s1.start) < timeToMinutes(s2.end) &&
-              timeToMinutes(s1.end) > timeToMinutes(s2.start)
-            ) {
-              err = `${dayMeta.full}: ${s1.label || "Schedule " + (i + 1)} and ${
-                s2.label || "Schedule " + (j + 1)
-              } overlap in time`;
-              break;
-            }
+      if (!isSelectedDayClosed) {
+        for (const shift of currentDayShifts) {
+          if (shift.enabled !== false) {
+            const count = calculateShiftSlotCount(shift.start, shift.end);
+            const diff = Math.max(0, timeToMinutes(shift.end) - timeToMinutes(shift.start));
+            counts[shift.id] = count;
+            total += count;
+            mins += diff;
+            activeSessions += 1;
+          } else {
+            counts[shift.id] = 0;
           }
-          if (err) break;
         }
       }
-      if (err) break;
-    }
 
-    return {
-      totalSlots: total,
-      shiftSlotCounts: counts,
-      validationError: err,
-    };
-  }, [currentDayShifts, daySchedules, closedDays, isSelectedDayClosed]);
+      for (const dayMeta of DAYS_MON_TO_SUN) {
+        if (closedDays.includes(dayMeta.index)) continue;
+        const shiftsForDay = daySchedules[String(dayMeta.index)] ?? [];
+        for (const shift of shiftsForDay) {
+          if (shift.enabled === false) continue;
+          const startM = timeToMinutes(shift.start);
+          const endM = timeToMinutes(shift.end);
+          if (endM <= startM) {
+            err = `${dayMeta.full} (${shift.label || "Schedule"}): End time must be after start time`;
+            break;
+          }
+        }
+        if (err) break;
+
+        const enabledShifts = shiftsForDay.filter((s) => s.enabled !== false);
+        if (enabledShifts.length > 1) {
+          for (let i = 0; i < enabledShifts.length; i++) {
+            for (let j = i + 1; j < enabledShifts.length; j++) {
+              const s1 = enabledShifts[i];
+              const s2 = enabledShifts[j];
+              if (
+                timeToMinutes(s1.start) < timeToMinutes(s2.end) &&
+                timeToMinutes(s1.end) > timeToMinutes(s2.start)
+              ) {
+                err = `${dayMeta.full}: ${s1.label || "Schedule " + (i + 1)} and ${
+                  s2.label || "Schedule " + (j + 1)
+                } overlap in time`;
+                break;
+              }
+            }
+            if (err) break;
+          }
+        }
+        if (err) break;
+      }
+
+      return {
+        totalSlots: total,
+        totalMinutes: mins,
+        enabledCount: activeSessions,
+        shiftSlotCounts: counts,
+        validationError: err,
+      };
+    }, [currentDayShifts, daySchedules, closedDays, isSelectedDayClosed]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,7 +357,6 @@ export default function WorkingHoursForm({
     setIsSaving(true);
     setError(null);
 
-    // Keep top-level `shifts` populated from Monday (or first open day) for backward compatibility
     const firstOpenDay =
       DAYS_MON_TO_SUN.find((d) => !closedDays.includes(d.index))?.index ?? 1;
     const defaultShifts =
@@ -359,8 +390,27 @@ export default function WorkingHoursForm({
     }
   };
 
+  const handleMobileTrackScroll = () => {
+    const track = mobileTrackRef.current;
+    if (!track) return;
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    if (maxScroll <= 0) return;
+    setMobileScrollDot(track.scrollLeft > maxScroll * 0.45 ? 1 : 0);
+  };
+
+  const scrollToMobileDot = (idx: 0 | 1) => {
+    const track = mobileTrackRef.current;
+    if (!track) return;
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    track.scrollTo({ left: idx === 0 ? 0 : maxScroll, behavior: "smooth" });
+    setMobileScrollDot(idx);
+  };
+
   return (
-    <form onSubmit={handleSave} className="space-y-5">
+    <form
+      onSubmit={handleSave}
+      className={`flex flex-col gap-4 ${scrollContainerClassName}`}
+    >
       {/* Validation Error Banner */}
       {(validationError || error) && (
         <div className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
@@ -369,315 +419,354 @@ export default function WorkingHoursForm({
         </div>
       )}
 
-      {/* Day Selector Strip (Mon - Sun) */}
-      <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-brand-600 shrink-0" />
-            <div>
-              <span className="text-xs font-bold text-slate-900">
-                Select Day to Edit
-              </span>
-              <p className="text-[11px] text-slate-500 font-medium">
-                Click any day below to customize its opening hours or mark it closed
-              </p>
-            </div>
-          </div>
-          <span className="text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md shrink-0">
-            {closedDays.length === 0
-              ? "Open All 7 Days"
-              : `${7 - closedDays.length} Open · ${closedDays.length} Closed`}
-          </span>
-        </div>
+      {/* Top Helper Row */}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-slate-600">30-min intervals per day.</p>
+        <button
+          type="button"
+          onClick={handleOpenAllDays}
+          disabled={closedDays.length === 0 || isSaving}
+          className="px-2.5 py-1 rounded-md bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 text-[11px] font-semibold shrink-0 transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          {closedDays.length === 0 ? "All 7 Days Open" : "Open All 7 Days"}
+        </button>
+      </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-1">
+      {/* Mobile Day Strip (Horizontal Snap Track + Scroll Dots) */}
+      <div className="sm:hidden flex flex-col gap-1.5">
+        <div
+          ref={mobileTrackRef}
+          onScroll={handleMobileTrackScroll}
+          role="tablist"
+          aria-label="Select day of week"
+          className="flex gap-1.5 overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar pb-1"
+        >
           {DAYS_MON_TO_SUN.map((d) => {
             const isClosed = closedDays.includes(d.index);
             const isSelected = selectedDay === d.index;
-            const shiftsForDay = (daySchedules[String(d.index)] ?? []).filter(
+            const shiftCount = (daySchedules[String(d.index)] ?? []).filter(
               (s) => s.enabled
-            );
-            const summaryText = isClosed
-              ? "Closed"
-              : shiftsForDay.length === 0
-              ? "No shifts"
-              : shiftsForDay.length === 1
-              ? `${format12Hour(shiftsForDay[0].start)} – ${format12Hour(
-                  shiftsForDay[0].end
-                )}`
-              : `${shiftsForDay.length} shifts`;
+            ).length;
 
             return (
               <button
                 key={d.index}
                 type="button"
+                role="tab"
+                aria-selected={isSelected}
                 onClick={() => setSelectedDay(d.index)}
-                className={`py-2.5 px-2 rounded-xl text-xs border transition-all cursor-pointer text-center flex flex-col items-center justify-center gap-1 ${
-                  isSelected
-                    ? isClosed
-                      ? "bg-rose-50 text-rose-800 border-rose-500 ring-2 ring-rose-500/20 shadow-xs"
-                      : "bg-brand-50 text-brand-900 border-brand-600 ring-2 ring-brand-600/20 shadow-xs"
-                    : isClosed
-                    ? "bg-rose-50/70 text-rose-700 border-rose-200 hover:border-rose-300"
-                    : "bg-white text-slate-700 border-slate-200 hover:border-brand-300 hover:bg-brand-50/30"
+                className={`snap-start shrink-0 px-3 py-2 rounded-lg text-center transition-colors cursor-pointer ${
+                  isClosed
+                    ? isSelected
+                      ? "border-2 border-rose-600 bg-rose-50"
+                      : "border border-rose-300 bg-rose-50/40"
+                    : isSelected
+                    ? "border-2 border-brand-600 bg-brand-50"
+                    : "border border-slate-200 bg-white"
                 }`}
               >
-                <span className="text-xs font-bold">{d.label}</span>
                 <span
-                  className={`text-[10px] font-semibold leading-tight ${
-                    isClosed ? "text-rose-600" : "text-slate-500"
+                  className={`text-xs font-semibold block ${
+                    isClosed
+                      ? "text-rose-800"
+                      : isSelected
+                      ? "text-brand-800"
+                      : "text-slate-900"
                   }`}
                 >
-                  {summaryText}
+                  {d.label}
+                </span>
+                <span
+                  className={`text-[11px] font-medium block ${
+                    isClosed ? "text-rose-600" : "text-slate-600"
+                  }`}
+                >
+                  {isClosed
+                    ? "Closed"
+                    : `${shiftCount} ${shiftCount === 1 ? "shift" : "shifts"}`}
                 </span>
               </button>
             );
           })}
         </div>
+        <div
+          role="group"
+          aria-label="Day strip scroll indicators"
+          className="flex items-center justify-center gap-1.5"
+        >
+          {[0, 1].map((idx) => (
+            <button
+              key={idx}
+              type="button"
+              aria-label={idx === 0 ? "Scroll to start of week" : "Scroll to end of week"}
+              aria-current={mobileScrollDot === idx ? "true" : "false"}
+              onClick={() => scrollToMobileDot(idx as 0 | 1)}
+              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                mobileScrollDot === idx
+                  ? "w-5 bg-brand-600"
+                  : "w-1.5 bg-slate-300"
+              }`}
+            />
+          ))}
+        </div>
       </div>
 
-      {/* Selected Day Header + Open/Closed Toggle + Capacity */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-gradient-to-r from-brand-50/80 via-emerald-50/50 to-brand-50/80 border border-brand-100">
-        <div className="flex items-center gap-2.5">
-          <Clock className="w-4 h-4 text-brand-600 shrink-0" />
-          <div>
-            <span className="text-sm font-bold text-slate-900">
-              {selectedDayMeta.full} Schedule
-            </span>
-            <p className="text-[11px] text-slate-500 font-medium">
-              {isSelectedDayClosed
-                ? "Clinic is marked closed on this day"
-                : `${currentDayShifts.filter((s) => s.enabled).length} Active ${
-                    currentDayShifts.filter((s) => s.enabled).length === 1
-                      ? "Session"
-                      : "Sessions"
-                  } · ${totalSlots} slots (${Math.floor(
-                    (totalSlots * 30) / 60
-                  )}h ${(totalSlots * 30) % 60}m)`}
-            </p>
-          </div>
-        </div>
+      {/* Tablet & Desktop 7-Column Day Grid */}
+      <div
+        role="tablist"
+        aria-label="Select day of week"
+        className="hidden sm:grid grid-cols-7 gap-1.5 md:gap-2"
+      >
+        {DAYS_MON_TO_SUN.map((d) => {
+          const isClosed = closedDays.includes(d.index);
+          const isSelected = selectedDay === d.index;
+          const shiftCount = (daySchedules[String(d.index)] ?? []).filter(
+            (s) => s.enabled
+          ).length;
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {!isSelectedDayClosed && (
+          return (
             <button
+              key={d.index}
               type="button"
-              onClick={handleCopyToAllOpenDays}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all cursor-pointer"
-              title="Copy this day's hours to all other open days"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => setSelectedDay(d.index)}
+              className={`p-2 md:p-2.5 rounded-lg text-center flex flex-col items-center gap-0.5 transition-colors cursor-pointer ${
+                isClosed
+                  ? isSelected
+                    ? "border-2 border-rose-600 bg-rose-50"
+                    : "border border-rose-300 bg-rose-50/40"
+                  : isSelected
+                  ? "border-2 border-brand-600 bg-brand-50"
+                  : "border border-slate-200 bg-white hover:bg-slate-50"
+              }`}
             >
-              {copiedFeedback ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Copied to Open Days</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Copy to All Open Days</span>
-                </>
-              )}
+              <span
+                className={`text-xs font-semibold ${
+                  isClosed
+                    ? "text-rose-800"
+                    : isSelected
+                    ? "text-brand-800"
+                    : "text-slate-900"
+                }`}
+              >
+                {d.label}
+              </span>
+              <span
+                className={`text-[11px] font-medium ${
+                  isClosed ? "text-rose-600" : "text-slate-600"
+                }`}
+              >
+                {isClosed
+                  ? "Closed"
+                  : `${shiftCount} ${shiftCount === 1 ? "shift" : "shifts"}`}
+              </span>
             </button>
-          )}
+          );
+        })}
+      </div>
 
-          <button
-            type="button"
-            onClick={() => handleToggleClosedDay(selectedDay)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-              isSelectedDayClosed
-                ? "bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700"
-                : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100"
+      {/* Selected Day Status Banner */}
+      <div
+        className={`p-3 sm:p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+          isSelectedDayClosed
+            ? "bg-rose-50/70 border-rose-300"
+            : "bg-brand-50 border-brand-200"
+        }`}
+      >
+        <div>
+          <span className="text-sm sm:text-base font-semibold text-slate-900 block">
+            {selectedDayMeta.full} Schedule
+          </span>
+          <span
+            className={`text-xs font-medium ${
+              isSelectedDayClosed ? "text-rose-700" : "text-brand-800"
             }`}
           >
             {isSelectedDayClosed
-              ? `Mark ${selectedDayMeta.label} Open`
+              ? "Closed • No active sessions"
+              : `${enabledCount} ${
+                  enabledCount === 1 ? "Active Session" : "Active Sessions"
+                } • ${totalSlots} slots (${formatDuration(totalMinutes)})`}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isSelectedDayClosed || isSaving}
+            onClick={handleCopyToAllOpenDays}
+            className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 sm:px-3 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Copy className="w-3 h-3 shrink-0" />
+            <span>{copiedFeedback ? "Copied!" : "Copy to Open Days"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => handleToggleClosedDay(selectedDay)}
+            className={`py-1.5 px-2.5 sm:px-3 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+              isSelectedDayClosed
+                ? "bg-brand-600 hover:bg-brand-700 text-white border-brand-700"
+                : "bg-rose-50 hover:bg-rose-600 text-rose-800 hover:text-white border-rose-300"
+            }`}
+          >
+            {isSelectedDayClosed
+              ? `Open ${selectedDayMeta.label}`
               : `Mark ${selectedDayMeta.label} Closed`}
           </button>
         </div>
       </div>
 
-      {/* Selected Day Shifts or Closed State */}
-      {isSelectedDayClosed ? (
-        <div className="p-8 rounded-2xl border border-dashed border-rose-200 bg-rose-50/50 text-center space-y-2">
-          <p className="text-sm font-bold text-rose-800">
-            Closed on {selectedDayMeta.full}
-          </p>
-          <p className="text-xs text-rose-600">
-            Patients cannot book appointments on {selectedDayMeta.full}. Click{" "}
-            <span className="font-semibold">&ldquo;Mark {selectedDayMeta.label} Open&rdquo;</span>{" "}
-            above to configure hours for this day.
-          </p>
-        </div>
-      ) : (
+      {/* Shifts Grid */}
+      {!isSelectedDayClosed && (
         <>
-          <div className={`space-y-3 ${scrollContainerClassName}`}>
-            {currentDayShifts.map((shift, index) => {
-              const slots = shiftSlotCounts[shift.id] || 0;
-              const canDelete = currentDayShifts.length > 1;
-              const startM = timeToMinutes(shift.start);
-              const endM = timeToMinutes(shift.end);
-              const durationM = Math.max(0, endM - startM);
-              const durH = Math.floor(durationM / 60);
-              const durRemM = durationM % 60;
-
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {currentDayShifts.map((shift, idx) => {
+              const slots = shiftSlotCounts[shift.id] ?? 0;
+              const isEnabled = shift.enabled !== false;
               return (
-                <div
-                  key={`${selectedDayKey}-${shift.id}-${index}`}
-                  className={`p-3.5 rounded-2xl border transition-all duration-200 ${
-                    shift.enabled
-                      ? "bg-white border-slate-200 shadow-xs hover:border-brand-200"
-                      : "bg-slate-50/70 border-slate-200/60 opacity-60"
+                <article
+                  key={shift.id}
+                  className={`p-3.5 rounded-xl border flex flex-col gap-2.5 transition-colors ${
+                    isEnabled
+                      ? "bg-slate-50 border-slate-200"
+                      : "bg-slate-50/50 border-slate-200/70 opacity-75"
                   }`}
                 >
-                  <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 mb-2.5 gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 border border-brand-100 font-bold text-xs">
-                        {index + 1}
-                      </div>
-                      <div className="min-w-0 flex-1 flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={shift.label}
-                          onChange={(e) =>
-                            handleLabelChange(shift.id, e.target.value)
-                          }
-                          placeholder={`Schedule ${index + 1}`}
-                          className="text-xs font-bold text-slate-900 bg-transparent border-b border-dashed border-slate-200 hover:border-slate-400 focus:border-brand-600 focus:outline-hidden w-full max-w-[200px] transition-all py-0.5"
-                        />
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${
-                            shift.enabled
-                              ? "bg-brand-50 text-brand-700 border border-brand-100"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {shift.enabled
-                            ? `${slots} slots (${durH}h${
-                                durRemM ? ` ${durRemM}m` : ""
-                              })`
-                            : "Disabled"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <label
-                        className="relative inline-flex items-center cursor-pointer"
-                        title={
-                          shift.enabled ? "Disable schedule" : "Enable schedule"
-                        }
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isEnabled}
+                        aria-label={`Toggle ${shift.label || `Shift ${idx + 1}`}`}
+                        disabled={isSaving}
+                        onClick={() => handleToggleShift(shift.id)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          isEnabled ? "bg-brand-600" : "bg-slate-300"
+                        }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={shift.enabled}
-                          onChange={() => handleToggleShift(shift.id)}
-                          className="sr-only peer"
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            isEnabled ? "translate-x-4" : "translate-x-1"
+                          }`}
                         />
-                        <div className="w-9 h-5 bg-slate-200 peer-focus:outline-hidden rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-brand-600"></div>
-                      </label>
-
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveSchedule(shift.id)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
-                          title="Remove schedule window"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      </button>
+                      <input
+                        type="text"
+                        aria-label={`Shift ${idx + 1} label`}
+                        value={shift.label}
+                        disabled={isSaving}
+                        placeholder={`Shift ${idx + 1}`}
+                        onChange={(e) =>
+                          handleLabelChange(shift.id, e.target.value)
+                        }
+                        className="min-w-0 flex-1 rounded-md border border-transparent hover:border-slate-200 focus:border-brand-600 bg-transparent focus:bg-white px-1.5 py-0.5 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 truncate"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                          isEnabled
+                            ? "bg-brand-100 text-brand-800"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {isEnabled
+                          ? `${slots} ${slots === 1 ? "slot" : "slots"}`
+                          : "Disabled"}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={currentDayShifts.length <= 1 || isSaving}
+                        onClick={() => handleRemoveSchedule(shift.id)}
+                        aria-label={`Delete shift ${idx + 1}`}
+                        className="w-7 h-7 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  {shift.enabled && (
-                    <div className="grid grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-                          Start Time
-                        </label>
-                        <div className="relative">
-                          <select
-                            value={shift.start}
-                            onChange={(e) =>
-                              handleTimeChange(shift.id, "start", e.target.value)
-                            }
-                            className="w-full text-xs font-semibold pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all cursor-pointer"
-                          >
-                            {TIME_OPTIONS_30M.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        </div>
-                      </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label={`Shift ${idx + 1} start time`}
+                      value={shift.start}
+                      disabled={isSaving || !isEnabled}
+                      onChange={(e) =>
+                        handleTimeChange(shift.id, "start", e.target.value)
+                      }
+                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      {TIME_OPTIONS_30M.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-                          End Time
-                        </label>
-                        <div className="relative">
-                          <select
-                            value={shift.end}
-                            onChange={(e) =>
-                              handleTimeChange(shift.id, "end", e.target.value)
-                            }
-                            className="w-full text-xs font-semibold pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all cursor-pointer"
-                          >
-                            {TIME_OPTIONS_30M.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                    <select
+                      aria-label={`Shift ${idx + 1} end time`}
+                      value={shift.end}
+                      disabled={isSaving || !isEnabled}
+                      onChange={(e) =>
+                        handleTimeChange(shift.id, "end", e.target.value)
+                      }
+                      className="rounded-lg border border-slate-200 bg-white font-mono text-xs text-slate-900 px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      {TIME_OPTIONS_30M.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </article>
               );
             })}
           </div>
 
-          {currentDayShifts.length < 4 && (
-            <button
-              type="button"
-              onClick={handleAddSchedule}
-              className="w-full py-2.5 px-3 rounded-xl border border-dashed border-brand-300 bg-brand-50/40 hover:bg-brand-50 text-brand-700 text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-2xs hover:shadow-xs"
-            >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>
-                Add Another Schedule Window ({currentDayShifts.length}/4)
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={currentDayShifts.length >= 4 || isSaving}
+            onClick={handleAddSchedule}
+            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Plus className="w-4 h-4 text-slate-500" />
+            <span>
+              {currentDayShifts.length >= 4
+                ? "Maximum Schedule Windows (4/4)"
+                : `Add Another Schedule Window (${currentDayShifts.length}/4)`}
+            </span>
+          </button>
         </>
       )}
 
-      {/* Form Actions */}
-      <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-slate-100">
+      {/* Footer Actions */}
+      <div className="flex items-center justify-end gap-2 pt-1">
         <button
           type="button"
           onClick={onCancel}
-          className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-all cursor-pointer text-center"
+          disabled={isSaving}
+          className="px-4 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
         >
           Cancel
         </button>
         <button
           type="submit"
-          disabled={!!validationError || isSaving}
-          className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 text-xs font-bold text-white hover:bg-brand-700 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-center"
+          disabled={isSaving || Boolean(validationError)}
+          className="flex-1 sm:flex-initial px-5 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
         >
           {isSaving ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <Loader2 className="w-4 h-4 animate-spin" />
               <span>Saving...</span>
             </>
           ) : (
             <>
-              <Check className="w-4 h-4 shrink-0" />
+              <Check className="w-4 h-4" />
               <span>Save Working Hours</span>
             </>
           )}

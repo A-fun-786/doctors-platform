@@ -109,8 +109,8 @@ def test_email_verification_token_lifecycle_and_cascade(db_session):
 
 def test_alembic_migration_010_upgrade_and_downgrade():
     """Test Alembic migration 010 forward upgrade with backfill and reverse downgrade."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        db_path = tmp.name
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = os.path.join(tmpdir, "test_migration.db").replace("\\", "/")
         sqlite_url = f"sqlite:///{db_path}"
 
         alembic_cfg = Config()
@@ -198,8 +198,8 @@ def test_alembic_migration_010_upgrade_and_downgrade():
 
 def test_alembic_migration_012_upgrade_and_downgrade():
     """Test Alembic migration 012 forward upgrade adding reset index and reverse downgrade."""
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        db_path = tmp.name
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        db_path = os.path.join(tmpdir, "test_migration.db").replace("\\", "/")
         sqlite_url = f"sqlite:///{db_path}"
 
         alembic_cfg = Config()

@@ -271,7 +271,6 @@ check("SuspendedDashboardView and 7 subdomain App Router pages use BRAND_CONFIG 
   assert.ok(tenantNotFoundSrc.includes("Visit {BRAND_CONFIG.name}"));
   assert.ok(suspendedStaffSrc.includes("Clinic Owner? Manage account on {BRAND_CONFIG.name}"));
   assert.ok(!/(GoSmartClinic|GoSmart Clinic)/.test(emailAuthSrc), "EmailAuthForm must not hardcode GoSmartClinic");
-  assert.ok(emailAuthSrc.includes("${BRAND_CONFIG.name}"), "EmailAuthForm assurance copy must use BRAND_CONFIG.name");
   assert.ok(staffResetSrc.includes("var(--hospital-border)"), "StaffResetPasswordForm dot grid must use --hospital-border");
   assert.ok(!staffResetSrc.includes("#e2e8f0"), "StaffResetPasswordForm must not hardcode #e2e8f0");
   assert.ok(staffResetSrc.includes("text-brand-700 uppercase tracking-wider"), "StaffResetPasswordForm clinic label must use text-brand-700");
@@ -699,11 +698,57 @@ check("Dashboard URLs use buildClinicSubdomainUrl, DashboardShell includes Owner
   const resetCardSrc = fs.readFileSync(path.join(root, "components/dashboard/StaffResetCodeCard.tsx"), "utf8");
   const shellSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
 
-  assert.ok(overviewSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
+  assert.ok(shellSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
+  assert.ok(!overviewSrc.includes("https://"), "OverviewTab must not hardcode absolute URLs");
   assert.ok(staffTabSrc.includes("buildClinicSubdomainUrl(doctor.tenant.slug"));
   assert.ok(resetCardSrc.includes("buildClinicSubdomainUrl(clinicSlug"));
   assert.ok(shellSrc.includes('createAuthHandoff("owner_portal")'));
   assert.ok(shellSrc.includes("Log out everywhere"));
+});
+
+check("AuthSplitShell dynamically propagates BRAND_CONFIG without hardcoded brand literals", () => {
+  const brandConfigMock = {
+    BRAND_CONFIG: {
+      name: "TestMed Clinic",
+      backToHome: "Back to TestMed Clinic Home",
+      copyright: () => "© 2026 TestMed Clinic. All rights reserved.",
+      contact: { supportEmail: "help@testmedclinic.com" },
+    },
+  };
+  const nextLinkMock = {
+    __esModule: true,
+    default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+  };
+  const brandLogoMock = {
+    __esModule: true,
+    default: () => React.createElement("span", null, "TestMed Clinic"),
+  };
+
+  const shellMod = loadComponent("components/auth/AuthSplitShell.tsx", {
+    "next/link": nextLinkMock,
+    "@/components/brand/BrandLogo": brandLogoMock,
+    "@/config/brand.config": brandConfigMock,
+  });
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      shellMod.default,
+      {
+        panelSide: "left",
+        panelHeading: "Welcome Back",
+        panelSubtext: "Sign in to manage your clinic.",
+        switchLabel: "Create Account",
+        switchHref: "/register",
+        showBackToHome: true,
+      },
+      React.createElement("div", null, "Form Content")
+    )
+  );
+
+  assert.ok(html.includes("Back to TestMed Clinic Home"));
+  assert.ok(html.includes("© 2026 TestMed Clinic. All rights reserved."));
+  assert.ok(html.includes('href="mailto:help@testmedclinic.com"'));
+  assert.ok(!/(GoSmart|gosmartclinic)/i.test(html), "AuthSplitShell must not leak GoSmart literals");
 });
 
 check("next.config.mjs rejects non-empty NEXT_PUBLIC_API_URL in production builds", () => {

@@ -110,7 +110,16 @@
 
 ---
 
-## 4. Follow-Up Roadmap (Next Phases)
+## 4. Post-Milestone Hardening Refinements (December 2026)
+
+- **Strict Local Hostname Classification (`backend/app/core/config.py`, `csrf.py`, `handoff_service.py`):** Added `is_local_hostname(host)` (matching only `localhost`, `127.0.0.1`, `*.localhost`, or `*.nip.io`, ignoring `:port`) to replace naive substring checks in `tenant_base_url()`, `validate_cookie_csrf()`, and `apex_base_url()`.
+- **Full Appointment Mutation Locking (`backend/app/services/appointment_service.py`):** Extended `lock_doctor_for_scheduling(db, doctor_id)` to `cancel_appointment()` and `complete_appointment()`, and moved the lock to the start of `reschedule_appointment()` before reading the appointment row.
+- **SES Client Timeouts & Retries (`backend/app/services/email_service.py`):** Configured `SESEmailBackend` with `botocore.config.Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 2, "mode": "standard"})`.
+- **`apiFetch` Empty-Body & Storage Guards (`lib/api.ts`):** Updated `apiFetch()` to parse `response.text()` safely (returning `undefined` on empty bodies) and guarded `BRAND_CONFIG?.storage` reads in `clearLegacyAuthStorage()`.
+
+---
+
+## 5. Follow-Up Roadmap (Next Phases)
 - **Chat 2 — Async I/O & Public Caching (`#92` R5, `#87` S4/S5):** Background email dispatch, pooled HTTP client with timeout for Google token verification, Next.js ISR on `app/[slug]/page.tsx`, public slot cache key restructure, keyset pagination, and expired token cleanup.
 - **Chat 3 — Cookie Auth & Postgres Migration Tests (`#95` R8, `#38`):** Move JWT storage from `localStorage` to `HttpOnly; Secure; SameSite=Lax` cookies with refresh rotation, and run populated PostgreSQL Alembic upgrade/downgrade verification in CI.
 - **Infra / GitOps Cutover (`#88`, `#90`, `#93`, `#94`, `#101`):** Provision managed Redis (`REDIS_URL`), enable R2/S3 storage (`STORAGE_BACKEND=s3`), use Neon `-pooler`, scale `UVICORN_WORKERS=2` and multi-replica Railway deployment, reconcile branches (`main`/`develop`/`production`), and automate `pg_dump` backups.

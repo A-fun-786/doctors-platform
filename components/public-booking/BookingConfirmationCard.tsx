@@ -22,7 +22,7 @@ export default function BookingConfirmationCard({
 
   return (
     <div className="p-8 text-center space-y-4">
-      <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 mx-auto flex items-center justify-center">
+      <div className="w-14 h-14 rounded-full bg-brand-50 text-brand-600 border border-brand-200 mx-auto flex items-center justify-center">
         <CheckCircle2 className="w-8 h-8" />
       </div>
       <div className="space-y-1 max-w-md mx-auto">

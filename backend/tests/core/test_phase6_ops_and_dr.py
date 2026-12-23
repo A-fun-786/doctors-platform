@@ -51,6 +51,18 @@ def _resolve_node_bin() -> str | None:
     return shutil.which("node", path=search_path)
 
 
+def _find_bash() -> str:
+    """Resolve a working bash executable (preferring Git Bash over WSL stub on Windows)."""
+    if sys.platform == "win32":
+        for candidate in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ):
+            if Path(candidate).is_file():
+                return candidate
+    return shutil.which("bash") or "bash"
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -151,7 +163,7 @@ def test_ci_and_dr_workflows_support_role_separation():
     ):
         res = subprocess.run(
             [
-                "bash",
+                _find_bash(),
                 "-c",
                 'MIGRATION_DATABASE_URL_TRIMMED="${MIGRATION_DATABASE_URL:-}"; '
                 'if [ -z "${MIGRATION_DATABASE_URL_TRIMMED//[[:space:]]/}" ]; then MIGRATION_DATABASE_URL=""; fi; '
@@ -255,10 +267,10 @@ def test_verify_dr_restore_script_dry_check(tmp_path):
     assert VERIFY_DR_SH.exists()
     assert os.access(VERIFY_DR_SH, os.X_OK), "verify_dr_restore.sh must be executable"
 
-    syntax_res = subprocess.run(["bash", "-n", str(VERIFY_DR_SH)], capture_output=True, text=True)
+    syntax_res = subprocess.run([_find_bash(), "-n", str(VERIFY_DR_SH)], capture_output=True, text=True)
     assert syntax_res.returncode == 0, syntax_res.stderr
 
-    help_res = subprocess.run([str(VERIFY_DR_SH), "--help"], capture_output=True, text=True)
+    help_res = subprocess.run([_find_bash(), str(VERIFY_DR_SH), "--help"], capture_output=True, text=True)
     assert help_res.returncode == 0
     assert "--rto-threshold-seconds" in help_res.stdout
 
@@ -341,6 +353,7 @@ echo "028_add_refresh_tokens (head)"
     # 1. Success path with postgresql+psycopg:// URL normalization
     res_ok = subprocess.run(
         [
+            _find_bash(),
             str(VERIFY_DR_SH),
             "--source-url",
             "postgresql+psycopg://postgres:secret@localhost:5432/doctors_prod?sslmode=require",
@@ -382,6 +395,7 @@ echo "028_add_refresh_tokens (head)"
     env_fail["MOCK_ALEMBIC_FAIL"] = "1"
     res_fail = subprocess.run(
         [
+            _find_bash(),
             str(VERIFY_DR_SH),
             "--source-url",
             "postgresql://postgres:secret@localhost:5432/doctors_prod",
@@ -402,6 +416,7 @@ echo "028_add_refresh_tokens (head)"
     env_slow["MOCK_SLOW_SECONDS"] = "2"
     res_slow = subprocess.run(
         [
+            _find_bash(),
             str(VERIFY_DR_SH),
             "--source-url",
             "postgresql://postgres:secret@localhost:5432/doctors_prod",
@@ -437,6 +452,7 @@ echo "028_add_refresh_tokens (head)"
         log_file.unlink()
         res_no_db = subprocess.run(
             [
+                _find_bash(),
                 str(VERIFY_DR_SH),
                 "--dump-file",
                 str(dump_file),
@@ -500,6 +516,7 @@ echo "031_rls_cross_tenant_helpers (head)"
 
     res = subprocess.run(
         [
+            _find_bash(),
             str(VERIFY_DR_SH),
             "--dump-file",
             str(dump_file),
@@ -519,6 +536,16 @@ echo "031_rls_cross_tenant_helpers (head)"
     assert "DB=postgresql+psycopg://postgres:secret@localhost:5432/dr_verify_" in logged
 
 
+def _node_esm_flags(node_bin: str) -> list[str]:
+    """Return `--experimental-default-type=module` only on Node versions that support it (removed in Node 24+)."""
+    probe = subprocess.run(
+        [node_bin, "--experimental-default-type=module", "-e", ""],
+        capture_output=True,
+        text=True,
+    )
+    return ["--experimental-default-type=module"] if probe.returncode == 0 else []
+
+
 def test_k6_multi_scenario_smoke_run(tmp_path):
     """
     E2E test for scripts/load-test.js:
@@ -533,8 +560,13 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
     node_bin = _find_node_binary()
     assert node_bin is not None, "node is required to validate scripts/load-test.js"
     assert LOAD_TEST_JS.exists()
+    esm_flags = _node_esm_flags(node_bin)
 
-    syntax_res = subprocess.run([node_bin, "--check", str(LOAD_TEST_JS)], capture_output=True, text=True)
+    syntax_res = subprocess.run(
+        [node_bin, "--check", *esm_flags, str(LOAD_TEST_JS)],
+        capture_output=True,
+        text=True,
+    )
     assert syntax_res.returncode == 0, syntax_res.stderr
 
     db_path = tmp_path / "k6_smoke.db"
@@ -876,7 +908,13 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
         )
 
         res = subprocess.run(
-            [node_bin, "--import", str(k6_shim_dir / "register.mjs"), str(runner_script)],
+            [
+                node_bin,
+                *esm_flags,
+                "--import",
+                (k6_shim_dir / "register.mjs").as_uri(),
+                str(runner_script),
+            ],
             capture_output=True,
             text=True,
         )
@@ -918,7 +956,13 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
         load_mode_file = k6_shim_dir / "check_load_mode.mjs"
         load_mode_file.write_text(load_mode_check, encoding="utf-8")
         res_load = subprocess.run(
-            [node_bin, "--import", str(k6_shim_dir / "register.mjs"), str(load_mode_file)],
+            [
+                node_bin,
+                *esm_flags,
+                "--import",
+                (k6_shim_dir / "register.mjs").as_uri(),
+                str(load_mode_file),
+            ],
             capture_output=True,
             text=True,
         )
@@ -993,7 +1037,13 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
             rate_limit_file = k6_shim_dir / "check_429_handling.mjs"
             rate_limit_file.write_text(rate_limit_check, encoding="utf-8")
             res_429 = subprocess.run(
-                [node_bin, "--import", str(k6_shim_dir / "register.mjs"), str(rate_limit_file)],
+                [
+                    node_bin,
+                    *esm_flags,
+                    "--import",
+                    (k6_shim_dir / "register.mjs").as_uri(),
+                    str(rate_limit_file),
+                ],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -1473,7 +1523,7 @@ def test_check_release_branches_script_detects_drift_and_reconciled_state(tmp_pa
     assert CHECK_BRANCHES_SH.exists(), f"Missing {CHECK_BRANCHES_SH}"
     assert os.access(CHECK_BRANCHES_SH, os.X_OK), "check_release_branches.sh must be executable"
 
-    syntax_res = subprocess.run(["bash", "-n", str(CHECK_BRANCHES_SH)], capture_output=True, text=True)
+    syntax_res = subprocess.run([_find_bash(), "-n", str(CHECK_BRANCHES_SH)], capture_output=True, text=True)
     assert syntax_res.returncode == 0, syntax_res.stderr
 
     git_env = {
@@ -1497,6 +1547,7 @@ def test_check_release_branches_script_detects_drift_and_reconciled_state(tmp_pa
     def run_check(repo: Path, *extra_args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
+                _find_bash(),
                 str(CHECK_BRANCHES_SH),
                 "--repo",
                 str(repo),

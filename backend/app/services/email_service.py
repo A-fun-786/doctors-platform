@@ -240,11 +240,20 @@ class SESEmailBackend(BaseEmailBackend):
     ) -> bool:
         try:
             import boto3
+            from botocore.config import Config
         except ImportError:
             logger.error("boto3 is not installed for SES backend")
             return False
 
-        client = boto3.client("ses", region_name=self.settings.AWS_SES_REGION)
+        client = boto3.client(
+            "ses",
+            region_name=self.settings.AWS_SES_REGION,
+            config=Config(
+                connect_timeout=5,
+                read_timeout=10,
+                retries={"max_attempts": 2, "mode": "standard"},
+            ),
+        )
         body: Dict[str, Any] = {
             "Text": {"Charset": "UTF-8", "Data": text_content},
         }

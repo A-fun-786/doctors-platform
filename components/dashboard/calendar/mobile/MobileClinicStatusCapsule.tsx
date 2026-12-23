@@ -77,7 +77,7 @@ export default function MobileClinicStatusCapsule({
           type: "active",
           label: `In Shift: ${shift.label || "Operating Hours"}`,
           subtext: `${format12Hour(shift.start)} – ${format12Hour(shift.end)}`,
-          badgeColor: "bg-emerald-500",
+          badgeColor: "bg-brand-500",
           pulse: true,
           icon: shift.id === "morning" ? Sun : Sunset,
         };
@@ -114,27 +114,19 @@ export default function MobileClinicStatusCapsule({
     <button
       type="button"
       onClick={onOpenHoursSheet}
-      className="w-full flex items-center justify-between p-2.5 sm:p-3 bg-gradient-to-r from-brand-50/80 via-brand-50/40 to-slate-50 border border-brand-100 hover:border-brand-200 rounded-2xl shadow-2xs text-left active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 transition-all cursor-pointer group"
+      className="w-full flex items-center justify-between px-3.5 py-2.5 bg-brand-50/80 border border-brand-100 hover:border-brand-200 rounded-2xl shadow-2xs text-left active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 transition-all cursor-pointer group"
       title="Tap to view working hours"
     >
-      <div className="flex items-center gap-2.5 min-w-0">
-        {/* Pulsing indicator */}
-        <div className="relative flex items-center justify-center shrink-0 w-8 h-8 rounded-xl bg-white shadow-2xs border border-brand-100">
+      <div className="flex items-center gap-3 min-w-0">
+        {/* Icon */}
+        <div className="relative flex items-center justify-center shrink-0 w-9 h-9 rounded-full bg-white shadow-2xs border border-brand-100">
           <StatusIcon className="w-4 h-4 text-brand-600" />
-          <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5" aria-hidden="true">
-            {statusInfo.pulse && (
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            )}
-            <span
-              className={`relative inline-flex rounded-full h-2.5 w-2.5 ${statusInfo.badgeColor}`}
-            />
-          </span>
         </div>
 
         {/* Text Details */}
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-slate-900 tracking-tight">
+            <span className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
               {statusInfo.label}
             </span>
           </div>
@@ -143,11 +135,8 @@ export default function MobileClinicStatusCapsule({
       </div>
 
       {/* Action CTA */}
-      <div className="flex items-center gap-1 pl-2 shrink-0">
-        <span className="text-[11px] font-semibold text-brand-700 group-hover:text-brand-800 hidden xs:inline">
-          Hours & Shifts
-        </span>
-        <ChevronRight className="w-4 h-4 text-brand-600 group-hover:translate-x-0.5 transition-transform" />
+      <div className="flex items-center pl-2 shrink-0">
+        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-brand-700 group-hover:translate-x-0.5 transition-all" />
       </div>
     </button>
   );

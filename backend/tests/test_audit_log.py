@@ -1,5 +1,5 @@
 """Comprehensive tests for append-only per-tenant security audit log (FR-16)."""
-from datetime import date
+from datetime import datetime, timedelta, timezone
 
 
 def test_audit_log_records_lifecycle_and_enforces_owner_only_access(client, db_session):
@@ -95,8 +95,9 @@ def test_audit_log_records_lifecycle_and_enforces_owner_only_access(client, db_s
     onb_evt = next(i for i in body["items"] if i["action"] == "clinic_onboarded")
     assert onb_evt["metadata"]["slug"] == "audit-clinic"
 
-    # Filter by action & actor_type & date
-    today_iso = date.today().isoformat()
+    # Filter by action & actor_type & UTC date (audit_service evaluates from_date/to_date in UTC)
+    today_utc = datetime.now(timezone.utc).date()
+    today_iso = today_utc.isoformat()
     filt_res = client.get(
         f"/api/v1/tenant/audit-events?action=staff_role_changed&actor_type=doctor&from_date={today_iso}&to_date={today_iso}",
         headers=sub_hdr,
@@ -104,3 +105,12 @@ def test_audit_log_records_lifecycle_and_enforces_owner_only_access(client, db_s
     assert filt_res.status_code == 200
     assert filt_res.json()["total"] == 1
     assert filt_res.json()["items"][0]["metadata"]["new_role"] == "Receptionist"
+
+    # Disjoint UTC date window must exclude today's events
+    tomorrow_iso = (today_utc + timedelta(days=1)).isoformat()
+    empty_res = client.get(
+        f"/api/v1/tenant/audit-events?action=staff_role_changed&from_date={tomorrow_iso}&to_date={tomorrow_iso}",
+        headers=sub_hdr,
+    )
+    assert empty_res.status_code == 200
+    assert empty_res.json()["total"] == 0

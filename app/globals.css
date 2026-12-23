@@ -119,3 +119,82 @@ body {
 .min-w-0 {
   min-width: 0;
 }
+
+@keyframes stat-float-lr {
+  0% {
+    transform: translateX(-14px);
+  }
+  100% {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes stat-row-lr {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(calc(-100% + 100cqw));
+  }
+}
+
+/* Landing page gallery & stat animation utilities (inside @layer utilities so responsive modifiers like lg:animate-stat-lr emit rules) */
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .animate-stat-lr {
+    animation: stat-float-lr 4s ease-in-out infinite alternate;
+  }
+
+  .animate-stat-lr:hover {
+    animation-play-state: paused;
+  }
+
+  .animate-stat-row {
+    animation: stat-row-lr 7s ease-in-out infinite alternate;
+  }
+
+  .animate-stat-row:hover {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-stat-lr,
+    .animate-stat-row {
+      animation: none;
+    }
+  }
+}
+
+/* Mobile landscape phone optimization (short viewport height in landscape) */
+@media (orientation: landscape) and (max-height: 520px) {
+  .appt-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .appt-summary-card {
+    padding: 0.5rem 0.625rem;
+    gap: 0.25rem;
+  }
+  .staff-summary-carousel {
+    display: block;
+  }
+  .staff-summary-grid {
+    display: none;
+  }
+  .staff-mobile-landscape-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .staff-mobile-portrait-accordion,
+  .staff-tablet-portrait-cards,
+  .staff-desktop-table {
+    display: none;
+  }
+}

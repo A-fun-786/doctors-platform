@@ -609,14 +609,15 @@ def _run_entrypoint_with_stubs(
     uvicorn_stub.chmod(0o755)
 
     env = {
-        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin" if os.name != "nt" else f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "STUB_LOG_FILE": str(log_file),
     }
     if extra_env:
         env.update(extra_env)
 
+    sh_bin = r"C:\Program Files\Git\bin\sh.exe" if os.name == "nt" and Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else "sh"
     res = subprocess.run(
-        [str(ENTRYPOINT_SH)],
+        [sh_bin, str(ENTRYPOINT_SH)],
         cwd=str(BACKEND_DIR),
         env=env,
         capture_output=True,
@@ -633,17 +634,19 @@ def test_entrypoint_syntax_and_permissions():
     raw_bytes = ENTRYPOINT_SH.read_bytes()
     assert b"\r\n" not in raw_bytes, "entrypoint.sh must use LF line endings, not CRLF"
 
-    mode = ENTRYPOINT_SH.stat().st_mode
-    assert mode & stat.S_IXUSR, "entrypoint.sh must have owner executable bit (0o100)"
-    assert os.access(ENTRYPOINT_SH, os.X_OK)
+    if os.name != "nt":
+        mode = ENTRYPOINT_SH.stat().st_mode
+        assert mode & stat.S_IXUSR, "entrypoint.sh must have owner executable bit (0o100)"
+        assert os.access(ENTRYPOINT_SH, os.X_OK)
 
     text = raw_bytes.decode("utf-8")
     first_line = text.splitlines()[0]
     assert first_line == "#!/usr/bin/env sh"
     assert "set -eu" in text
 
+    sh_bin = r"C:\Program Files\Git\bin\sh.exe" if os.name == "nt" and Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else "sh"
     syntax_res = subprocess.run(
-        ["sh", "-n", str(ENTRYPOINT_SH)],
+        [sh_bin, "-n", str(ENTRYPOINT_SH)],
         capture_output=True,
         text=True,
         check=False,
@@ -778,10 +781,14 @@ def test_entrypoint_exec_replaces_pid_and_empty_port_workers_fallback(tmp_path: 
     )
     uvicorn_stub.chmod(0o755)
 
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "PID_LOG": str(pid_log)}
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin" if os.name != "nt" else f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+        "PID_LOG": str(pid_log),
+    }
     quoted_ep = shlex.quote(str(ENTRYPOINT_SH))
+    sh_bin = r"C:\Program Files\Git\bin\sh.exe" if os.name == "nt" and Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else "sh"
     res = subprocess.run(
-        ["sh", "-c", f'printf "parent:%s\\n" "$$" >> "$PID_LOG"; exec {quoted_ep}'],
+        [sh_bin, "-c", f'printf "parent:%s\\n" "$$" >> "$PID_LOG"; exec {quoted_ep}'],
         cwd=str(BACKEND_DIR),
         env=env,
         capture_output=True,

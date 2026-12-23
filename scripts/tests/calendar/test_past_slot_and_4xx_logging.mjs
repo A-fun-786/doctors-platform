@@ -41,6 +41,7 @@ const calendarUtilsRaw = fs.readFileSync(
 );
 const calendarUtilsClean = calendarUtilsRaw
   .replace(/import\s*\{\s*CalendarEvent\s*\}\s*from\s*"@\/lib\/api";/, "")
+  .replace(/import\s*\{\s*logger\s*\}\s*from\s*"@\/lib\/logger";/, "const logger = { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} };")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/types";/, "")
   .replace(
     /import\s*\{[^}]*\}\s*from\s*"\.\/constants";/,
@@ -230,7 +231,8 @@ await test("Calendar modals and hook remove 2026-10-19 and enforce isSlotInPast 
   assert.ok(hookSrc.includes("isSlotInPast(modalDate, modalEndTime)"), "useCalendarModals must guard submissions");
   assert.ok(addModalSrc.includes("min={todayStr}"), "AddAppointmentModal must set min={todayStr}");
   assert.ok(addModalSrc.includes("isSlotInPast(date, endTime"), "AddAppointmentModal must evaluate isSlotInPast");
-  assert.ok(slotModalSrc.includes("isSlotInPast(date, endTime"), "SlotActionModal must evaluate isSlotInPast");
+  assert.ok(slotModalSrc.includes("min={todayStr}"), "SlotActionModal must set min={todayStr}");
+  assert.ok(slotModalSrc.includes("isSlotInPast(slotDate, slotEndTime"), "SlotActionModal must evaluate isSlotInPast");
   assert.ok(slotModalSrc.includes("!isPast"), "SlotActionModal booking validation must reject past slots");
 });
 

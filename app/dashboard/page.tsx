@@ -11,6 +11,7 @@ import {
   clearLegacyAuthStorage,
   getCurrentDoctor,
   getDoctorProfile,
+  getDoctorAppointments,
   hasInventoryAccess,
   logoutSession,
   subscribeToAuthSessionChanges,
@@ -107,6 +108,7 @@ export default function DashboardPage() {
       stateKey: "__dpPatient",
     });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
+  const [todayBookedCount, setTodayBookedCount] = useState(0);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,6 +130,28 @@ export default function DashboardPage() {
       }
     };
   }, []);
+
+  // Sidebar Appointments badge: today's confirmed (BOOKED) visits via O(1) total count
+  const badgeDoctorId = doctor?.id;
+  const badgeBlocked = !doctor || Boolean(doctor.must_change_password);
+  useEffect(() => {
+    if (badgeBlocked) return;
+    let isMounted = true;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    getDoctorAppointments({ from: today, to: today, status: "BOOKED", page_size: 1 })
+      .then((res) => {
+        if (isMounted) setTodayBookedCount(typeof res.total === "number" ? res.total : 0);
+      })
+      .catch((err: unknown) => {
+        logger.warn("Dashboard", "Failed to load appointments badge count", {
+          error: err instanceof Error ? err.message : undefined,
+        });
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [badgeDoctorId, badgeBlocked, activeTab]);
 
   const loadDoctor = React.useCallback(
     async (reason: "initial" | "broadcast" | "visibility" | "forbidden" = "initial") => {
@@ -286,6 +310,10 @@ export default function DashboardPage() {
       setActiveTab("overview");
       return;
     }
+    if (doctor && activeTab === "staff" && doctor.can_manage_staff === false) {
+      setActiveTab("overview");
+      return;
+    }
     if (doctor && activeTab === "patients" && !canAccessPatientsDirectory(doctor)) {
       setActiveTab("overview");
       setSelectedPatientId(null);
@@ -300,6 +328,9 @@ export default function DashboardPage() {
       return;
     }
     if (newTab === "inventory" && !hasInventoryAccess(doctor)) {
+      return;
+    }
+    if (newTab === "staff" && doctor?.can_manage_staff === false) {
       return;
     }
     if (newTab === "patients" && !canAccessPatientsDirectory(doctor)) {
@@ -475,6 +506,7 @@ export default function DashboardPage() {
       onTabChange={handleTabChange}
       onLogout={handleLogout}
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
+      navBadges={{ appointment: todayBookedCount }}
     >
       <Toast message={sessionToast} type="info" />
       <div className="space-y-6">
@@ -534,7 +566,7 @@ export default function DashboardPage() {
             <InventoryTab doctor={doctor} />
           )}
 
-          {activeTab === "staff" && (
+          {activeTab === "staff" && doctor.can_manage_staff !== false && (
             <StaffTab doctor={doctor} onNavigateTab={handleTabChange} />
           )}
 
@@ -543,6 +575,7 @@ export default function DashboardPage() {
               doctor={doctor}
               profile={profile}
               onClinicSettingsUpdated={handleClinicSettingsUpdated}
+              onLogout={handleLogout}
             />
           )}
 

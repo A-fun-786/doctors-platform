@@ -1078,6 +1078,8 @@ def test_patch_batch_expiry_control_and_dynamic_aggregation_recalculation(
     client, db_session, monkeypatch
 ):
     """TC-4.4: PATCH /batches/{batch_id} enforces expiry control and recomputes parent item aggregations."""
+    from decimal import Decimal
+
     monkeypatch.setenv("CLINIC_TIMEZONE", "Asia/Kolkata")
     get_settings.cache_clear()
     try:
@@ -1173,8 +1175,8 @@ def test_patch_batch_expiry_control_and_dynamic_aggregation_recalculation(
         assert r_expired.status_code == 200, r_expired.text
         d_exp = r_expired.json()
         assert d_exp["batch"]["is_expired"] is True
-        assert d_exp["item"]["expired_quantity"] == "10.000"
-        assert d_exp["item"]["usable_quantity"] == "4.000"
+        assert Decimal(d_exp["item"]["expired_quantity"]) == Decimal("10.000")
+        assert Decimal(d_exp["item"]["usable_quantity"]) == Decimal("4.000")
         assert d_exp["item"]["nearest_expiry_date"] == (
             clinic_today + timedelta(days=90)
         ).isoformat()
@@ -1191,9 +1193,9 @@ def test_patch_batch_expiry_control_and_dynamic_aggregation_recalculation(
         d_soon = r_soon.json()
         assert d_soon["batch"]["is_expired"] is False
         assert d_soon["batch"]["is_expiring_soon"] is True
-        assert d_soon["item"]["usable_quantity"] == "14.000"
-        assert d_soon["item"]["expired_quantity"] == "0.000"
-        assert d_soon["item"]["expiring_soon_quantity"] == "10.000"
+        assert Decimal(d_soon["item"]["usable_quantity"]) == Decimal("14.000")
+        assert Decimal(d_soon["item"]["expired_quantity"]) == Decimal("0.000")
+        assert Decimal(d_soon["item"]["expiring_soon_quantity"]) == Decimal("10.000")
         assert d_soon["item"]["nearest_expiry_date"] == soon_date
         assert d_soon["item"]["stock_status"] == "IN_STOCK"
 

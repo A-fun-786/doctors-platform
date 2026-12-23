@@ -237,6 +237,24 @@ describe("Mobile Top Bar, Drawer & Profile Dropdown Consistency", () => {
       "Mobile drawer identity card must navigate to profile on click"
     );
   });
+
+  test("Mobile sub-tab top bar always shows profile menu on the right instead of a hamburger button", () => {
+    const mobileBarStart = dashboardShellSrc.indexOf("<MobileTopBar");
+    const mobileBarEnd = dashboardShellSrc.indexOf("/>", mobileBarStart);
+    assert.ok(
+      mobileBarStart !== -1 && mobileBarEnd !== -1 && mobileBarEnd > mobileBarStart,
+      "MobileTopBar invocation must exist in DashboardShell"
+    );
+    const mobileBarCall = dashboardShellSrc.slice(mobileBarStart, mobileBarEnd);
+    assert.ok(
+      mobileBarCall.includes("rightAction={mobileProfileMenu}"),
+      "MobileTopBar must unconditionally pass rightAction={mobileProfileMenu} so profile is shown on the right"
+    );
+    assert.ok(
+      !mobileBarCall.includes("onMenuClick"),
+      "MobileTopBar must not pass onMenuClick hamburger fallback on the right"
+    );
+  });
 });
 
 // ============================================================================
@@ -350,6 +368,41 @@ describe("Clinic Logo & Name Resolution Logic Simulation", () => {
 
     assert.equal(resolveTestName(profile, doctor), "Adams Family Clinic");
     assert.equal(resolveTestLogo(profile, doctor), DEFAULT_CLINIC_LOGO);
+  });
+
+  test("DashboardShell derives nav items and MOBILE_TAB_TITLES from DASHBOARD_TAB_REGISTRY without bottom nav bar", () => {
+    assert.ok(
+      dashboardShellSrc.includes("export const DASHBOARD_TAB_REGISTRY"),
+      "DashboardShell must define DASHBOARD_TAB_REGISTRY SSOT"
+    );
+    assert.ok(
+      dashboardShellSrc.includes("export const MOBILE_TAB_TITLES"),
+      "DashboardShell must export MOBILE_TAB_TITLES derived from DASHBOARD_TAB_REGISTRY"
+    );
+    assert.ok(
+      dashboardShellSrc.includes("function ClinicHeaderBrand("),
+      "DashboardShell must define ClinicHeaderBrand for mobile header identity"
+    );
+    assert.ok(
+      !dashboardShellSrc.includes("fixed bottom-0 left-0 right-0"),
+      "DashboardShell must not render a fixed mobile bottom navigation bar"
+    );
+  });
+
+  test("OverviewAnalyticsRow uses distinct SVG linearGradient IDs across mobile and desktop containers", () => {
+    const analyticsSrc = fs.readFileSync(
+      path.join(projectRoot, "components", "dashboard", "overview", "OverviewAnalyticsRow.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      analyticsSrc.includes('"overviewAreaBrandMobile"') &&
+        analyticsSrc.includes('"overviewAreaBrandDesktop"'),
+      "OverviewAnalyticsRow must assign unique gradient IDs to mobile and desktop SVGs"
+    );
+    assert.ok(
+      !analyticsSrc.includes('id="overviewAreaBrand"'),
+      "OverviewAnalyticsRow must not hardcode a shared static gradient ID across two mounted SVGs"
+    );
   });
 });
 

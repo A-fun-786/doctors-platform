@@ -251,7 +251,7 @@ export default function PublicClinicPortal({
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full font-medium">
+            <div className="hidden sm:flex items-center gap-1.5 text-xs text-brand-700 bg-brand-50 border border-brand-200 px-3 py-1 rounded-full font-medium">
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Verified Practice</span>
             </div>
@@ -586,19 +586,19 @@ export default function PublicClinicPortal({
                 {services.medicine_inventory && (
                   <div
                     onClick={() => navigateToTab("medicines")}
-                    className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs hover:shadow-md hover:border-emerald-400 transition-all cursor-pointer flex flex-col justify-between space-y-4 group"
+                    className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs hover:shadow-md hover:border-brand-400 transition-all cursor-pointer flex flex-col justify-between space-y-4 group"
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
-                        <div className="w-12 h-12 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                        <div className="w-12 h-12 rounded-xl bg-brand-100 text-brand-700 flex items-center justify-center group-hover:scale-105 transition-transform">
                           <Pill className="w-6 h-6" />
                         </div>
-                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
+                        <span className="text-[11px] font-semibold text-brand-700 bg-brand-50 border border-brand-200 px-2.5 py-1 rounded-md">
                           Pharmacy
                         </span>
                       </div>
                       <div>
-                        <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-600 transition-colors">
+                        <h3 className="text-base font-bold text-slate-900 group-hover:text-brand-600 transition-colors">
                           Clinic Pharmacy &amp; Medicine Delivery
                         </h3>
                         <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
@@ -610,7 +610,7 @@ export default function PublicClinicPortal({
                       <span className="text-slate-500 font-medium">
                         Prescription order form
                       </span>
-                      <span className="inline-flex items-center gap-1 font-bold text-emerald-600 group-hover:translate-x-1 transition-transform">
+                      <span className="inline-flex items-center gap-1 font-bold text-brand-600 group-hover:translate-x-1 transition-transform">
                         <span>Order Medicines</span>
                         <ChevronRight className="w-4 h-4" />
                       </span>
@@ -721,22 +721,22 @@ export default function PublicClinicPortal({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-3 py-1.5 rounded-lg self-start sm:self-auto">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <div className="flex items-center gap-1.5 text-xs text-brand-700 bg-brand-50 border border-brand-200/80 px-3 py-1.5 rounded-lg self-start sm:self-auto">
+                <ShieldCheck className="w-3.5 h-3.5 text-brand-500 shrink-0" />
                 <span>Clinic Verified Pharmacy</span>
               </div>
             </div>
 
             <section id="medicines" className="scroll-mt-24">
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="bg-gradient-to-r from-emerald-600 to-teal-700 p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="bg-gradient-to-r from-brand-600 to-brand-700 p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-white backdrop-blur-md">
                       <Pill className="w-5 h-5" />
                     </div>
                     <div>
                       <h2 className="text-lg font-bold">Clinic Pharmacy &amp; Medicine Delivery</h2>
-                      <p className="text-xs text-emerald-100">
+                      <p className="text-xs text-brand-100">
                         Request prescribed medicines and repeat refills directly from the clinic pharmacy
                       </p>
                     </div>
@@ -748,7 +748,7 @@ export default function PublicClinicPortal({
 
                 {medSuccess ? (
                   <div className="p-8 text-center space-y-4">
-                    <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 mx-auto flex items-center justify-center">
+                    <div className="w-14 h-14 rounded-full bg-brand-50 text-brand-600 border border-brand-200 mx-auto flex items-center justify-center">
                       <CheckCircle2 className="w-8 h-8" />
                     </div>
                     <div className="space-y-1 max-w-md mx-auto">
@@ -789,7 +789,7 @@ export default function PublicClinicPortal({
                           value={medPatientName}
                           onChange={(e) => setMedPatientName(e.target.value)}
                           placeholder="Patient name"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
                         />
                       </div>
 
@@ -803,7 +803,7 @@ export default function PublicClinicPortal({
                           value={medPhone}
                           onChange={(e) => setMedPhone(e.target.value)}
                           placeholder="+1 (555) 000-0000"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
                         />
                       </div>
                     </div>
@@ -818,7 +818,7 @@ export default function PublicClinicPortal({
                         value={medAddress}
                         onChange={(e) => setMedAddress(e.target.value)}
                         placeholder="Home address, apartment/unit, city, zip code"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
                       />
                     </div>
 
@@ -832,7 +832,7 @@ export default function PublicClinicPortal({
                         value={medList}
                         onChange={(e) => setMedList(e.target.value)}
                         placeholder="List medicine names, dosages, and quantities (e.g. Amoxicillin 500mg - 10 tabs, Paracetamol 650mg - 1 strip)..."
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
                       />
                     </div>
 
@@ -840,7 +840,7 @@ export default function PublicClinicPortal({
                       <button
                         type="submit"
                         disabled={medSubmitting}
-                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
                       >
                         {medSubmitting ? (
                           <>
@@ -931,7 +931,7 @@ export default function PublicClinicPortal({
 
                 {repSuccess ? (
                   <div className="p-8 text-center space-y-4">
-                    <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 mx-auto flex items-center justify-center">
+                    <div className="w-14 h-14 rounded-full bg-brand-50 text-brand-600 border border-brand-200 mx-auto flex items-center justify-center">
                       <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
                     </div>
                     <div className="space-y-1 max-w-md mx-auto">

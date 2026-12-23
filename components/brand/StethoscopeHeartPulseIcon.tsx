@@ -31,8 +31,8 @@ export function StethoscopeHeartPulseIcon({
       <defs>
         {/* Clinical Emerald & Vitality Mint Gradient — unique ID per instance via useId() */}
         <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#10B981" />
-          <stop offset="100%" stopColor="#047857" />
+          <stop offset="0%" stopColor="var(--brand-500)" />
+          <stop offset="100%" stopColor="var(--brand-700)" />
         </linearGradient>
       </defs>
 
@@ -44,7 +44,7 @@ export function StethoscopeHeartPulseIcon({
         x="2"
         y="2"
         rx="22"
-        stroke="#FFFFFF"
+        stroke="var(--hospital-card)"
         strokeOpacity="0.25"
         strokeWidth="2"
       />
@@ -52,7 +52,7 @@ export function StethoscopeHeartPulseIcon({
       {/* Heart Shape formed with Stethoscope Tube */}
       <path
         d="M48 78C32 66 18 53 18 38C18 28 26 21 35 21C41 21 46 24 49 28C52 24 57 21 63 21C72 21 80 28 80 38C80 43 77 48 72 53"
-        stroke="#FFFFFF"
+        stroke="var(--hospital-card)"
         strokeWidth="6"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -61,16 +61,16 @@ export function StethoscopeHeartPulseIcon({
       {/* Stethoscope Tubing and Chestpiece */}
       <path
         d="M72 53C72 59 68 64 63 64C59 64 56 61 56 57"
-        stroke="#FFFFFF"
+        stroke="var(--hospital-card)"
         strokeWidth="5"
         strokeLinecap="round"
       />
-      <circle cx="56" cy="54" r="4.5" fill="#FFFFFF" />
+      <circle cx="56" cy="54" r="4.5" fill="var(--hospital-card)" />
 
       {/* Binaural Arc & Earpieces */}
       <path
         d="M68 28C73 24 78 26 81 30M81 30L83 28M81 30L79 32"
-        stroke="#FFFFFF"
+        stroke="var(--hospital-card)"
         strokeWidth="3.5"
         strokeLinecap="round"
       />
@@ -78,7 +78,7 @@ export function StethoscopeHeartPulseIcon({
       {/* Center 2D ECG HeartPulse Wave */}
       <path
         d="M15 50H32L36 43L42 61L48 37L54 55L57 48L61 50H70"
-        stroke="#A7F3D0"
+        stroke="var(--brand-200)"
         strokeWidth="5"
         strokeLinecap="round"
         strokeLinejoin="round"

@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   ExternalLink,
   Globe,
@@ -45,6 +46,7 @@ export default function ClinicSubdomainSection({
   const [renaming, setRenaming] = useState(false);
   const [renameResult, setRenameResult] = useState<SlugRenameResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
     if (currentSlug && currentSlug !== activeSlug && !renameResult) {
@@ -126,75 +128,110 @@ export default function ClinicSubdomainSection({
     }
   };
 
+  const subdomainHost = activeSlug ? `${activeSlug}.${baseDomain}` : baseDomain;
+
   return (
     <section
+      id="acc-card-subdomain"
+      aria-labelledby="acc-btn-subdomain"
       data-testid="clinic-subdomain-section"
-      className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4"
+      className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">
-            Clinic Address &amp; Subdomain
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Changing your clinic subdomain automatically updates all staff login IDs and keeps a 90-day redirect from the old address.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <a
-            href={currentUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-brand-50 border border-brand-200 text-xs font-semibold text-brand-800 hover:bg-brand-100"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>
-              {activeSlug}.{baseDomain}
-            </span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-          <button
-            type="button"
-            onClick={() => void copyValue(currentUrl, "current-url")}
-            className="inline-flex items-center gap-1 px-2.5 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer"
-          >
-            {copiedKey === "current-url" ? (
-              <Check className="w-3.5 h-3.5 text-brand-600" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-            <span>{copiedKey === "current-url" ? "Copied" : "Copy URL"}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-        <div className="flex-1 flex items-center gap-2">
-          <input
-            type="text"
-            aria-label="New clinic subdomain slug"
-            value={candidateSlug}
-            onChange={(e) => {
-              setCandidateSlug(sanitizeSlugInput(e.target.value));
-              setRenameResult(null);
-            }}
-            placeholder={activeSlug}
-            className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600"
+      <button
+        id="acc-btn-subdomain"
+        type="button"
+        aria-expanded={isExpanded}
+        aria-controls="acc-body-subdomain"
+        onClick={() => setIsExpanded((prev) => !prev)}
+        className="w-full p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
+      >
+        <span className="flex items-center gap-3 min-w-0">
+          <span
+            className="w-1 h-5 rounded-full bg-brand-700 shrink-0"
+            aria-hidden="true"
           />
-          <span className="text-xs font-mono text-slate-600 bg-slate-100 border border-slate-200 px-3 h-10 inline-flex items-center rounded-xl shrink-0">
-            .{baseDomain}
+          <span className="flex flex-col min-w-0">
+            <span className="text-base font-bold text-slate-900">
+              Clinic Address &amp; Subdomain
+            </span>
+            <span className="font-mono text-xs text-slate-600 truncate">
+              {subdomainHost}
+            </span>
           </span>
-        </div>
-        <button
-          type="button"
-          disabled={!isDifferent || checking || !availability?.available}
-          onClick={() => setConfirmOpen(true)}
-          className="px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Change Address</span>
-        </button>
-      </div>
+        </span>
+
+        <ChevronDown
+          className={`w-5 h-5 text-slate-400 shrink-0 transition-transform duration-150 ${
+            isExpanded ? "rotate-180" : ""
+          }`}
+          aria-hidden="true"
+        />
+      </button>
+
+      <div
+        id="acc-body-subdomain"
+        hidden={!isExpanded}
+        className={`${
+          isExpanded ? "block" : "hidden"
+        } border-t border-slate-200 p-4 sm:p-6 space-y-4`}
+      >
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <p className="text-xs text-slate-600">
+              Changing your clinic subdomain automatically updates all staff login IDs and keeps a 90-day redirect from the old address.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <a
+                href={currentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl bg-brand-50 border border-brand-200 font-mono text-xs font-semibold text-brand-800 hover:bg-brand-100 transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 text-brand-700 shrink-0" />
+                <span>{subdomainHost}</span>
+                <ExternalLink className="w-3 h-3 text-brand-700 shrink-0" />
+              </a>
+              <button
+                type="button"
+                onClick={() => void copyValue(currentUrl, "current-url")}
+                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+              >
+                {copiedKey === "current-url" ? (
+                  <Check className="w-3.5 h-3.5 text-brand-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-slate-500" />
+                )}
+                <span>{copiedKey === "current-url" ? "Copied" : "Copy URL"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="flex-1 min-w-0 flex items-center gap-2">
+              <input
+                type="text"
+                aria-label="New clinic subdomain slug"
+                value={candidateSlug}
+                onChange={(e) => {
+                  setCandidateSlug(sanitizeSlugInput(e.target.value));
+                  setRenameResult(null);
+                }}
+                placeholder={activeSlug}
+                className="w-full min-w-0 min-h-[44px] sm:min-h-0 sm:h-10 px-3.5 bg-white border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600"
+              />
+              <span className="text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200 px-3 min-h-[44px] sm:min-h-0 sm:h-10 inline-flex items-center rounded-xl shrink-0">
+                .{baseDomain}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={!isDifferent || checking || !availability?.available}
+              onClick={() => setConfirmOpen(true)}
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-0 sm:h-10 px-4 rounded-xl bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Change Address</span>
+            </button>
+          </div>
 
       {/* Live Availability Feedback */}
       {isDifferent && (
@@ -375,6 +412,7 @@ export default function ClinicSubdomainSection({
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }
