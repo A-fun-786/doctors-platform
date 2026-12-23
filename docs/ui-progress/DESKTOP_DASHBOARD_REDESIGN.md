@@ -17,7 +17,7 @@
 
 | Area | Before | After |
 | :--- | :--- | :--- |
-| Desktop sidebar | Floating content-hugging cards (`self-start`, `w-60`) under a fixed full-width header | Full-height `DashboardSidebar` rail (`h-full`, `w-64` / `w-20` collapsed) with clinic brand block, `Workspace` nav, Owner Portal & Sign Out footer |
+| Desktop sidebar | Floating content-hugging cards (`self-start`, `w-60`) under a fixed full-width header | Full-height `DashboardSidebar` rail (`h-full`, `w-64` / `w-20` collapsed) with clinic brand block, `Menu` nav (expandable Inventory submenu), Owner Portal & Sign Out footer |
 | Desktop top bar | `fixed` full-width, left-aligned `ClinicHeaderBrand`, right avatar | In-flow `shrink-0` bar in the right column, avatar only (`justify-end`); clinic brand moved into the sidebar |
 | Tablet portrait (768–1023px) | Sidebar expanded by default | Sidebar defaults to compact icon rail on mount |
 | Overview tab | Welcome banner + booking URL copy, 3 KPI cards (`MobileCarousel` on mobile), Today's Appointments, Quick Actions | Role-aware KPI grid, analytics row (weekly area chart, consultation mix & inventory donuts), staff/inventory operations row, Today's Appointments table/cards |
@@ -37,7 +37,7 @@
 │ │ ┌──────────────────┐ │ │ │ Desktop top bar (md+, shrink-0, h-16)       │ │ │
 │ │ │ Brand block h-16 │ │ │ │                     [Avatar ▾ ProfileMenu]  │ │ │
 │ │ ├──────────────────┤ │ │ └─────────────────────────────────────────────┘ │ │
-│ │ │ WORKSPACE [⇤]    │ │ │ ┌─────────────────────────────────────────────┐ │ │
+│ │ │ MENU [⇤]         │ │ │ ┌─────────────────────────────────────────────┐ │ │
 │ │ │ Overview         │ │ │ │ <main> flex-1 min-h-0 overflow-y-auto       │ │ │
 │ │ │ Appointments (3) │ │ │ │ overscroll-contain auto-hide-scrollbar      │ │ │
 │ │ │ Inventory …      │ │ │ │ px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8 │ │ │
@@ -63,6 +63,9 @@ interface DashboardSidebarProps {
   navItems: DashboardSidebarNavItem[];          // desktopNavItems from DashboardShell (RBAC already applied)
   activeTab: DashboardTabId;
   onTabChange: (tab: DashboardTabId) => void;
+  inventorySubTab?: SidebarInventorySubTabId;  // "dispatch" | "intake" | "history"
+  onInventorySubTabChange?: (subTab: SidebarInventorySubTabId) => void;
+  showInventoryIntake?: boolean;               // !isStaff && doctor.scope !== "owner_portal"
   navBadges?: Partial<Record<DashboardTabId, number>>;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -78,6 +81,7 @@ interface DashboardSidebarProps {
 ```
 
 - **Brand block (`h-16`)** aligns with the desktop top bar. `DEFAULT_CLINIC_LOGO` renders on a `bg-brand-600` tile; custom logos render on a bordered white tile. Clicking navigates to `overview`.
+- **Section label & expandable Inventory submenu:** Section label is `Menu` (`collapsed` hides label and submenu). When expanded (`!collapsed`), the `Inventory` item toggles an indented `INVENTORY_SUB_ITEMS` group (`Dispatch`, owner-only `Stock Intake`, `History`), auto-expanding when `activeTab === "inventory"`. `app/dashboard/page.tsx` owns `inventorySubTab` state and blocks non-owner switching to `"intake"`.
 - **Nav items:** active = `bg-brand-50 text-brand-700 font-semibold`; badge pill (`bg-brand-100 text-brand-700`) when `navBadges[id] > 0`, otherwise a brand dot on the active item. Collapsed mode shows icons only with a small brand dot for non-zero badges.
 - **Footer:** Owner Portal (owners only) and a rose-styled Sign Out (rose reserved for the destructive action per theme rules).
 - Nav item visibility is still computed in `DashboardShell` (`Overview`, `Appointments`, `Inventory` via `hasInventoryAccess`, `Manage Staff` when `can_manage_staff !== false`, `Settings` for owners). `Android App` remains in the mobile drawer only.
