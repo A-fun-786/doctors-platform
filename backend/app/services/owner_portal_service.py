@@ -557,14 +557,6 @@ def update_owner_clinic_status(
     db.commit()
     db.refresh(tenant)
 
-    if (
-        "clinic_logo_url" in payload.model_fields_set
-        and previous_logo_key
-        and previous_logo_key != tenant.clinic_logo_url
-        and previous_logo_key.startswith(expected_logo_prefix)
-    ):
-        get_storage().delete_file(previous_logo_key)
-
     invalidate_slug_cache(old_slug)
     trigger_public_clinic_revalidation(old_slug, hosts=affected_hosts)
 
