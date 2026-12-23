@@ -23,6 +23,8 @@ settings = get_settings()
 
 router = APIRouter(tags=["appointment"])
 
+_APPOINTMENT_STATUS_FILTERS = frozenset({"BOOKED", "COMPLETED", "CANCELLED"})
+
 
 @router.post(
     "/doctor/appointments",
@@ -108,6 +110,15 @@ def list_appointments(
         raise HTTPException(
             status_code=400,
             detail="from date cannot be after to date.",
+        )
+
+    # Normalize and validate the status filter so typos or casing never silently
+    # return an empty list (and zeroed dashboard KPI totals).
+    status = (status or "").strip().upper() or None
+    if status is not None and status not in _APPOINTMENT_STATUS_FILTERS:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid status filter. Use BOOKED, COMPLETED, or CANCELLED.",
         )
 
     # Staff Doctor restriction: can only view their own bookings

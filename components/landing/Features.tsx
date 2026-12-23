@@ -1,101 +1,120 @@
-import {
-  ReceiptText,
-  CalendarCheck,
-  Building2,
-  FlaskConical,
-  Boxes,
-} from "lucide-react";
-
-interface FeatureItem {
-  icon: typeof ReceiptText;
-  title: string;
-  description: string;
-  badge?: string;
-}
-
-const features: FeatureItem[] = [
-  {
-    icon: ReceiptText,
-    title: "Billing & Accounts",
-    description:
-      "Create quick bills and receipts for doctor visits, medicines, and tests. Track your daily payments without messy paperwork.",
-    badge: "Billing & Invoices",
-  },
-  {
-    icon: CalendarCheck,
-    title: "Appointments",
-    description:
-      "Seamlessly manage appointment booking in your clinic with patient notifications.",
-    badge: "Appointments & Queue",
-  },
-  {
-    icon: Building2,
-    title: "Doctor and Staff Management",
-    description:
-      "Add visiting doctors, set their consultation timings and fees, and manage clinic staff from one simple dashboard.",
-    badge: "Staff & Timings",
-  },
-  {
-    icon: Boxes,
-    title: "Medicine Inventory Management",
-    description:
-      "Track medicine stocks, clinic supplies, expiry dates, and get low-stock alerts so you never run out of essentials.",
-    badge: "Stock & Medicines",
-  },
-  {
-    icon: FlaskConical,
-    title: "Prescriptions & Lab Reports",
-    description:
-      "Write digital prescriptions and share test reports directly with patients so they never lose their medical records.",
-    badge: "Prescriptions & Labs",
-  },
-];
+import { CheckCircle2, LayoutGrid } from "lucide-react";
+import MobileCarousel from "@/components/ui/MobileCarousel";
+import { LANDING_FEATURES } from "@/components/landing/landingConfig";
 
 export default function Features() {
   return (
-    <section id="features" className="py-20 sm:py-24 bg-slate-50/70 border-t border-slate-200/80">
-      <div className="w-full px-4 sm:px-6 lg:px-8">
-        {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-xs font-semibold uppercase tracking-wider">
-            Simple &amp; Powerful Tools
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
+    <section id="features" className="py-10 md:py-16 bg-hospital-surface">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col gap-6 md:gap-10">
+        {/* Centered Section Header */}
+        <div className="flex flex-col items-center text-center gap-2 md:gap-3 max-w-4xl mx-auto">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-700/30 bg-brand-100/50 text-brand-800 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide">
+            <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Simple &amp; Powerful Tools</span>
+          </span>
+          <h2 className="text-2xl sm:text-3xl lg:text-[34px] lg:leading-[40px] lg:tracking-[-0.5px] font-bold text-hospital-textMain text-balance">
             Everything Your Clinic Needs to Run Smoothly
           </h2>
-          <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
+          <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty max-w-2xl">
             Easy-to-use tools built to save your time, simplify daily clinic work, and give your patients a better experience.
           </p>
         </div>
 
-        {/* Feature Grid: 1-col mobile, 2-col tablet, 3-col centered desktop */}
-        <div className="flex flex-wrap justify-center gap-8">
-          {features.map((feature) => {
-            const Icon = feature.icon;
-            return (
-              <div
-                key={feature.title}
-                className="w-full md:w-[calc(50%-1rem)] lg:w-[calc((100%-4rem)/3)] bg-white rounded-2xl p-7 border border-slate-200/90 shadow-xs hover:shadow-lg hover:border-brand-300 hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="w-12 h-12 rounded-xl bg-brand-50 border border-brand-200/60 flex items-center justify-center text-brand-600 group-hover:bg-brand-600 group-hover:text-white transition-colors duration-300">
-                      <Icon className="w-6 h-6" />
+        {/* Mobile Horizontal Carousel */}
+        <div className="md:hidden">
+          <MobileCarousel
+            itemCount={LANDING_FEATURES.length}
+            ariaLabel="Clinic management features"
+            dotsAriaLabel="Features slides"
+            itemLabelPrefix="Feature"
+          >
+            {LANDING_FEATURES.map((feature) => {
+              const Icon = feature.icon;
+              const isHighlighted = Boolean(feature.mobileHighlighted);
+              return (
+                <article
+                  key={feature.title}
+                  className={`w-80 shrink-0 snap-center rounded-2xl bg-hospital-card p-4 flex flex-col gap-2 ${
+                    isHighlighted
+                      ? "border-2 border-brand-700"
+                      : "border border-hospital-border"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isHighlighted
+                          ? "bg-brand-700 text-white"
+                          : "bg-brand-100 text-brand-800"
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" aria-hidden="true" />
                     </div>
-                    {feature.badge && (
-                      <span className="text-[11px] font-semibold text-brand-700 bg-brand-50 border border-brand-200/60 px-2.5 py-0.5 rounded-full">
-                        {feature.badge}
-                      </span>
-                    )}
+                    <span className="rounded-full border border-brand-700/25 bg-brand-100/40 text-brand-800 px-3 py-0.5 text-[11px] font-semibold">
+                      {feature.badgeLabel}
+                    </span>
                   </div>
-                  <h3 className="text-lg font-bold text-slate-900 mb-2 group-hover:text-brand-700 transition-colors">
+                  <h3 className="text-lg font-bold text-hospital-textMain">
                     {feature.title}
                   </h3>
-                  <p className="text-sm text-slate-600 leading-relaxed">
+                  <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
                     {feature.description}
                   </p>
+                </article>
+              );
+            })}
+          </MobileCarousel>
+        </div>
+
+        {/* Asymmetric 2 + 3 Bento Grid on Tablet/Desktop */}
+        <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-12 gap-4 items-stretch">
+          {LANDING_FEATURES.map((feature, index) => {
+            const Icon = feature.icon;
+            const isWide = index < 2;
+            return (
+              <article
+                key={feature.title}
+                className={`h-full rounded-2xl border border-hospital-border bg-hospital-card p-6 flex flex-col gap-4 ${
+                  isWide ? "lg:col-span-6 justify-between" : "lg:col-span-4"
+                }`}
+              >
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className={`${
+                        isWide ? "w-11 h-11" : "w-10 h-10"
+                      } rounded-xl bg-brand-100 text-brand-800 flex items-center justify-center shrink-0`}
+                    >
+                      <Icon className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <span className="rounded-full border border-brand-700/25 bg-brand-100/40 text-brand-800 px-3 py-1 text-[11px] font-semibold">
+                      {`${feature.stepNumber} • ${feature.badgeLabel}`}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <h3 className="text-lg font-bold text-hospital-textMain">
+                      {feature.title}
+                    </h3>
+                    <p className="text-sm text-hospital-textMuted leading-relaxed text-pretty">
+                      {feature.description}
+                    </p>
+                  </div>
                 </div>
-              </div>
+
+                {feature.highlights && (
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-hospital-border">
+                    {feature.highlights.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1 rounded-md bg-hospital-surface px-2 py-1 text-[11px] font-semibold text-hospital-textMuted"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-brand-700" aria-hidden="true" />
+                        <span>{item}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </article>
             );
           })}
         </div>

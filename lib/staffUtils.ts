@@ -33,7 +33,7 @@ export const STAFF_SPECIALITY_OPTIONS = [
   "Other Specialist",
 ] as const;
 
-export type StaffQuickFilter = "all" | "doctors" | "active" | "portal";
+export type StaffQuickFilter = "all" | "doctors" | "active" | "off_duty" | "portal";
 
 export interface StaffFilterCounts {
   all: number;
@@ -42,10 +42,34 @@ export interface StaffFilterCounts {
   portal: number;
 }
 
+const EMPLOYMENT_TYPE_LABELS: Record<string, string> = {
+  full_time: "Full Time",
+  part_time: "Part Time",
+  contract: "Contract",
+  shift: "Shift Based",
+};
+
 const HONORIFICS = new Set([
   "dr", "dr.", "doctor", "mr", "mr.", "mrs", "mrs.", "ms", "ms.",
   "prof", "prof.", "nurse", "sister", "brother",
 ]);
+
+/** Derive 1-2 uppercase initials from a staff member's full name, skipping honorifics. */
+export function getStaffInitials(fullName?: string | null): string {
+  const tokens = (fullName || "").trim().split(/\s+/).filter(Boolean);
+  const filtered = tokens.filter((t) => !HONORIFICS.has(t.toLowerCase()));
+  const parts = filtered.length > 0 ? filtered : tokens;
+  if (parts.length === 0) return "ST";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase();
+}
+
+/** Map backend employment_type codes to human-readable shift/schedule labels. */
+export function formatEmploymentTypeLabel(employmentType?: string | null): string {
+  const key = (employmentType || "").trim().toLowerCase();
+  if (!key) return "Full Time";
+  return EMPLOYMENT_TYPE_LABELS[key] || key.replace(/_/g, " ");
+}
 
 const EMAIL_REGEX =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
@@ -193,6 +217,7 @@ export function filterStaffMembers(
       (s.full_name && s.full_name.toLowerCase().includes(query)) ||
       (s.username && s.username.toLowerCase().includes(query)) ||
       (s.role && s.role.toLowerCase().includes(query)) ||
+      (s.speciality && s.speciality.toLowerCase().includes(query)) ||
       (s.phone && s.phone.toLowerCase().includes(query)) ||
       (s.email && s.email.toLowerCase().includes(query));
 
@@ -203,6 +228,8 @@ export function filterStaffMembers(
         return isDoctorFn(s.role);
       case "active":
         return s.status === "active";
+      case "off_duty":
+        return s.status !== "active";
       case "portal":
         return Boolean(s.can_login);
       case "all":

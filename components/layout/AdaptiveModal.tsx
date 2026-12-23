@@ -53,30 +53,30 @@ export function AdaptiveModal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 w-full bg-white shadow-2xl 
+        className={`relative z-10 w-full bg-hospital-card shadow-2xl 
           /* Mobile styles: Bottom Sheet */
           rounded-t-3xl max-h-[90vh] flex flex-col pb-safe
           /* Desktop styles: Centered Dialog */
-          md:rounded-2xl md:max-h-[85vh] md:pb-0 md:border md:border-slate-200 ${sizeClasses[size]} ${className}`}
+          md:rounded-2xl md:max-h-[85vh] md:pb-0 md:border md:border-hospital-border ${sizeClasses[size]} ${className}`}
       >
         {/* Mobile Swipe / Pull Handle Indicator */}
         <div className="flex md:hidden justify-center pt-3 pb-1">
-          <div className="w-12 h-1.5 rounded-full bg-slate-300" />
+          <div className="w-12 h-1.5 rounded-full bg-hospital-borderDark" />
         </div>
 
         {/* Header */}
         {(title || description) && (
-          <div className="flex items-start justify-between px-5 pt-4 pb-3 border-b border-slate-100">
+          <div className="flex items-start justify-between px-5 pt-4 pb-3 border-b border-hospital-border/70">
             <div>
-              {title && <h2 className="text-lg font-bold text-slate-900">{title}</h2>}
+              {title && <h2 className="text-lg font-bold text-hospital-textMain">{title}</h2>}
               {description && (
-                <p className="text-xs text-slate-500 mt-0.5">{description}</p>
+                <p className="text-xs text-hospital-textSubtle mt-0.5">{description}</p>
               )}
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+              className="p-1.5 rounded-full text-hospital-textSubtle hover:text-hospital-textMain hover:bg-hospital-surface transition-colors"
               aria-label="Close"
             >
               <X className="w-5 h-5" />

@@ -151,7 +151,7 @@ export default function ProfileViewCard({
               {doctor.onboarding_completed && (
                 <div
                   title="Verified Account"
-                  className="absolute bottom-1 right-1 w-6 h-6 rounded-lg bg-emerald-500 text-white flex items-center justify-center shadow-xs"
+                  className="absolute bottom-1 right-1 w-6 h-6 rounded-lg bg-brand-500 text-white flex items-center justify-center shadow-xs"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                 </div>
@@ -191,7 +191,7 @@ export default function ProfileViewCard({
                 {fullName || "Administrator"}
               </h2>
               {doctor.onboarding_completed && (
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">
                   Verified
                 </span>
               )}

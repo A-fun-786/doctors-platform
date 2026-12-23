@@ -31,9 +31,8 @@ export interface PortalLoginAccessCardProps {
 }
 
 /**
- * Shared Portal Login Access configuration card used in Add Staff and Edit Staff forms.
- * Provides an accessible login toggle, Staff User ID input with live preview, and
- * expandable instructions for one-time code password setup.
+ * Shared Portal Access and Inventory Management Access cards used in Add Staff and Edit Staff forms.
+ * Renders the Stitch two-card layout with accessible switches, Staff User ID preview, and one-time code steps.
  */
 export default function PortalLoginAccessCard({
   mode,
@@ -58,135 +57,309 @@ export default function PortalLoginAccessCard({
   const hasInvalidAtSymbol = username.trim().startsWith("@");
 
   return (
-    <div
-      data-testid="portal-login-access-card"
-      className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-6 space-y-4 shadow-2xs"
-    >
-      {/* Card Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-              canLogin
-                ? "bg-emerald-50 text-emerald-700 border-emerald-100"
-                : "bg-slate-50 text-slate-500 border-slate-200/80"
-            }`}
-          >
-            <Lock className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
-              Portal Login Access
-            </h3>
-            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-              Configure Staff User ID &amp; credentials for clinic dashboard login
-            </p>
-          </div>
-        </div>
-
-        <span
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold border shrink-0 transition-colors ${
-            canLogin
-              ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
-              : "bg-slate-100 text-slate-500 border-slate-200/80"
-          }`}
-        >
-          {canLogin ? (
-            <>
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>Configured</span>
-            </>
-          ) : (
-            <>
-              <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>Disabled</span>
-            </>
-          )}
-        </span>
-      </div>
-
-      {/* Grant Portal Login Access Toggle Row */}
-      <div
-        className={`p-4 rounded-xl border flex items-center justify-between gap-4 transition-colors ${
-          canLogin
-            ? "bg-emerald-50/55 border-emerald-200/70"
-            : "bg-slate-50/80 border-slate-200/80"
-        }`}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-              canLogin
-                ? "bg-emerald-100 text-emerald-700"
-                : "bg-slate-200/75 text-slate-500"
-            }`}
-          >
-            <Users className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <span className="font-bold text-slate-900 text-xs sm:text-sm block">
-              Grant Portal Login Access
-            </span>
-            <span className="text-[11px] sm:text-xs text-slate-500 block mt-0.5">
-              Allow staff member to sign in at /login with their Staff User ID
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={canLogin}
-            aria-label="Grant Portal Login Access"
-            onClick={() => onToggleCanLogin(!canLogin)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
-              canLogin ? "bg-brand-700" : "bg-slate-300"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                canLogin ? "translate-x-5" : "translate-x-0"
+    <div data-testid="portal-login-access-card" className="space-y-4">
+      {/* Card 2: Portal Access */}
+      <section className="bg-hospital-card rounded-2xl border border-hospital-border p-4 sm:p-6 space-y-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                canLogin
+                  ? "bg-brand-50 text-brand-700 border-brand-200"
+                  : "bg-hospital-surface text-hospital-textMuted border-hospital-border"
               }`}
-            />
-          </button>
+            >
+              <Lock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display text-sm sm:text-base font-bold text-hospital-textMain tracking-tight">
+                Portal Login Access
+              </h3>
+              <p className="text-[11px] sm:text-xs text-hospital-textMuted mt-0.5">
+                Configure Staff User ID &amp; credentials for clinic dashboard login
+              </p>
+            </div>
+          </div>
+
           <span
-            className={`text-xs font-bold min-w-[52px] ${
-              canLogin ? "text-emerald-700" : "text-slate-500"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold border shrink-0 transition-colors ${
+              canLogin
+                ? "bg-brand-50 text-brand-700 border-brand-200"
+                : "bg-hospital-surface text-hospital-textMuted border-hospital-border"
             }`}
           >
-            {canLogin ? "Enabled" : "Disabled"}
+            {canLogin ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+                <span>Configured</span>
+              </>
+            ) : (
+              <>
+                <Lock className="w-3.5 h-3.5 text-hospital-textSubtle shrink-0" aria-hidden="true" />
+                <span>Disabled</span>
+              </>
+            )}
           </span>
         </div>
-      </div>
 
-      {/* Inventory Management Access Toggle Row */}
-      <div
-        data-testid="inventory-management-access-row"
-        className={`p-4 rounded-xl border space-y-3 transition-colors ${
-          canManageInventory
-            ? "bg-brand-50/55 border-brand-200/80"
-            : "bg-slate-50/80 border-slate-200/80"
-        }`}
-      >
-        <div className="flex items-center justify-between gap-4">
+        {/* Grant Portal Login Access Toggle Row */}
+        <div
+          className={`p-3.5 sm:p-4 rounded-xl border flex items-center justify-between gap-4 transition-colors ${
+            canLogin
+              ? "bg-brand-50/55 border-brand-200"
+              : "bg-hospital-surface/70 border-hospital-border"
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                canLogin
+                  ? "bg-brand-100 text-brand-700"
+                  : "bg-hospital-card text-hospital-textMuted border border-hospital-border"
+              }`}
+            >
+              <Users className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <span className="font-bold text-hospital-textMain text-xs sm:text-sm block">
+                Grant Portal Login Access
+              </span>
+              <span className="text-[11px] sm:text-xs text-hospital-textMuted block mt-0.5">
+                Allow staff member to sign in at /login with their Staff User ID
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={canLogin}
+              aria-label="Grant Portal Login Access"
+              onClick={() => onToggleCanLogin(!canLogin)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                canLogin ? "bg-brand-700" : "bg-slate-300"
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                  canLogin ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+            <span
+              className={`text-xs font-bold min-w-[52px] ${
+                canLogin ? "text-brand-700" : "text-hospital-textMuted"
+              }`}
+            >
+              {canLogin ? "Enabled" : "Disabled"}
+            </span>
+          </div>
+        </div>
+
+        {canLogin && (
+          <div className="space-y-4 animate-in fade-in duration-150">
+            {/* Staff User ID Input Sub-Card */}
+            <div className="p-4 rounded-xl bg-hospital-surface/60 border border-hospital-border space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IdCard className="w-4 h-4 text-brand-700 shrink-0" aria-hidden="true" />
+                  <label
+                    htmlFor={inputId}
+                    className="text-xs sm:text-sm font-bold text-hospital-textMain"
+                  >
+                    Staff User ID
+                  </label>
+                  {mode === "add" && (
+                    <span className="text-xs font-normal text-hospital-textSubtle">
+                      (Optional)
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    showPreview
+                      ? "bg-brand-50 border-brand-300 text-brand-800"
+                      : "bg-hospital-card hover:bg-brand-50/60 border-hospital-border text-hospital-textMain"
+                  }`}
+                >
+                  {showPreview ? (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Hide Preview</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Preview Username</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="relative flex items-center group">
+                <IdCard className="w-4 h-4 text-hospital-textSubtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" aria-hidden="true" />
+                <input
+                  id={inputId}
+                  type="text"
+                  placeholder={
+                    mode === "add" && fullName.trim()
+                      ? `e.g. ${autoGeneratedUsername}`
+                      : "e.g. john.doe"
+                  }
+                  value={username}
+                  onChange={(e) => onUsernameChange(e.target.value)}
+                  aria-invalid={hasInvalidAtSymbol}
+                  className={`w-full h-10 pl-11 pr-3.5 bg-hospital-card border rounded-xl font-mono text-xs font-semibold transition-all shadow-2xs ${
+                    hasInvalidAtSymbol
+                      ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-400/20 text-rose-900"
+                      : "border-hospital-border hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 text-hospital-textMain"
+                  }`}
+                />
+              </div>
+
+              {hasInvalidAtSymbol && (
+                <p
+                  role="alert"
+                  className="text-[11px] text-rose-600 flex items-center gap-1.5 font-medium animate-in fade-in"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" aria-hidden="true" />
+                  <span>
+                    Staff User ID cannot start with &apos;@&apos;. Enter a valid
+                    User ID (e.g.{" "}
+                    {clinicSlug
+                      ? `name@${clinicSlug}.${getClientTenantBaseDomain()}`
+                      : `name@clinic.${getClientTenantBaseDomain()}`}
+                    ).
+                  </span>
+                </p>
+              )}
+
+              {showPreview && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-brand-50/70 border border-brand-200 flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
+                  <span className="text-brand-900 font-medium">
+                    Login Staff User ID preview:
+                  </span>
+                  <span className="font-mono font-bold text-brand-800 bg-hospital-card px-2.5 py-0.5 rounded-md border border-brand-200">
+                    {resolvedPreview}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-start gap-2 text-[11px] sm:text-xs text-hospital-textMuted pt-0.5">
+                <Info className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-0.5" aria-hidden="true" />
+                {mode === "add" ? (
+                  <p className="leading-relaxed">
+                    Leave blank to auto-generate from name (e.g.{" "}
+                    <span className="inline-block font-mono text-[11px] font-semibold text-brand-800 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded-md">
+                      {autoGeneratedUsername}
+                    </span>
+                    ).
+                  </p>
+                ) : (
+                  <p className="leading-relaxed">
+                    Unique alphanumeric User ID used to log in at{" "}
+                    <code className="text-brand-700 font-semibold">
+                      {clinicSlug
+                        ? buildClinicSubdomainUrl(clinicSlug, "/login")
+                        : "/login"}
+                    </code>{" "}
+                    (e.g.{" "}
+                    <span className="inline-block font-mono text-[11px] font-semibold text-brand-800 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded-md">
+                      {resolvedPreview}
+                    </span>
+                    ).
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* One-Time Code Setup Accordion */}
+            <div className="rounded-xl bg-hospital-surface/60 border border-hospital-border overflow-hidden transition-colors">
+              <button
+                type="button"
+                aria-expanded={isCodeSetupExpanded}
+                onClick={() => setIsCodeSetupExpanded((prev) => !prev)}
+                className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-hospital-surface transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 flex items-center justify-center shrink-0">
+                    <Code2 className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-xs sm:text-sm font-bold text-hospital-textMain block">
+                      One-Time Code Setup
+                    </span>
+                    <span className="text-[11px] sm:text-xs text-hospital-textMuted block mt-0.5">
+                      {mode === "add"
+                        ? "Staff will set their own password using a one-time code from you."
+                        : "Staff will set or reset their own password using a one-time code from you."}
+                    </span>
+                  </div>
+                </div>
+
+                <ChevronDown
+                  className={`w-4 h-4 text-hospital-textSubtle shrink-0 transition-transform duration-200 ${
+                    isCodeSetupExpanded ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {isCodeSetupExpanded && (
+                <div className="px-4 pb-4 pt-3 border-t border-hospital-border bg-hospital-card text-[11px] sm:text-xs text-hospital-textMuted space-y-1.5 animate-in fade-in duration-150">
+                  <p>
+                    1. Save this staff member to activate their Staff User ID.
+                  </p>
+                  <p>
+                    2. Open their profile and click{" "}
+                    <strong className="text-hospital-textMain">
+                      Show setup / reset code
+                    </strong>{" "}
+                    to generate a time-limited 6-digit code.
+                  </p>
+                  <p>
+                    3. Staff enter their User ID and code at{" "}
+                    <code className="text-brand-700 font-semibold">
+                      {clinicSlug
+                        ? buildClinicSubdomainUrl(clinicSlug, "/staff/reset-password")
+                        : "/staff/reset-password"}
+                    </code>{" "}
+                    to set their own password.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Card 3: Dedicated Inventory Management Access Card (Stitch Design) */}
+      <section
+        data-testid="inventory-management-access-row"
+        className="bg-hospital-card rounded-2xl border border-hospital-border p-4 sm:p-6 space-y-3 shadow-2xs"
+      >
+        <div className="flex items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                 canManageInventory
                   ? "bg-brand-100 text-brand-700"
-                  : "bg-slate-200/75 text-slate-500"
+                  : "bg-hospital-surface text-hospital-textMuted border border-hospital-border"
               }`}
             >
-              <Package className="w-5 h-5" />
+              <Package className="w-5 h-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <span className="font-bold text-slate-900 text-xs sm:text-sm block">
+              <h3 className="font-display text-sm sm:text-base font-bold text-hospital-textMain tracking-tight">
                 Inventory Management Access
-              </span>
-              <span className="text-[11px] sm:text-xs text-slate-500 block mt-0.5">
+              </h3>
+              <p className="text-[11px] sm:text-xs text-hospital-textMuted mt-0.5">
                 Allow staff member to view clinic stock, receive batches, and record adjustments
-              </span>
+              </p>
             </div>
           </div>
 
@@ -209,7 +382,7 @@ export default function PortalLoginAccessCard({
             </button>
             <span
               className={`text-xs font-bold min-w-[52px] ${
-                canManageInventory ? "text-brand-700" : "text-slate-500"
+                canManageInventory ? "text-brand-700" : "text-hospital-textMuted"
               }`}
             >
               {canManageInventory ? "Enabled" : "Disabled"}
@@ -220,16 +393,16 @@ export default function PortalLoginAccessCard({
         {!canLogin && (
           <div
             data-testid="inventory-login-required-note"
-            className={`px-3 py-2 rounded-lg border flex items-start gap-2 text-[11px] leading-relaxed ${
+            className={`px-3.5 py-2.5 rounded-xl border flex items-start gap-2 text-[11px] leading-relaxed ${
               canManageInventory
                 ? "bg-amber-50 border-amber-200 text-amber-900"
-                : "bg-white/80 border-slate-200 text-slate-600"
+                : "bg-hospital-surface/70 border-hospital-border text-hospital-textMuted"
             }`}
           >
             {canManageInventory ? (
-              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
             ) : (
-              <Info className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+              <Info className="w-3.5 h-3.5 text-hospital-textSubtle shrink-0 mt-0.5" aria-hidden="true" />
             )}
             <span>
               {canManageInventory
@@ -238,185 +411,7 @@ export default function PortalLoginAccessCard({
             </span>
           </div>
         )}
-      </div>
-
-      {canLogin && (
-        <div className="space-y-4 animate-in fade-in duration-150">
-          {/* Staff User ID Input Sub-Card */}
-          <div className="p-4 sm:p-5 rounded-xl bg-white border border-slate-200/90 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <IdCard className="w-4 h-4 text-emerald-700 shrink-0" />
-                <label
-                  htmlFor={inputId}
-                  className="text-xs sm:text-sm font-bold text-slate-900"
-                >
-                  Staff User ID
-                </label>
-                {mode === "add" && (
-                  <span className="text-xs font-normal text-slate-500">
-                    (Optional)
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowPreview((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                  showPreview
-                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                    : "bg-white hover:bg-emerald-50/60 border-emerald-600/35 text-emerald-700"
-                }`}
-              >
-                {showPreview ? (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
-                    <span>Hide Preview</span>
-                  </>
-                ) : (
-                  <>
-                    <Eye className="w-3.5 h-3.5 shrink-0" />
-                    <span>Preview Username</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="relative flex items-center group">
-              <IdCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
-              <input
-                id={inputId}
-                type="text"
-                placeholder={
-                  mode === "add" && fullName.trim()
-                    ? `e.g. ${autoGeneratedUsername}`
-                    : "e.g. john.doe"
-                }
-                value={username}
-                onChange={(e) => onUsernameChange(e.target.value)}
-                aria-invalid={hasInvalidAtSymbol}
-                className={`w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border rounded-xl font-mono text-xs font-semibold transition-all shadow-2xs ${
-                  hasInvalidAtSymbol
-                    ? "border-rose-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-400/20 text-rose-900"
-                    : "border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 text-slate-900"
-                }`}
-              />
-            </div>
-
-            {hasInvalidAtSymbol && (
-              <p
-                role="alert"
-                className="text-[11px] text-rose-600 flex items-center gap-1.5 font-medium animate-in fade-in"
-              >
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-500" />
-                <span>
-                  Staff User ID cannot start with &apos;@&apos;. Enter a valid
-                  User ID (e.g.{" "}
-                  {clinicSlug
-                    ? `name@${clinicSlug}.${getClientTenantBaseDomain()}`
-                    : `name@clinic.${getClientTenantBaseDomain()}`}
-                  ).
-                </span>
-              </p>
-            )}
-
-            {showPreview && (
-              <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in duration-150">
-                <span className="text-emerald-900 font-medium">
-                  Login Staff User ID preview:
-                </span>
-                <span className="font-mono font-bold text-emerald-800 bg-white px-2.5 py-0.5 rounded-md border border-emerald-200">
-                  {resolvedPreview}
-                </span>
-              </div>
-            )}
-
-            <div className="flex items-start gap-2 text-[11px] sm:text-xs text-slate-500 pt-0.5">
-              <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-              {mode === "add" ? (
-                <p className="leading-relaxed">
-                  Leave blank to auto-generate from name (e.g.{" "}
-                  <span className="inline-block font-mono text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
-                    {autoGeneratedUsername}
-                  </span>
-                  ).
-                </p>
-              ) : (
-                <p className="leading-relaxed">
-                  Unique alphanumeric User ID used to log in at{" "}
-                  <code className="text-brand-700 font-semibold">
-                    {clinicSlug
-                      ? buildClinicSubdomainUrl(clinicSlug, "/login")
-                      : "/login"}
-                  </code>{" "}
-                  (e.g.{" "}
-                  <span className="inline-block font-mono text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 rounded-md">
-                    {resolvedPreview}
-                  </span>
-                  ).
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* One-Time Code Setup Accordion Sub-Card */}
-          <div className="rounded-xl bg-white border border-slate-200/90 overflow-hidden transition-colors">
-            <button
-              type="button"
-              aria-expanded={isCodeSetupExpanded}
-              onClick={() => setIsCodeSetupExpanded((prev) => !prev)}
-              className="w-full p-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 flex items-center justify-center shrink-0">
-                  <Code2 className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs sm:text-sm font-bold text-slate-900 block">
-                    One-Time Code Setup
-                  </span>
-                  <span className="text-[11px] sm:text-xs text-slate-500 block mt-0.5">
-                    {mode === "add"
-                      ? "Staff will set their own password using a one-time code from you."
-                      : "Staff will set or reset their own password using a one-time code from you."}
-                  </span>
-                </div>
-              </div>
-
-              <ChevronDown
-                className={`w-4 h-4 text-slate-500 shrink-0 transition-transform duration-200 ${
-                  isCodeSetupExpanded ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-
-            {isCodeSetupExpanded && (
-              <div className="px-4 pb-4 pt-3 border-t border-slate-100 bg-slate-50/50 text-[11px] sm:text-xs text-slate-600 space-y-1.5 animate-in fade-in duration-150">
-                <p>
-                  1. Save this staff member to activate their Staff User ID.
-                </p>
-                <p>
-                  2. Open their profile and click{" "}
-                  <strong className="text-slate-800">
-                    Show setup / reset code
-                  </strong>{" "}
-                  to generate a time-limited 6-digit code.
-                </p>
-                <p>
-                  3. Staff enter their User ID and code at{" "}
-                  <code className="text-brand-700 font-semibold">
-                    {clinicSlug
-                      ? buildClinicSubdomainUrl(clinicSlug, "/staff/reset-password")
-                      : "/staff/reset-password"}
-                  </code>{" "}
-                  to set their own password.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      </section>
     </div>
   );
 }

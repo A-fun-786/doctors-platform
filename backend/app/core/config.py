@@ -5,6 +5,18 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def is_local_hostname(host: str) -> bool:
+    """Return True only for localhost, 127.0.0.1, *.localhost, or *.nip.io (ignoring :port)."""
+    hostname = (host or "").strip().lower().split(":", 1)[0].rstrip(".")
+    if not hostname:
+        return False
+    return (
+        hostname in {"localhost", "127.0.0.1"}
+        or hostname.endswith(".localhost")
+        or hostname.endswith(".nip.io")
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=(".env", "backend/.env"),
@@ -163,8 +175,7 @@ class Settings(BaseSettings):
     def tenant_base_url(self, slug: str) -> str:
         host = self.tenant_hostname(slug)
         base_dom = (self.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
-        is_local = base_dom.startswith(("localhost", "127.0.0.1"))
-        scheme = "http" if (is_local and not self.is_cookie_secure) else "https"
+        scheme = "http" if (is_local_hostname(base_dom) and not self.is_cookie_secure) else "https"
         return f"{scheme}://{host}"
 
     @field_validator("COOKIE_SAMESITE", mode="after")

@@ -34,7 +34,7 @@ export default function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-4 md:p-6 overflow-hidden"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-xs p-0 sm:p-4 md:p-6 overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -44,15 +44,15 @@ export default function Modal({
       aria-modal="true"
     >
       <div
-        className={`bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-2xl w-full ${MAX_WIDTH_CLASSES[maxWidth]} max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200`}
+        className={`bg-hospital-card rounded-t-2xl sm:rounded-3xl border border-hospital-border shadow-2xl w-full ${MAX_WIDTH_CLASSES[maxWidth]} max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200`}
       >
         {/* Sticky Modal Header */}
         {(title || icon) && (
-          <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-100 shrink-0 bg-white">
+          <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-hospital-border/70 shrink-0 bg-hospital-card">
             <div className="flex items-center gap-2 min-w-0 pr-2">
               {icon && <span className="shrink-0">{icon}</span>}
               {typeof title === "string" ? (
-                <h3 className="text-base font-bold text-slate-900 truncate">{title}</h3>
+                <h3 className="text-base font-bold text-hospital-textMain truncate">{title}</h3>
               ) : (
                 <div className="min-w-0">{title}</div>
               )}
@@ -60,7 +60,7 @@ export default function Modal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors shrink-0 cursor-pointer"
+              className="p-1.5 text-hospital-textSubtle hover:text-hospital-textMain hover:bg-hospital-surface rounded-xl transition-colors shrink-0 cursor-pointer"
               aria-label="Close dialog"
             >
               <X className="w-4 h-4" />

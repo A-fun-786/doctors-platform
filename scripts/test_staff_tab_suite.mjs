@@ -32,6 +32,8 @@ const {
   computeStaffFilterCounts,
   filterStaffMembers,
   isStaffMemberDirty,
+  getStaffInitials,
+  formatEmploymentTypeLabel,
 } = staffUtils;
 
 // Mirror canonical isDoctorRole from lib/api.ts for isolated unit testing
@@ -67,10 +69,14 @@ check("Maintainability: StaffTab.tsx delegates pure logic to @/lib/staffUtils an
   assert(!staffTabSrc.includes("staffList.filter((s)"), "Expected no redundant inline staffList.filter() calls in StaffTab.tsx");
 });
 
-check("Best Practices: StaffTab.tsx uses accessible alerts, safe clipboard handling, and User ID format guard", () => {
-  assert(staffTabSrc.includes('role="alert"'));
-  assert(staffTabSrc.includes('role="status"'));
-  assert(staffTabSrc.includes('aria-live="polite"'));
+check("Best Practices: StaffTab.tsx uses accessible StatusBanner alerts, safe clipboard handling, and User ID format guard", () => {
+  const statusBannerSrc = fs.readFileSync(path.join(root, "components/ui/StatusBanner.tsx"), "utf8");
+  assert(staffTabSrc.includes('from "@/components/ui/StatusBanner"'));
+  assert(staffTabSrc.includes('<StatusBanner'));
+  assert(staffTabSrc.includes('variant="error"'));
+  assert(staffTabSrc.includes('variant="success"'));
+  assert(statusBannerSrc.includes('role={isSuccess ? "status" : "alert"}'));
+  assert(statusBannerSrc.includes("aria-live="));
   assert(staffTabSrc.includes("navigator.clipboard?.writeText"));
   assert(staffTabSrc.includes("suggestStaffUsername"));
   assert(STAFF_ROLE_OPTIONS.includes("Doctor"));
@@ -78,8 +84,13 @@ check("Best Practices: StaffTab.tsx uses accessible alerts, safe clipboard handl
 });
 
 check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accordion, ergonomics & '@' guard", () => {
-  assert(staffTabSrc.includes('from "./PortalLoginAccessCard"'));
-  assert(staffTabSrc.includes('<PortalLoginAccessCard'));
+  const editModalSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/EditStaffModal.tsx"),
+    "utf8"
+  );
+  assert(staffTabSrc.includes('from "@/components/dashboard/EditStaffModal"'));
+  assert(editModalSrc.includes('from "@/components/dashboard/PortalLoginAccessCard"'));
+  assert(editModalSrc.includes('<PortalLoginAccessCard'));
   assert(portalCardSrc.includes('data-testid="portal-login-access-card"'));
   assert(portalCardSrc.includes("Configured"));
   assert(portalCardSrc.includes("Grant Portal Login Access"));
@@ -90,22 +101,55 @@ check("PortalLoginAccessCard: shared between Add/Edit Staff with preview, accord
   assert(portalCardSrc.includes("aria-expanded={isCodeSetupExpanded}"));
   assert(portalCardSrc.includes("h-10 pl-11 pr-3.5"));
   assert(portalCardSrc.includes('username.trim().startsWith("@")'));
-  assert.match(
-    staffTabSrc,
-    /onToggleCanLogin=\{\(next\)\s*=>\s*setStaffForm\(\(prev\)\s*=>/
+  const staffMemberFormSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
   );
   assert.match(
-    staffTabSrc,
-    /onUsernameChange=\{\(value\)\s*=>\s*\{[\s\S]*?setAddUsernameManual[\s\S]*?setStaffForm\(\(prev\)\s*=>/
+    staffMemberFormSrc,
+    /onToggleCanLogin=\{\(next\)\s*=>\s*setForm\(\(prev\)\s*=>/
   );
   assert.match(
-    staffTabSrc,
-    /onToggleCanLogin=\{\(next\)\s*=>\s*setEditingStaff\(\(prev\)\s*=>/
+    staffMemberFormSrc,
+    /onUsernameChange=\{\(value\)\s*=>\s*\{[\s\S]*?onUsernameManualChange[\s\S]*?setForm\(\(prev\)\s*=>/
   );
   assert.match(
-    staffTabSrc,
-    /onUsernameChange=\{\(value\)\s*=>\s*setEditingStaff\(\(prev\)\s*=>/
+    editModalSrc,
+    /onToggleCanLogin=\{\(next\)\s*=>\s*setStaff\(\(prev\)\s*=>/
   );
+  assert.match(
+    editModalSrc,
+    /onUsernameChange=\{\(value\)\s*=>\s*setStaff\(\(prev\)\s*=>/
+  );
+});
+
+check("StaffMemberForm: mobile-first design, shared UI contract & theme tokens", () => {
+  const formSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
+  );
+  // Shared UI component contract
+  const profileCardSrc = fs.readFileSync(
+    path.join(process.cwd(), "components/dashboard/StaffProfileContactCard.tsx"),
+    "utf8"
+  );
+  assert(formSrc.includes('from "@/components/ui/Card"'));
+  assert(formSrc.includes('from "@/components/ui/StatusBanner"'));
+  assert(formSrc.includes('from "@/components/dashboard/StaffProfileContactCard"'));
+  assert(formSrc.includes('from "@/components/dashboard/PortalLoginAccessCard"'));
+  assert(profileCardSrc.includes('from "@/components/ui/Badge"'));
+  assert(profileCardSrc.includes('from "@/components/ui/CountryPhoneInput"'));
+
+  // Centered Stitch modal, submitting close guards & 2-column bottom action bar
+  assert(formSrc.includes('role="dialog"'));
+  assert(formSrc.includes('aria-modal="true"'));
+  assert(formSrc.includes('aria-label="Close modal"'));
+  assert(formSrc.includes("if (!submitting) onBack()"));
+  assert(formSrc.includes("grid grid-cols-2 gap-3 sm:flex sm:items-center sm:justify-end"));
+
+  // Theme SSOT: no off-theme palette classes
+  assert.doesNotMatch(formSrc, /\b(?:emerald|teal|cyan|sky|blue|indigo)-\d+/);
+  assert.doesNotMatch(profileCardSrc, /\b(?:emerald|teal|cyan|sky|blue|indigo)-\d+/);
 });
 
 const nodeRequire = createRequire(import.meta.url);
@@ -322,6 +366,396 @@ check("Issue #108: derivePreviewUsername handles honorifics, truncation, and len
     assert(longPreview.length >= 3 && longPreview.length <= 150, `Expected 3..150 chars, got ${longPreview.length}`);
     assert(longPreview.endsWith(".gosmartclinic.com"));
   });
+});
+
+check("Stitch Manage Staff helpers & UI: initials, employment labels, off_duty filter, and StaffDirectory contract", () => {
+  assert.equal(getStaffInitials("Dr. Priya Nair"), "PN");
+  assert.equal(getStaffInitials("Kavita"), "KA");
+  assert.equal(getStaffInitials(""), "ST");
+  assert.equal(formatEmploymentTypeLabel("full_time"), "Full Time");
+  assert.equal(formatEmploymentTypeLabel("shift"), "Shift Based");
+
+  const sample = [
+    { id: "1", full_name: "Dr. Priya Nair", role: "Doctor", speciality: "Cardiologist", status: "active", can_login: true },
+    { id: "2", full_name: "Dr. Meera Kulkarni", role: "Doctor", speciality: "Dermatologist", status: "on_leave", can_login: true },
+  ];
+  assert.equal(filterStaffMembers(sample, "", "off_duty", isDoctorRole).length, 1);
+  assert.equal(filterStaffMembers(sample, "cardiologist", "all", isDoctorRole).length, 1);
+
+  const staffDirSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffDirectory.tsx"),
+    "utf8"
+  );
+  const staffSummarySrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffSummarySection.tsx"),
+    "utf8"
+  );
+  const staffViewsSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffDirectoryViews.tsx"),
+    "utf8"
+  );
+  const staffPrimitivesSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffDirectoryPrimitives.tsx"),
+    "utf8"
+  );
+  const editModalSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/EditStaffModal.tsx"),
+    "utf8"
+  );
+  const profileCardSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffProfileContactCard.tsx"),
+    "utf8"
+  );
+  assert(staffSummarySrc.includes("Staff Summary"));
+  assert(staffDirSrc.includes("Staff Directory"));
+  assert(staffSummarySrc.includes("On Duty"));
+  assert(staffSummarySrc.includes("Off Duty"));
+  assert(staffDirSrc.includes('{ id: "off_duty", label: "Off Duty", count: offDutyCount }'));
+  assert(staffSummarySrc.includes("MobileCarousel"));
+  assert(staffDirSrc.includes("StaffCalendarPopover"));
+  assert(staffDirSrc.includes("FloatingActionButton"));
+  assert(staffViewsSrc.includes("staff-desktop-table"));
+  assert(staffViewsSrc.includes("staff-tablet-portrait-cards"));
+  assert(staffViewsSrc.includes("staff-mobile-landscape-cards"));
+  assert(staffViewsSrc.includes("staff-mobile-portrait-accordion"));
+  const globalsCssSrc = fs.readFileSync(path.join(root, "app/globals.css"), "utf8");
+  assert(globalsCssSrc.includes(".staff-mobile-portrait-accordion"));
+  assert(staffViewsSrc.includes("aria-expanded={isExpanded}"));
+  assert(staffViewsSrc.includes("onSelectStaff(staff)"));
+  assert(
+    staffViewsSrc.includes("tabIndex={0}") &&
+      staffViewsSrc.includes("onKeyDown={(e) => handleCardKeyDown(e, staff)}") &&
+      staffViewsSrc.includes("if (e.target !== e.currentTarget) return;"),
+    "StaffDirectoryViews must make desktop rows and cards keyboard accessible while guarding nested button events"
+  );
+  assert(staffPrimitivesSrc.includes('aria-label={`View profile for ${staff.full_name}`}'));
+  assert(staffPrimitivesSrc.includes("disabled={!canManageDuty || isToggling || isInactive}"));
+  assert(editModalSrc.includes('id="edit-staff-modal-title"'));
+  assert(editModalSrc.includes("Edit Staff Member"));
+  assert(editModalSrc.includes('value: "inactive"'));
+  assert(editModalSrc.includes("edit-staff-employment"));
+  assert(editModalSrc.includes("edit-staff-salary"));
+  assert(editModalSrc.includes('step="1"'));
+  assert(!editModalSrc.includes('step="500"'));
+  assert(editModalSrc.includes("disabled={submitting}"));
+  for (const [name, src] of [
+    ["StaffDirectory.tsx", staffDirSrc],
+    ["StaffSummarySection.tsx", staffSummarySrc],
+    ["StaffDirectoryViews.tsx", staffViewsSrc],
+    ["StaffDirectoryPrimitives.tsx", staffPrimitivesSrc],
+    ["StaffMemberForm.tsx", fs.readFileSync(path.join(root, "components/dashboard/StaffMemberForm.tsx"), "utf8")],
+    ["EditStaffModal.tsx", editModalSrc],
+    ["StaffProfileContactCard.tsx", profileCardSrc],
+  ]) {
+    const lines = src.split(/\r?\n/).length;
+    assert(lines <= 480, `Expected modular component ${name} <= 480 lines, got ${lines}`);
+    assert.doesNotMatch(src, /\b(?:emerald|teal|cyan|sky|blue|indigo)-\d+/);
+  }
+});
+
+check("EditStaffModal & StaffMemberForm Runtime: renders status/employment/salary fields and submitting lock", () => {
+  const editModalSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/EditStaffModal.tsx"),
+    "utf8"
+  );
+  const formSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffMemberForm.tsx"),
+    "utf8"
+  );
+  const profileCardSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffProfileContactCard.tsx"),
+    "utf8"
+  );
+  const fakeUi = {
+    Card: ({ children, className }) => React.createElement("div", { className }, children),
+    __esModule: true,
+  };
+  const fakeBadge = {
+    default: ({ children, className }) => React.createElement("span", { className }, children),
+    __esModule: true,
+  };
+  const fakeStatusBanner = {
+    default: ({ message }) => React.createElement("div", { role: "alert" }, message),
+    __esModule: true,
+  };
+  const fakeCountryPhone = {
+    CountryPhoneInput: ({ value }) => React.createElement("input", { defaultValue: value, type: "tel" }),
+    __esModule: true,
+  };
+  const fakeApi = {
+    isDoctorRole,
+    getClientTenantBaseDomain: () => "gosmartclinic.com",
+    buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.gosmartclinic.com${p}`,
+  };
+
+  function loadComponent(src, extraMocks = {}) {
+    const js = ts.transpileModule(src, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    const customRequire = (specifier) => {
+      if (specifier in extraMocks) return extraMocks[specifier];
+      if (specifier === "@/lib/api") return fakeApi;
+      if (specifier === "@/lib/staffUtils") return staffUtils;
+      if (specifier === "@/components/ui/Card") return fakeUi;
+      if (specifier === "@/components/ui/Badge") return fakeBadge;
+      if (specifier === "@/components/ui/StatusBanner") return fakeStatusBanner;
+      if (specifier === "@/components/ui/CountryPhoneInput") return fakeCountryPhone;
+      if (specifier === "@/components/dashboard/PortalLoginAccessCard") {
+        return { default: PortalLoginAccessCard, __esModule: true };
+      }
+      if (specifier === "lucide-react") return lucideReact;
+      return nodeRequire(specifier);
+    };
+    const fn = new Function("exports", "require", "module", js);
+    fn(mod.exports, customRequire, mod);
+    return mod.exports.default;
+  }
+
+  const StaffProfileContactCard = loadComponent(profileCardSrc);
+  const EditStaffModal = loadComponent(editModalSrc, {
+    "@/components/dashboard/StaffProfileContactCard": {
+      default: StaffProfileContactCard,
+      __esModule: true,
+    },
+  });
+  const StaffMemberForm = loadComponent(formSrc, {
+    "@/components/dashboard/StaffProfileContactCard": {
+      default: StaffProfileContactCard,
+      __esModule: true,
+    },
+  });
+  const noop = () => {};
+
+  const editHtml = renderToStaticMarkup(
+    React.createElement(EditStaffModal, {
+      staff: {
+        id: "staff-1",
+        full_name: "Dr. Priya Nair",
+        role: "Doctor",
+        speciality: "Cardiologist",
+        phone: "+919876543210",
+        email: "priya@clinic.test",
+        status: "active",
+        employment_type: "full_time",
+        base_salary_paise: 7500000,
+        emergency_contact: "Ravi 9876543211",
+        notes: "Senior cardiologist",
+        can_login: true,
+        can_manage_inventory: false,
+        username: "priya.nair@clinic.gosmartclinic.com",
+      },
+      setStaff: noop,
+      customRole: "",
+      setCustomRole: noop,
+      emailWarning: null,
+      clinicName: "Care Clinic",
+      clinicSlug: "care-clinic",
+      roleOptions: STAFF_ROLE_OPTIONS,
+      specialityOptions: STAFF_SPECIALITY_OPTIONS,
+      errorMsg: null,
+      onDismissError: noop,
+      onCancel: noop,
+      onDelete: noop,
+      onSubmit: noop,
+      submitting: true,
+    })
+  );
+  assert(editHtml.includes("Edit Staff Member"));
+  assert(editHtml.includes("Inactive (Archived)"));
+  assert(editHtml.includes("Employment Type"));
+  assert(editHtml.includes("Monthly Salary"));
+  assert(editHtml.includes("Saving..."));
+  assert(editHtml.includes("disabled"));
+
+  const addHtml = renderToStaticMarkup(
+    React.createElement(StaffMemberForm, {
+      form: {
+        full_name: "Neha Frontdesk",
+        role: "Receptionist",
+        custom_role: "",
+        speciality: "",
+        phone: "",
+        email: "",
+        can_login: false,
+        can_manage_inventory: false,
+        username: "",
+        employment_type: "full_time",
+        base_salary_rupees: "",
+        emergency_contact: "",
+        notes: "",
+      },
+      setForm: noop,
+      touched: {},
+      setTouched: noop,
+      emailWarning: null,
+      onUsernameManualChange: noop,
+      clinicName: "Care Clinic",
+      clinicSlug: "care-clinic",
+      roleOptions: STAFF_ROLE_OPTIONS,
+      specialityOptions: STAFF_SPECIALITY_OPTIONS,
+      errorMsg: null,
+      onDismissError: noop,
+      onBack: noop,
+      onSubmit: noop,
+      submitting: true,
+    })
+  );
+  assert(addHtml.includes("Add Staff Member"));
+  assert(addHtml.includes("Saving..."));
+  assert(addHtml.includes("disabled"));
+
+  // StaffTab error-banner deduplication & modal reset guards
+  const staffTabSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffTab.tsx"),
+    "utf8"
+  );
+  assert(
+    staffTabSrc.includes("errorMsg && !isAddStaffOpen && !editingStaff"),
+    "StaffTab must suppress top-level errorMsg while Add/Edit modal is open"
+  );
+  const staffViewsSrc = fs.readFileSync(
+    path.join(root, "components/dashboard/StaffDirectoryViews.tsx"),
+    "utf8"
+  );
+  const targetChecks = staffViewsSrc.match(/e\.target !== e\.currentTarget/g) || [];
+  assert(
+    targetChecks.length >= 2,
+    "StaffDirectoryViews card and accordion keydown handlers must ignore bubbled nested button events"
+  );
+
+  // StaffDirectory SSR tests: empty roster vs filtered-empty vs populated roster
+  function loadModuleExports(relPath, extraMocks = {}) {
+    const fileSrc = fs.readFileSync(path.join(root, relPath), "utf8");
+    const js = ts.transpileModule(fileSrc, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    const customRequire = (specifier) => {
+      if (specifier in extraMocks) return extraMocks[specifier];
+      if (specifier === "@/lib/api") return fakeApi;
+      if (specifier === "@/lib/staffUtils") return staffUtils;
+      if (specifier === "@/components/ui/Card") return fakeUi;
+      if (specifier === "@/components/ui/Badge") return fakeBadge;
+      if (specifier === "lucide-react") return lucideReact;
+      return nodeRequire(specifier);
+    };
+    const fn = new Function("exports", "require", "module", js);
+    fn(mod.exports, customRequire, mod);
+    return mod.exports;
+  }
+
+  const staffCalendarPopoverMod = {
+    __esModule: true,
+    default: () => React.createElement("div", { "data-testid": "staff-cal-popover" }),
+  };
+  const mobileCarouselMod = loadModuleExports("components/ui/MobileCarousel.tsx");
+  const fabMod = loadModuleExports("components/ui/FloatingActionButton.tsx");
+  const staffPrimitivesMod = loadModuleExports("components/dashboard/StaffDirectoryPrimitives.tsx");
+  const staffViewsMod = loadModuleExports("components/dashboard/StaffDirectoryViews.tsx", {
+    "./StaffDirectoryPrimitives": staffPrimitivesMod,
+  });
+  const staffSummaryMod = loadModuleExports("components/dashboard/StaffSummarySection.tsx", {
+    "@/components/ui/MobileCarousel": mobileCarouselMod,
+  });
+  const StaffDirectory = loadModuleExports("components/dashboard/StaffDirectory.tsx", {
+    "@/components/ui/FloatingActionButton": fabMod,
+    "./StaffCalendarPopover": staffCalendarPopoverMod,
+    "./StaffSummarySection": staffSummaryMod,
+    "./StaffDirectoryViews": staffViewsMod,
+  }).default;
+
+  const emptyRosterHtml = renderToStaticMarkup(
+    React.createElement(StaffDirectory, {
+      staffList: [],
+      filteredStaff: [],
+      filterCounts: { all: 0, doctors: 0, active: 0, portal: 0 },
+      searchQuery: "",
+      onSearchChange: noop,
+      quickFilter: "all",
+      onQuickFilterChange: noop,
+      onSelectStaff: noop,
+      onEditStaff: noop,
+      onToggleDutyStatus: noop,
+      onOpenAddStaff: noop,
+    })
+  );
+  assert(emptyRosterHtml.includes("No staff members found"));
+  assert(emptyRosterHtml.includes("Register first staff member"));
+
+  const sampleRoster = [
+    {
+      id: "doc-1",
+      full_name: "Dr. Priya Nair",
+      role: "Doctor",
+      speciality: "Cardiologist",
+      employment_type: "full_time",
+      status: "active",
+      can_login: true,
+      can_manage_inventory: true,
+      username: "priya.nair@care.gosmartclinic.com",
+    },
+    {
+      id: "rec-1",
+      full_name: "Rohan Sharma",
+      role: "Receptionist",
+      speciality: "",
+      employment_type: "shift",
+      status: "on_leave",
+      can_login: false,
+      can_manage_inventory: false,
+      phone: "+91 98765 43210",
+    },
+  ];
+
+  const filteredEmptyHtml = renderToStaticMarkup(
+    React.createElement(StaffDirectory, {
+      staffList: sampleRoster,
+      filteredStaff: [],
+      filterCounts: { all: 2, doctors: 1, active: 1, portal: 1 },
+      searchQuery: "nonexistent",
+      onSearchChange: noop,
+      quickFilter: "doctors",
+      onQuickFilterChange: noop,
+      onSelectStaff: noop,
+      onEditStaff: noop,
+      onToggleDutyStatus: noop,
+      onOpenAddStaff: noop,
+    })
+  );
+  assert(filteredEmptyHtml.includes("No staff members match your filters"));
+  assert(filteredEmptyHtml.includes("Clear Filters"));
+
+  const populatedHtml = renderToStaticMarkup(
+    React.createElement(StaffDirectory, {
+      staffList: sampleRoster,
+      filteredStaff: sampleRoster,
+      filterCounts: { all: 2, doctors: 1, active: 1, portal: 1 },
+      searchQuery: "",
+      onSearchChange: noop,
+      quickFilter: "all",
+      onQuickFilterChange: noop,
+      onSelectStaff: noop,
+      onEditStaff: noop,
+      onToggleDutyStatus: noop,
+      onOpenAddStaff: noop,
+    })
+  );
+  assert(populatedHtml.includes("Dr. Priya Nair"));
+  assert(populatedHtml.includes("Cardiologist"));
+  assert(populatedHtml.includes("Portal login enabled"));
+  assert(populatedHtml.includes("Rohan Sharma"));
+  assert(populatedHtml.includes("Shift Based"));
 });
 
 console.log(`Scorecard: ${passed}/${total} checks passed`);

@@ -80,8 +80,8 @@ export default function RescheduleConfirmModal({
         {originalDate === newDate &&
         originalStartTime === newStartTime &&
         originalEndTime === newEndTime ? (
-          <div className="p-3 bg-blue-50 rounded-xl border border-blue-200/80 text-[11px] text-blue-800 flex items-start gap-2">
-            <Calendar className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="p-3 bg-brand-50 rounded-xl border border-brand-200/80 text-[11px] text-brand-800 flex items-start gap-2">
+            <Calendar className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" aria-hidden="true" />
             <span>The appointment time slot remains unchanged. Visit details will be updated.</span>
           </div>
         ) : (

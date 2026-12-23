@@ -17,7 +17,7 @@ export function CountryFlag({ iso, className = "w-5 h-3.5" }: CountryFlagProps) 
   return (
     <span
       aria-hidden="true"
-      className={`fi fi-${code} inline-block ${className} rounded-[2px] border border-slate-200/90 shadow-2xs shrink-0 bg-cover bg-center`}
+      className={`fi fi-${code} inline-block ${className} rounded-[2px] border border-hospital-border/90 shadow-2xs shrink-0 bg-cover bg-center`}
     />
   );
 }

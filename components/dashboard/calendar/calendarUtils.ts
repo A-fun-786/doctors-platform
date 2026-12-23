@@ -1,4 +1,5 @@
 import { CalendarEvent } from "@/lib/api";
+import { logger } from "@/lib/logger";
 import { WeekDayItem, MiniCalDayItem, DayStatusInfo } from "./types";
 import { DAY_NAMES, BREAK_TIME_LABEL } from "./constants";
 
@@ -9,11 +10,23 @@ export function format12Hour(time24: string): string {
   if (!time24) return "";
   const [hStr, mStr] = time24.split(":");
   let h = parseInt(hStr, 10);
-  const m = mStr || "00";
+  if (Number.isNaN(h) || h < 0 || h > 23) return "";
+  const mNum = mStr !== undefined ? parseInt(mStr, 10) : 0;
+  if (Number.isNaN(mNum) || mNum < 0 || mNum > 59) return "";
+  const m = String(mNum).padStart(2, "0");
   const ampm = h >= 12 ? "PM" : "AM";
   h = h % 12;
   if (h === 0) h = 12;
   return `${h}:${m} ${ampm}`;
+}
+
+/**
+ * Format 24-hour time "HH:MM" to compact 12-hour "hAM/PM" or "h:MMAM/PM" for tight mobile badges.
+ */
+export function formatCompact12Hour(time24: string): string {
+  const full = format12Hour(time24);
+  if (!full) return "";
+  return full.replace(":00 ", " ").replace(/\s+(AM|PM)$/i, "$1");
 }
 
 /**
@@ -101,6 +114,15 @@ export function doesEventOverlapSlot(
  * When targetStaffId is provided, only appointment conflicts for that selected doctor are returned,
  * allowing multiple doctors to have concurrent bookings. LEAVE, BLOCKED, and HOLIDAY apply clinic-wide.
  */
+export function isBlockingScheduleEvent(ev: CalendarEvent): boolean {
+  const evType = (ev.type || "").toUpperCase();
+  return (
+    evType !== "APPOINTMENT" &&
+    evType !== "AVAILABLE" &&
+    (ev.status || "").toUpperCase() !== "CANCELLED"
+  );
+}
+
 export function findConflictingEvents(
   start: string,
   end: string,
@@ -108,13 +130,15 @@ export function findConflictingEvents(
   targetStaffId?: string | null
 ): CalendarEvent[] {
   return events.filter((ev) => {
-    if (ev.status === "CANCELLED") return false;
+    if ((ev.status || "").toUpperCase() === "CANCELLED") return false;
+    const evType = (ev.type || "").toUpperCase();
+    if (evType === "AVAILABLE") return false;
     if (!isIntervalOverlapping(start, end, ev.start, ev.end)) return false;
 
     // If target doctor is specified, only flag appointment conflicts with that specific doctor
     if (targetStaffId !== undefined) {
       const target = targetStaffId || null;
-      if (ev.type === "APPOINTMENT") {
+      if (evType === "APPOINTMENT") {
         const evStaff = ev.staff_id || null;
         return evStaff === target;
       }
@@ -137,6 +161,21 @@ export function formatDateToYYYYMMDD(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Strictly validate a YYYY-MM-DD calendar date string (rejecting empty strings and rollover dates like 2026-02-31).
+ */
+export function isValidYYYYMMDD(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.getFullYear() === y &&
+    parsed.getMonth() === m - 1 &&
+    parsed.getDate() === d
+  );
+}
+
 export interface PastSlotStatus {
   isPastDate: boolean;
   isElapsedSlot: boolean;
@@ -152,7 +191,7 @@ export function isSlotInPast(
   endTime24?: string,
   now: Date = new Date()
 ): PastSlotStatus {
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+  if (!dateStr || !isValidYYYYMMDD(dateStr)) {
     return { isPastDate: false, isElapsedSlot: false, isPast: false };
   }
 
@@ -251,19 +290,23 @@ export function getDayStatus(
   events?: CalendarEvent[]
 ): DayStatusInfo {
   const d = parseYYYYMMDD(dateStr);
-  const dayOfWeek = d.getDay(); // 0 is Sunday, 1 is Monday, ..., 6 is Saturday
+  const dayOfWeek = Number.isNaN(d.getTime()) ? new Date().getDay() : d.getDay(); // 0 is Sunday, 1 is Monday, ..., 6 is Saturday
 
   // 1. Check for HOLIDAY or full-day LEAVE events on this date
   if (events && events.length > 0) {
-    const holidayEvent = events.find((ev) => ev.type === "HOLIDAY" && ev.status !== "CANCELLED");
+    const holidayEvent = events.find(
+      (ev) =>
+        (ev.type || "").toUpperCase() === "HOLIDAY" &&
+        (ev.status || "").toUpperCase() !== "CANCELLED"
+    );
     if (holidayEvent) {
       return { text: "Holiday", color: "bg-red-50 text-red-600 border-red-200" };
     }
 
     const fullDayLeave = events.find(
       (ev) =>
-        ev.type === "LEAVE" &&
-        ev.status !== "CANCELLED" &&
+        (ev.type || "").toUpperCase() === "LEAVE" &&
+        (ev.status || "").toUpperCase() !== "CANCELLED" &&
         ((ev.start === "00:00" && (ev.end === "23:59" || ev.end === "24:00")) ||
           (!ev.start && !ev.end))
     );
@@ -278,7 +321,7 @@ export function getDayStatus(
   if (enabledShifts.length === 0) {
     return { text: "Closed", color: "bg-red-50 text-red-600 border-red-200" };
   }
-  return { text: "Clinic Open", color: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+  return { text: "Clinic Open", color: "bg-brand-50 text-brand-700 border-brand-200" };
 }
 
 /**
@@ -491,7 +534,7 @@ export function getDoctorWorkingHours(): WorkingHoursConfig {
       return parsed;
     }
   } catch (err) {
-    console.error("Error loading working hours:", err);
+    logger.error("Error loading working hours:", err);
   }
   return DEFAULT_WORKING_HOURS;
 }
@@ -506,7 +549,7 @@ export function saveDoctorWorkingHours(config: WorkingHoursConfig): void {
   try {
     localStorage.setItem(WORKING_HOURS_STORAGE_KEY, JSON.stringify(config));
   } catch (err) {
-    console.error("Error saving working hours:", err);
+    logger.error("Error saving working hours:", err);
   }
 }
 
@@ -606,7 +649,13 @@ export function getWorkingHoursTimeRows(
   // Also include any 30-minute slots containing scheduled events
   if (additionalEvents && Array.isArray(additionalEvents)) {
     additionalEvents.forEach((ev) => {
-      if (ev.status === "CANCELLED" || !ev.start) return;
+      if (
+        (ev.status || "").toUpperCase() === "CANCELLED" ||
+        (ev.type || "").toUpperCase() === "AVAILABLE" ||
+        !ev.start
+      ) {
+        return;
+      }
       const evStartM = timeToMinutes(ev.start);
       // Floor to nearest 30-min interval
       const slotM = Math.floor(evStartM / 30) * 30;
@@ -658,41 +707,41 @@ export const SHIFT_THEME_PALETTES: ShiftThemeStyle[] = [
     plusIcon: 'text-amber-600 group-hover/slot:text-amber-700',
     apptBorder: 'border-l-[4px] border-l-amber-500 border-amber-300 bg-amber-50/40 hover:border-amber-400',
   },
-  // Shift 2: Sky Blue
+  // Shift 2: Brand Primary
   {
     name: 'Shift 2',
     badgeLabel: 'Schedule 2',
-    pillBg: 'bg-sky-50',
-    pillText: 'text-sky-900',
-    pillBorder: 'border-sky-300',
-    indicator: 'bg-sky-500',
-    timeBg: 'bg-sky-50/50',
-    timeText: 'text-sky-950 font-bold',
-    bookedBorder: 'border-2 border-sky-400 bg-sky-50/20 hover:border-sky-500',
-    emptyCard: 'border-2 border-dashed border-sky-300 bg-sky-50/15 hover:bg-sky-50/40 hover:border-sky-400',
-    emptySlot: 'border-2 border-dashed border-sky-300 bg-sky-50/15 hover:bg-sky-50/40 hover:border-sky-400 text-sky-700',
-    emptyTimeText: 'text-slate-700 group-hover:text-sky-950',
-    plusBtn: 'border-sky-300 text-sky-600 group-hover:border-sky-500 group-hover:text-sky-700',
-    plusIcon: 'text-sky-600 group-hover/slot:text-sky-700',
-    apptBorder: 'border-l-[4px] border-l-sky-500 border-sky-300 bg-sky-50/40 hover:border-sky-400',
+    pillBg: 'bg-brand-50',
+    pillText: 'text-brand-900',
+    pillBorder: 'border-brand-300',
+    indicator: 'bg-brand-500',
+    timeBg: 'bg-brand-50/50',
+    timeText: 'text-brand-950 font-bold',
+    bookedBorder: 'border-2 border-brand-400 bg-brand-50/20 hover:border-brand-500',
+    emptyCard: 'border-2 border-dashed border-brand-300 bg-brand-50/15 hover:bg-brand-50/40 hover:border-brand-400',
+    emptySlot: 'border-2 border-dashed border-brand-300 bg-brand-50/15 hover:bg-brand-50/40 hover:border-brand-400 text-brand-700',
+    emptyTimeText: 'text-slate-700 group-hover:text-brand-950',
+    plusBtn: 'border-brand-300 text-brand-600 group-hover:border-brand-500 group-hover:text-brand-700',
+    plusIcon: 'text-brand-600 group-hover/slot:text-brand-700',
+    apptBorder: 'border-l-[4px] border-l-brand-500 border-brand-300 bg-brand-50/40 hover:border-brand-400',
   },
-  // Shift 3: Emerald Green
+  // Shift 3: Neutral Slate
   {
     name: 'Shift 3',
     badgeLabel: 'Schedule 3',
-    pillBg: 'bg-emerald-50',
-    pillText: 'text-emerald-900',
-    pillBorder: 'border-emerald-300',
-    indicator: 'bg-emerald-500',
-    timeBg: 'bg-emerald-50/50',
-    timeText: 'text-emerald-950 font-bold',
-    bookedBorder: 'border-2 border-emerald-400 bg-emerald-50/20 hover:border-emerald-500',
-    emptyCard: 'border-2 border-dashed border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/40 hover:border-emerald-400',
-    emptySlot: 'border-2 border-dashed border-emerald-300 bg-emerald-50/15 hover:bg-emerald-50/40 hover:border-emerald-400 text-emerald-700',
-    emptyTimeText: 'text-slate-700 group-hover:text-emerald-950',
-    plusBtn: 'border-emerald-300 text-emerald-600 group-hover:border-emerald-500 group-hover:text-emerald-700',
-    plusIcon: 'text-emerald-600 group-hover/slot:text-emerald-700',
-    apptBorder: 'border-l-[4px] border-l-emerald-500 border-emerald-300 bg-emerald-50/40 hover:border-emerald-400',
+    pillBg: 'bg-slate-100',
+    pillText: 'text-slate-900',
+    pillBorder: 'border-slate-300',
+    indicator: 'bg-slate-500',
+    timeBg: 'bg-slate-100/70',
+    timeText: 'text-slate-900 font-bold',
+    bookedBorder: 'border-2 border-slate-400 bg-slate-50/40 hover:border-slate-500',
+    emptyCard: 'border-2 border-dashed border-slate-300 bg-slate-50/30 hover:bg-slate-100/60 hover:border-slate-400',
+    emptySlot: 'border-2 border-dashed border-slate-300 bg-slate-50/30 hover:bg-slate-100/60 hover:border-slate-400 text-slate-700',
+    emptyTimeText: 'text-slate-700 group-hover:text-slate-900',
+    plusBtn: 'border-slate-300 text-slate-600 group-hover:border-slate-500 group-hover:text-slate-700',
+    plusIcon: 'text-slate-600 group-hover/slot:text-slate-700',
+    apptBorder: 'border-l-[4px] border-l-slate-500 border-slate-300 bg-slate-50/60 hover:border-slate-400',
   },
   // Shift 4: Royal Violet
   {
@@ -751,15 +800,77 @@ export interface ResolvedCellEvents {
 }
 
 /**
+ * Pick the next open 30-minute slot for a given date that is within working hours,
+ * not in the past, and conflict-free for the target staff member (if provided).
+ * Falls back to the next future shift slot, first shift slot, or 10:00-10:30.
+ */
+export function findDefaultOpenSlot(
+  dateStr: string,
+  config?: WorkingHoursConfig,
+  events: CalendarEvent[] = [],
+  targetStaffId?: string | null,
+  now: Date = new Date()
+): { start: string; end: string } {
+  const fallback = { start: "10:00", end: "10:30" };
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return fallback;
+  }
+
+  const parsed = parseYYYYMMDD(dateStr);
+  const dayIndex = Number.isNaN(parsed.getTime()) ? now.getDay() : parsed.getDay();
+  const activeConfig = config || DEFAULT_WORKING_HOURS;
+  const dayShifts = getShiftsForDay(activeConfig, dayIndex).filter((s) => s.enabled);
+
+  const candidateSlots: { start: string; end: string }[] = [];
+  for (const shift of dayShifts) {
+    const startM = timeToMinutes(shift.start);
+    const endM = timeToMinutes(shift.end);
+    for (let m = startM; m + 30 <= endM; m += 30) {
+      candidateSlots.push({
+        start: minutesToTime24(m),
+        end: minutesToTime24(m + 30),
+      });
+    }
+  }
+
+  if (candidateSlots.length === 0) {
+    return fallback;
+  }
+
+  const staffFilter = targetStaffId ? targetStaffId : undefined;
+  const nextOpen = candidateSlots.find(({ start, end }) => {
+    if (isSlotInPast(dateStr, end, now).isPast) return false;
+    return findConflictingEvents(start, end, events, staffFilter).length === 0;
+  });
+
+  if (nextOpen) return nextOpen;
+
+  const nextFuture = candidateSlots.find(
+    ({ end }) => !isSlotInPast(dateStr, end, now).isPast
+  );
+  return nextFuture || candidateSlots[0] || fallback;
+}
+
+/**
  * Resolves overlapping cell events for a given calendar slot.
  * Identifies appointment(s), leave/holiday, or blocked periods cleanly.
  * Preserves all concurrent appointments in multi-practitioner clinics via apptEvents
  * while retaining apptEvent (first match) for backward compatibility.
  */
 export function resolveCellEvents(cellEvents: CalendarEvent[]): ResolvedCellEvents {
-  const apptEvents = cellEvents.filter((ev) => ev.type === "APPOINTMENT");
-  const leaveEvents = cellEvents.filter((ev) => ev.type === "LEAVE" || ev.type === "HOLIDAY");
-  const blockedEvents = cellEvents.filter((ev) => ev.type === "BLOCKED");
+  const activeEvents = cellEvents.filter(
+    (ev) => (ev.status || "").toUpperCase() !== "CANCELLED"
+  );
+  const apptEvents = activeEvents.filter(
+    (ev) => (ev.type || "").toUpperCase() === "APPOINTMENT"
+  );
+  const leaveEvents = activeEvents.filter((ev) => {
+    const evType = (ev.type || "").toUpperCase();
+    return evType === "LEAVE" || evType === "HOLIDAY";
+  });
+  const blockedEvents = activeEvents.filter(
+    (ev) => (ev.type || "").toUpperCase() === "BLOCKED"
+  );
 
   return {
     apptEvents,
@@ -768,7 +879,7 @@ export function resolveCellEvents(cellEvents: CalendarEvent[]): ResolvedCellEven
     leaveEvent: leaveEvents[0],
     blockedEvents,
     blockedEvent: blockedEvents[0],
-    hasEvents: cellEvents.length > 0,
+    hasEvents: apptEvents.length > 0 || leaveEvents.length > 0 || blockedEvents.length > 0,
   };
 }
 

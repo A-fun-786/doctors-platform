@@ -442,10 +442,22 @@ class StaffService:
                         detail="An account with this email already exists as a clinic administrator",
                     )
 
+        non_nullable_fields = {
+            "can_login",
+            "can_manage_inventory",
+            "full_name",
+            "role",
+            "department",
+            "employment_type",
+            "status",
+            "joining_date",
+        }
         for field, value in update_dict.items():
-            if field in ("can_login", "can_manage_inventory") and value is None:
+            if field in non_nullable_fields and value is None:
                 continue
-            if field == "email":
+            if field == "base_salary_paise":
+                staff.base_salary_paise = 0 if value is None else value
+            elif field == "email":
                 norm_email = value.strip().lower() if (value and isinstance(value, str) and value.strip()) else None
                 setattr(staff, "email", norm_email)
             elif value is not None and isinstance(value, str):
@@ -453,10 +465,13 @@ class StaffService:
             else:
                 setattr(staff, field, value)
 
-        # If role is updated to a non-doctor role, ensure speciality is cleared
+        # If role is updated to a non-doctor role, ensure speciality is cleared;
+        # if doctor role, guarantee speciality always defaults to "General Physician".
         if "role" in update_dict and not staff.is_doctor:
             if "speciality" not in update_dict:
                 staff.speciality = None
+        elif staff.is_doctor and not (staff.speciality or "").strip():
+            staff.speciality = "General Physician"
 
         if tenant is not None:
             if "role" in update_dict and staff.role != previous_role:

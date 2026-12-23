@@ -441,6 +441,9 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/auth/HandoffRedeemView.tsx",
   "components/auth/SuspendedDashboardView.tsx",
   "components/auth/EmailAuthForm.tsx",
+  "components/auth/AuthSplitShell.tsx",
+  "components/auth/AuthInput.tsx",
+  "components/auth/PasswordStrengthChecklist.tsx",
   "components/auth/StaffResetPasswordForm.tsx",
   "components/portal/OwnerPortal.tsx",
   "components/portal/PortalHeader.tsx",
@@ -449,10 +452,28 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/portal/PortalAccountTab.tsx",
   "components/portal/portalConfig.ts",
   "components/dashboard/DashboardShell.tsx",
+  "components/dashboard/DashboardSidebar.tsx",
   "components/dashboard/OverviewTab.tsx",
+  "components/dashboard/overview/overviewTypes.ts",
+  "components/dashboard/overview/OverviewKpiGrid.tsx",
+  "components/dashboard/overview/OverviewAnalyticsRow.tsx",
+  "components/dashboard/overview/OverviewOperationsRow.tsx",
+  "components/dashboard/overview/OverviewTodayAppointments.tsx",
   "components/dashboard/PortalLoginAccessCard.tsx",
+  "components/dashboard/calendar/views/AppointmentsSummaryStrip.tsx",
   "components/dashboard/StaffTab.tsx",
+  "components/dashboard/StaffDirectory.tsx",
+  "components/dashboard/StaffSummarySection.tsx",
+  "components/dashboard/StaffDirectoryViews.tsx",
+  "components/dashboard/StaffDirectoryPrimitives.tsx",
+  "components/dashboard/StaffCalendarPopover.tsx",
+  "components/dashboard/StaffMemberForm.tsx",
+  "components/dashboard/EditStaffModal.tsx",
+  "components/dashboard/StaffProfileContactCard.tsx",
   "components/dashboard/StaffResetCodeCard.tsx",
+  "components/dashboard/settings/ClinicViewCard.tsx",
+  "components/dashboard/settings/ClinicEditForm.tsx",
+  "components/dashboard/settings/WorkingHoursSection.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
   "components/dashboard/inventory/inventoryConstants.ts",
   "components/dashboard/inventory/inventoryDispatchUtils.ts",
@@ -476,7 +497,21 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/inventory/StockAdjustmentModal.tsx",
   "components/dashboard/inventory/InventoryTab.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
+  "components/landing/landingConfig.ts",
+  "components/landing/Navbar.tsx",
+  "components/landing/Hero.tsx",
+  "components/landing/Features.tsx",
+  "components/landing/HowItWorks.tsx",
+  "components/landing/Testimonials.tsx",
+  "components/landing/FAQ.tsx",
   "components/landing/Footer.tsx",
+  "components/ui/DatePickerPopover.tsx",
+  "components/ui/MobileCarousel.tsx",
+  "components/ui/MobileTopBar.tsx",
+  "components/ui/PageHeader.tsx",
+  "components/ui/MobileSearchFilterBar.tsx",
+  "components/ui/MobileSummaryCard.tsx",
+  "components/ui/FloatingActionButton.tsx",
   "app/privacy/page.tsx",
   "app/terms/page.tsx",
   "components/legal/LegalDocumentLayout.tsx",
@@ -503,13 +538,34 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/auth/SubdomainLoginForm.tsx",
   "components/auth/HandoffRedeemView.tsx",
   "components/auth/SuspendedDashboardView.tsx",
+  "components/auth/AuthSplitShell.tsx",
+  "components/auth/AuthInput.tsx",
+  "components/auth/PasswordStrengthChecklist.tsx",
   "components/portal/OwnerPortal.tsx",
   "components/portal/PortalHeader.tsx",
   "components/portal/PortalSetupTab.tsx",
   "components/portal/PortalOverviewTab.tsx",
   "components/portal/PortalAccountTab.tsx",
   "components/portal/portalConfig.ts",
+  "components/dashboard/settings/ClinicViewCard.tsx",
+  "components/dashboard/settings/ClinicEditForm.tsx",
+  "components/dashboard/settings/WorkingHoursSection.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/overview/overviewTypes.ts",
+  "components/dashboard/overview/OverviewKpiGrid.tsx",
+  "components/dashboard/overview/OverviewAnalyticsRow.tsx",
+  "components/dashboard/overview/OverviewOperationsRow.tsx",
+  "components/dashboard/overview/OverviewTodayAppointments.tsx",
+  "components/dashboard/calendar/views/AppointmentsSummaryStrip.tsx",
+  "components/dashboard/StaffDirectory.tsx",
+  "components/dashboard/StaffSummarySection.tsx",
+  "components/dashboard/StaffDirectoryViews.tsx",
+  "components/dashboard/StaffDirectoryPrimitives.tsx",
+  "components/dashboard/StaffCalendarPopover.tsx",
+  "components/dashboard/StaffMemberForm.tsx",
+  "components/dashboard/EditStaffModal.tsx",
+  "components/dashboard/StaffProfileContactCard.tsx",
+  "components/dashboard/PortalLoginAccessCard.tsx",
   "components/dashboard/inventory/inventoryConstants.ts",
   "components/dashboard/inventory/inventoryDispatchUtils.ts",
   "components/dashboard/inventory/DispatchItemsTable.tsx",
@@ -532,7 +588,21 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/dashboard/inventory/StockAdjustmentModal.tsx",
   "components/dashboard/inventory/InventoryTab.tsx",
   "components/landing/ApexOwnerAutoRedirect.tsx",
+  "components/landing/landingConfig.ts",
+  "components/landing/Navbar.tsx",
+  "components/landing/Hero.tsx",
+  "components/landing/Features.tsx",
+  "components/landing/HowItWorks.tsx",
+  "components/landing/Testimonials.tsx",
+  "components/landing/FAQ.tsx",
   "components/landing/Footer.tsx",
+  "components/ui/DatePickerPopover.tsx",
+  "components/ui/MobileCarousel.tsx",
+  "components/ui/MobileTopBar.tsx",
+  "components/ui/PageHeader.tsx",
+  "components/ui/MobileSearchFilterBar.tsx",
+  "components/ui/MobileSummaryCard.tsx",
+  "components/ui/FloatingActionButton.tsx",
   "app/privacy/page.tsx",
   "app/terms/page.tsx",
   "components/legal/LegalDocumentLayout.tsx",
@@ -545,11 +615,12 @@ const HARDCODED_HEX_RE = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a
 const HARDCODED_BRAND_RE = /(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i;
 
 function extractBlock(src, startMarker, endMarker, label) {
-  const start = src.indexOf(startMarker);
+  const normalized = src.replace(/\r\n/g, "\n");
+  const start = normalized.indexOf(startMarker);
   assert.notEqual(start, -1, `Missing start marker for ${label}: ${startMarker}`);
-  const end = src.indexOf(endMarker, start);
+  const end = normalized.indexOf(endMarker, start);
   assert.notEqual(end, -1, `Missing end marker for ${label}: ${endMarker}`);
-  return src.slice(start, end + endMarker.length);
+  return normalized.slice(start, end + endMarker.length);
 }
 
 await testCase("test_zero_hardcoded_brand_literals_across_subdomain_files", () => {
@@ -575,7 +646,12 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
   const shellBlocks = [
     extractBlock(shellSrc, "{!isStaff && onOpenPortal && (", "      )}", "DashboardShell dropdown Owner Portal"),
     extractBlock(shellSrc, "{!isStaff && (", "                </button>\n              )}", "DashboardShell mobile drawer Owner Portal"),
-    extractBlock(shellSrc, "{!isStaff && (\n              <button", "              </button>\n            )}", "DashboardShell desktop sidebar Owner Portal"),
+    extractBlock(
+      fs.readFileSync(path.join(root, "components/dashboard/DashboardSidebar.tsx"), "utf8"),
+      "{showOwnerPortal && (",
+      "          </button>\n        )}",
+      "DashboardSidebar desktop sidebar Owner Portal"
+    ),
   ];
   for (const block of shellBlocks) {
     assert.ok(!HARDCODED_PALETTE_RE.test(block), `DashboardShell Portal block has hardcoded palette class:\n${block}`);
@@ -584,12 +660,15 @@ await testCase("test_dashboard_subdomain_components_use_brand_tokens", () => {
     assert.ok(block.includes("focus-visible:ring-brand-500"), "DashboardShell Portal block must use focus-visible:ring-brand-500");
   }
 
-  // 3. Targeted booking URL block in OverviewTab.tsx
+  // 3. OverviewTab.tsx (welcome/booking banner removed in desktop redesign) stays on-palette
   const overviewSrc = fs.readFileSync(path.join(root, "components/dashboard/OverviewTab.tsx"), "utf8");
-  const bookingUrlBlock = extractBlock(overviewSrc, "{bookingUrl && (", "          )}", "OverviewTab booking URL banner");
-  assert.ok(!HARDCODED_PALETTE_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has hardcoded palette class");
-  assert.ok(!HARDCODED_HEX_RE.test(bookingUrlBlock), "OverviewTab booking URL banner has raw hex color");
-  assert.ok(bookingUrlBlock.includes("text-brand-600"), "OverviewTab booking URL copy checkmark must use text-brand-600");
+  assert.ok(!HARDCODED_PALETTE_RE.test(overviewSrc), "OverviewTab has hardcoded palette class");
+  assert.ok(!HARDCODED_HEX_RE.test(overviewSrc), "OverviewTab has raw hex color");
+  const sidebarSrc = fs.readFileSync(path.join(root, "components/dashboard/DashboardShell.tsx"), "utf8");
+  assert.ok(
+    sidebarSrc.includes("buildClinicSubdomainUrl(clinicSlug"),
+    "DashboardShell must derive the sidebar clinic host via buildClinicSubdomainUrl"
+  );
 
   // 4. StaffResetPasswordForm.tsx subdomain additions
   const staffResetSrc = fs.readFileSync(path.join(root, "components/auth/StaffResetPasswordForm.tsx"), "utf8");
@@ -836,10 +915,14 @@ function createLegalPageHarness(brandConfig) {
     __esModule: true,
     default: () => React.createElement("header", { "data-testid": "legal-navbar" }),
   };
+  const landingConfigMod = loadComponent("components/landing/landingConfig.ts", {
+    "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+  });
   const footerMod = loadComponent("components/landing/Footer.tsx", {
     "next/link": nextLinkMock,
     "@/components/brand/BrandLogo": brandLogoMock,
     "@/config/brand.config": { BRAND_CONFIG: brandConfig },
+    "@/components/landing/landingConfig": landingConfigMod,
   });
   const layoutMod = loadComponent("components/legal/LegalDocumentLayout.tsx", {
     "next/link": nextLinkMock,

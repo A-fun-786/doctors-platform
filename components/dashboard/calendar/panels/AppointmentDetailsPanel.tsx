@@ -68,20 +68,42 @@ export default function AppointmentDetailsPanel({
   const [cancelReason, setCancelReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    setCurrentEvent(initialEvent);
+    setCurrentDate(initialDate);
+    setIsEditing(false);
+    setShowCancelModal(false);
+    setCancelReason("");
+  }, [initialEvent, initialDate]);
+
   useBackOverlay(isEditing, () => setIsEditing(false));
   useBackOverlay(showCancelModal, () => setShowCancelModal(false));
 
   const getStatusBadgeStyle = (status?: string) => {
     switch (status?.toUpperCase()) {
       case "COMPLETED":
-        return "bg-emerald-100 text-emerald-800 border-emerald-200";
+        return "bg-brand-100 text-brand-800 border-brand-200";
       case "CANCELLED":
         return "bg-rose-100 text-rose-800 border-rose-200";
       case "NO_SHOW":
-        return "bg-slate-100 text-slate-700 border-slate-200";
+        return "bg-hospital-surface text-hospital-textMuted border-hospital-border";
       case "BOOKED":
       default:
-        return "bg-brand-50 text-brand-800 border-brand-200";
+        return "bg-brand-50 text-brand-700 border-brand-200";
+    }
+  };
+
+  const getStatusLabel = (status?: string) => {
+    switch (status?.toUpperCase()) {
+      case "COMPLETED":
+        return "Completed";
+      case "CANCELLED":
+        return "Cancelled";
+      case "NO_SHOW":
+        return "No Show";
+      case "BOOKED":
+      default:
+        return "Confirmed";
     }
   };
 
@@ -232,10 +254,10 @@ export default function AppointmentDetailsPanel({
   return (
     <div className="space-y-6">
       {/* 1. Patient Profile Header Card */}
-      <div className="p-4 bg-gradient-to-br from-brand-50 via-brand-50/40 to-slate-50 rounded-2xl border border-brand-200 shadow-2xs">
+      <div className="p-4 bg-brand-50/50 rounded-2xl border border-brand-200 shadow-2xs">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-brand-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">
+            <div className="w-12 h-12 rounded-2xl bg-brand-600 text-white flex items-center justify-center font-display font-bold text-lg shadow-sm">
               {currentEvent.patient_name
                 ? currentEvent.patient_name
                   .split(" ")
@@ -246,23 +268,23 @@ export default function AppointmentDetailsPanel({
                 : "PT"}
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900 leading-tight">
+              <h3 className="font-display text-base font-bold text-hospital-textMain leading-tight">
                 {currentEvent.patient_name || "Patient Record"}
               </h3>
               {effectivePatientId && (
                 <div className="flex items-center gap-1.5 mt-1">
-                  <span className="text-[11px] font-mono text-slate-500 bg-white/80 border border-slate-200 px-2 py-0.5 rounded-md">
+                  <span className="text-[11px] font-mono text-hospital-textMuted bg-hospital-card border border-hospital-border px-2 py-0.5 rounded-md">
                     Patient ID: {effectivePatientId}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopy(effectivePatientId, "patient_id")}
-                    className="p-1 text-slate-400 hover:text-slate-700 transition-colors"
+                    className="p-1 text-hospital-textSubtle hover:text-hospital-textMain transition-colors"
                     title="Copy Patient ID"
                     aria-label="Copy Patient ID"
                   >
                     {copiedKey === "patient_id" ? (
-                      <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                      <Check className="w-3 h-3 text-brand-600" aria-hidden="true" />
                     ) : (
                       <Copy className="w-3 h-3" aria-hidden="true" />
                     )}
@@ -276,29 +298,29 @@ export default function AppointmentDetailsPanel({
             variant="default"
             className={`${getStatusBadgeStyle(currentEvent.status)} text-[10px] uppercase font-bold`}
           >
-            {currentEvent.status || "BOOKED"}
+            {getStatusLabel(currentEvent.status)}
           </Badge>
         </div>
 
         {/* Contact Links */}
-        <div className="mt-4 pt-3 border-t border-slate-200/60 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <div className="mt-4 pt-3 border-t border-brand-200/60 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           {patientPhone && (
-            <div className="flex items-center gap-2 text-slate-700">
+            <div className="flex items-center gap-2 text-hospital-textMain">
               <Phone className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
               <a
                 href={`tel:${patientPhone}`}
-                className="hover:underline font-medium truncate"
+                className="hover:underline font-medium font-mono tabular-nums truncate"
               >
                 {patientPhone}
               </a>
               <button
                 type="button"
                 onClick={() => handleCopy(patientPhone, "phone")}
-                className="p-0.5 text-slate-400 hover:text-slate-700"
+                className="p-0.5 text-hospital-textSubtle hover:text-hospital-textMain"
                 aria-label="Copy Phone Number"
               >
                 {copiedKey === "phone" ? (
-                  <Check className="w-2.5 h-2.5 text-emerald-600" aria-hidden="true" />
+                  <Check className="w-2.5 h-2.5 text-brand-600" aria-hidden="true" />
                 ) : (
                   <Copy className="w-2.5 h-2.5" aria-hidden="true" />
                 )}
@@ -307,7 +329,7 @@ export default function AppointmentDetailsPanel({
           )}
 
           {patientEmail && (
-            <div className="flex items-center gap-2 text-slate-700">
+            <div className="flex items-center gap-2 text-hospital-textMain">
               <Mail className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
               <a
                 href={`mailto:${patientEmail}`}
@@ -318,11 +340,11 @@ export default function AppointmentDetailsPanel({
               <button
                 type="button"
                 onClick={() => handleCopy(patientEmail, "email")}
-                className="p-0.5 text-slate-400 hover:text-slate-700"
+                className="p-0.5 text-hospital-textSubtle hover:text-hospital-textMain"
                 aria-label="Copy Email Address"
               >
                 {copiedKey === "email" ? (
-                  <Check className="w-2.5 h-2.5 text-emerald-600" aria-hidden="true" />
+                  <Check className="w-2.5 h-2.5 text-brand-600" aria-hidden="true" />
                 ) : (
                   <Copy className="w-2.5 h-2.5" aria-hidden="true" />
                 )}
@@ -332,8 +354,8 @@ export default function AppointmentDetailsPanel({
         </div>
 
         {currentEvent.patient_address && (
-          <div className="mt-2 text-xs text-slate-600 flex items-start gap-2">
-            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="mt-2 text-xs text-hospital-textMuted flex items-start gap-2">
+            <MapPin className="w-3.5 h-3.5 text-hospital-textSubtle shrink-0 mt-0.5" aria-hidden="true" />
             <span>{currentEvent.patient_address}</span>
           </div>
         )}
@@ -346,35 +368,35 @@ export default function AppointmentDetailsPanel({
         currentEvent.patient_height ||
         currentEvent.patient_weight) && (
           <div className="space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Patient Demographics & Vitals
+            <div className="text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+              Demographics &amp; Vitals
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {currentEvent.patient_age !== undefined && (
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                <div className="p-2.5 bg-hospital-card rounded-xl border border-hospital-border text-center">
+                  <span className="text-[10px] text-hospital-textSubtle uppercase font-semibold block">
                     Age
                   </span>
-                  <span className="text-xs font-bold text-slate-800">
+                  <span className="text-xs font-bold text-hospital-textMain tabular-nums">
                     {currentEvent.patient_age} yrs
                   </span>
                 </div>
               )}
 
               {currentEvent.patient_gender && (
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                <div className="p-2.5 bg-hospital-card rounded-xl border border-hospital-border text-center">
+                  <span className="text-[10px] text-hospital-textSubtle uppercase font-semibold block">
                     Gender
                   </span>
-                  <span className="text-xs font-bold text-slate-800">
+                  <span className="text-xs font-bold text-hospital-textMain">
                     {currentEvent.patient_gender}
                   </span>
                 </div>
               )}
 
               {currentEvent.patient_blood_group && (
-                <div className="p-2.5 bg-rose-50/60 rounded-xl border border-rose-100 text-center">
-                  <span className="text-[10px] text-rose-500 uppercase font-semibold block">
+                <div className="p-2.5 bg-rose-50/60 rounded-xl border border-rose-200 text-center">
+                  <span className="text-[10px] text-rose-600 uppercase font-semibold block">
                     Blood Group
                   </span>
                   <span className="text-xs font-bold text-rose-700">
@@ -384,22 +406,22 @@ export default function AppointmentDetailsPanel({
               )}
 
               {currentEvent.patient_height && (
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                <div className="p-2.5 bg-hospital-card rounded-xl border border-hospital-border text-center">
+                  <span className="text-[10px] text-hospital-textSubtle uppercase font-semibold block">
                     Height
                   </span>
-                  <span className="text-xs font-bold text-slate-800">
+                  <span className="text-xs font-bold text-hospital-textMain tabular-nums">
                     {currentEvent.patient_height}
                   </span>
                 </div>
               )}
 
               {currentEvent.patient_weight && (
-                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-center">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                <div className="p-2.5 bg-hospital-card rounded-xl border border-hospital-border text-center">
+                  <span className="text-[10px] text-hospital-textSubtle uppercase font-semibold block">
                     Weight
                   </span>
-                  <span className="text-xs font-bold text-slate-800">
+                  <span className="text-xs font-bold text-hospital-textMain tabular-nums">
                     {currentEvent.patient_weight}
                   </span>
                 </div>
@@ -410,54 +432,54 @@ export default function AppointmentDetailsPanel({
 
       {/* 3. Appointment Details Card */}
       <div className="space-y-2.5">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-          Appointment Schedule & Specifications
+        <div className="text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+          Schedule &amp; Visit Details
         </div>
 
-        <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-            <span className="text-slate-500 font-medium flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-brand-600" />
+        <div className="p-4 bg-hospital-card rounded-2xl border border-hospital-border shadow-2xs space-y-3">
+          <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+            <span className="text-hospital-textMuted font-medium flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-brand-600" aria-hidden="true" />
               <span>Date</span>
             </span>
-            <span className="font-bold text-slate-900">{currentDate}</span>
+            <span className="font-bold text-hospital-textMain tabular-nums">{currentDate}</span>
           </div>
 
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-            <span className="text-slate-500 font-medium flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-brand-600" />
+          <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+            <span className="text-hospital-textMuted font-medium flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-brand-600" aria-hidden="true" />
               <span>Time Slot (30 mins)</span>
             </span>
-            <span className="font-mono font-bold text-brand-700">
+            <span className="font-mono font-bold text-brand-700 tabular-nums">
               {format12Hour(currentEvent.start)} – {format12Hour(currentEvent.end)}
             </span>
           </div>
 
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-            <span className="text-slate-500 font-medium flex items-center gap-1.5">
-              <Stethoscope className="w-4 h-4 text-blue-600" />
+          <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+            <span className="text-hospital-textMuted font-medium flex items-center gap-1.5">
+              <Stethoscope className="w-4 h-4 text-brand-600" />
               <span>Attending Doctor</span>
             </span>
-            <span className="font-semibold text-slate-800 bg-slate-50 px-2.5 py-0.5 rounded-lg border border-slate-200">
+            <span className="font-semibold text-hospital-textMain bg-hospital-surface px-2.5 py-0.5 rounded-lg border border-hospital-border">
               {currentEvent.doctor_name || currentEvent.staff_name || "Assigned Doctor"}
             </span>
           </div>
 
           {effectivePatientId && (
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-              <span className="text-slate-500 font-medium">Patient ID</span>
+            <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+              <span className="text-hospital-textMuted font-medium">Patient ID</span>
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-slate-700 text-[11px] truncate max-w-[200px]">
+                <span className="font-mono text-hospital-textMain text-[11px] truncate max-w-[200px]">
                   {effectivePatientId}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleCopy(effectivePatientId, "patient_id_spec")}
-                  className="p-1 text-slate-400 hover:text-slate-700"
+                  className="p-1 text-hospital-textSubtle hover:text-hospital-textMain"
                   title="Copy Patient ID"
                 >
                   {copiedKey === "patient_id_spec" ? (
-                    <Check className="w-3 h-3 text-emerald-600" />
+                    <Check className="w-3 h-3 text-brand-600" />
                   ) : (
                     <Copy className="w-3 h-3" />
                   )}
@@ -467,20 +489,20 @@ export default function AppointmentDetailsPanel({
           )}
 
           {currentEvent.appointment_id && (
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-              <span className="text-slate-500 font-medium">Appointment ID</span>
+            <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+              <span className="text-hospital-textMuted font-medium">Appointment ID</span>
               <div className="flex items-center gap-1.5">
-                <span className="font-mono text-slate-700 text-[11px]">
+                <span className="font-mono text-hospital-textMain text-[11px]">
                   {currentEvent.appointment_id}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleCopy(currentEvent.appointment_id!, "appt_id")}
-                  className="p-1 text-slate-400 hover:text-slate-700"
+                  className="p-1 text-hospital-textSubtle hover:text-hospital-textMain"
                   title="Copy Appointment ID"
                 >
                   {copiedKey === "appt_id" ? (
-                    <Check className="w-3 h-3 text-emerald-600" />
+                    <Check className="w-3 h-3 text-brand-600" />
                   ) : (
                     <Copy className="w-3 h-3" />
                   )}
@@ -489,20 +511,20 @@ export default function AppointmentDetailsPanel({
             </div>
           )}
 
-          <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 text-xs">
-            <span className="text-slate-500 font-medium">Doctor ID</span>
+          <div className="flex items-center justify-between pb-2.5 border-b border-hospital-border text-xs">
+            <span className="text-hospital-textMuted font-medium">Doctor ID</span>
             <div className="flex items-center gap-1.5">
-              <span className="font-mono text-slate-700 text-[11px] truncate max-w-[200px]">
+              <span className="font-mono text-hospital-textMain text-[11px] truncate max-w-[200px]">
                 {effectiveDoctorId}
               </span>
               <button
                 type="button"
                 onClick={() => handleCopy(effectiveDoctorId, "doc_id")}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-1 text-hospital-textSubtle hover:text-hospital-textMain"
                 title="Copy Doctor ID"
               >
                 {copiedKey === "doc_id" ? (
-                  <Check className="w-3 h-3 text-emerald-600" />
+                  <Check className="w-3 h-3 text-brand-600" />
                 ) : (
                   <Copy className="w-3 h-3" />
                 )}
@@ -512,8 +534,8 @@ export default function AppointmentDetailsPanel({
 
           {formattedCreatedDate && (
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-500 font-medium">Booking Created Date</span>
-              <span className="text-slate-700 font-medium">{formattedCreatedDate}</span>
+              <span className="text-hospital-textMuted font-medium">Booked On</span>
+              <span className="text-hospital-textMain font-medium tabular-nums">{formattedCreatedDate}</span>
             </div>
           )}
         </div>
@@ -522,82 +544,91 @@ export default function AppointmentDetailsPanel({
       {/* 4. Clinical Visit Reason & Additional Notes */}
       {(currentEvent.reason || currentEvent.notes) && (
         <div className="space-y-2.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
             Consultation Details
           </div>
 
           {currentEvent.reason && (
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-              <span className="font-bold text-slate-700 block mb-0.5">Visit Reason</span>
-              <span className="text-slate-800">{currentEvent.reason}</span>
+            <div className="p-3 bg-hospital-surface rounded-xl border border-hospital-border text-xs">
+              <span className="font-bold text-hospital-textMain block mb-0.5">Visit Reason</span>
+              <span className="text-hospital-textMuted">{currentEvent.reason}</span>
             </div>
           )}
 
           {currentEvent.notes && (
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-              <span className="font-bold text-slate-700 block mb-0.5">Additional Notes</span>
-              <p className="text-slate-800 whitespace-pre-wrap">{currentEvent.notes}</p>
+            <div className="p-3 bg-hospital-surface rounded-xl border border-hospital-border text-xs">
+              <span className="font-bold text-hospital-textMain block mb-0.5">Additional Notes</span>
+              <p className="text-hospital-textMuted whitespace-pre-wrap">{currentEvent.notes}</p>
             </div>
           )}
         </div>
       )}
 
       {/* 5. Sticky Action Footer */}
-      <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer text-center"
-        >
-          Close
-        </button>
+      <div className="pt-4 border-t border-hospital-border flex flex-col gap-2.5">
+        {currentEvent.status !== "CANCELLED" &&
+          currentEvent.status !== "COMPLETED" &&
+          currentEvent.appointment_id &&
+          canComplete && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleComplete}
+              className="w-full min-h-[44px] px-4 py-2.5 text-xs font-semibold text-brand-800 bg-brand-50 hover:bg-brand-100 border border-brand-300 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs cursor-pointer"
+            >
+              {isSubmitting ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle className="w-4 h-4 text-brand-600 shrink-0" aria-hidden="true" />
+              )}
+              <span>Mark Complete</span>
+            </button>
+          )}
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-          {currentEvent.status !== "CANCELLED" &&
+        {!isStaffDoctor &&
+          currentEvent.status !== "CANCELLED" &&
+          currentEvent.status !== "COMPLETED" && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => setIsEditing(true)}
+              className="w-full min-h-[44px] px-4 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              <Edit3 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Edit / Reschedule</span>
+            </button>
+          )}
+
+        <div
+          className={`grid gap-2.5 ${
+            !isStaffDoctor &&
+            currentEvent.status !== "CANCELLED" &&
             currentEvent.status !== "COMPLETED" &&
-            currentEvent.appointment_id && (
-              <>
-                {!isStaffDoctor && (
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setShowCancelModal(true)}
-                    className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  >
-                    <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    <span>Cancel Appointment</span>
-                  </button>
-                )}
-
-                {canComplete && (
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={handleComplete}
-                    className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs cursor-pointer"
-                  >
-                    {isSubmitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                    ) : (
-                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>Mark Completed</span>
-                  </button>
-                )}
-              </>
-            )}
+            currentEvent.appointment_id
+              ? "grid-cols-2"
+              : "grid-cols-1"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full min-h-[44px] px-4 py-2.5 text-xs font-semibold text-hospital-textMain bg-hospital-card hover:bg-hospital-surface border border-hospital-border rounded-xl transition-colors cursor-pointer text-center"
+          >
+            Close
+          </button>
 
           {!isStaffDoctor &&
             currentEvent.status !== "CANCELLED" &&
-            currentEvent.status !== "COMPLETED" && (
+            currentEvent.status !== "COMPLETED" &&
+            currentEvent.appointment_id && (
               <button
                 type="button"
                 disabled={isSubmitting}
-                onClick={() => setIsEditing(true)}
-                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                onClick={() => setShowCancelModal(true)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
-                <Edit3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Edit / Reschedule</span>
+                <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Cancel Visit</span>
               </button>
             )}
         </div>
@@ -606,21 +637,21 @@ export default function AppointmentDetailsPanel({
       {/* 6. Cancel Confirmation Modal */}
       {showCancelModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-hospital-textMain/40 backdrop-blur-xs animate-in fade-in duration-150"
           role="dialog"
           aria-modal="true"
           aria-labelledby="cancel-dialog-title"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4 animate-in zoom-in-95 duration-150">
+          <div className="bg-hospital-card rounded-2xl border border-hospital-border shadow-2xl max-w-sm w-full p-5 space-y-4 animate-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3">
-              <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl border border-rose-100 shrink-0">
+              <div className="p-2.5 bg-rose-50 text-rose-600 rounded-xl border border-rose-200 shrink-0">
                 <AlertTriangle className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <h4 id="cancel-dialog-title" className="text-sm font-bold text-slate-900">
+                <h4 id="cancel-dialog-title" className="text-sm font-bold text-hospital-textMain">
                   Cancel Appointment?
                 </h4>
-                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                <p className="text-xs text-hospital-textMuted mt-1 leading-relaxed">
                   Cancelling this appointment will release this 30-minute slot for other patients.
                 </p>
               </div>
@@ -629,7 +660,7 @@ export default function AppointmentDetailsPanel({
             <div>
               <label
                 htmlFor="cancel-reason"
-                className="block text-[11px] font-semibold text-slate-600 mb-1"
+                className="block text-[11px] font-semibold text-hospital-textMuted mb-1"
               >
                 Reason for Cancellation (optional)
               </label>
@@ -639,11 +670,11 @@ export default function AppointmentDetailsPanel({
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
                 placeholder="e.g., Patient requested cancellation"
-                className="w-full text-xs px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                className="w-full text-xs px-3 py-2 border border-hospital-border bg-hospital-card rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
               />
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2 border-t border-hospital-border">
               <button
                 type="button"
                 disabled={isSubmitting}
@@ -651,22 +682,22 @@ export default function AppointmentDetailsPanel({
                   setShowCancelModal(false);
                   setCancelReason("");
                 }}
-                className="w-full sm:w-auto px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors disabled:opacity-50 text-center cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 text-xs font-semibold text-hospital-textMuted hover:text-hospital-textMain hover:bg-hospital-surface rounded-xl transition-colors disabled:opacity-50 text-center cursor-pointer"
               >
-                Keep Appointment
+                Keep Visit
               </button>
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleConfirmCancel}
-                className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50 text-center cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50 text-center cursor-pointer"
               >
                 {isSubmitting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 ) : (
                   <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>Confirm Cancellation</span>
+                <span>Confirm Cancel</span>
               </button>
             </div>
           </div>
