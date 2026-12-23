@@ -181,21 +181,16 @@ def _validate_slot_against_schedule(
                 )
 
 
-def _stage_appointment(
-    doctor_id: uuid.UUID,
-    payload: AppointmentCreateRequest,
+def _require_active_practitioner(
     db: Session,
-    now: Optional[datetime] = None,
-) -> Appointment:
-    """
-    Validate appointment constraints and stage a new Appointment on the session
-    without committing.
-    """
-    lock_doctor_for_scheduling(db, doctor_id)
+    doctor_id: uuid.UUID,
+    staff_id: uuid.UUID,
+) -> StaffMember:
+    """Verify staff_id belongs to doctor_id, is active, and holds a clinical doctor role."""
     staff = (
         db.query(StaffMember)
         .filter(
-            StaffMember.id == payload.staff_id,
+            StaffMember.id == staff_id,
             StaffMember.doctor_id == doctor_id,
         )
         .first()
@@ -220,6 +215,21 @@ def _stage_appointment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Staff member {staff.full_name} is not a clinical practitioner",
         )
+    return staff
+
+
+def _stage_appointment(
+    doctor_id: uuid.UUID,
+    payload: AppointmentCreateRequest,
+    db: Session,
+    now: Optional[datetime] = None,
+) -> Appointment:
+    """
+    Validate appointment constraints and stage a new Appointment on the session
+    without committing.
+    """
+    lock_doctor_for_scheduling(db, doctor_id)
+    staff = _require_active_practitioner(db, doctor_id, payload.staff_id)
 
     _validate_slot_against_schedule(
         doctor_id=doctor_id,
@@ -437,9 +447,12 @@ def cancel_appointment(
     - Verify doctor ownership and status == BOOKED
     - Transition to CANCELLED
     """
+    lock_doctor_for_scheduling(db, doctor_id)
+
     appointment = (
         db.query(Appointment)
         .filter(Appointment.id == appointment_id)
+        .populate_existing()
         .first()
     )
     if not appointment or appointment.doctor_id != doctor_id:
@@ -482,9 +495,12 @@ def complete_appointment(
     - Verify doctor ownership and status == BOOKED
     - Transition to COMPLETED
     """
+    lock_doctor_for_scheduling(db, doctor_id)
+
     appointment = (
         db.query(Appointment)
         .filter(Appointment.id == appointment_id)
+        .populate_existing()
         .first()
     )
     if not appointment or appointment.doctor_id != doctor_id:
@@ -531,9 +547,12 @@ def reschedule_appointment(
     - Verify new slot is not occupied by another BOOKED appointment for target doctor
     - Update date, start_time, end_time while status remains BOOKED
     """
+    lock_doctor_for_scheduling(db, doctor_id)
+
     appointment = (
         db.query(Appointment)
         .filter(Appointment.id == appointment_id)
+        .populate_existing()
         .first()
     )
     if not appointment or appointment.doctor_id != doctor_id:
@@ -549,27 +568,7 @@ def reschedule_appointment(
         )
 
     target_staff_id = payload.staff_id if payload.staff_id is not None else appointment.staff_id
-    if payload.staff_id is not None and payload.staff_id != appointment.staff_id:
-        staff = (
-            db.query(StaffMember)
-            .filter(
-                StaffMember.id == payload.staff_id,
-                StaffMember.doctor_id == doctor_id,
-            )
-            .first()
-        )
-        if not staff or staff.status != "active":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Selected staff doctor is not available",
-            )
-        if not is_doctor_role(staff.role):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Selected staff member is not a clinical practitioner",
-            )
-
-    lock_doctor_for_scheduling(db, doctor_id)
+    _require_active_practitioner(db, doctor_id, target_staff_id)
 
     _validate_slot_against_schedule(
         doctor_id=doctor_id,

@@ -11,6 +11,7 @@ import {
   findConflictingEvents,
   formatDateToYYYYMMDD,
   isSlotInPast,
+  isValidYYYYMMDD,
 } from "../calendarUtils";
 
 interface AddAppointmentModalProps {
@@ -96,16 +97,20 @@ export default function AddAppointmentModal({
     setEndTime(addMinutesToTime(newStart, 30));
   };
 
+  const isDateValid = useMemo(() => isValidYYYYMMDD(date), [date]);
+
   // Find any conflicting booked appointments or doctor leaves for the selected practitioner
   const conflicts = useMemo(() => {
-    if (!startTime || !endTime) return [];
+    if (!isDateValid || !startTime || !endTime) return [];
     return findConflictingEvents(startTime, endTime, existingEvents, staffId);
-  }, [startTime, endTime, existingEvents, staffId]);
+  }, [isDateValid, startTime, endTime, existingEvents, staffId]);
 
   const hasConflict = conflicts.length > 0;
   const now = new Date();
   const todayStr = formatDateToYYYYMMDD(now);
-  const { isPastDate, isElapsedSlot, isPast } = isSlotInPast(date, endTime, now);
+  const { isPastDate, isElapsedSlot, isPast } = isDateValid
+    ? isSlotInPast(date, endTime, now)
+    : { isPastDate: false, isElapsedSlot: false, isPast: false };
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Book Patient Appointment">
@@ -114,19 +119,20 @@ export default function AddAppointmentModal({
         {practitioners.length > 0 ? (
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Stethoscope className="w-3.5 h-3.5 text-blue-600" />
+              <label htmlFor="add-attending-doctor" className="text-xs font-semibold text-hospital-textMain flex items-center gap-1.5">
+                <Stethoscope className="w-3.5 h-3.5 text-brand-600" />
                 <span>Doctor / Practitioner *</span>
               </label>
-              <span className="text-[10px] text-slate-400 font-medium">
+              <span className="text-[10px] text-hospital-textSubtle font-medium">
                 Multiple doctors can book same slot
               </span>
             </div>
             <select
+              id="add-attending-doctor"
               value={staffId}
               onChange={(e) => setStaffId(e.target.value)}
               required
-              className="w-full px-3 py-2 text-xs border border-slate-200 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800"
+              className="w-full h-10 px-3 text-xs border border-hospital-border bg-hospital-card rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 font-semibold text-hospital-textMain"
             >
               {practitioners.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -238,12 +244,12 @@ export default function AddAppointmentModal({
 
         {/* Real-Time Conflict Warning Banner */}
         {hasConflict && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-1.5 animate-fadeIn">
-            <div className="flex items-start gap-2 text-red-800">
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1.5 animate-fadeIn">
+            <div className="flex items-start gap-2 text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <div className="text-xs font-bold">Booking Conflict Detected</div>
-                <div className="text-[11px] text-red-700 mt-0.5">
+                <div className="text-[11px] text-rose-700 mt-0.5">
                   {conflicts.map((c, i) => {
                     const isLeave = c.type === "LEAVE" || c.type === "HOLIDAY";
                     const isBlocked = c.type === "BLOCKED";
@@ -279,14 +285,14 @@ export default function AddAppointmentModal({
 
         {/* Past-Date / Elapsed-Slot Warning Banner */}
         {isPast && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-1 animate-fadeIn">
-            <div className="flex items-start gap-2 text-red-800">
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-1 animate-fadeIn">
+            <div className="flex items-start gap-2 text-rose-800">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <div className="text-xs font-bold">
                   {isPastDate ? "Past Date Selected" : "Elapsed Time Slot"}
                 </div>
-                <div className="text-[11px] text-red-700 mt-0.5">
+                <div className="text-[11px] text-rose-700 mt-0.5">
                   {isPastDate
                     ? "Cannot create an appointment on a past date. Please choose today or a future date."
                     : "Cannot create an appointment in an elapsed time slot. Please select a future time slot."}
@@ -297,9 +303,9 @@ export default function AddAppointmentModal({
         )}
 
         {/* Success Confirmation when no conflict */}
-        {!hasConflict && !isPast && startTime && (
-          <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50/60 border border-emerald-200/80 p-2 rounded-lg">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+        {isDateValid && !hasConflict && !isPast && startTime && (
+          <div className="flex items-center gap-1.5 text-[11px] text-brand-700 bg-brand-50/70 border border-brand-200/80 p-2 rounded-lg">
+            <CheckCircle2 className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
             <span>
               Slot available for booking: <strong>{format12Hour(startTime)} – {format12Hour(endTime)}</strong>
             </span>
@@ -332,7 +338,7 @@ export default function AddAppointmentModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || hasConflict || isPast || practitioners.length === 0 || !staffId}
+            disabled={submitting || !isDateValid || hasConflict || isPast || practitioners.length === 0 || !staffId}
             className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer text-center"
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}

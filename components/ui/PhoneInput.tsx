@@ -223,9 +223,9 @@ export function PhoneInput({
         ref={wrapperRef}
         className={[
           "flex rounded-xl border transition-all duration-150 shadow-2xs",
-          "bg-hospital-surface focus-within:bg-white",
+          "bg-hospital-surface focus-within:bg-hospital-card",
           error
-            ? "border-red-400 focus-within:ring-4 focus-within:ring-red-400/10"
+            ? "border-rose-400 focus-within:ring-4 focus-within:ring-rose-400/10"
             : "border-hospital-borderDark focus-within:border-brand-600 focus-within:ring-4 focus-within:ring-brand-500/10",
         ].join(" ")}
       >
@@ -245,7 +245,7 @@ export function PhoneInput({
               "min-w-[84px] sm:min-w-[150px] sm:max-w-[210px]",
               "border-r border-hospital-borderDark rounded-l-xl",
               "text-sm font-semibold text-hospital-textMain",
-              "hover:bg-slate-50 transition-colors",
+              "hover:bg-hospital-surface transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-inset",
               "disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer",
             ].join(" ")}
@@ -281,7 +281,7 @@ export function PhoneInput({
             <div
               className={[
                 "absolute left-0 top-full mt-1.5 z-50",
-                "w-[calc(100vw-3rem)] max-w-xs sm:w-72 bg-white border border-hospital-border rounded-xl",
+                "w-[calc(100vw-3rem)] max-w-xs sm:w-72 bg-hospital-card border border-hospital-border rounded-xl",
                 "shadow-xl shadow-slate-900/10 overflow-hidden",
               ].join(" ")}
             >
@@ -306,7 +306,7 @@ export function PhoneInput({
                   className={[
                     "w-full pl-3 pr-7 py-2 text-xs rounded-lg",
                     "border border-hospital-borderDark bg-hospital-surface",
-                    "focus:outline-none focus:border-brand-600 focus:bg-white",
+                    "focus:outline-none focus:border-brand-600 focus:bg-hospital-card",
                     "font-medium text-hospital-textMain",
                     "placeholder:text-hospital-textSubtle/60",
                   ].join(" ")}
@@ -332,7 +332,7 @@ export function PhoneInput({
                 ref={listRef}
                 role="listbox"
                 aria-label="Country dial codes"
-                className="max-h-52 overflow-y-auto overscroll-contain divide-y divide-slate-100"
+                className="max-h-52 overflow-y-auto overscroll-contain divide-y divide-hospital-border/60"
               >
                 {filtered.length === 0 ? (
                   <li
@@ -360,7 +360,7 @@ export function PhoneInput({
                             ? "bg-brand-100 text-brand-900"
                             : isSelected
                               ? "bg-brand-50/80 font-semibold text-hospital-textMain"
-                              : "hover:bg-slate-50 text-hospital-textMain",
+                              : "hover:bg-hospital-surface text-hospital-textMain",
                         ].join(" ")}
                       >
                         <CountryFlag country={c} width={22} height={16} />
@@ -425,7 +425,7 @@ export function PhoneInput({
 
       {/* ── Error message ───────────────────────────────────────────────── */}
       {error && (
-        <p id={errorId} role="alert" className="text-xs text-red-600 font-semibold pl-1">
+        <p id={errorId} role="alert" className="text-xs text-rose-600 font-semibold pl-1">
           {error}
         </p>
       )}

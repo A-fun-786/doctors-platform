@@ -183,12 +183,12 @@ export default function StaffResetPasswordForm({
   return (
     <div className="min-h-screen relative flex items-center justify-center bg-slate-50 px-4 py-8 overflow-hidden">
       <div className="absolute inset-0 bg-[radial-gradient(var(--hospital-border)_1px,transparent_1px)] [background-size:20px_20px] opacity-70 pointer-events-none" />
-      <div className="absolute -top-24 -left-24 w-80 h-80 bg-emerald-400/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-teal-400/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -top-24 -left-24 w-80 h-80 bg-brand-400/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-24 -right-24 w-80 h-80 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="max-w-[420px] w-full relative z-10">
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_15px_35px_-10px_rgba(15,23,42,0.07)] p-6 sm:p-7 space-y-4 relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-600" />
+        <div className="bg-hospital-card rounded-2xl border border-hospital-border/90 shadow-[0_15px_35px_-10px_rgba(15,23,42,0.07)] p-6 sm:p-7 space-y-4 relative overflow-hidden">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-brand-500 via-brand-600 to-brand-700" />
 
           <div className="text-center space-y-1.5 pt-1">
             <div className="flex justify-center pb-1">
@@ -236,7 +236,7 @@ export default function StaffResetPasswordForm({
                 <span className="text-[10px] text-slate-400">Assigned by clinic</span>
               </div>
               <div className="relative flex items-center group">
-                <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-emerald-600 transition-colors pointer-events-none shrink-0">
+                <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-hospital-textSubtle group-focus-within:text-brand-600 transition-colors pointer-events-none shrink-0">
                   <Users className="w-4 h-4" />
                 </div>
                 <input
@@ -255,7 +255,7 @@ export default function StaffResetPasswordForm({
                       ? `e.g. name@${clinicSlug}.${getClientTenantBaseDomain()}`
                       : `e.g. name@clinic.${getClientTenantBaseDomain()}`
                   }
-                  className="w-full h-11 pl-11 pr-3.5 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
+                  className="w-full h-11 pl-11 pr-3.5 bg-hospital-surface hover:bg-hospital-card focus:bg-hospital-card border border-hospital-border hover:border-hospital-borderDark rounded-xl text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs font-medium"
                 />
               </div>
             </div>
@@ -264,7 +264,7 @@ export default function StaffResetPasswordForm({
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
+                  <KeyRound className="w-3.5 h-3.5 text-brand-600" />
                   <span>2. 6-Digit Code</span>
                 </span>
                 <span className="text-[10px] text-slate-400">From clinic admin</span>
@@ -288,7 +288,7 @@ export default function StaffResetPasswordForm({
                     onKeyDown={(e) => handleDigitKeyDown(idx, e)}
                     onPaste={(e) => handleDigitPaste(idx, e)}
                     onFocus={(e) => e.currentTarget.select()}
-                    className="w-full h-11 text-center font-mono text-base font-bold text-slate-900 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs"
+                    className="w-full h-11 text-center font-mono text-base font-bold text-hospital-textMain bg-hospital-surface hover:bg-hospital-card focus:bg-hospital-card border border-hospital-border hover:border-hospital-borderDark rounded-xl focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs"
                   />
                 ))}
               </div>
@@ -305,7 +305,7 @@ export default function StaffResetPasswordForm({
                     <span
                       className={`text-[10px] font-bold uppercase tracking-wider ${
                         isStrong
-                          ? "text-emerald-700"
+                          ? "text-brand-700"
                           : passedCount >= 3
                           ? "text-amber-700"
                           : "text-rose-600"
@@ -316,7 +316,7 @@ export default function StaffResetPasswordForm({
                   )}
                 </div>
                 <div className="relative flex items-center group">
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-emerald-600 transition-colors pointer-events-none shrink-0">
+                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-hospital-textSubtle group-focus-within:text-brand-600 transition-colors pointer-events-none shrink-0">
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
@@ -331,7 +331,7 @@ export default function StaffResetPasswordForm({
                       if (error) setError(null);
                     }}
                     placeholder="At least 8 characters"
-                    className="w-full h-11 pl-11 pr-10 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
+                    className="w-full h-11 pl-11 pr-10 bg-hospital-surface hover:bg-hospital-card focus:bg-hospital-card border border-hospital-border hover:border-hospital-borderDark rounded-xl text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs font-medium"
                   />
                   <button
                     type="button"
@@ -350,7 +350,7 @@ export default function StaffResetPasswordForm({
                   Confirm Password
                 </label>
                 <div className="relative flex items-center group">
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-emerald-600 transition-colors pointer-events-none shrink-0">
+                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-hospital-textSubtle group-focus-within:text-brand-600 transition-colors pointer-events-none shrink-0">
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
@@ -365,7 +365,7 @@ export default function StaffResetPasswordForm({
                       if (error) setError(null);
                     }}
                     placeholder="Re-enter new password"
-                    className="w-full h-11 pl-11 pr-10 bg-slate-50 hover:bg-white focus:bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-600 transition-all shadow-2xs font-medium"
+                    className="w-full h-11 pl-11 pr-10 bg-hospital-surface hover:bg-hospital-card focus:bg-hospital-card border border-hospital-border hover:border-hospital-borderDark rounded-xl text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-all shadow-2xs font-medium"
                   />
                   <button
                     type="button"
@@ -389,15 +389,15 @@ export default function StaffResetPasswordForm({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full h-11 flex items-center justify-center gap-2 px-4 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-semibold text-sm rounded-xl shadow-sm hover:shadow active:scale-[0.99] transition-all disabled:opacity-50 cursor-pointer"
+              className="w-full h-11 flex items-center justify-center gap-2 px-4 bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white font-semibold text-sm rounded-xl shadow-sm hover:shadow active:scale-[0.99] transition-all disabled:opacity-50 cursor-pointer"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>Set Password</span>
             </button>
           </form>
 
-          <div className="bg-slate-50/80 rounded-xl p-2.5 border border-slate-200/70 flex items-start gap-2 text-xs text-slate-600">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="bg-hospital-surface/80 rounded-xl p-2.5 border border-hospital-border/70 flex items-start gap-2 text-xs text-hospital-textMuted">
+            <ShieldCheck className="w-3.5 h-3.5 text-brand-600 shrink-0 mt-0.5" />
             <p className="text-[11px] text-slate-500 leading-normal">
               Codes refresh every 5 minutes and work only once. Ask your clinic owner if your code expires.
             </p>

@@ -8,8 +8,6 @@ import {
   LogOut,
   Menu,
   X,
-  PanelLeftClose,
-  PanelLeftOpen,
   ChevronDown,
   ChevronRight,
   Activity,
@@ -17,18 +15,21 @@ import {
   Settings,
   BarChart3,
   ExternalLink,
+  Globe,
   Package,
 } from "lucide-react";
+import { MobileTopBar } from "@/components/ui/MobileTopBar";
 import {
   DoctorMeResponse,
   DoctorProfileResponse,
   DEFAULT_CLINIC_LOGO,
   buildApexDomainUrl,
+  buildClinicSubdomainUrl,
   createAuthHandoff,
   hasInventoryAccess,
 } from "@/lib/api";
-import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
+import DashboardSidebar from "./DashboardSidebar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 
@@ -40,6 +41,28 @@ export type DashboardTabId =
   | "settings"
   | "profile"
   | "android";
+
+export const DASHBOARD_TAB_REGISTRY: Record<
+  DashboardTabId,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  overview: { label: "Overview", icon: LayoutDashboard },
+  appointment: { label: "Appointments", icon: Calendar },
+  inventory: { label: "Inventory", icon: Package },
+  staff: { label: "Manage Staff", icon: Users },
+  settings: { label: "Settings", icon: Settings },
+  profile: { label: "Profile", icon: Activity },
+  android: { label: "Android App", icon: Smartphone },
+};
+
+export const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
+  appointment: DASHBOARD_TAB_REGISTRY.appointment.label,
+  inventory: DASHBOARD_TAB_REGISTRY.inventory.label,
+  staff: DASHBOARD_TAB_REGISTRY.staff.label,
+  settings: DASHBOARD_TAB_REGISTRY.settings.label,
+  profile: DASHBOARD_TAB_REGISTRY.profile.label,
+  android: DASHBOARD_TAB_REGISTRY.android.label,
+};
 
 export function buildDashboardNavItems(
   doctor: Pick<
@@ -69,20 +92,20 @@ export function buildDashboardNavItems(
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: "overview", label: "Overview", icon: LayoutDashboard },
-    { id: "appointment", label: "Appointments", icon: Calendar },
+    { id: "overview", ...DASHBOARD_TAB_REGISTRY.overview },
+    { id: "appointment", ...DASHBOARD_TAB_REGISTRY.appointment },
   ];
 
   if (canManageInventory) {
-    desktopNavItems.push({ id: "inventory", label: "Inventory", icon: Package });
+    desktopNavItems.push({ id: "inventory", ...DASHBOARD_TAB_REGISTRY.inventory });
   }
 
   if (canManageStaff) {
-    desktopNavItems.push({ id: "staff", label: "Manage Staff", icon: Users });
+    desktopNavItems.push({ id: "staff", ...DASHBOARD_TAB_REGISTRY.staff });
   }
 
   if (!isStaff) {
-    desktopNavItems.push({ id: "settings", label: "Settings", icon: Settings });
+    desktopNavItems.push({ id: "settings", ...DASHBOARD_TAB_REGISTRY.settings });
   }
 
   // Mobile navigation: Preserves Android App if enabled
@@ -93,7 +116,7 @@ export function buildDashboardNavItems(
   }[] = [...desktopNavItems];
 
   if (enableAndroidBuild && !isStaff) {
-    navItems.push({ id: "android", label: "Android App", icon: Smartphone });
+    navItems.push({ id: "android", ...DASHBOARD_TAB_REGISTRY.android });
   }
 
   return { desktopNavItems, navItems };
@@ -107,6 +130,8 @@ interface DashboardShellProps {
   onLogout: () => void;
   onOpenDiagnostics?: () => void;
   enableAndroidBuild: boolean;
+  /** Optional per-tab counters rendered as pills in the desktop sidebar. */
+  navBadges?: Partial<Record<DashboardTabId, number>>;
   children: React.ReactNode;
 }
 
@@ -116,6 +141,60 @@ function handleClinicLogoError(e: React.SyntheticEvent<HTMLImageElement>) {
   if (target.getAttribute("src") !== DEFAULT_CLINIC_LOGO) {
     target.src = DEFAULT_CLINIC_LOGO;
   }
+}
+
+interface ClinicHeaderBrandProps {
+  clinicLogo: string;
+  clinicName: string;
+  onClick?: () => void;
+}
+
+function ClinicHeaderBrand({
+  clinicLogo,
+  clinicName,
+  onClick,
+}: ClinicHeaderBrandProps) {
+  const isDefaultLogo = clinicLogo === DEFAULT_CLINIC_LOGO;
+  const content = (
+    <span className="inline-flex items-center gap-2.5 min-w-0">
+      <span
+        className={`shrink-0 w-7 h-7 flex items-center justify-center overflow-hidden ${
+          isDefaultLogo
+            ? ""
+            : "rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs"
+        }`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={clinicLogo}
+          alt={clinicName}
+          className="w-full h-full object-contain"
+          onError={handleClinicLogoError}
+        />
+      </span>
+      <span
+        className="font-bold tracking-tight text-slate-900 text-base truncate"
+        title={clinicName}
+      >
+        {clinicName}
+      </span>
+    </span>
+  );
+
+  if (!onClick) {
+    return content;
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center min-w-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer"
+      aria-label={`${clinicName} overview`}
+    >
+      {content}
+    </button>
+  );
 }
 
 interface ProfileDropdownMenuProps {
@@ -187,7 +266,7 @@ function ProfileDropdownMenu({
                 textSizeClass="text-sm"
                 className="border border-slate-200 group-hover:border-brand-300 shadow-2xs transition-colors"
               />
-              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
             </div>
             <div className="min-w-0 flex-1">
               <div
@@ -275,11 +354,20 @@ export default function DashboardShell({
   onLogout,
   onOpenDiagnostics,
   enableAndroidBuild,
+  navBadges,
   children,
 }: DashboardShellProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   useBackOverlay(isMobileMenuOpen, () => setIsMobileMenuOpen(false));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+
+  // Default to compact icon-rail sidebar on Tablet Portrait (768px–1023px)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.innerWidth >= 768 && window.innerWidth < 1024) {
+      setIsSidebarCollapsed(true);
+    }
+  }, []);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
 
@@ -364,6 +452,28 @@ export default function DashboardShell({
     secondaryIdentifier,
   } = resolveProfileIdentity(doctor, profile);
 
+  const clinicSlug = profile?.tenant_slug?.trim() || doctor.tenant?.slug?.trim() || "";
+  const clinicPublicUrl = clinicSlug ? buildClinicSubdomainUrl(clinicSlug, "/") : "";
+  const clinicDisplayHost = clinicPublicUrl
+    ? clinicPublicUrl.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+    : "";
+  const tenantStatus = doctor.tenant?.status;
+  const practiceStatusLabel =
+    tenantStatus === "pending"
+      ? "Setup Pending"
+      : tenantStatus === "suspended"
+        ? "Practice Suspended"
+        : "Practice Active";
+  const practiceStatusClass =
+    tenantStatus === "pending"
+      ? "text-amber-600"
+      : tenantStatus === "suspended"
+        ? "text-rose-600"
+        : "text-brand-600";
+  const drawerRoleLabel = isStaff
+    ? doctor.role?.trim() || "Staff Member"
+    : "Clinic Admin";
+
   // Close mobile drawer on Escape key
   useEffect(() => {
     if (!isMobileMenuOpen) return;
@@ -393,109 +503,140 @@ export default function DashboardShell({
     setIsMobileMenuOpen(false);
   };
 
+  const mobileProfileMenu = (
+    <div className="relative shrink-0" ref={mobileProfileMenuRef}>
+      <button
+        type="button"
+        onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+        className={`flex items-center gap-1.5 p-1 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs cursor-pointer ${
+          isProfileMenuOpen
+            ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
+            : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
+        }`}
+        aria-expanded={isProfileMenuOpen}
+        aria-haspopup="true"
+        aria-label="Personal profile and clinic session menu"
+      >
+        <div className="relative shrink-0">
+          <UserAvatar
+            src={avatarUrl}
+            alt={formattedDoctorName}
+            initials={initials}
+            sizeClass="w-8 h-8"
+            textSizeClass="text-xs"
+            className="border-2 border-white ring-1 ring-slate-200 shadow-xs"
+          />
+          <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
+        </div>
+      </button>
+
+      {/* Mobile Dropdown Popover */}
+      {isProfileMenuOpen && (
+        <ProfileDropdownMenu
+          clinicLogo={clinicLogo}
+          clinicName={clinicName}
+          formattedDoctorName={formattedDoctorName}
+          designation={designation}
+          secondaryIdentifier={secondaryIdentifier}
+          avatarUrl={avatarUrl}
+          initials={initials}
+          isStaff={isStaff}
+          onNavigateProfile={() => {
+            setIsProfileMenuOpen(false);
+            onTabChange("profile");
+          }}
+          onOpenPortal={() => {
+            setIsProfileMenuOpen(false);
+            void handleOpenOwnerPortal();
+          }}
+          onLogout={() => {
+            setIsProfileMenuOpen(false);
+            onLogout();
+          }}
+          className="mt-2 w-[264px]"
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="h-screen w-full bg-slate-50 flex flex-col text-slate-900 selection:bg-brand-100 selection:text-brand-900 overflow-hidden overscroll-none">
+    <div className="h-screen w-full bg-hospital-surface flex text-hospital-textMain selection:bg-brand-100 selection:text-brand-900 overflow-hidden overscroll-none">
+      {/* =========================================================================
+          DESKTOP / TABLET SIDEBAR (>= md)
+          Full-height workspace rail: clinic brand, navigation, portal & sign out
+          ========================================================================= */}
+      <DashboardSidebar
+        navItems={desktopNavItems}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        navBadges={navBadges}
+        collapsed={isSidebarCollapsed}
+        onToggleCollapsed={() => setIsSidebarCollapsed((prev) => !prev)}
+        clinicLogo={clinicLogo}
+        clinicName={clinicName}
+        clinicDisplayHost={clinicDisplayHost}
+        onLogoError={handleClinicLogoError}
+        showOwnerPortal={!isStaff}
+        openingPortal={openingPortal}
+        onOpenPortal={() => void handleOpenOwnerPortal()}
+        onLogout={onLogout}
+      />
+
+      <div className="flex-1 min-w-0 h-full flex flex-col">
       {/* =========================================================================
           MOBILE TOP BAR (< md)
           Fixed full-width header with backdrop blur
           ========================================================================= */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
-        <div className="px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-hospital-card/95 backdrop-blur-md border-b border-hospital-border shadow-2xs">
+        {activeTab !== "overview" ? (
+          <MobileTopBar
+            title={MOBILE_TAB_TITLES[activeTab]}
+            onBack={() => onTabChange("overview")}
+            backAriaLabel="Back to Overview"
+            rightAction={mobileProfileMenu}
+          />
+        ) : (
+        <div className="px-4 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* Hamburger Menu Toggle Button */}
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="p-1.5 -ml-1.5 text-slate-700 hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              className="p-1.5 -ml-1.5 text-hospital-textMain hover:text-brand-600 hover:bg-hospital-surface rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0"
               aria-label="Open navigation menu"
               aria-expanded={isMobileMenuOpen}
             >
               <Menu className="w-5 h-5" aria-hidden="true" />
             </button>
-            <BrandLogo size="sm" />
+            <ClinicHeaderBrand
+              clinicLogo={clinicLogo}
+              clinicName={clinicName}
+              onClick={() => onTabChange("overview")}
+            />
           </div>
 
           {/* Mobile Profile Avatar Trigger & Dropdown */}
-          <div className="relative" ref={mobileProfileMenuRef}>
-            <button
-              type="button"
-              onClick={() => setIsProfileMenuOpen((prev) => !prev)}
-              className={`flex items-center gap-1.5 p-1 pr-2 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs cursor-pointer ${
-                isProfileMenuOpen
-                  ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
-                  : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
-              }`}
-              aria-expanded={isProfileMenuOpen}
-              aria-haspopup="true"
-              aria-label="Personal profile and clinic session menu"
-            >
-              <div className="relative shrink-0">
-                <UserAvatar
-                  src={avatarUrl}
-                  alt={formattedDoctorName}
-                  initials={initials}
-                  sizeClass="w-8 h-8"
-                  textSizeClass="text-xs"
-                  className="border-2 border-white ring-2 ring-slate-300 shadow-xs"
-                />
-                <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-              </div>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${
-                  isProfileMenuOpen ? "rotate-180 text-brand-600" : ""
-                }`}
-              />
-            </button>
-
-            {/* Mobile Dropdown Popover */}
-            {isProfileMenuOpen && (
-              <ProfileDropdownMenu
-                clinicLogo={clinicLogo}
-                clinicName={clinicName}
-                formattedDoctorName={formattedDoctorName}
-                designation={designation}
-                secondaryIdentifier={secondaryIdentifier}
-                avatarUrl={avatarUrl}
-                initials={initials}
-                isStaff={isStaff}
-                onNavigateProfile={() => {
-                  setIsProfileMenuOpen(false);
-                  onTabChange("profile");
-                }}
-                onOpenPortal={() => {
-                  setIsProfileMenuOpen(false);
-                  void handleOpenOwnerPortal();
-                }}
-                onLogout={() => {
-                  setIsProfileMenuOpen(false);
-                  onLogout();
-                }}
-                className="mt-2 w-[264px]"
-              />
-            )}
-          </div>
+          {mobileProfileMenu}
         </div>
+        )}
       </header>
 
       {/* =========================================================================
           DESKTOP TOP BAR (>= md)
-          Fixed full-width header with backdrop blur
+          Fixed full-width header with frosted glassmorphism
           ========================================================================= */}
-      <header className="hidden md:block fixed top-0 left-0 right-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
-        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" />
-          </div>
+      <header className="hidden md:block shrink-0 z-40 w-full bg-hospital-card/80 backdrop-blur-md border-b border-hospital-border">
+        <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-end gap-4">
 
           {/* Profile Avatar Pill & Dropdown Popover */}
-          <div className="relative" ref={profileMenuRef}>
+          <div className="relative shrink-0" ref={profileMenuRef}>
             <button
               type="button"
               onClick={() => setIsProfileMenuOpen((prev) => !prev)}
-              className={`flex items-center gap-3 p-1.5 pr-3.5 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-xs group cursor-pointer ${
+              className={`flex items-center gap-2.5 p-1 pr-3 rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shadow-2xs group cursor-pointer ${
                 isProfileMenuOpen
-                  ? "bg-white border-2 border-brand-500 ring-2 ring-brand-500/20"
-                  : "bg-white/95 hover:bg-white border border-slate-300 hover:border-slate-400"
+                  ? "bg-hospital-card border border-brand-500 ring-2 ring-brand-500/20"
+                  : "bg-hospital-card hover:bg-hospital-surface border border-hospital-border"
               }`}
               aria-expanded={isProfileMenuOpen}
               aria-haspopup="true"
@@ -509,9 +650,9 @@ export default function DashboardShell({
                   initials={initials}
                   sizeClass="w-8 h-8"
                   textSizeClass="text-xs"
-                  className="border-2 border-white ring-2 ring-slate-300 group-hover:ring-brand-500 shadow-xs transition-all"
+                  className="border border-brand-200"
                 />
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-brand-500 ring-2 ring-white" />
               </div>
 
               {/* Personal Name & Designation Text */}
@@ -589,53 +730,91 @@ export default function DashboardShell({
           {/* Drawer Body */}
           <div className="fixed inset-y-0 left-0 max-w-xs w-full bg-white shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-250 ease-out">
             {/* Drawer Header */}
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <BrandLogo size="sm" />
+            <div className="px-5 py-3.5 border-b border-hospital-border/60 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
+                Menu
+              </span>
               <button
                 type="button"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                className="p-1.5 -mr-1.5 text-hospital-textMuted hover:text-hospital-textMain hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0"
                 aria-label="Close navigation menu"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Clickable Clinic & Doctor Info Card (navigates to Profile) */}
-            <button
-              type="button"
-              onClick={() => handleTabSelect("profile")}
-              aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
-              title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
-              className="w-full p-4 bg-slate-50/70 hover:bg-brand-50/70 border-b border-slate-100 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-            >
-              <div className="flex items-center gap-3 min-w-0 flex-1">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={clinicLogo}
-                  alt={clinicName}
-                  className="w-10 h-10 rounded-full border-2 border-brand-200 object-contain bg-white p-0.5 shrink-0"
-                  onError={handleClinicLogoError}
-                />
+            {/* Clinic & Doctor Identity Block */}
+            <div className="px-5 py-4 border-b border-hospital-border/60 space-y-3">
+              <button
+                type="button"
+                onClick={() => handleTabSelect("profile")}
+                aria-label={isStaff ? "Open My Profile" : "Open Admin Profile and clinic settings"}
+                title={isStaff ? "View My Profile" : "View & edit Admin Profile"}
+                className="w-full flex items-center gap-3 text-left transition-colors cursor-pointer group rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                <div className="relative shrink-0">
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center overflow-hidden ${
+                      clinicLogo === DEFAULT_CLINIC_LOGO
+                        ? "bg-brand-700 p-1.5 shadow-xs"
+                        : "border border-hospital-border bg-white p-1 shadow-2xs"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={clinicLogo}
+                      alt={clinicName}
+                      className="w-full h-full object-contain"
+                      onError={handleClinicLogoError}
+                    />
+                  </div>
+                  <span
+                    className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-brand-500 ring-2 ring-white"
+                    aria-hidden="true"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900 group-hover:text-brand-700 truncate transition-colors" title={clinicName}>
+                  <p className="text-sm font-bold text-hospital-textMain group-hover:text-brand-700 truncate transition-colors" title={clinicName}>
                     {clinicName}
                   </p>
-                  <p className="text-xs text-slate-600 font-medium truncate">
+                  <p
+                    className="text-xs text-hospital-textMuted font-medium truncate"
+                    title={formattedDoctorName}
+                  >
                     {formattedDoctorName}
                   </p>
-                  {secondaryIdentifier && (
-                    <p className="text-[11px] text-slate-400 truncate">
-                      {secondaryIdentifier}
-                    </p>
-                  )}
                 </div>
+              </button>
+
+              {clinicDisplayHost && (
+                <a
+                  href={clinicPublicUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-hospital-border bg-white hover:border-brand-300 hover:bg-brand-50/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  title={`Open ${clinicDisplayHost}`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Globe className="w-4 h-4 text-brand-600 shrink-0" aria-hidden="true" />
+                    <span className="text-xs font-medium text-hospital-textMain truncate">
+                      {clinicDisplayHost}
+                    </span>
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 text-brand-600 shrink-0" aria-hidden="true" />
+                </a>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 text-[11px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-brand-500 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{drawerRoleLabel}</span>
+                </span>
+                <span className={`text-[11px] font-semibold shrink-0 ${practiceStatusClass}`}>
+                  {practiceStatusLabel}
+                </span>
               </div>
-              <ChevronRight
-                className="w-4 h-4 text-slate-400 group-hover:text-brand-600 group-hover:translate-x-0.5 transition-all shrink-0"
-                aria-hidden="true"
-              />
-            </button>
+            </div>
 
             {/* Drawer Navigation Links */}
             <nav className="p-3 flex-1 overflow-y-auto space-y-1 custom-scrollbar">
@@ -648,13 +827,16 @@ export default function DashboardShell({
                     type="button"
                     onClick={() => handleTabSelect(item.id)}
                     aria-current={isActive ? "page" : undefined}
-                    className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition-all text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-colors text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                       isActive
-                        ? "bg-brand-50 text-brand-800 font-bold border-l-4 border-brand-600 shadow-2xs"
-                        : "text-slate-700 hover:text-slate-900 hover:bg-slate-50"
+                        ? "bg-brand-50 text-brand-700 font-semibold"
+                        : "text-hospital-textMain font-medium hover:bg-slate-50"
                     }`}
                   >
-                    <Icon className={`w-5 h-5 shrink-0 ${isActive ? "text-brand-600" : "text-slate-400"}`} aria-hidden="true" />
+                    <Icon
+                      className={`w-5 h-5 shrink-0 ${isActive ? "text-brand-600" : "text-hospital-textSubtle"}`}
+                      aria-hidden="true"
+                    />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -667,16 +849,16 @@ export default function DashboardShell({
                     setIsMobileMenuOpen(false);
                     onOpenDiagnostics();
                   }}
-                  className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-all text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-hospital-textMain hover:bg-slate-50 transition-colors text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                 >
-                  <Activity className="w-5 h-5 shrink-0 text-slate-400" aria-hidden="true" />
+                  <Activity className="w-5 h-5 shrink-0 text-hospital-textSubtle" aria-hidden="true" />
                   <span>Diagnostics</span>
                 </button>
               )}
             </nav>
 
             {/* Drawer Footer Logout */}
-            <div className="p-4 border-t border-slate-100 pb-safe space-y-2">
+            <div className="p-4 border-t border-hospital-border/60 pb-safe space-y-2">
               {!isStaff && (
                 <button
                   type="button"
@@ -693,10 +875,10 @@ export default function DashboardShell({
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-rose-700 bg-white hover:bg-rose-50 rounded-xl border border-rose-200 hover:border-rose-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
               >
-                <LogOut className="w-4 h-4 text-red-600" aria-hidden="true" />
-                <span>{isStaff ? "Logout" : "Log out everywhere"}</span>
+                <LogOut className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                <span>Sign Out</span>
               </button>
             </div>
           </div>
@@ -706,94 +888,7 @@ export default function DashboardShell({
       {/* =========================================================================
           MAIN WORKSPACE (Responsive Container)
           ========================================================================= */}
-      <div className="px-3 sm:px-6 lg:px-8 w-full flex-1 min-h-0 flex flex-col md:flex-row gap-6 overflow-hidden">
-        {/* =========================================================================
-            DESKTOP / TABLET SIDEBAR (>= md)
-            Persistent, collapsible (compact icon-rail or full width) navigation panel
-            ========================================================================= */}
-        <aside
-          className={`hidden md:flex shrink-0 flex-col gap-3 self-start pt-20 pb-6 transition-all duration-200 ease-in-out ${
-            isSidebarCollapsed ? "w-20" : "w-60"
-          }`}
-        >
-          {/* Collapse Toggle Card */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-3.5 py-2.5 flex items-center justify-between shrink-0">
-            {!isSidebarCollapsed && (
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Menu
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
-              className={`p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                isSidebarCollapsed ? "mx-auto" : ""
-              }`}
-              title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-label={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {isSidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          {/* Desktop Nav Items */}
-          <nav
-            aria-label="Main Navigation"
-            className="bg-white rounded-2xl border border-slate-200 shadow-xs p-2 flex flex-col gap-1.5"
-          >
-            {desktopNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onTabChange(item.id)}
-                  title={item.label}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 ${
-                    isSidebarCollapsed
-                      ? "justify-center p-3"
-                      : "gap-3 px-3.5 py-2.5"
-                  } ${
-                    isActive
-                      ? "bg-brand-50 text-brand-800 font-bold shadow-2xs border-l-4 border-brand-600"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-brand-600" : "text-slate-400"}`} aria-hidden="true" />
-                  {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-            {!isStaff && (
-              <button
-                type="button"
-                onClick={() => void handleOpenOwnerPortal()}
-                disabled={openingPortal}
-                title="Owner Portal"
-                className={`flex items-center rounded-xl text-sm font-medium transition-all text-left w-full text-brand-700 hover:text-brand-800 hover:bg-brand-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer ${
-                  isSidebarCollapsed
-                    ? "justify-center p-3"
-                    : "justify-between px-3.5 py-2.5"
-                }`}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <BarChart3 className="w-4 h-4 shrink-0 text-brand-600" aria-hidden="true" />
-                  {!isSidebarCollapsed && <span className="truncate">Owner Portal</span>}
-                </span>
-                {!isSidebarCollapsed && (
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0 text-brand-500" aria-hidden="true" />
-                )}
-              </button>
-            )}
-          </nav>
-        </aside>
-
+      <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* =========================================================================
             DYNAMIC CONTENT VIEWPORT
             Independent scroll container with overscroll containment.
@@ -804,53 +899,12 @@ export default function DashboardShell({
         <main
           ref={mainRef}
           onScroll={handleMainScroll}
-          className="flex-1 min-w-0 h-full overflow-y-auto overscroll-contain auto-hide-scrollbar pt-18 md:pt-20 pr-1 pb-24 md:pb-8"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain auto-hide-scrollbar px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8"
         >
           {children}
         </main>
       </div>
-
-      {/* =========================================================================
-          MOBILE BOTTOM NAVIGATION BAR (< md)
-          Fixed to bottom with safe-area padding for notch/home indicators
-          ========================================================================= */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe shadow-lg"
-      >
-        <div className="flex items-center justify-around h-15 px-1.5">
-          {desktopNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onTabChange(item.id)}
-                aria-current={isActive ? "page" : undefined}
-                className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition-all relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                  isActive
-                    ? "text-brand-700 font-bold"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute top-0 w-8 h-1 bg-brand-600 rounded-full" />
-                )}
-                <Icon
-                  className={`w-5 h-5 transition-transform ${
-                    isActive ? "scale-110 text-brand-600" : "text-slate-400"
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="text-[10px] sm:text-[11px] mt-1 tracking-tight truncate max-w-full">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      </div>
     </div>
   );
 }

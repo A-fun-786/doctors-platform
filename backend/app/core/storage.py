@@ -144,6 +144,8 @@ class S3Storage(BaseStorage):
 
         boto_config = Config(
             signature_version="s3v4",
+            connect_timeout=5,
+            read_timeout=10,
             retries={"max_attempts": 3, "mode": "standard"},
         )
 

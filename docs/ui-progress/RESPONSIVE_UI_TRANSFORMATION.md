@@ -465,3 +465,149 @@ export default function AnyNewFeatureScreen() {
 | **Mobile Bottom Sheet** | Mobile (<768px) | Touch Emulation | Mini calendar and working hours open as swipeable bottom sheets with backdrop blur and `.pb-safe` bottom padding. | ✅ Verified & Tested |
 | **Appointments & Vitals** | Desktop & Mobile | Live E2E API | Patient appointments record full vitals and adhere to double-booking prevention and slot freeing on reschedule/cancellation. | ✅ Verified & Tested |
 | **WCAG 2.1 AA Compliance** | All Viewports | Automated QA | Semantic dialog roles, color-plus-text legends, focus indicators, and touch target minimums (>= 36/44px). | ✅ Verified & Tested |
+
+---
+
+## 📱 18. Mobile Calendar Header, Unified Search/Filter & Compact Shift Legend Redesign
+
+- **`CalendarTab.tsx`**:
+  - Enforces mobile view-mode normalization (`max-width: 767px`): `week` and `month` views automatically fall back to `agenda`.
+  - Lifts `agendaSearchQuery`, `agendaStatusFilter` (`"ALL" | "BOOKED" | "COMPLETED"`), and `agendaStatusCounts` into `CalendarTab` so `CalendarHeader` and `AgendaView` stay synchronized.
+  - Renders a mobile-only `FloatingActionButton` (`md:hidden`) for non-staff-doctors to trigger `openSlotActionModal` ("Slot Action").
+- **`CalendarHeader.tsx`**:
+  - Splits into a dedicated mobile header (`md:hidden`) and desktop header (`hidden md:block`).
+  - Mobile header includes the practitioner selector + compact `MMM d` date pill + Prev/Today/Next controls, a unified `Search patient or phone...` input with status filter dropdown (`All`, `Confirmed`, `Completed` with live counts), and a 2-option `Agenda | Day` segmented view switcher.
+- **`AgendaView.tsx`**:
+  - Accepts controlled `searchQuery`, `onSearchQueryChange`, `statusFilter`, and `onStatusFilterChange` props (with local state fallback) and hides duplicate mobile search/filter controls (`hidden md:flex`) now handled by `CalendarHeader`.
+- **`DayView.tsx`, `WeekView.tsx` & `calendarUtils.ts`**:
+  - Added `formatCompact12Hour()` in `calendarUtils.ts` (`9a`, `1p`, `9:30a`) for compact mobile shift legend pills on `< sm` while preserving `format12Hour()` on `sm+`.
+- **`MobileClinicStatusCapsule.tsx` & `MobileHorizonDayStrip.tsx`**:
+  - Streamlined mobile capsule styling (`bg-brand-50/80`, circular white icon badge, `bg-brand-500` active indicator) and refined `Quick Week Jump` spacing.
+- **Settings, Auth, Shell & Landing Responsive Polish**:
+  - `SettingsTab.tsx` (`ClinicViewCard`, `ClinicEditForm`, `WorkingHoursSection`, `WorkingHoursForm`) and calendar `WeekView.tsx` / `MonthView.tsx` received responsive layout and spacing refinements, verified by `npm run test:settings` (`scripts/test_settings_tab.mjs`) and `npm run test:calendar:all` (`scripts/tests/calendar/test_calendar_responsive_ui.mjs`).
+  - `WorkingHoursForm.tsx` preserves disabled shifts (`enabled: false`) in fallback and per-day schedules (avoiding silent fallback or deletion on save) and provides per-shift enable/disable switch toggles (`handleToggleShift`) plus inline editable shift labels (`handleLabelChange`).
+  - `DashboardShell.tsx` uses `bg-brand-500` for the profile avatar online indicator dot (SSOT palette compliance), `Testimonials.tsx` uses `overflow-x-auto no-scrollbar` on the mobile stat strip, and `EmailAuthForm.tsx` conditionally renders the Google Sign-In section only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
+  - `StaffDirectory.tsx` hides the desktop column header row on mobile (`hidden sm:grid`), and `Hero.tsx` includes a single `<h1 className="sr-only">` for accessibility/SEO while leading directly with the 4-slide `GALLERY_SLIDES` showcase on desktop/tablet (`hidden md:block`).
+  - `StaffTab.tsx`, `CalendarHeader.tsx`, `AgendaView.tsx`, `DayView.tsx`, and `calendarUtils.ts` (`getDayStatus`, `SHIFT_THEME_PALETTES` Shift 2 `brand-*` & Shift 3 `slate-*`) are aligned to SSOT `brand-*` / `slate-*` tokens, with `calendarUtils.ts` using `logger.error` from `@/lib/logger` and verified by `scripts/tests/calendar/test_calendar_utils.mjs` and `scripts/tests/calendar/test_past_slot_and_4xx_logging.mjs`.
+
+---
+
+## 📱 19. Stitch-Aligned Appointments Workspace Redesign, Global SSOT Cleanup & Full-Stack Edge-Case Testing (Dec 2026)
+
+### A. 3-Band Appointments Workspace (`CalendarTab.tsx`)
+- **Removed Legacy Mobile Overlays**: Retired `MobileClinicStatusCapsule`, `MobileHorizonDayStrip`, and `MobileBottomSheet` from `CalendarTab.tsx` in favor of a unified 3-band layout across all 5 breakpoints (Mobile Portrait, Mobile Landscape, Tablet Portrait, Tablet Landscape, Desktop) while keeping `<CalendarSidebar>` mounted in a hidden wrapper (`className="hidden" aria-hidden="true"`).
+- **Band 1 — Unified Sticky `CalendarHeader.tsx`**:
+  - Single search bar (`Search patient, doctor...`) with embedded right-side controls flex container: Clear (`X`) button, staff-doctor `My Bookings` badge (with expanded `sm:pr-44` padding so search text, Clear, badge, and filter never overlap), and unified Doctor + Status filter popover (`role="menu"`, `menuitemradio` items with live status counts).
+  - Compact date picker pill (`MMM d`) opening a 35/42-cell month matrix with `Jump to Today`, plus strict `YYYY-MM-DD` calendar validation (rejecting impossible dates like `2026-02-30` without rollover).
+  - Inline `+ New Appointment` CTA on `sm+` (`CalendarHeader`), `AgendaView` empty-state `Book Appointment` CTA, and Mobile Portrait (`< sm`) `FloatingActionButton` (`sm:hidden`, hidden for staff doctors) all invoke `handleNewAppointmentClick` in `CalendarTab.tsx`, seeding `SlotActionModal` via `findDefaultOpenSlot()` so clicking New Appointment opens **Slot Action** across all 5 screen sizes.
+- **Unified `SlotActionModal.tsx` Booking & Doctor Selection**:
+  - Includes an inline **Date** (`min={todayStr}`), **Start Time** (`TIME_OPTIONS_30M`), and auto `+30m` **End Time** selector card inside **Slot Action** (with dynamic `getEventsForDate` conflict & `isSlotInPast` validation via `useCalendarModals`), preventing stale/elapsed-slot dead-ends when opened from `+ New Appointment` or Mobile FAB.
+  - Refreshes active clinic doctors via `getClinicPractitioners()` on open and embeds the **Attending Doctor / Specialist** selector directly inside the **Patient Details** section (`id="slot-attending-doctor"`): auto-selects when a single doctor exists or a doctor filter is active, and shows a `Select Doctor` placeholder when multiple added doctors exist under the All Doctors view.
+- **Band 2 — Collapsible `AppointmentsSummaryStrip.tsx`**:
+  - 4-metric KPI strip (`Booked`, `Completed`, `Upcoming`, `Open Slots`) with interactive status filtering (clicking a filter card also ensures `viewMode === "agenda"`).
+  - Adaptive layout: Mobile Portrait (`< sm`) horizontal snap-scroll carousel with 4 indicator dots; Mobile Landscape (`@media (orientation: landscape) and (max-height: 520px)` in `app/globals.css`) 4-column compact grid; Tablet Portrait (`sm`) 2-column grid; Tablet Landscape & Desktop (`lg+`) 4-column grid.
+  - `openSlots` calculation excludes `CANCELLED` appointments, clinic `closed_days`, `HOLIDAY` events, and days where all shifts are disabled (`getShiftsForDay`), and `handleJumpToNextOpenDay` skips closed days, holidays, and all-disabled shift days.
+- **Band 3 — 5-State `AgendaView.tsx`**:
+  - Explicit states: (1) Loading skeleton (`aria-busy="true"`), (2) Error Retry panel (`CloudOff` + `Retry`), (3) Clinic Closed / Holiday panel (`CalendarOff` + `Jump to Next Open Day`, including all-disabled shifts), (4) Filtered-Empty (`Clear filters`) / Unfiltered-Empty (`Book Appointment`), and (5) Active Schedule.
+  - Active Schedule renders 3-column touch rows on Mobile Portrait (`sm:hidden`) and a locked-width `table-fixed overflow-x-hidden` 5-column table on `sm+` with 44x44px chevron targets, keyboard row activation (`Enter` / `Space`), and shift-break dividers.
+  - **Staff Doctor RBAC Parity**: When `onEmptySlotClick` is `undefined` (staff doctor), both mobile portrait and desktop open-slot rows omit `+ Book`, `role="button"`, `tabIndex`, and booking `aria-label`s.
+  - **Holiday & Cancelled Consistency**: Holidays suppress open-slot rows even if a pre-existing appointment is rendered, and `CANCELLED` rows do not suppress open slots.
+- **Sheets, Drawers & Mobile Header Polish**:
+  - `CalendarDrawer.tsx`: Mobile drag-handle pill, 3/4 bottom sheet (`h-[82vh] rounded-t-2xl`) on `< sm`, slide-in right drawer on `sm+`, `w-11 h-11` close button, semantic `hospital-*` tokens.
+  - `AppointmentDetailsPanel.tsx`: Syncs local state via `useEffect` on `[initialEvent, initialDate]` to prevent stale state if the drawer switches events while mounted; 44px minimum touch targets; 2-column `Close` / `Cancel Visit` footer.
+  - `Modal.tsx`: Bottom-anchored (`items-end sm:items-center rounded-t-2xl sm:rounded-3xl`) on mobile with `hospital-*` surface tokens.
+  - `DashboardShell.tsx`: Passes `rightAction={activeTab === "appointment" ? mobileProfileMenu : undefined}` to `MobileTopBar` on the Appointments tab.
+
+### B. Global UI Palette SSOT Cleanup
+- Replaced remaining off-theme `emerald-*`, `sky-*`, `blue-*`, `red-*`, and raw `slate-*` / `bg-white` classes with semantic `brand-*`, `hospital-*`, `amber-*`, and `rose-*` tokens across `app/error.tsx`, `components/ui/*` (`Badge`, `Card`, `Modal`, `StatusBanner`, `Toast`, `PhoneInput`, `CountryPhoneInput`, `ErrorBoundary`, `FloatingActionButton`, `ImageUploader`, `MobileSummaryCard`), `components/layout/*` (`AdaptiveDataView`, `AdaptiveModal`), `components/auth/*` (`ForgotPasswordForm`, `ResetPasswordForm`, `StaffResetPasswordForm`, `MandatoryChangePasswordModal`), `components/dashboard/*` (`AndroidAppTab`, `PortalLoginAccessCard`, `StaffResetCodeCard`, `profile/*`), and `components/public-booking/*` (`PublicClinicPortal`, `BookingConfirmationCard`).
+- Registered `AppointmentsSummaryStrip.tsx` in `scripts/test_subdomain_config_ssot.mjs`.
+
+### C. Full-Stack Edge-Case Test Coverage (Frontend, Backend & Database)
+- **Frontend (`scripts/tests/calendar/test_calendar_responsive_ui.mjs` — 32+ tests across 8 suites + `scripts/test_subdomain_config_ssot.mjs` — 14/14 checks)**:
+  - Staff doctor open-slot RBAC parity across mobile & desktop, all-screen `handleNewAppointmentClick` -> `SlotActionModal` routing + editable Date/Time + Patient Details doctor selector (`Select Doctor` multi-doctor prompt), `findDefaultOpenSlot` unit checks (`test_calendar_utils.mjs`), holiday/all-disabled-shift open-slot suppression, cancelled appointment slot handling, impossible calendar date rejection (`2026-02-30`), Staff Doctor search Clear/badge non-overlap, `AppointmentsSummaryStrip` zero/large counts & non-agenda state, `AppointmentDetailsPanel` RBAC & prop-sync contract, and global palette SSOT checks across all refactored UI files.
+- **Backend & Database (`backend/tests/test_calendar_and_database_edge_cases.py` — 12 tests + full pytest suite)**:
+  - Calendar 31-day exact boundary vs 32-day rejection, leap-year (`2028-02-29`) & non-leap-year (`2026-02-29` -> 422) and cross-year ordering, staff-doctor colleague `staff_id` override lock, on-leave doctor session rejection (401) & owner view with 0 available slots, receptionist completion/working-hours 403 boundaries, reschedule reason/notes clearing, terminal state guards, `Idempotency-Key` replay / blank / oversized / payload-mismatch checks, per-day `day_schedules` & `HOLIDAY` suppression, database partial unique index (`uq_staff_doctor_active_slot`) & overlap re-activation trigger, `ON DELETE RESTRICT` FK enforcement on `appointments.staff_id`, functional case-insensitive unique indexes (`uq_staff_username_lower`, `uq_staff_login_email_lower`), `IdempotencyRecord` composite uniqueness, `NOT NULL` enforcement on `appointments.staff_id`, and transaction rollback atomicity.
+
+---
+
+## 📱 20. Stitch-Aligned Manage Staff 5-Viewport Redesign & Centered Modals (Dec 20, 2026)
+
+### A. 5-Viewport Responsive Directory & Summary (`StaffDirectory.tsx` & `app/globals.css`)
+- **Unified Toolbar (`StaffDirectory.tsx`)**:
+  - Search input (`Search staff, role, or specialty...`, matching `full_name`, `username`, `role`, `speciality`, `phone`, and `email`) with embedded clear button and inline 4-option filter listbox (`All Members`, `Doctors`, `On Duty`, `Off Duty`).
+  - [`StaffCalendarPopover.tsx`](../../components/dashboard/StaffCalendarPopover.tsx) compact date picker (`Dec 19` on `< sm`, `Dec 19, 2026` on `sm+`) wired to `StaffTab` (`getDoctorSchedule`) to display date-scoped clinic schedule notices (`HOLIDAY`, `LEAVE`, `BLOCKED`), with month matrix popover and `Today` shortcut.
+  - Inline `Add Staff` CTA on `sm+` and mobile-only `FloatingActionButton` (`sm:hidden`).
+- **Adaptive Staff Summary (`StaffSummarySection.tsx`: `Members`, `Doctors`, `On Duty`, `Off Duty`)**:
+  - Neutral card borders at rest (`bg-hospital-surface border-hospital-border`), highlighting only when a non-`all` filter is active.
+  - **Mobile Portrait (`< sm`) & Mobile Landscape (`@media (orientation: landscape) and (max-height: 520px)` via `.staff-summary-carousel`)**: Horizontal snap-scroll `MobileCarousel` (`w-[160px]`) with 4 indicator dots.
+  - **Tablet Portrait (`md .. < lg`)**: 2×2 grid.
+  - **Tablet Landscape & Desktop (`lg+`)**: 4-column grid.
+- **Adaptive Staff Directory (`StaffDirectoryViews.tsx` & `StaffDirectoryPrimitives.tsx`)**:
+  - **Mobile Portrait (`< sm`)**: Expandable **accordion rows** (`aria-expanded`), showing Avatar, Name, Role badge, Duty pill, and chevron when collapsed, and revealing `Specialty`, `Shift`, mono identifier, `Inventory: Enabled/Disabled`, `Profile / Code` (`onSelectStaff`, preserving mobile portrait access to `StaffResetCodeCard`), and `Edit` (`onEditStaff`).
+  - **Mobile Landscape (`sm .. < md` and `.staff-mobile-landscape-cards` under `@media (orientation: landscape) and (max-height: 520px)`)**: 2-column compact cards with Avatar, Name, Specialty, Duty pill, Role badge, and `Edit` button.
+  - **Tablet Portrait (`md .. < lg`)**: 1-column horizontal cards (`w-11 h-11` avatar, inline role badge, `Specialty • Shift`, mono identifier, Duty pill, and `Edit`).
+  - **Tablet Landscape & Desktop (`lg+`)**: 4-column table (`Staff Member`, `Role & Shift`, `Duty Status`, `Actions`).
+
+### B. Centered Add & Edit Staff Modals (`StaffMemberForm.tsx`, `EditStaffModal.tsx` & `StaffTab.tsx`)
+- Replaced full-screen Add/Edit forms with centered modal dialogs (`role="dialog"`, `aria-modal="true"`, `max-w-md sm:max-w-xl lg:max-w-2xl`, `max-h-[92vh]` scrollable body) over a dimmed blurred backdrop while keeping `StaffDirectory` mounted underneath.
+- Extracted [`StaffProfileContactCard.tsx`](../../components/dashboard/StaffProfileContactCard.tsx) (shared between `StaffMemberForm` and `EditStaffModal`) and [`EditStaffModal.tsx`](../../components/dashboard/EditStaffModal.tsx) from `StaffTab.tsx`, rendering `Staff Profile & Contact`, `Employment & Duty Status` (supporting `active`, `on_leave`, `inactive` deactivation, `employment_type`, `base_salary_paise` with `step="1"`, `emergency_contact`, and `notes`), `Portal Login Access`, and `Inventory Management Access` (`PortalLoginAccessCard`), plus `submitting` disabled/spinner/close guards on both Add and Edit modals.
+- `SlotActionModal.tsx` enforces integer-only `patientAge` validation and active practitioner membership checks; backend `appointment_service.py` validates active practitioner status on reschedule, and `staff_service.py` guards non-nullable update fields and doctor default speciality.
+- `selectedStaff` profile view (`StaffResetCodeCard`) remains accessible from directory row click on `sm+` or via `Show setup code` in the `Login enabled` confirmation modal.
+- **Verification**: Updated [`scripts/test_staff_tab_suite.mjs`](../../scripts/test_staff_tab_suite.mjs), [`scripts/test_issue21_staff_filter_empty_slot.mjs`](../../scripts/test_issue21_staff_filter_empty_slot.mjs), [`scripts/test_issue75_staff_phone_validation.mjs`](../../scripts/test_issue75_staff_phone_validation.mjs), and [`backend/tests/test_calendar_and_database_edge_cases.py`](../../backend/tests/test_calendar_and_database_edge_cases.py); verified with `npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and `pytest backend/tests`.
+
+---
+
+## 📱 21. Stitch-Aligned Settings 5-Viewport Redesign (Dec 20, 2026)
+
+Updated the clinic Settings workspace across Desktop, Tablet Portrait, Tablet Landscape, Mobile Portrait, and Mobile Landscape to match the Stitch Settings design 1:1:
+
+- **Compact Clinic Identity Card ([`ClinicViewCard.tsx`](../../components/dashboard/settings/ClinicViewCard.tsx))**:
+  - Streamlined to the circular clinic avatar (falling back to clinic initials via `getClinicInitials` when no custom logo is uploaded or on load error, with active green dot), clinic name, `mailto:` email, monospace subdomain host, and owner-only `Edit` button.
+  - Removed the redundant 3-column contact strip and bio row from the view card.
+- **Inline Clinic Profile Edit Card ([`ClinicEditForm.tsx`](../../components/dashboard/settings/ClinicEditForm.tsx))**:
+  - Uses the left-accent `Clinic Profile` section header and horizontal `Clinic Image` uploader card (`rounded-2xl bg-slate-50`) featuring a circular initials/logo preview, `Upload Image` trigger (`ALLOWED_IMAGE_MIME_TYPES`, 2 MB cap, unconditional input reset), `PNG, JPG` hint, and `Reset` action.
+  - Uses the clean 4-field icon-free grid (`Clinic Name`, `Location`, `Mobile`, `Email`) with `rounded-2xl` inputs and `Cancel` / `Save Profile` actions.
+- **Collapsible Subdomain Accordion ([`ClinicSubdomainSection.tsx`](../../components/dashboard/settings/ClinicSubdomainSection.tsx))**:
+  - Converted into a collapsible accordion (`acc-card-subdomain`, `acc-btn-subdomain`, `acc-body-subdomain`) matching `WorkingHoursSection`, displaying the left vertical `brand-700` accent bar, `Clinic Address & Subdomain` title, live subdomain host subtitle, and rotating chevron when collapsed, while keeping the SSR body mounted via `hidden={!isExpanded}` and `hidden`/`block` visibility classes.
+  - Preserves live availability checking, suggestions, 90-day rename redirect modal, and post-rename staff User ID summary.
+- **Mobile Sign Out Action ([`SettingsTab.tsx`](../../components/dashboard/SettingsTab.tsx) & [`app/dashboard/page.tsx`](../../app/dashboard/page.tsx))**:
+  - Passed `onLogout` from `DashboardPage` to `SettingsTab`, rendering a mobile-only (`md:hidden`) full-width `Sign Out` button below the accordion stack for Mobile Portrait and Mobile Landscape viewports.
+- **Verification**: Updated [`scripts/test_settings_tab.mjs`](../../scripts/test_settings_tab.mjs) (`22/22` passing); verified `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`.
+---
+
+## 📱 22. Stitch-Aligned Clinic Portal (`/portal`) 5-Viewport Redesign & EMR Service Alignment (Dec 23, 2026)
+
+Redesigned the private Owner / Clinic Portal (`/portal` and all 5 Stitch **Clinic Portal** screens in `GoSmart Clinic Project`: `ClinicPortalDesktop`, `ClinicPortalTabletPortrait`, `ClinicPortalTabletLandscape`, `ClinicPortalMobilePortrait`, `ClinicPortalMobileLandscape` + `components/clinic-portal-app.js`) to follow the **Clinic Dashboard Overview** layout, shell, and visual hierarchy 1:1 across Desktop, Tablet Portrait, Tablet Landscape, Mobile Portrait, and Mobile Landscape, and replaced `Video Consultation` with **`EMR Service`** across all Clinic Portal screens.
+
+### A. 5-Viewport App Shell & Collapsible Sidebar ([`PortalHeader.tsx`](../../components/portal/PortalHeader.tsx) & [`PortalSidebar.tsx`](../../components/portal/PortalSidebar.tsx))
+- **Full-Height Workspace Shell (`h-screen w-full bg-hospital-surface flex overflow-hidden overscroll-none`)**:
+  - Extracted [`PortalSidebar.tsx`](../../components/portal/PortalSidebar.tsx) (`PortalSidebar`, `PortalMobileDrawer`, `ClinicBrandEmblem`, `PORTAL_NAV_ITEMS`) from `PortalHeader.tsx` to mirror `DashboardShell` + `DashboardSidebar` modularity and keep every portal component under ~410 lines.
+  - **Desktop & Tablet Landscape (`lg+`)**: Expanded `w-64` left rail with clinic logo/emblem, clinic name + monospace subdomain (`{slug}.{baseDomain}`), `Workspace` collapse toggle (`PanelLeftClose` / `PanelLeftOpen`), `Overview` / `Plan & Services` (with live `{enabled}/{total}` module pill) / pending-only `Clinic Setup` nav items, and footer `Clinic Dashboard` handoff + rose `Sign Out` actions.
+  - **Tablet Portrait (`768px–1023px`)**: Auto-collapses to the compact `w-20` icon-rail on mount (`window.innerWidth >= 768 && window.innerWidth < 1024`), matching `DashboardShell`.
+  - **Top Frosted Header (`md+`, `h-16`) & Mobile Top Bar (`< md`, fixed `h-14`)**: In-flow frosted desktop header with `BrandLogo`, workspace status `Badge` (`Workspace Active` / `Suspended` / `Setup Pending`), and right-aligned `UserAvatar` owner profile dropdown (`Open clinic dashboard`, `Plan & Services`, `Log out everywhere`); mobile `h-14` bar opens the accessible `role="dialog"` slide-out `PortalMobileDrawer` (`Escape` & backdrop dismissal).
+  - **Scroll Isolation**: `<main>` serves as the sole viewport scroll container (`overflow-y-auto overscroll-contain px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8`).
+
+### B. Clinic Dashboard Overview Parity ([`PortalOverviewTab.tsx`](../../components/portal/PortalOverviewTab.tsx) & [`PortalAnalyticsRow.tsx`](../../components/portal/PortalAnalyticsRow.tsx))
+- **Compact Workspace Context & Timeframe Bar**: Replaced the legacy full-width green hero banner with a crisp `bg-hospital-card` context bar displaying the clinic emblem, name, status `Badge`, monospace subdomain, location, phone, `Copy Staff URL` button, and `SegmentedTabs` (`Day` / `Week` / `Month`) timeframe filter.
+- **Collapsible 4-KPI `Portal Summary`**: Reuses the shared [`SummarySection`](../../components/ui/SummarySection.tsx) (`Appointments Today`, `Last 7 Days`, `Last 30 Days`, `Completion Rate`), rendering a horizontal snap-scroll `MobileCarousel` + indicator dots on `< md`, a 2×2 grid on Tablet Portrait, and a 4-column grid on `lg+`.
+- **12-Column Analytics Row ([`PortalAnalyticsRow.tsx`](../../components/portal/PortalAnalyticsRow.tsx))**:
+  - Mirrors [`OverviewAnalyticsRow.tsx`](../../components/dashboard/overview/OverviewAnalyticsRow.tsx) with a 3-slide `MobileCarousel` on `< md` and a 12-column grid on `md+`:
+    1. **Visit Volume SVG Area Line Chart** (`col-span-6`, dynamically reactive to `Day` / `Week` / `Month` via `buildPortalVolumeSeries`).
+    2. **30-Day Visit Mix SVG Donut** (`col-span-3`: `Completed`, `Booked`, `Cancelled`).
+    3. **Workspace Health SVG Donut** (`col-span-3`: `Active Modules`, `Slot Utilisation`, `Active Staff`).
+  - Styled strictly via CSS custom properties (`var(--brand-600)`, `var(--brand-700)`, `var(--hospital-border)`, `var(--hospital-card)`) and semantic Tailwind `stroke-brand-*` / `stroke-rose-600` classes with **zero raw `#hex` literals**.
+- **2-Column Operations & Service Benefits Row**:
+  - Left card: **Team & Practitioner Utilisation** (slot utilisation, 30-day visit completion, active doctor roster progress bars, `Open Dashboard` handoff pill, and bottom-anchored `mt-auto` staff login URL + `Copy` control).
+  - Right card: **Service Benefits (`{enabled}/{total}`)** with per-module operational impact descriptions, timeframe-reactive status labels, and brand progress bars (`Configure ->` jumps to `Plan & Services`).
+
+### C. `EMR Service` Module Replacement & Account/Setup Polish ([`portalConfig.ts`](../../components/portal/portalConfig.ts), [`PortalAccountTab.tsx`](../../components/portal/PortalAccountTab.tsx) & [`PortalSetupTab.tsx`](../../components/portal/PortalSetupTab.tsx))
+- **Replaced `Video Consultation` with `EMR Service` across all screens**:
+  - Updated `SERVICE_MODULES` in [`portalConfig.ts`](../../components/portal/portalConfig.ts) (and `modules` in Stitch `components/clinic-portal-app.js` across all 5 Stitch Clinic Portal viewports) from `Video Consultation` to **`EMR Service`** (*"Electronic medical records, clinical notes, and digital prescriptions"* / *"Structured digital case sheets, prescriptions & visit history"*, `ClipboardList` icon in React / `clinical_notes` in Stitch).
+  - Preserves the wire API property key `service_video_consultation` on `OwnerServicesFlags` (`GET /api/v1/owner/portal` and `PATCH /api/v1/owner/services`) so toggling `EMR Service` remains 100% compatible with existing backend schemas and PostgreSQL columns.
+- **Expandable `Clinic Services & Modules` (`PortalAccountTab.tsx`)**: Replaced the legacy static `Standard Clinic Plan` card with Stitch-matched 2-column expandable module cards (`Active` / `Off` `Badge`, `accent-brand-600` checkbox toggles, and collapsible clinical capability details) above the `Clinic Workspace Status` suspend/reactivate/delete card.
+- **Clean Surface `Workspace Preview` (`PortalSetupTab.tsx`)**: Aligned onboarding preview cards with `bg-hospital-card` and `bg-brand-50/60 border-brand-200` tokens while preserving all `useState` hooks, live slug availability checks, and suggestion chips.
+
+### D. Verification & SSOT Regression Gates
+- Registered `components/portal/PortalSidebar.tsx` and `components/portal/PortalAnalyticsRow.tsx` in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs) (`14/14` passed).
+- Updated [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs) (`8/8` passed) to verify `PortalSidebar`, `PortalAnalyticsRow`, `SummarySection`, `SegmentedTabs`, `UserAvatar`, `Portal Summary`, SVG analytics charts, `Service Benefits`, and `EMR Service` (asserting zero `Video Consultation`, raw `#hex`, or off-theme palette leaks).
+- `npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and `pytest backend/tests/test_owner_portal_and_suspension.py backend/tests/test_tenant_auth_isolation.py` (`10/10` passed): all passed with zero errors.

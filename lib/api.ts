@@ -345,7 +345,7 @@ export interface AppointmentListResponse {
 
 // Calendar types
 export interface CalendarEvent {
-  type: ScheduleType | "APPOINTMENT";
+  type: ScheduleType | "APPOINTMENT" | "AVAILABLE";
   start: string;
   end: string;
   reason?: string;
@@ -432,8 +432,10 @@ async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
 export function clearLegacyAuthStorage(): void {
   if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
   try {
-    window.localStorage.removeItem(BRAND_CONFIG.storage.authTokenKey);
-    window.localStorage.removeItem(BRAND_CONFIG.storage.legacyAuthTokenKey);
+    const authTokenKey = BRAND_CONFIG?.storage?.authTokenKey;
+    const legacyAuthTokenKey = BRAND_CONFIG?.storage?.legacyAuthTokenKey;
+    if (authTokenKey) window.localStorage.removeItem(authTokenKey);
+    if (legacyAuthTokenKey) window.localStorage.removeItem(legacyAuthTokenKey);
   } catch {
     // Ignore storage access errors in restricted browser contexts
   }
@@ -1031,7 +1033,11 @@ export async function apiFetch<T = unknown>(
         return undefined as unknown as T;
       }
 
-      return (await response.json()) as T;
+      const text = await response.text();
+      if (!text) {
+        return undefined as unknown as T;
+      }
+      return JSON.parse(text) as T;
     }
 
     throw new Error("Request failed after maximum retry attempts");
@@ -1876,8 +1882,8 @@ export interface StaffMemberCreatePayload {
   status?: string;
   joining_date?: string;
   base_salary_paise: number;
-  emergency_contact?: string;
-  notes?: string;
+  emergency_contact?: string | null;
+  notes?: string | null;
   can_login?: boolean;
   can_manage_inventory?: boolean;
 }
@@ -1939,8 +1945,8 @@ export interface StaffMemberUpdatePayload {
   status?: string;
   joining_date?: string;
   base_salary_paise?: number | null;
-  emergency_contact?: string;
-  notes?: string;
+  emergency_contact?: string | null;
+  notes?: string | null;
   can_login?: boolean;
   can_manage_inventory?: boolean;
 }

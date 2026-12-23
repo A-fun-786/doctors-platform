@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, is_local_hostname
 from app.core.host_context import HostContext
 from app.core.logging import get_logger
 from app.models.doctor import Doctor
@@ -69,8 +69,7 @@ def compute_user_agent_hash(request: Optional[Request]) -> str:
 def apex_base_url(settings_obj: Optional[Settings] = None) -> str:
     cfg = settings_obj or get_settings()
     base_dom = (cfg.TENANT_BASE_DOMAIN or "localhost:3000").strip().lower()
-    is_local = base_dom.startswith(("localhost", "127.0.0.1"))
-    scheme = "http" if (is_local and not cfg.is_cookie_secure) else "https"
+    scheme = "http" if (is_local_hostname(base_dom) and not cfg.is_cookie_secure) else "https"
     return f"{scheme}://{base_dom}"
 
 

@@ -106,21 +106,44 @@ describe("SettingsTab & ClinicViewCard Accessibility and Validation", () => {
     );
   });
 
-  test("ClinicViewCard handles broken logo fallback cleanly", () => {
+  test("ClinicViewCard handles broken logo fallback cleanly via initials", () => {
     assert.ok(
       clinicViewCardSrc.includes("setImgFailed(true)") &&
-        clinicViewCardSrc.includes("DEFAULT_CLINIC_LOGO"),
-      "ClinicViewCard must fall back to DEFAULT_CLINIC_LOGO via imgFailed state"
+        clinicViewCardSrc.includes("getClinicInitials"),
+      "ClinicViewCard must fall back to clinic initials via imgFailed state"
     );
   });
 });
 
 describe("ClinicEditForm & ImageUploader Hardening", () => {
-  test("ClinicEditForm delegates logo upload to ImageUploader with DEFAULT_CLINIC_LOGO fallback", () => {
+  test("ClinicEditForm delegates image validation to shared validateImageUploadFile and resets input", () => {
     assert.ok(
-      clinicEditFormSrc.includes("<ImageUploader") &&
-        clinicEditFormSrc.includes("fallbackSrc={DEFAULT_CLINIC_LOGO}"),
-      "ClinicEditForm must render ImageUploader with DEFAULT_CLINIC_LOGO fallback"
+      clinicEditFormSrc.includes("ALLOWED_IMAGE_MIME_TYPES") &&
+        clinicEditFormSrc.includes('fileInputRef.current.value = ""') &&
+        clinicEditFormSrc.includes("validateImageUploadFile") &&
+        clinicEditFormSrc.includes("DEFAULT_MAX_IMAGE_BYTES"),
+      "ClinicEditForm must reuse validateImageUploadFile, ALLOWED_IMAGE_MIME_TYPES, DEFAULT_MAX_IMAGE_BYTES, and reset file input value"
+    );
+    assert.ok(
+      !clinicEditFormSrc.includes("onBioChange") &&
+        !clinicViewCardSrc.includes("bio?:"),
+      "ClinicEditForm and ClinicViewCard must not retain unused legacy bio props"
+    );
+  });
+
+  test("SettingsTab strips trailing slash from subdomainHost and WorkingHoursSection disables toggle while loading", () => {
+    assert.ok(
+      settingsTabSrc.includes('.replace(/\\/+$/, "")'),
+      "SettingsTab must strip trailing slashes from subdomainHost"
+    );
+    assert.ok(
+      workingHoursSectionSrc.includes("disabled={isStaff || loading}"),
+      "WorkingHoursSection accordion trigger must be disabled while loading"
+    );
+    assert.ok(
+      workingHoursSectionSrc.includes("onErrorRef") &&
+        workingHoursSectionSrc.includes("}, []);"),
+      "WorkingHoursSection initial fetch effect must stabilize onError via ref so inline callbacks never loop"
     );
   });
 
@@ -194,57 +217,97 @@ function loadTsxComponent(tsSource, extraMocks = {}) {
   return mod.exports.default;
 }
 
-const ImageUploader = loadTsxComponent(imageUploaderSrc);
-const ClinicViewCard = loadTsxComponent(clinicViewCardSrc);
+const clinicViewCardExports = (() => {
+  const js = ts.transpileModule(clinicViewCardSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", js);
+  fn(mod.exports, (s) => (s === "lucide-react" ? lucideReact : nodeRequire(s)), mod);
+  return mod.exports;
+})();
+const ClinicViewCard = clinicViewCardExports.default;
+const { getClinicInitials } = clinicViewCardExports;
+const ImageUploaderMod = (() => {
+  const js = ts.transpileModule(imageUploaderSrc, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", js);
+  fn(mod.exports, (s) => (s === "lucide-react" ? lucideReact : nodeRequire(s)), mod);
+  return mod.exports;
+})();
 const ClinicEditForm = loadTsxComponent(clinicEditFormSrc, {
-  "@/components/ui/ImageUploader": { __esModule: true, default: ImageUploader },
+  "@/components/ui/ImageUploader": ImageUploaderMod,
+  "./ClinicViewCard": { getClinicInitials },
 });
 
 const noop = () => {};
 
 describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
-  test("Renders full owner clinic profile with sanitized tel/mailto links and edit controls", () => {
+  test("Renders compact owner clinic identity with mailto link, subdomain, logo, and Edit control", () => {
     const html = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "Apex Polyclinic",
-        location: "Indiranagar, Bangalore",
-        phone: "+91 98765 43210",
         email: "care@apexpolyclinic.com",
-        bio: "Comprehensive outpatient care.",
+        subdomainHost: "apex.gosmartclinic.com",
         clinicLogoUrl: "/uploads/clinic_logos/logo.png",
         onEditClick: noop,
       })
     );
     assert.ok(html.includes("Apex Polyclinic"));
-    assert.ok(html.includes("Indiranagar, Bangalore"));
-    assert.ok(html.includes('href="tel:+919876543210"'));
     assert.ok(html.includes('href="mailto:care@apexpolyclinic.com"'));
-    assert.ok(html.includes("Comprehensive outpatient care."));
+    assert.ok(html.includes("apex.gosmartclinic.com"));
     assert.ok(html.includes('src="/uploads/clinic_logos/logo.png"'));
     assert.ok(html.includes("Edit Clinic Profile"));
     assert.ok(html.includes('aria-label="Edit clinic logo"'));
+
+    const editingHtml = renderToStaticMarkup(
+      React.createElement(ClinicViewCard, {
+        isStaff: false,
+        loading: false,
+        isEditing: true,
+        clinicName: "Apex Polyclinic",
+        email: "care@apexpolyclinic.com",
+        subdomainHost: "apex.gosmartclinic.com",
+        clinicLogoUrl: "/uploads/clinic_logos/logo.png",
+        onEditClick: noop,
+      })
+    );
+    assert.ok(
+      !editingHtml.includes('aria-label="Edit clinic logo"'),
+      "Logo click must not remain an edit-cancel toggle button while isEditing is true"
+    );
+    assert.ok(editingHtml.includes(">Cancel<"), "Toggle button must read Cancel while editing");
+    assert.ok(editingHtml.includes('aria-label="Cancel editing clinic profile"'));
   });
 
-  test("Staff read-only mode omits all owner edit triggers and add-description CTA", () => {
+  test("Staff read-only mode omits all owner edit triggers and falls back to clinic initials", () => {
     const html = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: true,
         loading: false,
-        clinicName: "Apex Polyclinic",
-        location: "",
-        phone: "",
+        clinicName: "CareWell Heart Clinic",
         email: "",
-        bio: "",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(!html.includes("Edit Clinic Profile"));
     assert.ok(!html.includes('aria-label="Edit clinic logo"'));
-    assert.ok(!html.includes("+ Add Description"));
-    assert.ok(html.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
+    assert.ok(html.includes(">CH<"));
   });
 
   test("Loading state shows skeletons when empty, disables edit buttons, and preserves cached data", () => {
@@ -253,17 +316,13 @@ describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
         isStaff: false,
         loading: true,
         clinicName: "",
-        location: "",
-        phone: "",
         email: "",
-        bio: "",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(emptyLoadingHtml.includes("Loading..."));
     assert.ok(emptyLoadingHtml.includes("animate-pulse"));
-    assert.ok(!emptyLoadingHtml.includes("+ Add Description"));
     assert.ok(!emptyLoadingHtml.includes("Not specified"));
 
     const cachedLoadingHtml = renderToStaticMarkup(
@@ -271,77 +330,61 @@ describe("ClinicViewCard Runtime Rendering & Edge-Case Robustness", () => {
         isStaff: false,
         loading: true,
         clinicName: "Cached Clinic",
-        location: "Delhi",
-        phone: "+91 11223 34455",
         email: "info@cached.com",
-        bio: "Cached bio",
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(cachedLoadingHtml.includes("Cached Clinic"));
-    assert.ok(cachedLoadingHtml.includes("Delhi"));
-    assert.ok(cachedLoadingHtml.includes("Cached bio"));
+    assert.ok(cachedLoadingHtml.includes("info@cached.com"));
+    assert.ok(cachedLoadingHtml.includes(">CC<"));
   });
 
-  test("Normalizes whitespace-only inputs, guards non-dialable phone, and escapes XSS strings", () => {
+  test("Normalizes whitespace-only inputs and escapes XSS strings", () => {
     const whitespaceHtml = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "   ",
-        location: "   ",
-        phone: "   ",
         email: "   ",
-        bio: "   ",
         clinicLogoUrl: "   ",
         onEditClick: noop,
       })
     );
     assert.ok(whitespaceHtml.includes("Clinic Name"));
     assert.ok(whitespaceHtml.includes("Not specified"));
-    assert.ok(!whitespaceHtml.includes('href="tel:'));
     assert.ok(!whitespaceHtml.includes('href="mailto:'));
-    assert.ok(whitespaceHtml.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
-    assert.ok(whitespaceHtml.includes("+ Add Description"));
+    assert.ok(whitespaceHtml.includes(">CL<"));
 
     const edgeHtml = renderToStaticMarkup(
       React.createElement(ClinicViewCard, {
         isStaff: false,
         loading: false,
         clinicName: "<script>alert(1)</script>",
-        location: "SuperLongUnbrokenLocationToken".repeat(4),
-        phone: "---",
         email: "clinic@example.com",
-        bio: "https://example.com/" + "a".repeat(120),
         clinicLogoUrl: null,
         onEditClick: noop,
       })
     );
     assert.ok(!edgeHtml.includes("<script>alert(1)</script>"));
     assert.ok(edgeHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
-    assert.ok(!edgeHtml.includes('href="tel:'));
-    assert.ok(edgeHtml.includes("w-full sm:w-auto"));
-    assert.ok(edgeHtml.includes("break-words"));
   });
 });
 
 describe("ClinicEditForm Runtime Rendering & Controls", () => {
-  test("Renders ImageUploader with fallback, character counter warning, and saving disabled states", () => {
+  test("Renders circular initials uploader, 4 core inputs, and saving disabled states", () => {
     const idleHtml = renderToStaticMarkup(
       React.createElement(ClinicEditForm, {
-        clinicName: "Apex Clinic",
-        location: "Bangalore",
+        clinicName: "CareWell Heart Clinic",
+        location: "42 MG Road, Indiranagar, Bengaluru",
         phone: "+91 98765 43210",
-        email: "care@apex.com",
-        bio: "a".repeat(485),
+        email: "admin@carewellheart.com",
         displayLogoUrl: null,
         saving: false,
         onClinicNameChange: noop,
         onLocationChange: noop,
         onPhoneChange: noop,
         onEmailChange: noop,
-        onBioChange: noop,
         onSelectLogoFile: noop,
         onResetLogo: noop,
         onCancel: noop,
@@ -349,11 +392,43 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         onLogoError: noop,
       })
     );
-    assert.ok(idleHtml.includes("Upload Logo"));
-    assert.ok(!idleHtml.includes("Use Default Icon"));
-    assert.ok(idleHtml.includes(`src="${DEFAULT_CLINIC_LOGO}"`));
-    assert.ok(idleHtml.includes("485 / 500 characters"));
-    assert.ok(idleHtml.includes("text-amber-600"));
+    assert.ok(idleHtml.includes("Clinic Image"));
+    assert.ok(idleHtml.includes("Upload Image"));
+    assert.ok(idleHtml.includes("PNG, JPG, WebP (max 2MB)"));
+    assert.ok(idleHtml.includes(">CH<"));
+    assert.ok(!idleHtml.includes("Reset"));
+    assert.ok(idleHtml.includes("Save Profile"));
+
+    assert.equal(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/webp", size: 512 * 1024 }),
+      null,
+      "validateImageUploadFile must accept WebP within 2MB"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/gif", size: 1024 }) || "",
+      /PNG, JPG, or WebP/,
+      "validateImageUploadFile must reject unsupported GIF MIME"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/png", size: 3 * 1024 * 1024 }) || "",
+      /less than 2MB/,
+      "validateImageUploadFile must reject files over 2MB"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "", size: 1024 }) || "",
+      /PNG, JPG, or WebP/,
+      "validateImageUploadFile must safely reject missing/empty MIME types"
+    );
+    assert.match(
+      ImageUploaderMod.validateImageUploadFile({ type: "image/png", size: 0 }) || "",
+      /empty/i,
+      "validateImageUploadFile must reject 0-byte empty files"
+    );
+    assert.equal(
+      ImageUploaderMod.validateImageUploadFile({ type: "IMAGE/PNG", size: 1024 }),
+      null,
+      "validateImageUploadFile must accept uppercase MIME strings"
+    );
 
     const savingHtml = renderToStaticMarkup(
       React.createElement(ClinicEditForm, {
@@ -361,14 +436,12 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         location: "Bangalore",
         phone: "+91 98765 43210",
         email: "care@apex.com",
-        bio: "Bio",
         displayLogoUrl: "/uploads/clinic_logos/custom.png",
         saving: true,
         onClinicNameChange: noop,
         onLocationChange: noop,
         onPhoneChange: noop,
         onEmailChange: noop,
-        onBioChange: noop,
         onSelectLogoFile: noop,
         onResetLogo: noop,
         onCancel: noop,
@@ -376,9 +449,160 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
         onLogoError: noop,
       })
     );
-    assert.ok(savingHtml.includes("Change Logo"));
-    assert.ok(savingHtml.includes("Use Default Icon"));
+    assert.ok(savingHtml.includes('src="/uploads/clinic_logos/custom.png"'));
+    assert.ok(savingHtml.includes("Reset"));
     assert.ok(savingHtml.includes("Saving..."));
+  });
+});
+
+describe("Settings Subdomain Accordion & Mobile Sign Out", () => {
+  test("ClinicSubdomainSection renders as a collapsible accordion matching WorkingHoursSection", () => {
+    const subdomainSrc = readRel("components/dashboard/settings/ClinicSubdomainSection.tsx");
+    assert.ok(subdomainSrc.includes('id="acc-card-subdomain"'));
+    assert.ok(subdomainSrc.includes('id="acc-btn-subdomain"'));
+    assert.ok(subdomainSrc.includes('id="acc-body-subdomain"'));
+    assert.ok(subdomainSrc.includes("aria-expanded={isExpanded}"));
+  });
+
+  test("SettingsTab renders mobile-only Sign Out button when onLogout is provided", () => {
+    assert.ok(settingsTabSrc.includes("md:hidden") && settingsTabSrc.includes("onLogout"));
+  });
+});
+
+describe("WorkingHoursSection & WorkingHoursForm Edge Cases", () => {
+  test("WorkingHoursSection sorts unsorted shifts before computing today summary range", () => {
+    const sectionSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursSection.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(a.start) - timeToMinutes(b.start)"),
+      "WorkingHoursSection must sort shifts chronologically before extracting firstStart"
+    );
+    assert.ok(
+      sectionSource.includes("timeToMinutes(s.end) > timeToMinutes(latest.end)"),
+      "WorkingHoursSection must compute latest end time across all shifts"
+    );
+  });
+
+  test("WorkingHoursForm generates collision-free shift IDs and cleans up copy feedback timer", () => {
+    const formSource = fs.readFileSync(
+      path.resolve(projectRoot, "components/dashboard/settings/WorkingHoursForm.tsx"),
+      "utf-8"
+    );
+    assert.ok(
+      formSource.includes("shiftCounterRef") && formSource.includes("++shiftCounterRef.current"),
+      "WorkingHoursForm must append a monotonic counter to shift IDs to prevent same-millisecond collisions"
+    );
+    assert.ok(
+      formSource.includes("clearTimeout(copiedTimerRef.current)"),
+      "WorkingHoursForm must clear copiedTimerRef on unmount and re-trigger"
+    );
+  });
+
+  const loadTsxExports = (relPath, extraMocks = {}) => {
+    const src = readRel(relPath);
+    const js = ts.transpileModule(src, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    const mod = { exports: {} };
+    const customRequire = (specifier) => {
+      if (specifier === "@/lib/api") return { DEFAULT_CLINIC_LOGO, updateDoctorWorkingHours: async (c) => c };
+      if (specifier === "@/lib/logger") return { logger: { error: noop, warn: noop, info: noop } };
+      if (specifier === "lucide-react") return lucideReact;
+      if (specifier in extraMocks) return extraMocks[specifier];
+      return nodeRequire(specifier);
+    };
+    const fn = new Function("exports", "require", "module", js);
+    fn(mod.exports, customRequire, mod);
+    return mod.exports;
+  };
+
+  const calendarConstants = loadTsxExports("components/dashboard/calendar/constants.ts");
+  const calendarUtils = loadTsxExports("components/dashboard/calendar/calendarUtils.ts", {
+    "./types": {},
+    "./constants": calendarConstants,
+  });
+  const WorkingHoursForm = loadTsxExports("components/dashboard/settings/WorkingHoursForm.tsx", {
+    "../calendar/constants": calendarConstants,
+    "../calendar/calendarUtils": calendarUtils,
+  }).default;
+
+  test("WorkingHoursForm preserves disabled shifts, disables their time selects, and skips them in slot/validation math", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 1,
+        initialConfig: {
+          shifts: [
+            { id: "m1", label: "Morning", start: "09:00", end: "12:00", enabled: true },
+            { id: "e1", label: "Evening", start: "11:00", end: "10:00", enabled: false },
+          ],
+          closed_days: [0],
+          day_schedules: {
+            "1": [
+              { id: "m1", label: "Morning", start: "09:00", end: "12:00", enabled: true },
+              // Overlapping AND inverted time, but disabled -> must NOT trigger validation error
+              { id: "e1", label: "Evening", start: "11:00", end: "10:00", enabled: false },
+            ],
+          },
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes('aria-label="Toggle Morning"'), "Must render toggle switch for Morning");
+    assert.ok(html.includes('aria-label="Toggle Evening"'), "Must render toggle switch for Evening");
+    assert.ok(html.includes('aria-checked="true"'), "Enabled shift switch must be checked");
+    assert.ok(html.includes('aria-checked="false"'), "Disabled shift switch must be unchecked");
+    assert.ok(html.includes("Disabled"), "Disabled shift must show Disabled badge");
+    assert.ok(html.includes("6 slots"), "Only enabled Morning shift (09:00-12:00 = 6 slots) should be counted");
+    assert.ok(!html.includes("End time must be after start time"), "Disabled shift must not trigger inverted time error");
+    assert.ok(!html.includes("overlap in time"), "Disabled shift must not trigger overlap error");
+    assert.ok(html.includes('aria-label="Shift 2 start time" disabled=""'), "Disabled shift start select must be disabled");
+    assert.ok(html.includes('aria-label="Shift 2 end time" disabled=""'), "Disabled shift end select must be disabled");
+  });
+
+  test("WorkingHoursForm treats undefined shift.enabled as enabled and handles empty labels safely", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 1,
+        initialConfig: {
+          shifts: [{ id: "s1", label: "", start: "09:00", end: "11:00" }],
+          closed_days: [],
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes('aria-checked="true"'), "Shift with undefined enabled must default to checked");
+    assert.ok(html.includes("4 slots"), "Shift with undefined enabled must count its slots (09:00-11:00 = 4 slots)");
+    assert.ok(html.includes('aria-label="Toggle Shift 1"'), "Empty shift label must fall back to Shift 1 in toggle aria-label");
+    assert.ok(html.includes('aria-label="Shift 1 label"'), "Shift label input must expose accessible aria-label");
+  });
+
+  test("WorkingHoursForm handles all shifts disabled on an open day without crashing or false errors", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(WorkingHoursForm, {
+        initialDay: 2,
+        initialConfig: {
+          shifts: [{ id: "s1", label: "Morning", start: "09:00", end: "12:00", enabled: false }],
+          closed_days: [],
+        },
+        onSave: noop,
+        onCancel: noop,
+      })
+    );
+
+    assert.ok(html.includes("0 slots"), "All-disabled open day must report 0 slots");
+    assert.ok(html.includes("0h 00m"), "All-disabled open day must report 0h 00m");
+    assert.ok(!html.includes("End time must be after start time"));
   });
 });
 

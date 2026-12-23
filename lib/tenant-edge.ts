@@ -168,7 +168,9 @@ export function buildHostOrigin(hostname: string, requestProtocol?: string): str
     lower.endsWith(".localhost") ||
     lower.includes(".localhost:") ||
     lower === "127.0.0.1" ||
-    lower.startsWith("127.0.0.1:");
+    lower.startsWith("127.0.0.1:") ||
+    lower.endsWith(".nip.io") ||
+    lower.includes(".nip.io:");
 
   if (isLocal) {
     return `http://${hostname}`;

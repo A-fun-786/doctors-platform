@@ -50,6 +50,7 @@ function test(name, fn) {
 const rawTs = fs.readFileSync(calendarUtilsPath, "utf-8");
 const cleanTs = rawTs
   .replace(/import\s*\{\s*CalendarEvent\s*\}\s*from\s*"@\/lib\/api";/, "")
+  .replace(/import\s*\{\s*logger\s*\}\s*from\s*"@\/lib\/logger";/, "const logger = { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} };")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/types";/, "")
   .replace(/import\s*\{[^}]*\}\s*from\s*"\.\/constants";/, "const DAY_NAMES = [\"Mon\",\"Tue\",\"Wed\",\"Thu\",\"Fri\",\"Sat\",\"Sun\"];\nconst BREAK_TIME_LABEL = \"Break Time\";");
 
@@ -59,6 +60,7 @@ const utils = await import(encodedUri);
 
 const {
   format12Hour,
+  formatCompact12Hour,
   timeToMinutes,
   minutesToTime24,
   addMinutesToTime,
@@ -89,6 +91,7 @@ describe("Dead Code Removal & Export Integrity", () => {
   test("All 8 active calendar utilities are exported as functions", () => {
     const expectedFns = [
       format12Hour,
+      formatCompact12Hour,
       timeToMinutes,
       minutesToTime24,
       addMinutesToTime,
@@ -402,13 +405,13 @@ describe("Dynamic Day Status (Open, Closed, Holiday) Verification", () => {
   test("Wednesday is NOT hardcoded as a holiday and shows Clinic Open by default", () => {
     const status = getDayStatus("2026-10-21");
     assert.strictEqual(status.text, "Clinic Open");
-    assert.strictEqual(status.color, "bg-emerald-50 text-emerald-700 border-emerald-200");
+    assert.strictEqual(status.color, "bg-brand-50 text-brand-700 border-brand-200");
   });
 
   test("Sunday is NOT closed by default and shows Clinic Open", () => {
     const status = getDayStatus("2026-10-18");
     assert.strictEqual(status.text, "Clinic Open");
-    assert.strictEqual(status.color, "bg-emerald-50 text-emerald-700 border-emerald-200");
+    assert.strictEqual(status.color, "bg-brand-50 text-brand-700 border-brand-200");
   });
 
   test("Sunday dynamically shows Closed when configured in closed_days [0]", () => {
@@ -498,6 +501,68 @@ describe("Dynamic Day Status (Open, Closed, Holiday) Verification", () => {
       dayViewSrc.includes('aria-disabled="true"'),
       true,
       "DayView must render non-clickable disabled slots on closed days"
+    );
+  });
+});
+
+// ============================================================================
+// SUITE 9: format12Hour & formatCompact12Hour Robustness
+// ============================================================================
+describe("format12Hour & formatCompact12Hour Robustness", () => {
+  test("format12Hour rejects malformed or out-of-range inputs cleanly", () => {
+    assert.strictEqual(format12Hour(""), "");
+    assert.strictEqual(format12Hour("invalid"), "");
+    assert.strictEqual(format12Hour("25:00"), "");
+    assert.strictEqual(format12Hour("10:75"), "");
+    assert.strictEqual(format12Hour("09:05"), "9:05 AM");
+  });
+
+  test("formatCompact12Hour formats on-the-hour, half-hour, noon, midnight, and invalid inputs", () => {
+    assert.strictEqual(formatCompact12Hour("09:00"), "9AM");
+    assert.strictEqual(formatCompact12Hour("09:30"), "9:30AM");
+    assert.strictEqual(formatCompact12Hour("00:00"), "12AM");
+    assert.strictEqual(formatCompact12Hour("12:00"), "12PM");
+    assert.strictEqual(formatCompact12Hour("17:30"), "5:30PM");
+    assert.strictEqual(formatCompact12Hour(""), "");
+    assert.strictEqual(formatCompact12Hour("bad"), "");
+  });
+});
+
+// ============================================================================
+// SUITE 10: findDefaultOpenSlot Selection Logic
+// ============================================================================
+describe("findDefaultOpenSlot Selection Logic", () => {
+  test("selects the next non-past, conflict-free 30-minute slot for the target practitioner", () => {
+    const config = {
+      closed_days: [],
+      shifts: [{ id: "m", label: "Morning", start: "09:00", end: "12:00", enabled: true }],
+    };
+    const now = new Date(2026, 11, 20, 10, 35, 0); // 2026-12-20 10:35
+    const events = [
+      { id: "a1", type: "APPOINTMENT", status: "BOOKED", start: "10:30", end: "11:00", staff_id: "doc-1" },
+    ];
+    // 09:00..10:30 are elapsed; 10:30-11:00 is booked for doc-1 -> picks 11:00-11:30 for doc-1
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, events, "doc-1", now),
+      { start: "11:00", end: "11:30" }
+    );
+    // doc-2 has 10:30-11:00 free
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, events, "doc-2", now),
+      { start: "10:30", end: "11:00" }
+    );
+  });
+
+  test("falls back cleanly when date is invalid or no future slots remain", () => {
+    assert.deepStrictEqual(utils.findDefaultOpenSlot("invalid-date"), { start: "10:00", end: "10:30" });
+    const config = {
+      closed_days: [],
+      shifts: [{ id: "m", label: "Morning", start: "09:00", end: "10:00", enabled: true }],
+    };
+    const lateNow = new Date(2026, 11, 20, 22, 0, 0);
+    assert.deepStrictEqual(
+      utils.findDefaultOpenSlot("2026-12-20", config, [], null, lateNow),
+      { start: "09:00", end: "09:30" }
     );
   });
 });

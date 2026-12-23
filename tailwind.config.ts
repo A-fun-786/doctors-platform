@@ -10,6 +10,11 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["var(--font-instrument-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        display: ["var(--font-red-hat-display)", "var(--font-instrument-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
+        mono: ["var(--font-red-hat-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
+      },
       colors: {
         brand: HOSPITAL_THEME_COLORS.brand,
         hospital: {
@@ -23,6 +28,11 @@ const config: Config = {
           textMain: HOSPITAL_THEME_COLORS.hospital.textMain,
           textMuted: HOSPITAL_THEME_COLORS.hospital.textMuted,
           textSubtle: HOSPITAL_THEME_COLORS.hospital.textSubtle,
+          darkSurface: HOSPITAL_THEME_COLORS.hospital.darkSurface,
+          darkElevated: HOSPITAL_THEME_COLORS.hospital.darkElevated,
+          darkBorder: HOSPITAL_THEME_COLORS.hospital.darkBorder,
+          darkText: HOSPITAL_THEME_COLORS.hospital.darkText,
+          darkTextMuted: HOSPITAL_THEME_COLORS.hospital.darkTextMuted,
         },
       },
     },

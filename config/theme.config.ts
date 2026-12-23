@@ -38,6 +38,11 @@ export const HOSPITAL_THEME_COLORS = {
     textMain: "#0f172a",    // Deep slate navy (WCAG AAA primary text)
     textMuted: "#475569",   // Clinical slate secondary text / timestamps
     textSubtle: "#64748b",  // Tertiary metadata / helper captions
+    darkSurface: "#0f172a",   // Inverted dark section surface (Footer & Stats)
+    darkElevated: "#1e293b",  // Inverted elevated bar surface (Footer copyright strip)
+    darkBorder: "#334155",    // Subtle divider border on dark surfaces
+    darkText: "#f8fafc",      // Primary light text on dark surfaces
+    darkTextMuted: "#cbd5e1", // Secondary muted light text on dark surfaces
   },
 
   // -----------------------------------------------------------------------

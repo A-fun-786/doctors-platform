@@ -2,20 +2,17 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Toast from "@/components/ui/Toast";
+import { FloatingActionButton } from "@/components/ui/FloatingActionButton";
 import { CalendarTabProps } from "./calendar/types";
 import { useCalendarData } from "./calendar/hooks/useCalendarData";
 import { useCalendarModals } from "./calendar/hooks/useCalendarModals";
-import CalendarHeader from "./calendar/views/CalendarHeader";
+import CalendarHeader, { AgendaStatusFilter } from "./calendar/views/CalendarHeader";
+import AppointmentsSummaryStrip from "./calendar/views/AppointmentsSummaryStrip";
 import WeekView from "./calendar/views/WeekView";
 import DayView from "./calendar/views/DayView";
 import MonthView from "./calendar/views/MonthView";
 import AgendaView from "./calendar/views/AgendaView";
 import CalendarSidebar from "./calendar/sidebar/CalendarSidebar";
-import MiniCalendar from "./calendar/sidebar/MiniCalendar";
-import WorkingHoursCard from "./calendar/sidebar/WorkingHoursCard";
-import MobileBottomSheet from "./calendar/mobile/MobileBottomSheet";
-import MobileClinicStatusCapsule from "./calendar/mobile/MobileClinicStatusCapsule";
-import MobileHorizonDayStrip from "./calendar/mobile/MobileHorizonDayStrip";
 import AddAppointmentModal from "./calendar/modals/AddAppointmentModal";
 import BlockTimeModal from "./calendar/modals/BlockTimeModal";
 import SlotActionModal from "./calendar/modals/SlotActionModal";
@@ -23,7 +20,19 @@ import { useCalendarDrawer } from "./calendar/hooks/useCalendarDrawer";
 import CalendarDrawer from "./calendar/panels/CalendarDrawer";
 import AppointmentDetailsPanel from "./calendar/panels/AppointmentDetailsPanel";
 import LeaveDetailsPanel from "./calendar/panels/LeaveDetailsPanel";
-import { format12Hour, saveDoctorWorkingHours, parseYYYYMMDD, formatDateToYYYYMMDD } from "./calendar/calendarUtils";
+import {
+  format12Hour,
+  saveDoctorWorkingHours,
+  parseYYYYMMDD,
+  formatDateToYYYYMMDD,
+  getWorkingHoursTimeRows,
+  getTimeRowRange,
+  getShiftsForDay,
+  doesEventOverlapSlot,
+  isBlockingScheduleEvent,
+  isSlotWithinWorkingHours,
+  findDefaultOpenSlot,
+} from "./calendar/calendarUtils";
 import { getDoctorWorkingHours, getClinicPractitioners, Practitioner, isDoctorRole } from "@/lib/api";
 import { logger } from "@/lib/logger";
 
@@ -34,6 +43,8 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     setSelectedDate,
     viewMode,
     setViewMode,
+    loading,
+    calendarError,
     toastMessage,
     showToast,
     miniCalMonth,
@@ -45,6 +56,8 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     handleNextWeek,
     handleGoToToday,
     getEventsForDate,
+    hasLoadedDate,
+    ensureDateEventsLoaded,
     refreshCurrentWeek,
     practitionerFilter,
     setPractitionerFilter,
@@ -59,6 +72,19 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       setPractitionerFilter(doctor.staff_id);
     }
   }, [isStaffDoctor, doctor.staff_id, setPractitionerFilter]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const enforceMobileViewMode = () => {
+      if (mq.matches && (viewMode === "week" || viewMode === "month")) {
+        setViewMode("agenda");
+      }
+    };
+    enforceMobileViewMode();
+    mq.addEventListener("change", enforceMobileViewMode);
+    return () => mq.removeEventListener("change", enforceMobileViewMode);
+  }, [viewMode, setViewMode]);
 
   const [practitioners, setPractitioners] = useState<Practitioner[]>([]);
 
@@ -143,9 +169,91 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   // Right-side Drawer Hook
   const { drawerState, openEventDrawer, closeDrawer } = useCalendarDrawer();
 
-  // Mobile bottom sheet toggles for MiniCalendar & WorkingHours
-  const [showMobileMiniCal, setShowMobileMiniCal] = useState(false);
-  const [showMobileWorkingHours, setShowMobileWorkingHours] = useState(false);
+  // Shared Agenda search & status filter state (used by mobile header & AgendaView)
+  const [agendaSearchQuery, setAgendaSearchQuery] = useState("");
+  const [agendaStatusFilter, setAgendaStatusFilter] = useState<AgendaStatusFilter>("ALL");
+
+  const agendaStatusCounts = useMemo(() => {
+    const activeDate = selectedDate || formatDateToYYYYMMDD(new Date());
+    const dayEvents = getEventsForDate(activeDate);
+    const scopedAppointments = dayEvents.filter(
+      (e) =>
+        e.type === "APPOINTMENT" &&
+        (e.status || "BOOKED").toUpperCase() !== "CANCELLED" &&
+        (!practitionerFilter || practitionerFilter === "ALL" || e.staff_id === practitionerFilter)
+    );
+
+    let openSlots = 0;
+    if (workingHoursConfig) {
+      const parsed = parseYYYYMMDD(activeDate);
+      const dayIndex = Number.isNaN(parsed.getTime()) ? new Date().getDay() : parsed.getDay();
+      const isHoliday = dayEvents.some(
+        (e) => e.type === "HOLIDAY" && (e.status || "").toUpperCase() !== "CANCELLED"
+      );
+      const hasEnabledShift = getShiftsForDay(workingHoursConfig, dayIndex).some((s) => s.enabled);
+      const isClosed =
+        workingHoursConfig.closed_days?.includes(dayIndex) || isHoliday || !hasEnabledShift;
+      if (!isClosed) {
+        const timeRows = getWorkingHoursTimeRows(workingHoursConfig, dayEvents, dayIndex);
+        for (const row of timeRows) {
+          const { start, end } = getTimeRowRange(row);
+          if (!isSlotWithinWorkingHours(activeDate, start, end, workingHoursConfig)) continue;
+          const hasNonApptBlock = dayEvents.some(
+            (ev) =>
+              isBlockingScheduleEvent(ev) &&
+              doesEventOverlapSlot(ev, start, end)
+          );
+          if (hasNonApptBlock) continue;
+          const hasBookedAppt = scopedAppointments.some((ev) =>
+            doesEventOverlapSlot(ev, start, end)
+          );
+          if (!hasBookedAppt) {
+            openSlots++;
+          }
+        }
+      }
+    }
+
+    return {
+      total: scopedAppointments.length,
+      booked: scopedAppointments.filter((e) => (e.status || "BOOKED").toUpperCase() === "BOOKED").length,
+      completed: scopedAppointments.filter((e) => (e.status || "").toUpperCase() === "COMPLETED").length,
+      openSlots,
+    };
+  }, [selectedDate, getEventsForDate, practitionerFilter, workingHoursConfig]);
+
+  const handleJumpToNextOpenDay = useCallback(() => {
+    const active = parseYYYYMMDD(selectedDate || formatDateToYYYYMMDD(new Date()));
+    const base = Number.isNaN(active.getTime()) ? new Date() : active;
+    for (let offset = 1; offset <= 14; offset++) {
+      const candidate = new Date(base);
+      candidate.setDate(base.getDate() + offset);
+      const dayIdx = candidate.getDay();
+      const candidateStr = formatDateToYYYYMMDD(candidate);
+      const isHoliday = getEventsForDate(candidateStr).some(
+        (e) => e.type === "HOLIDAY" && (e.status || "").toUpperCase() !== "CANCELLED"
+      );
+      const isClosedDay = Boolean(workingHoursConfig?.closed_days?.includes(dayIdx));
+      const hasEnabledShift = workingHoursConfig
+        ? getShiftsForDay(workingHoursConfig, dayIdx).some((s) => s.enabled)
+        : true;
+      if (!isClosedDay && !isHoliday && hasEnabledShift) {
+        setSelectedDate(candidateStr);
+        return;
+      }
+    }
+    const fallback = new Date(base);
+    fallback.setDate(base.getDate() + 1);
+    setSelectedDate(formatDateToYYYYMMDD(fallback));
+  }, [selectedDate, workingHoursConfig, getEventsForDate, setSelectedDate]);
+
+  const handleClearAgendaFilters = useCallback(() => {
+    setAgendaSearchQuery("");
+    setAgendaStatusFilter("ALL");
+    if (!isStaffDoctor) {
+      setPractitionerFilter(null);
+    }
+  }, [isStaffDoctor, setPractitionerFilter]);
 
   // Canonical staff ID for modals when an empty slot or new appointment is triggered
   const effectiveStaffId = useMemo(() => {
@@ -162,6 +270,24 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     },
     [openAddAppointment, effectiveStaffId]
   );
+
+  // Open Slot Action modal when New Appointment is clicked on any screen
+  const handleNewAppointmentClick = useCallback(() => {
+    const dayEvents = getEventsForDate(selectedDate);
+    const defaultSlot = findDefaultOpenSlot(
+      selectedDate,
+      workingHoursConfig,
+      dayEvents,
+      effectiveStaffId
+    );
+    openSlotActionModal(
+      selectedDate,
+      defaultSlot.start,
+      defaultSlot.end,
+      "booking",
+      effectiveStaffId
+    );
+  }, [selectedDate, getEventsForDate, workingHoursConfig, effectiveStaffId, openSlotActionModal]);
 
   // Empty slot click to book or block slot (preserves filtered practitioner)
   const handleEmptySlotClick = useCallback(
@@ -216,12 +342,12 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   }, [viewMode, handleNextWeek, selectedDate, setSelectedDate, setMiniCalMonth]);
 
   return (
-    <div className="space-y-4 md:space-y-6">
+    <div className="space-y-3 sm:space-y-4 pb-20 sm:pb-0">
       {/* Toast Feedback */}
       <Toast message={toastMessage} type="success" />
 
       {/* Top Header Bar (Fixed / Sticky on scroll) */}
-      <div className="sticky top-0 z-30 bg-slate-50/95 backdrop-blur-md pt-0.5 pb-2 -mt-1">
+      <div className="sticky top-0 z-30 bg-hospital-surface/95 backdrop-blur-md pt-0.5 pb-1.5 -mt-1">
         <CalendarHeader
           weekRangeTitle={weekRangeTitle}
           selectedDate={selectedDate}
@@ -234,34 +360,40 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
           onBookAppointment={
             isStaffDoctor
               ? undefined
-              : () => openAddAppointment(selectedDate, "10:00", "10:30", effectiveStaffId)
+              : handleNewAppointmentClick
           }
           practitioners={practitioners}
           selectedPractitionerId={practitionerFilter}
           onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
           isStaffDoctor={isStaffDoctor}
+          searchQuery={agendaSearchQuery}
+          onSearchQueryChange={setAgendaSearchQuery}
+          statusFilter={agendaStatusFilter}
+          onStatusFilterChange={setAgendaStatusFilter}
+          statusCounts={agendaStatusCounts}
         />
       </div>
 
-      {/* Mobile-Only Smart Controls Island (Visible on < xl) */}
-      <div className="xl:hidden space-y-3">
-        <MobileClinicStatusCapsule
-          config={workingHoursConfig}
-          onOpenHoursSheet={() => setShowMobileWorkingHours(true)}
-        />
-        <MobileHorizonDayStrip
-          currentWeekDays={currentWeekDays}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-          getEventsForDate={getEventsForDate}
-          onOpenFullMonth={() => setShowMobileMiniCal(true)}
-        />
-      </div>
+      {/* Collapsible 4-Metric Appointments Summary Card */}
+      <AppointmentsSummaryStrip
+        total={agendaStatusCounts.total}
+        completed={agendaStatusCounts.completed}
+        upcoming={agendaStatusCounts.booked}
+        openSlots={agendaStatusCounts.openSlots}
+        activeFilter={agendaStatusFilter}
+        isAgendaView={viewMode === "agenda"}
+        onSelectFilter={(nextFilter) => {
+          setAgendaStatusFilter(nextFilter);
+          if (viewMode !== "agenda") {
+            setViewMode("agenda");
+          }
+        }}
+      />
 
       {/* Main Full-Width Dashboard Layout */}
       <div className="w-full">
         {/* Full-Width Calendar & Appointments Grid */}
-        <div className="w-full bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="w-full bg-hospital-card rounded-xl sm:rounded-2xl border border-hospital-border shadow-xs overflow-hidden">
           {viewMode === "agenda" && (
             <AgendaView
               selectedDate={selectedDate}
@@ -272,11 +404,23 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
               onBookAppointment={
                 isStaffDoctor
                   ? undefined
-                  : () => openAddAppointment(selectedDate, "10:00", "10:30", effectiveStaffId)
+                  : handleNewAppointmentClick
               }
+              onEmptySlotClick={isStaffDoctor ? undefined : handleEmptySlotClick}
+              workingHoursConfig={workingHoursConfig}
               practitioners={practitioners}
               selectedPractitionerId={practitionerFilter}
               onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
+              isStaffDoctor={isStaffDoctor}
+              searchQuery={agendaSearchQuery}
+              onSearchQueryChange={setAgendaSearchQuery}
+              statusFilter={agendaStatusFilter}
+              onStatusFilterChange={setAgendaStatusFilter}
+              loading={loading}
+              error={calendarError}
+              onRetry={refreshCurrentWeek}
+              onJumpToNextOpenDay={handleJumpToNextOpenDay}
+              onClearFilters={handleClearAgendaFilters}
             />
           )}
 
@@ -328,7 +472,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         </div>
       </div>
 
-      {/* MODAL: Slot Action (Empty slot click -> Book Patient or Doctor Leave) */}
+      {/* MODAL: Slot Action (Empty slot or New Appointment click -> Book Patient or Doctor Leave) */}
       <SlotActionModal
         isOpen={showSlotActionModal}
         onClose={() => setShowSlotActionModal(false)}
@@ -338,24 +482,30 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         initialTab={slotActionInitialTab}
         submitting={modalSubmitting}
         existingEvents={getEventsForDate(modalDate)}
+        getEventsForDate={getEventsForDate}
+        hasLoadedDate={hasLoadedDate}
+        ensureDateEventsLoaded={ensureDateEventsLoaded}
+        calendarPractitionerFilter={practitionerFilter}
         selectedStaffId={selectedStaffId}
         setSelectedStaffId={setSelectedStaffId}
-        onBookPatient={(formData) =>
-          handleSlotBookingSubmit(
+        onBookPatient={(formData) => {
+          const targetDate = formData.date !== undefined ? formData.date : modalDate;
+          return handleSlotBookingSubmit(
             formData,
             refreshCurrentWeek,
             showToast,
-            getEventsForDate(modalDate)
-          )
-        }
-        onMarkLeave={(formData) =>
-          handleSlotLeaveSubmit(
+            getEventsForDate(targetDate)
+          );
+        }}
+        onMarkLeave={(formData) => {
+          const targetDate = formData.date !== undefined ? formData.date : modalDate;
+          return handleSlotLeaveSubmit(
             formData,
             refreshCurrentWeek,
             showToast,
-            getEventsForDate(modalDate)
-          )
-        }
+            getEventsForDate(targetDate)
+          );
+        }}
         practitioners={practitioners}
       />
 
@@ -476,37 +626,14 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       )}
   </CalendarDrawer>
 
-  {/* MOBILE BOTTOM SHEET: Full Month MiniCalendar */ }
-  <MobileBottomSheet
-    isOpen={showMobileMiniCal}
-    onClose={() => setShowMobileMiniCal(false)}
-    title="Select Date"
-    subtitle="Jump directly to any date or month"
-  >
-    <div className="max-w-md mx-auto">
-      <MiniCalendar
-        miniCalMonth={miniCalMonth}
-        setMiniCalMonth={setMiniCalMonth}
-        miniCalDays={miniCalDays}
-        onSelectDate={(dateStr) => {
-          setSelectedDate(dateStr);
-          setShowMobileMiniCal(false);
-        }}
+  {!isStaffDoctor && (
+    <div className="sm:hidden">
+      <FloatingActionButton
+        onClick={handleNewAppointmentClick}
+        ariaLabel="New Appointment"
       />
     </div>
-  </MobileBottomSheet>
-
-  {/* MOBILE BOTTOM SHEET: Clinic Working Hours */ }
-  <MobileBottomSheet
-    isOpen={showMobileWorkingHours}
-    onClose={() => setShowMobileWorkingHours(false)}
-    title="Clinic Working Hours"
-    subtitle="Operational shift timings and daily slots"
-  >
-    <div className="max-w-md mx-auto">
-      <WorkingHoursCard config={workingHoursConfig} />
-    </div>
-  </MobileBottomSheet>
+  )}
     </div >
   );
 }

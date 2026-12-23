@@ -16,6 +16,10 @@ const dashboardShellSource = fs.readFileSync(
   path.join(root, "components/dashboard/DashboardShell.tsx"),
   "utf8"
 );
+const dashboardSidebarSource = fs.readFileSync(
+  path.join(root, "components/dashboard/DashboardSidebar.tsx"),
+  "utf8"
+);
 const dashboardPageSource = fs.readFileSync(path.join(root, "app/dashboard/page.tsx"), "utf8");
 const portalCardSource = fs.readFileSync(
   path.join(root, "components/dashboard/PortalLoginAccessCard.tsx"),
@@ -103,8 +107,15 @@ function loadDashboardShell(apiMod) {
     if (id === "@/lib/api") return apiMod;
     if (id === "lucide-react") return lucideReact;
     if (id === "@/components/brand/BrandLogo") return { __esModule: true, default: StubComp };
+    if (id === "@/components/ui/MobileTopBar") return { MobileTopBar: StubComp };
     if (id === "./UserAvatar") return { __esModule: true, default: StubComp };
     if (id === "@/hooks/useBackOverlay") return { useBackOverlay: () => {} };
+    if (id === "./DashboardSidebar") {
+      const sidebarMod = { exports: {} };
+      const sidebarFn = new Function("exports", "require", "module", transpileCjs(dashboardSidebarSource));
+      sidebarFn(sidebarMod.exports, sandboxRequire, sidebarMod);
+      return sidebarMod.exports;
+    }
     if (id === "./profileIdentity") {
       return {
         resolveProfileIdentity: (doctor) => ({
