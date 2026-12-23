@@ -573,3 +573,41 @@ Updated the clinic Settings workspace across Desktop, Tablet Portrait, Tablet La
 - **Mobile Sign Out Action ([`SettingsTab.tsx`](../../components/dashboard/SettingsTab.tsx) & [`app/dashboard/page.tsx`](../../app/dashboard/page.tsx))**:
   - Passed `onLogout` from `DashboardPage` to `SettingsTab`, rendering a mobile-only (`md:hidden`) full-width `Sign Out` button below the accordion stack for Mobile Portrait and Mobile Landscape viewports.
 - **Verification**: Updated [`scripts/test_settings_tab.mjs`](../../scripts/test_settings_tab.mjs) (`22/22` passing); verified `npm run test:subdomains`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`.
+---
+
+## 📱 22. Stitch-Aligned Clinic Portal (`/portal`) 5-Viewport Redesign & EMR Service Alignment (Dec 23, 2026)
+
+Redesigned the private Owner / Clinic Portal (`/portal` and all 5 Stitch **Clinic Portal** screens in `GoSmart Clinic Project`: `ClinicPortalDesktop`, `ClinicPortalTabletPortrait`, `ClinicPortalTabletLandscape`, `ClinicPortalMobilePortrait`, `ClinicPortalMobileLandscape` + `components/clinic-portal-app.js`) to follow the **Clinic Dashboard Overview** layout, shell, and visual hierarchy 1:1 across Desktop, Tablet Portrait, Tablet Landscape, Mobile Portrait, and Mobile Landscape, and replaced `Video Consultation` with **`EMR Service`** across all Clinic Portal screens.
+
+### A. 5-Viewport App Shell & Collapsible Sidebar ([`PortalHeader.tsx`](../../components/portal/PortalHeader.tsx) & [`PortalSidebar.tsx`](../../components/portal/PortalSidebar.tsx))
+- **Full-Height Workspace Shell (`h-screen w-full bg-hospital-surface flex overflow-hidden overscroll-none`)**:
+  - Extracted [`PortalSidebar.tsx`](../../components/portal/PortalSidebar.tsx) (`PortalSidebar`, `PortalMobileDrawer`, `ClinicBrandEmblem`, `PORTAL_NAV_ITEMS`) from `PortalHeader.tsx` to mirror `DashboardShell` + `DashboardSidebar` modularity and keep every portal component under ~410 lines.
+  - **Desktop & Tablet Landscape (`lg+`)**: Expanded `w-64` left rail with clinic logo/emblem, clinic name + monospace subdomain (`{slug}.{baseDomain}`), `Workspace` collapse toggle (`PanelLeftClose` / `PanelLeftOpen`), `Overview` / `Plan & Services` (with live `{enabled}/{total}` module pill) / pending-only `Clinic Setup` nav items, and footer `Clinic Dashboard` handoff + rose `Sign Out` actions.
+  - **Tablet Portrait (`768px–1023px`)**: Auto-collapses to the compact `w-20` icon-rail on mount (`window.innerWidth >= 768 && window.innerWidth < 1024`), matching `DashboardShell`.
+  - **Top Frosted Header (`md+`, `h-16`) & Mobile Top Bar (`< md`, fixed `h-14`)**: In-flow frosted desktop header with `BrandLogo`, workspace status `Badge` (`Workspace Active` / `Suspended` / `Setup Pending`), and right-aligned `UserAvatar` owner profile dropdown (`Open clinic dashboard`, `Plan & Services`, `Log out everywhere`); mobile `h-14` bar opens the accessible `role="dialog"` slide-out `PortalMobileDrawer` (`Escape` & backdrop dismissal).
+  - **Scroll Isolation**: `<main>` serves as the sole viewport scroll container (`overflow-y-auto overscroll-contain px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8`).
+
+### B. Clinic Dashboard Overview Parity ([`PortalOverviewTab.tsx`](../../components/portal/PortalOverviewTab.tsx) & [`PortalAnalyticsRow.tsx`](../../components/portal/PortalAnalyticsRow.tsx))
+- **Compact Workspace Context & Timeframe Bar**: Replaced the legacy full-width green hero banner with a crisp `bg-hospital-card` context bar displaying the clinic emblem, name, status `Badge`, monospace subdomain, location, phone, `Copy Staff URL` button, and `SegmentedTabs` (`Day` / `Week` / `Month`) timeframe filter.
+- **Collapsible 4-KPI `Portal Summary`**: Reuses the shared [`SummarySection`](../../components/ui/SummarySection.tsx) (`Appointments Today`, `Last 7 Days`, `Last 30 Days`, `Completion Rate`), rendering a horizontal snap-scroll `MobileCarousel` + indicator dots on `< md`, a 2×2 grid on Tablet Portrait, and a 4-column grid on `lg+`.
+- **12-Column Analytics Row ([`PortalAnalyticsRow.tsx`](../../components/portal/PortalAnalyticsRow.tsx))**:
+  - Mirrors [`OverviewAnalyticsRow.tsx`](../../components/dashboard/overview/OverviewAnalyticsRow.tsx) with a 3-slide `MobileCarousel` on `< md` and a 12-column grid on `md+`:
+    1. **Visit Volume SVG Area Line Chart** (`col-span-6`, dynamically reactive to `Day` / `Week` / `Month` via `buildPortalVolumeSeries`).
+    2. **30-Day Visit Mix SVG Donut** (`col-span-3`: `Completed`, `Booked`, `Cancelled`).
+    3. **Workspace Health SVG Donut** (`col-span-3`: `Active Modules`, `Slot Utilisation`, `Active Staff`).
+  - Styled strictly via CSS custom properties (`var(--brand-600)`, `var(--brand-700)`, `var(--hospital-border)`, `var(--hospital-card)`) and semantic Tailwind `stroke-brand-*` / `stroke-rose-600` classes with **zero raw `#hex` literals**.
+- **2-Column Operations & Service Benefits Row**:
+  - Left card: **Team & Practitioner Utilisation** (slot utilisation, 30-day visit completion, active doctor roster progress bars, `Open Dashboard` handoff pill, and bottom-anchored `mt-auto` staff login URL + `Copy` control).
+  - Right card: **Service Benefits (`{enabled}/{total}`)** with per-module operational impact descriptions, timeframe-reactive status labels, and brand progress bars (`Configure ->` jumps to `Plan & Services`).
+
+### C. `EMR Service` Module Replacement & Account/Setup Polish ([`portalConfig.ts`](../../components/portal/portalConfig.ts), [`PortalAccountTab.tsx`](../../components/portal/PortalAccountTab.tsx) & [`PortalSetupTab.tsx`](../../components/portal/PortalSetupTab.tsx))
+- **Replaced `Video Consultation` with `EMR Service` across all screens**:
+  - Updated `SERVICE_MODULES` in [`portalConfig.ts`](../../components/portal/portalConfig.ts) (and `modules` in Stitch `components/clinic-portal-app.js` across all 5 Stitch Clinic Portal viewports) from `Video Consultation` to **`EMR Service`** (*"Electronic medical records, clinical notes, and digital prescriptions"* / *"Structured digital case sheets, prescriptions & visit history"*, `ClipboardList` icon in React / `clinical_notes` in Stitch).
+  - Preserves the wire API property key `service_video_consultation` on `OwnerServicesFlags` (`GET /api/v1/owner/portal` and `PATCH /api/v1/owner/services`) so toggling `EMR Service` remains 100% compatible with existing backend schemas and PostgreSQL columns.
+- **Expandable `Clinic Services & Modules` (`PortalAccountTab.tsx`)**: Replaced the legacy static `Standard Clinic Plan` card with Stitch-matched 2-column expandable module cards (`Active` / `Off` `Badge`, `accent-brand-600` checkbox toggles, and collapsible clinical capability details) above the `Clinic Workspace Status` suspend/reactivate/delete card.
+- **Clean Surface `Workspace Preview` (`PortalSetupTab.tsx`)**: Aligned onboarding preview cards with `bg-hospital-card` and `bg-brand-50/60 border-brand-200` tokens while preserving all `useState` hooks, live slug availability checks, and suggestion chips.
+
+### D. Verification & SSOT Regression Gates
+- Registered `components/portal/PortalSidebar.tsx` and `components/portal/PortalAnalyticsRow.tsx` in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs) (`14/14` passed).
+- Updated [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs) (`8/8` passed) to verify `PortalSidebar`, `PortalAnalyticsRow`, `SummarySection`, `SegmentedTabs`, `UserAvatar`, `Portal Summary`, SVG analytics charts, `Service Benefits`, and `EMR Service` (asserting zero `Video Consultation`, raw `#hex`, or off-theme palette leaks).
+- `npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and `pytest backend/tests/test_owner_portal_and_suspension.py backend/tests/test_tenant_auth_isolation.py` (`10/10` passed): all passed with zero errors.

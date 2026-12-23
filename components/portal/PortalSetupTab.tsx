@@ -25,7 +25,11 @@ import {
   type OwnerPortalResponse,
   type SlugAvailabilityResponse,
 } from "@/lib/api";
-import { isValidClinicSlug, normalizeSlugValue, sanitizeSlugInput } from "@/lib/slugUtils";
+import {
+  isValidClinicSlug,
+  normalizeSlugValue,
+  sanitizeSlugInput,
+} from "@/lib/slugUtils";
 
 export interface PortalSetupTabProps {
   initialClinicName: string;
@@ -54,7 +58,9 @@ export default function PortalSetupTab({
   const [clinicPhone, setClinicPhone] = useState(initialClinicPhone);
   const [slug, setSlug] = useState(initialSlug);
   const [slugEditedManually, setSlugEditedManually] = useState(false);
-  const [slugCheck, setSlugCheck] = useState<SlugAvailabilityResponse | null>(null);
+  const [slugCheck, setSlugCheck] = useState<SlugAvailabilityResponse | null>(
+    null
+  );
   const [checkingSlug, setCheckingSlug] = useState(false);
   const [submittingSetup, setSubmittingSetup] = useState(false);
 
@@ -141,23 +147,27 @@ export default function PortalSetupTab({
   };
 
   return (
-    <div className="grid lg:grid-cols-12 gap-6 items-start">
-      <Card className="lg:col-span-7 border-hospital-border bg-hospital-card">
-        <CardHeader className="p-6 sm:p-8 pb-0 space-y-1.5">
+    <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+      <Card className="lg:col-span-7 rounded-xl border-hospital-border bg-hospital-card shadow-2xs">
+        <CardHeader className="p-5 sm:p-6 pb-0 space-y-1.5">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 border border-brand-100 text-brand-700 text-[11px] font-semibold w-fit">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Step 1 of 1 — Workspace Provisioning</span>
           </div>
-          <CardTitle className="text-xl sm:text-2xl text-hospital-textMain pt-1">
+          <CardTitle className="text-lg sm:text-xl text-hospital-textMain pt-1">
             Set Up Your Private Clinic Workspace
           </CardTitle>
-          <CardDescription className="text-sm text-hospital-textMuted">
+          <CardDescription className="text-xs sm:text-sm text-hospital-textMuted">
             Configure your clinic details and reserve your dedicated workspace subdomain for your clinical dashboard and staff sign-in portal.
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="p-6 sm:p-8 pt-6">
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+        <CardContent className="p-5 sm:p-6 pt-5">
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            noValidate
+            className="space-y-4"
+          >
             <div>
               <label
                 htmlFor="setup-clinic-name"
@@ -302,7 +312,9 @@ export default function PortalSetupTab({
 
             <button
               type="submit"
-              disabled={submittingSetup || (slugCheck !== null && !slugCheck.available)}
+              disabled={
+                submittingSetup || (slugCheck !== null && !slugCheck.available)
+              }
               className="w-full h-11 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-all cursor-pointer"
             >
               {submittingSetup && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -312,12 +324,12 @@ export default function PortalSetupTab({
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-5 border-hospital-border bg-hospital-card p-6 space-y-5">
+      <Card className="lg:col-span-5 rounded-xl border-hospital-border bg-hospital-card p-5 shadow-2xs space-y-4">
         <div className="space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
             Workspace Preview
           </p>
-          <h2 className="text-base font-bold text-hospital-textMain">
+          <h2 className="text-sm font-bold text-hospital-textMain">
             What You Unlock Next
           </h2>
           <p className="text-xs text-hospital-textMuted leading-relaxed">
@@ -325,16 +337,16 @@ export default function PortalSetupTab({
           </p>
         </div>
 
-        <div className="rounded-xl bg-gradient-to-br from-brand-800 via-brand-700 to-brand-900 p-4 text-white space-y-3">
+        <div className="rounded-xl bg-brand-50/60 border border-brand-200 p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-brand-100 truncate">
+            <span className="text-xs font-bold text-hospital-textMain truncate">
               {clinicName.trim() || "Your Clinic Name"}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-white border border-brand-200 text-brand-700 text-[10px] font-semibold">
               Private Portal
             </span>
           </div>
-          <div className="px-3 py-2 rounded-lg bg-white/10 border border-white/15 font-mono text-xs text-white truncate">
+          <div className="px-3 py-2 rounded-lg bg-white border border-hospital-border font-mono text-xs text-hospital-textMain truncate">
             {slug.trim() || "your-clinic"}.{baseDomain}/login
           </div>
         </div>
