@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import MobileCarousel from "@/components/landing/MobileCarousel";
+import MobileCarousel from "@/components/ui/MobileCarousel";
 
 export interface SummarySectionItem {
   id: string;

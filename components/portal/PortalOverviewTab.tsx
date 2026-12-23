@@ -25,7 +25,7 @@ import SummarySection, {
 import type { OwnerPortalResponse } from "@/lib/api";
 import PortalAnalyticsRow from "./PortalAnalyticsRow";
 import {
-  computeServiceBenefitMetric,
+  getPortalPeriodVisits,
   PORTAL_PERIOD_OPTIONS,
   SERVICE_MODULES,
   type PortalComputedMetrics,
@@ -67,11 +67,19 @@ export default function PortalOverviewTab({
     enabledModulesCount,
   } = metrics;
 
+  const appointmentsToday = portal.kpis.appointments_today ?? 0;
+  const appointments7d = portal.kpis.appointments_7d ?? 0;
+  const appointments30d = portal.kpis.appointments_30d ?? 0;
+  const completed30d = portal.kpis.completed_30d ?? 0;
+  const booked30d = portal.kpis.booked_30d ?? 0;
+  const activeStaffCount = portal.kpis.active_staff_count ?? 0;
+  const activeDoctorsCount = portal.kpis.active_doctors_count ?? 0;
+
   const summaryItems: SummarySectionItem[] = [
     {
       id: "appointments-today",
       label: "Appointments Today",
-      value: portal.kpis.appointments_today,
+      value: appointmentsToday,
       subtitle: "Active today",
       subtitleClass: "text-brand-700",
       icon: <Calendar className="w-4 h-4" />,
@@ -79,7 +87,7 @@ export default function PortalOverviewTab({
     {
       id: "appointments-7d",
       label: "Last 7 Days",
-      value: portal.kpis.appointments_7d,
+      value: appointments7d,
       subtitle: "Weekly visits",
       subtitleClass: "text-brand-700",
       icon: <Activity className="w-4 h-4" />,
@@ -87,14 +95,14 @@ export default function PortalOverviewTab({
     {
       id: "appointments-30d",
       label: "Last 30 Days",
-      value: portal.kpis.appointments_30d,
-      subtitle: `${portal.kpis.completed_30d} completed`,
+      value: appointments30d,
+      subtitle: `${completed30d} completed`,
       icon: <BarChart3 className="w-4 h-4" />,
     },
     {
       id: "completion-rate",
       label: "Completion Rate",
-      value: `${portal.kpis.completion_rate_30d.toFixed(1)}%`,
+      value: `${clampedCompletion.toFixed(1)}%`,
       subtitle: `${enabledModulesCount}/${SERVICE_MODULES.length} modules`,
       subtitleClass: "text-brand-700",
       icon: <TrendingUp className="w-4 h-4" />,
@@ -112,14 +120,14 @@ export default function PortalOverviewTab({
     {
       id: "visit-completion",
       label: "30-Day Visit Completion",
-      meta: `${portal.kpis.completed_30d} / ${portal.kpis.booked_30d + portal.kpis.completed_30d} (${clampedCompletion.toFixed(1)}%)`,
+      meta: `${completed30d} / ${booked30d + completed30d} (${clampedCompletion.toFixed(1)}%)`,
       pct: Math.round(clampedCompletion),
       barClass: "bg-brand-500",
     },
     {
       id: "doctor-coverage",
       label: "Active Doctor Roster",
-      meta: `${portal.kpis.active_doctors_count} of ${portal.kpis.active_staff_count} staff (${doctorSharePct}%)`,
+      meta: `${activeDoctorsCount} of ${activeStaffCount} staff (${doctorSharePct}%)`,
       pct: doctorSharePct,
       barClass: "bg-brand-500",
     },
@@ -248,9 +256,9 @@ export default function PortalOverviewTab({
                 Team &amp; Practitioner Utilisation
               </h2>
               <p className="text-[11px] text-hospital-textMuted mt-0.5">
-                {portal.kpis.active_staff_count} active staff •{" "}
-                {portal.kpis.active_doctors_count}{" "}
-                {portal.kpis.active_doctors_count === 1 ? "doctor" : "doctors"} •{" "}
+                {activeStaffCount} active staff •{" "}
+                {activeDoctorsCount}{" "}
+                {activeDoctorsCount === 1 ? "doctor" : "doctors"} •{" "}
                 {clampedUtilisation.toFixed(0)}% 30-day slot capacity
               </p>
             </div>
@@ -334,17 +342,20 @@ export default function PortalOverviewTab({
           <div className="flex-1 flex flex-col justify-center space-y-3">
             {SERVICE_MODULES.map((mod) => {
               const active = portal.services[mod.key];
-              const metric = computeServiceBenefitMetric(
-                mod.key,
-                active,
-                portal.kpis,
-                period
-              );
+              const periodVisits = getPortalPeriodVisits(portal.kpis, period);
+              const statusLabel = !active
+                ? "Off"
+                : mod.key === "service_appointment"
+                  ? `Active • ${periodVisits} ${periodVisits === 1 ? "visit" : "visits"}`
+                  : "Active";
               return (
-                <div key={mod.key} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div
+                  key={mod.key}
+                  className="flex items-start justify-between gap-3 rounded-lg border border-hospital-border bg-hospital-surface/40 px-3 py-2"
+                >
+                  <div className="min-w-0">
                     <span
-                      className={`font-medium truncate ${
+                      className={`text-[11px] font-medium block truncate ${
                         active
                           ? "text-hospital-textMain"
                           : "text-hospital-textMuted"
@@ -352,27 +363,13 @@ export default function PortalOverviewTab({
                     >
                       {mod.label}
                     </span>
-                    <span
-                      className={`font-mono tabular-nums shrink-0 ${
-                        active
-                          ? "text-brand-700 font-semibold"
-                          : "text-hospital-textSubtle"
-                      }`}
-                    >
-                      {metric.statLabel} ({metric.pct}%)
-                    </span>
+                    <p className="text-[10px] text-hospital-textSubtle truncate mt-0.5">
+                      {mod.benefit}
+                    </p>
                   </div>
-                  <p className="text-[10px] text-hospital-textSubtle truncate">
-                    {mod.benefit}
-                  </p>
-                  <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        active ? "bg-brand-600" : "bg-slate-300"
-                      }`}
-                      style={{ width: `${metric.pct}%` }}
-                    />
-                  </div>
+                  <Badge variant={active ? "success" : "outline"}>
+                    {statusLabel}
+                  </Badge>
                 </div>
               );
             })}
