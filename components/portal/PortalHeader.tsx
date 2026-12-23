@@ -15,7 +15,6 @@ import UserAvatar from "@/components/dashboard/UserAvatar";
 import Badge from "@/components/ui/Badge";
 import type { OwnerPortalResponse } from "@/lib/api";
 import {
-  ClinicBrandEmblem,
   PORTAL_NAV_ITEMS,
   PortalMobileDrawer,
   PortalSidebar,
@@ -117,6 +116,9 @@ export default function PortalHeader({
   const visibleNavItems = PORTAL_NAV_ITEMS.filter(
     (item) => !item.pendingOnly || status === "pending"
   );
+  const activeTabLabel =
+    visibleNavItems.find((item) => item.id === activeTab)?.label ||
+    resolvedClinicName;
 
   const renderProfileDropdown = (widthClass: string) => (
     <div
@@ -255,26 +257,21 @@ export default function PortalHeader({
         {/* Mobile Top Bar (< md) */}
         <header className="md:hidden fixed top-0 left-0 right-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-hospital-border shadow-2xs">
           <div className="px-4 h-14 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setIsMobileMenuOpen(true)}
-                className="p-1.5 -ml-1.5 text-hospital-textMain hover:text-brand-600 hover:bg-slate-100 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
+                className="w-9 h-9 inline-flex items-center justify-center text-hospital-textMain hover:text-brand-600 bg-white hover:bg-slate-50 border border-hospital-border rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 shrink-0 cursor-pointer"
                 aria-label="Open navigation menu"
                 aria-expanded={isMobileMenuOpen}
               >
-                <Menu className="w-5 h-5" aria-hidden="true" />
+                <Menu className="w-4 h-4" aria-hidden="true" />
               </button>
-              <ClinicBrandEmblem
-                clinicLogoUrl={clinicLogoUrl}
-                clinicName={resolvedClinicName}
-                sizeClass="w-7 h-7"
-              />
               <span
-                className="font-bold tracking-tight text-hospital-textMain text-sm truncate"
-                title={resolvedClinicName}
+                className="font-bold tracking-tight text-hospital-textMain text-base truncate"
+                title={activeTabLabel}
               >
-                {resolvedClinicName}
+                {activeTabLabel}
               </span>
             </div>
 
@@ -312,13 +309,14 @@ export default function PortalHeader({
         <header className="hidden md:block shrink-0 z-40 w-full bg-white/80 backdrop-blur-md border-b border-hospital-border">
           <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5 min-w-0">
-              <BrandLogo size="sm" />
-              <Badge
-                variant={statusBadge.variant}
-                className="rounded-full font-semibold shrink-0"
-              >
-                {statusBadge.label}
-              </Badge>
+              {status !== "pending" && (
+                <Badge
+                  variant={statusBadge.variant}
+                  className="rounded-full font-semibold shrink-0"
+                >
+                  {statusBadge.label}
+                </Badge>
+              )}
             </div>
 
             <div className="relative shrink-0" ref={desktopProfileRef}>

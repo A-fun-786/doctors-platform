@@ -255,6 +255,7 @@ export default function OwnerPortal() {
               portal.clinic.clinic_phone || ownerPhoneFallback
             }
             initialSlug={portal.suggested_slugs?.[0] || ""}
+            initialClinicLogoUrl={portal.clinic.clinic_logo_url || null}
             baseDomain={baseDomain}
             onSetupComplete={(refreshed, successMessage) => {
               setPortal(refreshed);

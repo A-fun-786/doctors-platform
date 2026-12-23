@@ -15,7 +15,7 @@ from app.core.slugs import (
     purge_expired_domain_reservations_for_host,
     suggest_available_slugs,
 )
-from app.core.storage import resolve_storage_url
+from app.core.storage import get_storage, normalize_storage_key, resolve_storage_url
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.refresh_token import RefreshToken
@@ -288,6 +288,12 @@ def complete_owner_onboarding(
 
     target_host = cfg.tenant_hostname(norm_slug)
     old_slug = tenant.slug
+    previous_logo_key = (
+        normalize_storage_key(tenant.clinic_logo_url)
+        if tenant.clinic_logo_url
+        else None
+    )
+    expected_logo_prefix = f"clinic_logos/clinic_logo_{tenant.id}_"
 
     # Purge any expired redirect or hold reservation claiming target_host
     purge_expired_domain_reservations_for_host(db, target_host, now=now)
@@ -296,6 +302,18 @@ def complete_owner_onboarding(
     tenant.location = location
     tenant.clinic_phone = clinic_phone
     tenant.slug = norm_slug
+    if "clinic_logo_url" in payload.model_fields_set:
+        cleaned_logo = payload.clinic_logo_url.strip() if payload.clinic_logo_url else ""
+        if cleaned_logo:
+            normalized_logo = normalize_storage_key(cleaned_logo)
+            if normalized_logo.startswith("clinic_logos/") and not normalized_logo.startswith(expected_logo_prefix):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Clinic logo storage key does not belong to this workspace.",
+                )
+            tenant.clinic_logo_url = normalized_logo
+        else:
+            tenant.clinic_logo_url = None
     if tenant.status == "pending":
         tenant.status = "active"
     doctor.onboarding_completed = True
@@ -348,6 +366,14 @@ def complete_owner_onboarding(
 
     db.commit()
     db.refresh(tenant)
+
+    if (
+        "clinic_logo_url" in payload.model_fields_set
+        and previous_logo_key
+        and previous_logo_key != tenant.clinic_logo_url
+        and previous_logo_key.startswith(expected_logo_prefix)
+    ):
+        get_storage().delete_file(previous_logo_key)
 
     invalidate_slug_cache(old_slug)
     invalidate_slug_cache(norm_slug)
@@ -530,6 +556,14 @@ def update_owner_clinic_status(
 
     db.commit()
     db.refresh(tenant)
+
+    if (
+        "clinic_logo_url" in payload.model_fields_set
+        and previous_logo_key
+        and previous_logo_key != tenant.clinic_logo_url
+        and previous_logo_key.startswith(expected_logo_prefix)
+    ):
+        get_storage().delete_file(previous_logo_key)
 
     invalidate_slug_cache(old_slug)
     trigger_public_clinic_revalidation(old_slug, hosts=affected_hosts)

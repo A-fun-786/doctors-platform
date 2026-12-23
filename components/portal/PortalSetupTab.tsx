@@ -1,16 +1,16 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Building2,
   CheckCircle2,
-  Clock,
-  Globe,
+  Eye,
+  ImagePlus,
   Loader2,
-  MapPin,
-  Phone,
-  Sparkles,
+  Rocket,
+  Upload,
+  X,
 } from "lucide-react";
+import Badge from "@/components/ui/Badge";
 import {
   Card,
   CardContent,
@@ -18,37 +18,49 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/Card";
+import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
+import {
+  ALLOWED_IMAGE_MIME_TYPES,
+  validateImageUploadFile,
+} from "@/components/ui/ImageUploader";
+import Modal from "@/components/ui/Modal";
+import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
 import {
   checkTenantSlugAvailability,
   getOwnerPortal,
   submitOwnerOnboarding,
+  uploadOwnerClinicLogo,
   type OwnerPortalResponse,
   type SlugAvailabilityResponse,
 } from "@/lib/api";
+import { validateStaffPhoneValue } from "@/lib/phone";
 import {
   isValidClinicSlug,
   normalizeSlugValue,
   sanitizeSlugInput,
 } from "@/lib/slugUtils";
+import PortalSetupPreviewCard from "./PortalSetupPreviewCard";
 
 export interface PortalSetupTabProps {
   initialClinicName: string;
   initialLocation: string;
   initialClinicPhone: string;
   initialSlug: string;
+  initialClinicLogoUrl?: string | null;
   baseDomain: string;
   onSetupComplete: (portal: OwnerPortalResponse, successMessage: string) => void;
   onError: (message: string | null) => void;
 }
 
 const INPUT_CLASS =
-  "w-full h-10 pl-11 pr-3.5 bg-slate-50 border border-hospital-border rounded-xl text-sm text-hospital-textMain focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-colors";
+  "w-full h-10 px-3.5 bg-slate-50/80 border border-hospital-border rounded-xl text-sm text-hospital-textMain placeholder:text-hospital-textSubtle focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10 focus:border-brand-600 transition-colors";
 
 export default function PortalSetupTab({
   initialClinicName,
   initialLocation,
   initialClinicPhone,
   initialSlug,
+  initialClinicLogoUrl = null,
   baseDomain,
   onSetupComplete,
   onError,
@@ -56,6 +68,7 @@ export default function PortalSetupTab({
   const [clinicName, setClinicName] = useState(initialClinicName);
   const [location, setLocation] = useState(initialLocation);
   const [clinicPhone, setClinicPhone] = useState(initialClinicPhone);
+  const [phoneTouched, setPhoneTouched] = useState(false);
   const [slug, setSlug] = useState(initialSlug);
   const [slugEditedManually, setSlugEditedManually] = useState(false);
   const [slugCheck, setSlugCheck] = useState<SlugAvailabilityResponse | null>(
@@ -63,6 +76,22 @@ export default function PortalSetupTab({
   );
   const [checkingSlug, setCheckingSlug] = useState(false);
   const [submittingSetup, setSubmittingSetup] = useState(false);
+  const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [logoImgError, setLogoImgError] = useState(false);
+
+  const {
+    pendingFile: pendingLogoFile,
+    previewUrl: pendingLogoPreviewUrl,
+    selectFile: selectLogoFile,
+    clearPending: clearPendingLogo,
+  } = useBufferedImageUpload();
+  const displayLogoUrl = pendingLogoPreviewUrl || initialClinicLogoUrl || null;
+
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setLogoImgError(false);
+  }, [displayLogoUrl]);
 
   useEffect(() => {
     const trimmed = slug.trim().replace(/-+$/, "");
@@ -96,13 +125,28 @@ export default function PortalSetupTab({
     };
   }, [slug]);
 
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    onError(null);
+    const validationError = validateImageUploadFile(file);
+    if (validationError) {
+      onError(validationError);
+      return;
+    }
+
+    selectLogoFile(file);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     onError(null);
+    setPhoneTouched(true);
 
     const cleanName = clinicName.trim();
     const cleanLocation = location.trim();
-    const cleanPhone = clinicPhone.trim();
     const cleanSlug = normalizeSlugValue(slug);
 
     if (cleanName.length < 2) {
@@ -113,8 +157,9 @@ export default function PortalSetupTab({
       onError("Enter your clinic location or city.");
       return;
     }
-    if (cleanPhone.replace(/\D/g, "").length < 7) {
-      onError("Enter a valid official clinic contact number.");
+    const phoneError = validateStaffPhoneValue(clinicPhone, true);
+    if (phoneError) {
+      onError(phoneError);
       return;
     }
     if (!isValidClinicSlug(cleanSlug)) {
@@ -126,12 +171,20 @@ export default function PortalSetupTab({
 
     setSubmittingSetup(true);
     try {
+      let uploadedLogoKey: string | undefined;
+      if (pendingLogoFile) {
+        const uploadRes = await uploadOwnerClinicLogo(pendingLogoFile);
+        uploadedLogoKey = uploadRes.storage_path || uploadRes.clinic_logo_url;
+      }
+
       await submitOwnerOnboarding({
         clinic_name: cleanName,
         location: cleanLocation,
-        clinic_phone: cleanPhone,
+        clinic_phone: clinicPhone.trim(),
         slug: cleanSlug,
+        ...(uploadedLogoKey ? { clinic_logo_url: uploadedLogoKey } : {}),
       });
+      clearPendingLogo();
       const refreshed = await getOwnerPortal();
       onSetupComplete(
         refreshed,
@@ -146,28 +199,124 @@ export default function PortalSetupTab({
     }
   };
 
+  const profileReady =
+    clinicName.trim().length >= 2 &&
+    location.trim().length >= 2 &&
+    !validateStaffPhoneValue(clinicPhone, true);
+  const normalizedPreviewSlug = normalizeSlugValue(slug) || "your-clinic";
+  const subdomainReady =
+    isValidClinicSlug(normalizeSlugValue(slug)) &&
+    !checkingSlug &&
+    slugCheck?.available === true;
+
+  const previewCard = (
+    <PortalSetupPreviewCard
+      clinicName={clinicName}
+      location={location}
+      clinicPhone={clinicPhone}
+      normalizedSlug={normalizedPreviewSlug}
+      baseDomain={baseDomain}
+      logoUrl={displayLogoUrl}
+      profileReady={profileReady}
+      subdomainReady={subdomainReady}
+    />
+  );
+
   return (
     <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-      <Card className="lg:col-span-7 rounded-xl border-hospital-border bg-hospital-card shadow-2xs">
-        <CardHeader className="p-5 sm:p-6 pb-0 space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 border border-brand-100 text-brand-700 text-[11px] font-semibold w-fit">
-            <Sparkles className="w-3.5 h-3.5" />
+      <Card className="lg:col-span-7 rounded-2xl border-hospital-border bg-hospital-card shadow-2xs">
+        <CardHeader className="p-5 sm:p-6 pb-0 sm:pb-0 space-y-1.5">
+          <Badge
+            variant="default"
+            className="rounded-full px-3 py-1 gap-2 text-xs font-semibold w-fit"
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-brand-600"
+              aria-hidden="true"
+            />
             <span>Step 1 of 1 — Workspace Provisioning</span>
-          </div>
-          <CardTitle className="text-lg sm:text-xl text-hospital-textMain pt-1">
+          </Badge>
+          <CardTitle className="text-xl sm:text-2xl font-bold tracking-tight text-hospital-textMain pt-0.5">
             Set Up Your Private Clinic Workspace
           </CardTitle>
           <CardDescription className="text-xs sm:text-sm text-hospital-textMuted">
-            Configure your clinic details and reserve your dedicated workspace subdomain for your clinical dashboard and staff sign-in portal.
+            Configure your clinic branding, details, and dedicated workspace subdomain for your clinical dashboard and staff sign-in portal.
           </CardDescription>
         </CardHeader>
 
-        <CardContent className="p-5 sm:p-6 pt-5">
+        <CardContent className="p-5 sm:p-6 pt-4 sm:pt-4">
           <form
             onSubmit={(e) => void handleSubmit(e)}
             noValidate
             className="space-y-4"
           >
+            <div>
+              <span className="block text-xs font-semibold text-hospital-textMain mb-1.5">
+                Clinic Logo
+              </span>
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0 overflow-hidden">
+                    {displayLogoUrl && !logoImgError ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={displayLogoUrl}
+                        alt="Clinic logo preview"
+                        onError={() => setLogoImgError(true)}
+                        className="w-full h-full object-contain bg-white p-0.5"
+                      />
+                    ) : (
+                      <ImagePlus className="w-5 h-5" aria-hidden="true" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-hospital-textMain">
+                      Upload your clinic logo
+                    </p>
+                    <p className="text-[11px] text-hospital-textMuted">
+                      PNG, JPG, JPEG, or WebP (max 2 MB)
+                    </p>
+                  </div>
+                </div>
+
+                <input
+                  ref={logoInputRef}
+                  type="file"
+                  accept={ALLOWED_IMAGE_MIME_TYPES.join(",")}
+                  onChange={handleLogoFileChange}
+                  className="hidden"
+                  aria-label="Upload clinic logo file"
+                />
+
+                <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+                  {pendingLogoFile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearPendingLogo();
+                        onError(null);
+                      }}
+                      disabled={submittingSetup}
+                      className="px-2.5 h-9 rounded-xl bg-white border border-hospital-border hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-xs font-semibold text-hospital-textMuted inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                      aria-label="Remove selected clinic logo"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    disabled={submittingSetup}
+                    className="flex-1 sm:flex-initial px-3.5 h-9 rounded-xl bg-white border border-hospital-border hover:bg-slate-50 text-xs font-semibold text-hospital-textMain inline-flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-brand-600" />
+                    <span>{displayLogoUrl ? "Change Logo" : "Upload Logo"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div>
               <label
                 htmlFor="setup-clinic-name"
@@ -175,24 +324,21 @@ export default function PortalSetupTab({
               >
                 Clinic Name
               </label>
-              <div className="relative flex items-center">
-                <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                <input
-                  id="setup-clinic-name"
-                  type="text"
-                  required
-                  value={clinicName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setClinicName(val);
-                    if (!slugEditedManually) {
-                      setSlug(sanitizeSlugInput(val));
-                    }
-                  }}
-                  placeholder="Apollo Specialty Clinic"
-                  className={INPUT_CLASS}
-                />
-              </div>
+              <input
+                id="setup-clinic-name"
+                type="text"
+                required
+                value={clinicName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setClinicName(val);
+                  if (!slugEditedManually) {
+                    setSlug(sanitizeSlugInput(val));
+                  }
+                }}
+                placeholder="CareWell Heart Clinic"
+                className={INPUT_CLASS}
+              />
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">
@@ -203,18 +349,15 @@ export default function PortalSetupTab({
                 >
                   City / Location
                 </label>
-                <div className="relative flex items-center">
-                  <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                  <input
-                    id="setup-location"
-                    type="text"
-                    required
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Bengaluru, IN"
-                    className={INPUT_CLASS}
-                  />
-                </div>
+                <input
+                  id="setup-location"
+                  type="text"
+                  required
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="Bengaluru"
+                  className={INPUT_CLASS}
+                />
               </div>
 
               <div>
@@ -224,18 +367,15 @@ export default function PortalSetupTab({
                 >
                   Official Contact Number
                 </label>
-                <div className="relative flex items-center">
-                  <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                  <input
-                    id="setup-phone"
-                    type="tel"
-                    required
-                    value={clinicPhone}
-                    onChange={(e) => setClinicPhone(e.target.value)}
-                    placeholder="+91 9876543210"
-                    className={INPUT_CLASS}
-                  />
-                </div>
+                <CountryPhoneInput
+                  id="setup-phone"
+                  value={clinicPhone}
+                  onChange={setClinicPhone}
+                  onBlur={() => setPhoneTouched(true)}
+                  touched={phoneTouched}
+                  required
+                  ariaLabel="Official Contact Number"
+                />
               </div>
             </div>
 
@@ -246,23 +386,20 @@ export default function PortalSetupTab({
               >
                 Workspace Subdomain
               </label>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="relative flex-1 flex items-center">
-                  <Globe className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                  <input
-                    id="setup-slug"
-                    type="text"
-                    required
-                    value={slug}
-                    onChange={(e) => {
-                      setSlugEditedManually(true);
-                      setSlug(sanitizeSlugInput(e.target.value));
-                    }}
-                    placeholder="apollo-clinic"
-                    className={`${INPUT_CLASS} font-mono`}
-                  />
-                </div>
-                <span className="text-xs font-mono text-hospital-textMuted bg-slate-100 border border-hospital-border px-3 h-10 inline-flex items-center rounded-xl shrink-0">
+              <div className="flex items-stretch rounded-xl border border-hospital-border bg-slate-50/80 focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-500/10 focus-within:border-brand-600 overflow-hidden transition-colors">
+                <input
+                  id="setup-slug"
+                  type="text"
+                  required
+                  value={slug}
+                  onChange={(e) => {
+                    setSlugEditedManually(true);
+                    setSlug(sanitizeSlugInput(e.target.value));
+                  }}
+                  placeholder="carewell-heart-clinic"
+                  className="flex-1 min-w-0 h-10 px-3.5 bg-transparent text-sm font-mono text-hospital-textMain focus:outline-none"
+                />
+                <span className="px-3.5 h-10 bg-slate-100/80 border-l border-hospital-border inline-flex items-center text-xs font-mono text-hospital-textMuted shrink-0">
                   .{baseDomain}
                 </span>
               </div>
@@ -275,8 +412,8 @@ export default function PortalSetupTab({
                   </span>
                 )}
                 {!checkingSlug && slugCheck && slugCheck.available && (
-                  <span className="inline-flex items-center gap-1 text-brand-700 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span className="inline-flex items-center gap-1.5 text-brand-700 font-semibold">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {slugCheck.normalized_slug}.{baseDomain} is available
                     </span>
@@ -310,83 +447,45 @@ export default function PortalSetupTab({
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={
-                submittingSetup || (slugCheck !== null && !slugCheck.available)
-              }
-              className="w-full h-11 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-            >
-              {submittingSetup && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Activate Clinic Workspace</span>
-            </button>
+            <div className="pt-1 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowMobilePreview(true)}
+                className="lg:hidden w-full h-11 rounded-xl bg-white border border-hospital-border hover:bg-slate-50 text-hospital-textMain font-semibold text-sm flex items-center justify-center gap-2 shadow-2xs transition-colors cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-brand-600" aria-hidden="true" />
+                <span>Preview Workspace</span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={
+                  submittingSetup || (slugCheck !== null && !slugCheck.available)
+                }
+                className="w-full lg:w-auto px-6 h-11 rounded-xl bg-gradient-to-r from-brand-600 to-brand-700 hover:from-brand-700 hover:to-brand-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+              >
+                {submittingSetup ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Rocket className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>Activate Clinic Workspace</span>
+              </button>
+            </div>
           </form>
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-5 rounded-xl border-hospital-border bg-hospital-card p-5 shadow-2xs space-y-4">
-        <div className="space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
-            Workspace Preview
-          </p>
-          <h2 className="text-sm font-bold text-hospital-textMain">
-            What You Unlock Next
-          </h2>
-          <p className="text-xs text-hospital-textMuted leading-relaxed">
-            Your subdomain creates an isolated environment for your clinic staff and daily operations.
-          </p>
-        </div>
+      <div className="hidden lg:block lg:col-span-5">{previewCard}</div>
 
-        <div className="rounded-xl bg-brand-50/60 border border-brand-200 p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-hospital-textMain truncate">
-              {clinicName.trim() || "Your Clinic Name"}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-white border border-brand-200 text-brand-700 text-[10px] font-semibold">
-              Private Portal
-            </span>
-          </div>
-          <div className="px-3 py-2 rounded-lg bg-white border border-hospital-border font-mono text-xs text-hospital-textMain truncate">
-            {slug.trim() || "your-clinic"}.{baseDomain}/login
-          </div>
-        </div>
-
-        <ul className="space-y-3 text-xs">
-          <li className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-hospital-textMain">
-                Clinical Dashboard &amp; Calendar
-              </p>
-              <p className="text-hospital-textMuted">
-                Manage doctor schedules, appointments, and daily visits.
-              </p>
-            </div>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-hospital-textMain">
-                Dedicated Staff Sign-In Portal
-              </p>
-              <p className="text-hospital-textMuted">
-                Issue clinic-scoped User IDs for receptionists and staff doctors.
-              </p>
-            </div>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <Clock className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-hospital-textMain">
-                Public Clinic Website (Coming Soon)
-              </p>
-              <p className="text-hospital-textMuted">
-                Public patient-facing clinic websites are not enabled yet—your internal workspace is ready immediately.
-              </p>
-            </div>
-          </li>
-        </ul>
-      </Card>
+      <Modal
+        isOpen={showMobilePreview}
+        onClose={() => setShowMobilePreview(false)}
+        title="Live Clinic Preview"
+        maxWidth="md"
+      >
+        {previewCard}
+      </Modal>
     </div>
   );
 }
