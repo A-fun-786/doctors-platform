@@ -405,7 +405,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
   });
   const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
     "@/lib/utils": cnMock,
-    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/MobileCarousel": mobileCarouselMock,
   });
   const portalConfigMod = loadComponent("components/portal/portalConfig.ts", {
     "@/lib/api": apiMock,
@@ -426,7 +426,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/lib/slugUtils": slugUtilsMod,
   });
   const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
-    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/MobileCarousel": mobileCarouselMock,
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
@@ -765,7 +765,7 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
   const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", { "@/lib/utils": cnMock });
   const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
     "@/lib/utils": cnMock,
-    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/MobileCarousel": mobileCarouselMock,
   });
   const apiMock = {
     buildClinicSubdomainUrl: (slug, p = "/") => `https://${slug}.testmedclinic.com${p === "/" ? "" : p}`,
@@ -777,7 +777,7 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     "@/lib/api": apiMock,
   });
   const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
-    "@/components/landing/MobileCarousel": mobileCarouselMock,
+    "@/components/ui/MobileCarousel": mobileCarouselMock,
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
@@ -852,44 +852,40 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
   assert.equal(clampedMetrics.clampedCompletion, 0);
   assert.equal(clampedMetrics.clampedUtilisation, 100);
 
-  // 3. buildPortalVolumeSeries across day/week/month (zero & non-zero totals)
-  for (const [period, expectedLen, expectedTitle] of [
-    ["day", 6, "Today Visit Volume"],
-    ["week", 7, "Weekly Visit Volume"],
-    ["month", 4, "Monthly Visit Volume"],
-  ]) {
-    const emptySeries = portalConfigMod.buildPortalVolumeSeries(zeroPortal.kpis, period);
-    assert.equal(emptySeries.title, expectedTitle);
-    assert.equal(emptySeries.coords.length, expectedLen);
-    assert.ok(!emptySeries.linePath.includes("NaN") && !emptySeries.areaPath.includes("NaN"));
-    assert.ok(emptySeries.coords.every((c) => c.y === 122), `Zero ${period} series must sit on baseline y=122`);
-
-    const nonZeroKpis = { ...zeroPortal.kpis, appointments_today: 7, appointments_7d: 25, appointments_30d: 103 };
-    const filledSeries = portalConfigMod.buildPortalVolumeSeries(nonZeroKpis, period);
-    const sum = filledSeries.coords.reduce((acc, c) => acc + c.point.count, 0);
-    const expectedSum = period === "day" ? 7 : period === "week" ? 25 : 103;
-    assert.equal(sum, expectedSum, `Distributed ${period} buckets must sum exactly to ${expectedSum}`);
-    assert.ok(filledSeries.coords.some((c) => c.point.isHighlight));
-  }
-
-  // 4. computeServiceBenefitMetric singular/plural & EMR Service label
-  assert.deepEqual(
-    portalConfigMod.computeServiceBenefitMetric("service_video_consultation", false, zeroPortal.kpis, "week"),
-    { statLabel: "Off", pct: 0 }
+  // 3. getPortalPeriodVisits across day/week/month (zero, nullish, & non-zero totals)
+  assert.equal(portalConfigMod.getPortalPeriodVisits(zeroPortal.kpis, "day"), 0);
+  assert.equal(portalConfigMod.getPortalPeriodVisits(zeroPortal.kpis, "week"), 0);
+  assert.equal(portalConfigMod.getPortalPeriodVisits(zeroPortal.kpis, "month"), 0);
+  assert.equal(
+    portalConfigMod.getPortalPeriodVisits(
+      { ...zeroPortal.kpis, appointments_today: undefined, appointments_7d: null },
+      "day"
+    ),
+    0
   );
   assert.equal(
-    portalConfigMod.computeServiceBenefitMetric("service_appointment", true, { ...zeroPortal.kpis, appointments_today: 1 }, "day").statLabel,
-    "1 visit"
+    portalConfigMod.getPortalPeriodVisits(
+      { ...zeroPortal.kpis, appointments_today: 7, appointments_7d: 25, appointments_30d: 103 },
+      "day"
+    ),
+    7
   );
   assert.equal(
-    portalConfigMod.computeServiceBenefitMetric("service_appointment", true, { ...zeroPortal.kpis, appointments_today: 2 }, "day").statLabel,
-    "2 visits"
+    portalConfigMod.getPortalPeriodVisits(
+      { ...zeroPortal.kpis, appointments_today: 7, appointments_7d: 25, appointments_30d: 103 },
+      "week"
+    ),
+    25
   );
-  const emrMetric = portalConfigMod.computeServiceBenefitMetric("service_video_consultation", true, zeroPortal.kpis, "week");
-  assert.equal(emrMetric.statLabel, "Records synced");
-  assert.ok(emrMetric.pct >= 70);
+  assert.equal(
+    portalConfigMod.getPortalPeriodVisits(
+      { ...zeroPortal.kpis, appointments_today: 7, appointments_7d: 25, appointments_30d: 103 },
+      "month"
+    ),
+    103
+  );
 
-  // 5. PortalOverviewTab & PortalAnalyticsRow SSR with zero KPIs, 0/4 modules, and day/month periods
+  // 4. PortalOverviewTab & PortalAnalyticsRow SSR with zero KPIs, 0/4 modules, and day/month periods
   const zeroOverviewHtml = renderToStaticMarkup(
     React.createElement(portalOverviewMod.default, {
       portal: zeroPortal,
@@ -905,6 +901,8 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
   assert.ok(zeroOverviewHtml.includes("Your Clinic Workspace"));
   assert.ok(zeroOverviewHtml.includes("Service Benefits (0/4)"));
   assert.ok(zeroOverviewHtml.includes("Activate setup to unlock staff login"));
+  assert.ok(!zeroOverviewHtml.includes("(88%)") && !zeroOverviewHtml.includes("(78%)"));
+  assert.ok(!zeroOverviewHtml.includes("Records synced") && !zeroOverviewHtml.includes("Batch tracked"));
   assert.ok(!zeroOverviewHtml.includes("NaN") && !zeroOverviewHtml.includes("undefined"));
 
   const dayAnalyticsHtml = renderToStaticMarkup(
@@ -915,6 +913,7 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     })
   );
   assert.ok(dayAnalyticsHtml.includes("Today Visit Volume"));
+  assert.ok(dayAnalyticsHtml.includes("0 today"));
 
   const monthAnalyticsHtml = renderToStaticMarkup(
     React.createElement(portalAnalyticsMod.default, {
@@ -924,6 +923,7 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     })
   );
   assert.ok(monthAnalyticsHtml.includes("Monthly Visit Volume"));
+  assert.ok(monthAnalyticsHtml.includes("0 (30d)"));
 
   // 6. PortalAccountTab delete confirmation slug guard (case-insensitive trimmed match vs mismatch)
   const accountSrc = fs.readFileSync(path.join(root, "components/portal/PortalAccountTab.tsx"), "utf8");

@@ -2,11 +2,11 @@
 
 import React from "react";
 import { TrendingUp } from "lucide-react";
-import MobileCarousel from "@/components/landing/MobileCarousel";
+import MobileCarousel from "@/components/ui/MobileCarousel";
 import { Card } from "@/components/ui/Card";
 import type { OwnerPortalResponse } from "@/lib/api";
 import {
-  buildPortalVolumeSeries,
+  getPortalPeriodVisits,
   SERVICE_MODULES,
   type PortalComputedMetrics,
   type PortalPeriod,
@@ -167,7 +167,6 @@ export default function PortalAnalyticsRow({
   metrics,
   period,
 }: PortalAnalyticsRowProps) {
-  const volumeSeries = buildPortalVolumeSeries(portal.kpis, period);
   const {
     total30dBreakdown,
     completedPct,
@@ -177,25 +176,66 @@ export default function PortalAnalyticsRow({
     clampedUtilisation,
   } = metrics;
 
+  const todayCount = Math.max(0, portal.kpis.appointments_today ?? 0);
+  const weekCount = Math.max(0, portal.kpis.appointments_7d ?? 0);
+  const monthCount = Math.max(0, portal.kpis.appointments_30d ?? 0);
+  const selectedVisits = getPortalPeriodVisits(portal.kpis, period);
+  const periodTitle =
+    period === "day"
+      ? "Today Visit Volume"
+      : period === "month"
+        ? "Monthly Visit Volume"
+        : "Weekly Visit Volume";
+  const periodBadge =
+    period === "day"
+      ? `${selectedVisits} today`
+      : period === "month"
+        ? `${selectedVisits} (30d)`
+        : `${selectedVisits} (7d)`;
+  const maxVolumeCount = Math.max(todayCount, weekCount, monthCount, 1);
+  const volumeWindows = [
+    {
+      id: "day" as const,
+      label: "Today",
+      sublabel: "Scheduled consultations today",
+      count: todayCount,
+      pct: Math.round((todayCount / maxVolumeCount) * 100),
+    },
+    {
+      id: "week" as const,
+      label: "Last 7 Days",
+      sublabel: "Rolling 7-day visit total",
+      count: weekCount,
+      pct: Math.round((weekCount / maxVolumeCount) * 100),
+    },
+    {
+      id: "month" as const,
+      label: "Last 30 Days",
+      sublabel: "Rolling 30-day visit total",
+      count: monthCount,
+      pct: Math.round((monthCount / maxVolumeCount) * 100),
+    },
+  ];
+
   const visitMixSegments: DonutSegment[] = [
     {
       label: "Completed",
-      count: portal.kpis.completed_30d,
-      valueLabel: `${portal.kpis.completed_30d} (${completedPct}%)`,
+      count: portal.kpis.completed_30d ?? 0,
+      valueLabel: `${portal.kpis.completed_30d ?? 0} (${completedPct}%)`,
       strokeClass: "stroke-brand-600",
       dotClass: "bg-brand-600",
     },
     {
       label: "Booked",
-      count: portal.kpis.booked_30d,
-      valueLabel: `${portal.kpis.booked_30d} (${bookedPct}%)`,
+      count: portal.kpis.booked_30d ?? 0,
+      valueLabel: `${portal.kpis.booked_30d ?? 0} (${bookedPct}%)`,
       strokeClass: "stroke-brand-400",
       dotClass: "bg-brand-400",
     },
     {
       label: "Cancelled",
-      count: portal.kpis.cancelled_30d,
-      valueLabel: `${portal.kpis.cancelled_30d} (${cancelledPct}%)`,
+      count: portal.kpis.cancelled_30d ?? 0,
+      valueLabel: `${portal.kpis.cancelled_30d ?? 0} (${cancelledPct}%)`,
       strokeClass: "stroke-rose-600",
       dotClass: "bg-rose-600",
       textClass: "text-rose-700",
@@ -213,18 +253,18 @@ export default function PortalAnalyticsRow({
       dotClass: "bg-brand-600",
     },
     {
-      label: "Slot Utilisation",
-      count: inactiveModules > 0 ? 0 : 0,
-      valueLabel: `${clampedUtilisation.toFixed(0)}%`,
-      strokeClass: "stroke-brand-400",
-      dotClass: "bg-brand-400",
+      label: "Inactive Modules",
+      count: inactiveModules,
+      valueLabel: `${inactiveModules} / ${totalModules}`,
+      strokeClass: "stroke-slate-200",
+      dotClass: "bg-slate-300",
     },
     {
       label: "Active Staff",
-      count: inactiveModules,
-      valueLabel: `${portal.kpis.active_staff_count} (${portal.kpis.active_doctors_count} docs)`,
-      strokeClass: "stroke-slate-200",
-      dotClass: "bg-brand-200",
+      count: 0,
+      valueLabel: `${portal.kpis.active_staff_count ?? 0} (${portal.kpis.active_doctors_count ?? 0} docs)`,
+      strokeClass: "stroke-brand-400",
+      dotClass: "bg-brand-400",
     },
   ];
 
@@ -232,105 +272,63 @@ export default function PortalAnalyticsRow({
     <Card className={CARD_CLASS}>
       <div className="flex items-start justify-between gap-3">
         <CardHeading
-          title={volumeSeries.title}
-          subtitle={volumeSeries.subtitle}
+          title={periodTitle}
+          subtitle="Verified appointment totals across reporting windows"
         />
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-50 text-brand-700 border border-brand-200 text-[11px] font-semibold tabular-nums shrink-0">
           <TrendingUp className="w-3 h-3" aria-hidden="true" />
-          <span>{volumeSeries.badgeLabel}</span>
+          <span>{periodBadge}</span>
         </span>
       </div>
 
-      <div className="flex-1 w-full flex items-end">
-        <svg
-          viewBox="0 0 420 150"
-          className="w-full h-40 overflow-visible"
-          role="img"
-          aria-label={`Area line chart showing ${volumeSeries.title}`}
-        >
-          <defs>
-            <linearGradient
-              id="portalOverviewAreaBrand"
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="1"
+      <div
+        className="flex-1 flex flex-col justify-center space-y-3 py-1"
+        role="region"
+        aria-label={`${periodTitle} breakdown`}
+      >
+        {volumeWindows.map((win) => {
+          const isSelected = win.id === period;
+          return (
+            <div
+              key={win.id}
+              className={`rounded-lg border px-3 py-2 transition-colors ${
+                isSelected
+                  ? "border-brand-300 bg-brand-50/50"
+                  : "border-hospital-border bg-hospital-surface/40"
+              }`}
             >
-              <stop
-                offset="0%"
-                stopColor="var(--brand-600)"
-                stopOpacity="0.22"
-              />
-              <stop
-                offset="100%"
-                stopColor="var(--brand-600)"
-                stopOpacity="0.02"
-              />
-            </linearGradient>
-          </defs>
-          {[22, 56, 90].map((y) => (
-            <line
-              key={y}
-              x1="20"
-              y1={y}
-              x2="402"
-              y2={y}
-              stroke="var(--hospital-border)"
-              strokeOpacity="0.6"
-            />
-          ))}
-          <line
-            x1="20"
-            y1="122"
-            x2="402"
-            y2="122"
-            stroke="var(--hospital-border)"
-          />
-
-          {volumeSeries.areaPath && (
-            <path d={volumeSeries.areaPath} fill="url(#portalOverviewAreaBrand)" />
-          )}
-          {volumeSeries.linePath && (
-            <path
-              d={volumeSeries.linePath}
-              fill="none"
-              stroke="var(--brand-600)"
-              strokeWidth="2.25"
-              strokeLinecap="round"
-            />
-          )}
-
-          {volumeSeries.coords.map(({ x, y, point }) => (
-            <g key={point.id}>
-              <circle
-                cx={x}
-                cy={y}
-                r={point.isHighlight ? 3.75 : 3.25}
-                fill={
-                  point.isHighlight ? "var(--brand-600)" : "var(--hospital-card)"
-                }
-                stroke="var(--brand-600)"
-                strokeWidth="2"
-              >
-                <title>{`${point.label}: ${point.count}`}</title>
-              </circle>
-              <text
-                x={x}
-                y="144"
-                textAnchor="middle"
-                fontSize="10.5"
-                fontWeight={point.isHighlight ? "700" : "500"}
-                fill={
-                  point.isHighlight
-                    ? "var(--brand-700)"
-                    : "var(--hospital-text-subtle)"
-                }
-              >
-                {point.label}
-              </text>
-            </g>
-          ))}
-        </svg>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span
+                    className={`font-semibold ${
+                      isSelected ? "text-brand-800" : "text-hospital-textMain"
+                    }`}
+                  >
+                    {win.label}
+                  </span>
+                  <span className="hidden sm:inline text-[11px] text-hospital-textMuted ml-2">
+                    {win.sublabel}
+                  </span>
+                </div>
+                <span
+                  className={`font-mono font-semibold tabular-nums shrink-0 ${
+                    isSelected ? "text-brand-700" : "text-hospital-textMain"
+                  }`}
+                >
+                  {win.count} {win.count === 1 ? "visit" : "visits"}
+                </span>
+              </div>
+              <div className="mt-1.5 w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isSelected ? "bg-brand-600" : "bg-brand-400"
+                  }`}
+                  style={{ width: `${win.pct}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
       </div>
     </Card>
   );
@@ -343,7 +341,7 @@ export default function PortalAnalyticsRow({
       total={total30dBreakdown}
       centerValue={total30dBreakdown}
       centerLabel="30 Days"
-      ariaLabel={`30-day visit mix: ${portal.kpis.completed_30d} completed, ${portal.kpis.booked_30d} booked, ${portal.kpis.cancelled_30d} cancelled`}
+      ariaLabel={`30-day visit mix: ${portal.kpis.completed_30d ?? 0} completed, ${portal.kpis.booked_30d ?? 0} booked, ${portal.kpis.cancelled_30d ?? 0} cancelled`}
     />
   );
 
