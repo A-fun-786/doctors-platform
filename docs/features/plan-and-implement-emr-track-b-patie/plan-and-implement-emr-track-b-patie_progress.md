@@ -99,3 +99,17 @@
 - Files: `backend/app/services/patient_service.py`, `backend/tests/test_patients.py`
 - Tests: 8 passed
 - QA P1 R2 (PASS): None | Tests: 8 passed
+
+## Phase 2: Eager-Loaded Patient Timeline API & Dashboard Booking Patient-Linking Backend
+- Arch decisions: `get_patient_timeline` enforces role check (`OWNER`/`STAFF_DOCTOR` only) before `Patient` lookup (no existence oracle), eager-loads `vitals`/`attending_staff`/`doctor`/`appointment` (`joinedload`) and `prescription.items`/`attachments`/owner-only `amendments` (`selectinload`), filters `deleted_at IS NULL` attachments, restricts `include_voided` & `amendments` to `OWNER`, and serializes `PatientTimelineResponse` before committing `EMR_VIEWED` audit; `_stage_appointment` verifies optional `patient_id` within `staff.tenant_id` (`404` missing/foreign, `400` inactive).
+- Files changed: `backend/app/schemas/patient.py`, `backend/app/services/patient_service.py`, `backend/app/api/routes/patient.py`, `backend/app/schemas/appointment.py`, `backend/app/services/appointment_service.py`, `backend/app/api/routes/public.py`, `backend/tests/test_patient_timeline_and_booking_link.py` (new).
+- Patterns followed: Clinic-timezone `get_clinic_today` boundary via `can_read_patient_timeline`, `set_db_tenant_context(db, staff.tenant_id)` before `Patient` lookup in `_stage_appointment`, explicit `patient_id=None` V1 public booking comment, `python3 -m py_compile` static check passed.
+- Contracts for next phase: `GET /api/v1/patients/{patient_id}/timeline` returns `{items, page, page_size, total, vitals_temp_unit}` and `POST /api/v1/doctor/appointments` accepts optional `patient_id`; test suite deferred to QA.
+- QA P2 R1 (FAIL): [CRITICAL] AC-2.1 required test `test_timeline_eager_loading_bounded_queries_and_payload` fails (`Expected <= 10 SQL statements, got 11`), leaving downstream payload/pagination assertions unexecuted. Two contributing causes: (1) `get_patient_timeline` uses `selectinload` instead of `joinedload` for the 1-to-1 `EmrEncounter.prescription` relationship, adding an unnecessary SQL query; (2) the test accesses `patient.id` after `db_session.commit()` inside the SQL listener block, triggering an extraneous `SELECT patients` refresh before the HTTP request.; [HIGH] Observed failing test not reported by QA: tests/test_patient_timeline_and_booking_link.py::test_timeline_eager_loading_bounded_queries_and_payload | Tests: 64 passed, 1 failed: `tests/test_patient_timeline_and_booking_link.py::test_timeline_eager_loading_bounded_queries_and_payload`
+
+### Fix — Phase 2
+- RCA: `get_patient_timeline` used `selectinload` for the 1-to-1 `EmrEncounter.prescription` relationship (adding an extra `SELECT emr_prescriptions`), and `test_timeline_eager_loading_bounded_queries_and_payload` evaluated `patient.id` after `db_session.commit()` inside the `before_cursor_execute` listener block (triggering an extra `SELECT patients` refresh), totaling 11 SQL statements (> 10).
+- Fix: Switched `EmrEncounter.prescription` eager loading in `get_patient_timeline` to `joinedload(EmrEncounter.prescription).selectinload(EmrPrescription.items)`, captured `patient_id` before attaching the SQL listener, and added a regression assertion verifying no standalone `FROM emr_prescriptions ` query runs.
+- Files: `backend/app/services/patient_service.py`, `backend/tests/test_patient_timeline_and_booking_link.py`
+- Tests: 5 passed
+- QA P2 R2 (PASS): None | Tests: 13 passed

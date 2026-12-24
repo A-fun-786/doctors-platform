@@ -11,19 +11,20 @@ import uuid
 from fastapi import HTTPException, Request, status
 from sqlalchemy import Text, and_, case, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.database import set_db_tenant_context
 from app.core.emr_access import (
     EmrActorRole,
     can_read_patient_profile,
+    can_read_patient_timeline,
     get_clinic_today,
     has_active_assigned_visit,
     resolve_emr_actor_role,
 )
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
-from app.models.emr import EmrEncounter
+from app.models.emr import EmrEncounter, EmrPrescription
 from app.models.patient import Patient, PatientCodeCounter
 from app.models.tenant import Tenant
 from app.schemas.patient import (
@@ -34,7 +35,14 @@ from app.schemas.patient import (
     PatientLookupItem,
     PatientLookupResponse,
     PatientSummaryResponse,
+    PatientTimelineResponse,
     PatientUpdateRequest,
+    TimelineAmendmentItem,
+    TimelineAttachmentItem,
+    TimelineEncounterItem,
+    TimelinePrescription,
+    TimelinePrescriptionItem,
+    TimelineVitalsItem,
 )
 from app.services.audit_service import record_audit_event
 
@@ -298,6 +306,208 @@ def _build_patient_detail_response(
         can_view_timeline=can_view_timeline,
         can_deactivate=can_deactivate,
     )
+
+
+def _serialize_timeline_encounter(
+    encounter: EmrEncounter,
+    *,
+    include_amendments: bool,
+) -> TimelineEncounterItem:
+    attending_staff = encounter.attending_staff
+    doctor = encounter.doctor
+    appointment = encounter.appointment
+
+    attending_doctor_name = (
+        attending_staff.full_name
+        if attending_staff is not None
+        else (doctor.full_name if doctor is not None else None)
+    )
+    attending_doctor_speciality = (
+        attending_staff.speciality
+        if attending_staff is not None
+        else (doctor.speciality if doctor is not None else None)
+    )
+
+    vitals_item = (
+        TimelineVitalsItem.model_validate(encounter.vitals)
+        if encounter.vitals is not None
+        else None
+    )
+
+    prescription_item = None
+    if encounter.prescription is not None:
+        rx = encounter.prescription
+        rx_items = [
+            TimelinePrescriptionItem.model_validate(item)
+            for item in sorted(rx.items, key=lambda i: (i.sort_order, str(i.id)))
+        ]
+        prescription_item = TimelinePrescription(
+            id=rx.id,
+            prescribed_by_id=rx.prescribed_by_id,
+            prescribed_by_name=rx.prescribed_by_name,
+            prescribed_by_qualification=rx.prescribed_by_qualification,
+            prescribed_by_registration_no=rx.prescribed_by_registration_no,
+            general_instructions=rx.general_instructions,
+            created_at=rx.created_at,
+            updated_at=rx.updated_at,
+            items=rx_items,
+        )
+
+    attachments = [
+        TimelineAttachmentItem.model_validate(att)
+        for att in sorted(encounter.attachments, key=lambda a: (a.created_at, str(a.id)))
+        if att.deleted_at is None
+    ]
+
+    amendments = (
+        [
+            TimelineAmendmentItem.model_validate(amd)
+            for amd in sorted(
+                encounter.amendments,
+                key=lambda a: (a.created_at, str(a.id)),
+                reverse=True,
+            )
+        ]
+        if include_amendments
+        else []
+    )
+
+    return TimelineEncounterItem(
+        id=encounter.id,
+        tenant_id=encounter.tenant_id,
+        doctor_id=encounter.doctor_id,
+        patient_id=encounter.patient_id,
+        appointment_id=encounter.appointment_id,
+        attending_staff_id=encounter.attending_staff_id,
+        attending_doctor_name=attending_doctor_name,
+        attending_doctor_speciality=attending_doctor_speciality,
+        visit_type=encounter.visit_type,
+        visit_date=encounter.visit_date,
+        status=encounter.status,
+        chief_complaint=encounter.chief_complaint,
+        clinical_findings=encounter.clinical_findings,
+        diagnosis=encounter.diagnosis,
+        advice=encounter.advice,
+        follow_up_date=encounter.follow_up_date,
+        appointment_start_time=appointment.start_time if appointment is not None else None,
+        appointment_end_time=appointment.end_time if appointment is not None else None,
+        locked_at=encounter.locked_at,
+        last_amended_at=encounter.last_amended_at,
+        amendment_reason=encounter.amendment_reason,
+        voided_at=encounter.voided_at,
+        void_reason=encounter.void_reason,
+        version=encounter.version,
+        created_at=encounter.created_at,
+        updated_at=encounter.updated_at,
+        vitals=vitals_item,
+        prescription=prescription_item,
+        attachments=attachments,
+        amendments=amendments,
+    )
+
+
+def get_patient_timeline(
+    db: Session,
+    current_doctor: Doctor,
+    patient_id: uuid.UUID,
+    include_voided: bool = False,
+    page: int = 1,
+    page_size: int = 20,
+    request: Optional[Request] = None,
+) -> PatientTimelineResponse:
+    """Return eager-loaded chronological encounter history for a patient with strict §2 RBAC."""
+    role = resolve_emr_actor_role(current_doctor)
+    if role not in (EmrActorRole.OWNER, EmrActorRole.STAFF_DOCTOR):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this patient's clinical timeline.",
+        )
+
+    tenant_id = _resolve_tenant_id(db, current_doctor)
+    patient = (
+        db.query(Patient)
+        .filter(Patient.id == patient_id, Patient.tenant_id == tenant_id)
+        .first()
+    )
+    if patient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
+
+    tenant = _resolve_tenant(db, current_doctor, tenant_id)
+    clinic_today = get_clinic_today(tenant)
+    if not can_read_patient_timeline(db, current_doctor, patient, clinic_today):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this patient's clinical timeline.",
+        )
+
+    is_owner = role == EmrActorRole.OWNER
+    effective_include_voided = bool(include_voided and is_owner)
+    filters = [
+        EmrEncounter.tenant_id == tenant_id,
+        EmrEncounter.patient_id == patient.id,
+    ]
+    if not effective_include_voided:
+        filters.append(EmrEncounter.status != "VOIDED")
+
+    total = int(db.query(func.count(EmrEncounter.id)).filter(*filters).scalar() or 0)
+    offset = max(0, (page - 1) * page_size)
+
+    encounters: List[EmrEncounter] = []
+    if total > 0 and offset < total:
+        load_options = [
+            joinedload(EmrEncounter.vitals),
+            joinedload(EmrEncounter.attending_staff),
+            joinedload(EmrEncounter.doctor),
+            joinedload(EmrEncounter.appointment),
+            joinedload(EmrEncounter.prescription).selectinload(EmrPrescription.items),
+            selectinload(EmrEncounter.attachments),
+        ]
+        if is_owner:
+            load_options.append(selectinload(EmrEncounter.amendments))
+
+        encounters = (
+            db.query(EmrEncounter)
+            .options(*load_options)
+            .filter(*filters)
+            .order_by(
+                EmrEncounter.visit_date.desc(),
+                EmrEncounter.created_at.desc(),
+                EmrEncounter.id.desc(),
+            )
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
+
+    items = [
+        _serialize_timeline_encounter(enc, include_amendments=is_owner)
+        for enc in encounters
+    ]
+    vitals_temp_unit = "C" if (tenant is not None and tenant.vitals_temp_unit == "C") else "F"
+    response = PatientTimelineResponse(
+        items=items,
+        page=page,
+        page_size=page_size,
+        total=total,
+        vitals_temp_unit=vitals_temp_unit,
+    )
+
+    actor_type, actor_id, _ = _resolve_actor(current_doctor)
+    record_audit_event(
+        db=db,
+        tenant_id=tenant_id,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        action="EMR_VIEWED",
+        request=request,
+        metadata={
+            "patient_id": str(patient.id),
+            "actor_role": role.value,
+            "view": "timeline",
+        },
+        commit=True,
+    )
+    return response
 
 
 def lookup_patients(

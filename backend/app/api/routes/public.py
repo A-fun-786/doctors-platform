@@ -231,6 +231,9 @@ def book_public_appointment(
 
     create_req = AppointmentCreateRequest(
         staff_id=target_staff_id,
+        # V1 public online booking (PRD §3 Journey 1 & §6) keeps patient_id=None
+        # until receptionist/triage links the appointment to a Patient record at check-in.
+        patient_id=None,
         patient_name=payload.patient_name.strip(),
         patient_contact=payload.patient_phone.strip(),
         date=slot_date,

@@ -9,6 +9,7 @@ AppointmentStatus = Literal["BOOKED", "COMPLETED", "CANCELLED"]
 class AppointmentCreateRequest(BaseModel):
     """Payload to create an appointment."""
     staff_id: uuid.UUID
+    patient_id: Optional[uuid.UUID] = None
     patient_name: str = Field(..., min_length=1)
     patient_contact: Optional[str] = None
     patient_gender: Optional[str] = None

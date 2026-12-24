@@ -18,6 +18,7 @@ from app.schemas.patient import (
     PatientDetailResponse,
     PatientDirectoryResponse,
     PatientLookupResponse,
+    PatientTimelineResponse,
     PatientUpdateRequest,
 )
 from app.services import patient_service
@@ -80,6 +81,28 @@ def create_patient(
         db=db,
         current_doctor=current_doctor,
         payload=payload,
+        request=request,
+    )
+
+
+@router.get("/{patient_id}/timeline", response_model=PatientTimelineResponse)
+def get_patient_timeline(
+    patient_id: uuid.UUID,
+    request: Request,
+    include_voided: bool = Query(False),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_doctor: Doctor = Depends(get_current_doctor),
+    db: Session = Depends(get_db),
+):
+    """Get eager-loaded chronological encounter history for a patient."""
+    return patient_service.get_patient_timeline(
+        db=db,
+        current_doctor=current_doctor,
+        patient_id=patient_id,
+        include_voided=include_voided,
+        page=page,
+        page_size=page_size,
         request=request,
     )
 

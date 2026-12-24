@@ -10,6 +10,7 @@ from app.core import time as clinic_time
 from app.core.database import set_db_tenant_context
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
+from app.models.patient import Patient
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
 from app.models.tenant import Tenant
@@ -251,13 +252,34 @@ def _stage_appointment(
             detail=f"Slot already booked for {staff.full_name}",
         )
 
+    linked_patient_id: Optional[uuid.UUID] = None
+    if payload.patient_id is not None:
+        set_db_tenant_context(db, staff.tenant_id)
+        patient = (
+            db.query(Patient)
+            .filter(
+                Patient.id == payload.patient_id,
+                Patient.tenant_id == staff.tenant_id,
+            )
+            .first()
+        )
+        if patient is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected patient was not found",
+            )
+        if not patient.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected patient is inactive and cannot be linked to an appointment",
+            )
+        linked_patient_id = patient.id
+
     appointment = Appointment(
         doctor_id=doctor_id,
         tenant_id=staff.tenant_id,
         staff_id=payload.staff_id,
-        # Dashboard patient linking will pass a verified patient_id in Component 3;
-        # if public online booking is enabled later, public bookings stay NULL until check-in linking.
-        patient_id=None,
+        patient_id=linked_patient_id,
         patient_name=payload.patient_name,
         patient_contact=payload.patient_contact,
         patient_gender=payload.patient_gender,
