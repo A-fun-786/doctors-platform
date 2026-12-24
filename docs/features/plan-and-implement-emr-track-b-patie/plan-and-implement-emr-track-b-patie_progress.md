@@ -159,3 +159,4 @@
 ## Merge Conflict Resolution (`emr` -> `fix/plan-and-implement-emr-track-b-patie-branched-1`)
 - Resolved all 6 conflicted files (`backend/app/api/router.py`, `backend/tests/core/test_phase6_ops_and_dr.py`, `lib/api.ts`, `package.json`, `scripts/test_subdomain_config_ssot.mjs`, `scripts/test_subdomain_middleware.mjs`) by combining Track B's Patient Registry/Chart APIs, SSOT registrations, `timer.unref?.()`, and HEAD's `_resolve_node_bin()` with `emr`'s `emr_attachments`/`emr_pdfs` routes, PDF export helpers, test deduplication, and `timeoutMs: 200`.
 - Verified resolved suites (`pytest` on affected backend tests, `npm run test:emr`, and `npm run test:subdomains`) with zero conflict markers remaining.
+- QA P5 R5 (PASS): None | Tests: 703 passed
