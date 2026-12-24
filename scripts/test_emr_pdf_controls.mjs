@@ -13,6 +13,7 @@ const lucideReact = await import("lucide-react");
 const apiTsSource = fs.readFileSync(path.join(root, "lib/api.ts"), "utf8");
 const controlsPath = path.join(root, "components/dashboard/emr/PrescriptionPrintControls.tsx");
 const controlsSource = fs.readFileSync(controlsPath, "utf8");
+const pdfUtilsSource = fs.readFileSync(path.join(root, "components/dashboard/emr/pdfPrintUtils.ts"), "utf8");
 
 function transpileCjs(source) {
   return ts.transpileModule(source, {
@@ -53,12 +54,20 @@ function loadApiModule(mockLogger, mockGlobals = {}) {
 }
 
 function loadControlsWithReact(reactImpl, apiMod, mockLogger) {
+  const utilsMod = { exports: {} };
+  const utilsRequire = (id) => {
+    if (id === "@/lib/api") return apiMod;
+    return nodeRequire(id);
+  };
+  new Function("exports", "require", "module", transpileCjs(pdfUtilsSource))(utilsMod.exports, utilsRequire, utilsMod);
+
   const mod = { exports: {} };
   const sandboxRequire = (id) => {
     if (id === "react") return reactImpl;
     if (id === "lucide-react") return lucideReact;
     if (id === "@/lib/api") return apiMod;
     if (id === "@/lib/logger") return { logger: mockLogger };
+    if (id === "./pdfPrintUtils") return utilsMod.exports;
     return nodeRequire(id);
   };
   const fn = new Function("exports", "require", "module", "React", transpileCjs(controlsSource));
@@ -451,6 +460,7 @@ try {
           return anchor;
         }
         if (tag === "iframe") {
+          const listeners = {};
           return {
             tagName: "IFRAME",
             style: {},
@@ -462,6 +472,19 @@ try {
               focus: () => {},
               print: () => {
                 printInvoked++;
+              },
+              addEventListener: (ev, fn) => {
+                listeners[ev] = fn;
+              },
+              removeEventListener: (ev, fn) => {
+                if (listeners[ev] === fn) delete listeners[ev];
+              },
+              dispatchAfterPrint: () => {
+                const fn = listeners.afterprint;
+                if (fn) {
+                  delete listeners.afterprint;
+                  fn();
+                }
               },
             },
           };
@@ -545,17 +568,18 @@ try {
         }),
       });
       const printBtn = findElements(tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Print Rx")[0];
+      const revokedBeforePrint = revokedUrls.length;
       await printBtn.props.onClick();
       const iframe = createdNodes.find((n) => n.tagName === "IFRAME");
       assert.ok(iframe, "Expected hidden iframe to be appended");
       assert.equal(iframe.attrs["aria-hidden"], "true");
       iframe.onload();
       assert.equal(printInvoked, 1);
+      assert.equal(revokedUrls.length, revokedBeforePrint, "Must not immediately revoke print blob URL before afterprint");
+      iframe.contentWindow.dispatchAfterPrint();
+      assert.equal(revokedUrls.length, revokedBeforePrint + 1, "Expected afterprint event to revoke print blob URL and clean iframe");
 
       // Fallback when iframe.contentWindow.print throws
-      iframe.contentWindow.print = () => {
-        throw new Error("Blocked cross-origin PDF viewer");
-      };
       await printBtn.props.onClick();
       const secondIframe = createdNodes.filter((n) => n.tagName === "IFRAME")[1];
       secondIframe.contentWindow.print = () => {
@@ -564,11 +588,60 @@ try {
       secondIframe.onload();
       assert.equal(openedTabs.length, 1);
       assert.equal(openedTabs[0][0], "blob:rx-test-1");
+      assert.equal(secondIframe.parentNode, null, "Fallback should detach hidden iframe immediately");
 
       // Unmount triggers cleanup of pending object URLs and DOM nodes
       harness.unmount();
-      assert.ok(revokedUrls.length >= 2, "Expected URL.revokeObjectURL cleanup on unmount");
+      assert.ok(revokedUrls.length >= 3, "Expected URL.revokeObjectURL cleanup on unmount");
       assert.ok(removedNodes.length >= 2, "Expected DOM node cleanup on unmount");
+
+      // Unmount guard: in-flight fetch resolving/rejecting after unmount must be ignored
+      const createdBeforeUnmount = createdNodes.length;
+      const unmountOutcomes = [];
+      let resolveInFlight;
+      const inflightHarness = createStatefulHarness(
+        null,
+        {
+          encounterId: "enc-uuid-unmount",
+          fetchPdf: () => new Promise((r) => { resolveInFlight = r; }),
+          onSuccess: () => unmountOutcomes.push("success"),
+          onError: () => unmountOutcomes.push("error"),
+        },
+        api,
+        logger
+      );
+      tree = inflightHarness.render();
+      const inflightBtn = findElements(tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Download PDF")[0];
+      const inflightPromise = inflightBtn.props.onClick();
+      inflightHarness.unmount();
+      resolveInFlight({
+        blob: new Blob(["%PDF-1.4\n%late"], { type: "application/pdf" }),
+        filename: "rx-late.pdf",
+        contentType: "application/pdf",
+      });
+      await inflightPromise;
+
+      let rejectInFlight;
+      const rejectHarness = createStatefulHarness(
+        null,
+        {
+          encounterId: "enc-uuid-unmount-err",
+          fetchPdf: () => new Promise((_, rej) => { rejectInFlight = rej; }),
+          onSuccess: () => unmountOutcomes.push("success"),
+          onError: () => unmountOutcomes.push("error"),
+        },
+        api,
+        logger
+      );
+      tree = rejectHarness.render();
+      const rejectBtn = findElements(tree, (el) => el.type === "button" && el.props?.["aria-label"] === "Print Rx")[0];
+      const rejectPromise = rejectBtn.props.onClick();
+      rejectHarness.unmount();
+      rejectInFlight(new Error("late failure"));
+      await rejectPromise;
+
+      assert.equal(createdNodes.length, createdBeforeUnmount, "Must not create DOM/blob nodes after unmount");
+      assert.deepEqual(unmountOutcomes, [], "Must not fire onSuccess/onError after unmount");
 
       // Error rendering + zero PHI in logger
       const errors = [];

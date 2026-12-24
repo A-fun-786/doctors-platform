@@ -194,6 +194,43 @@ def test_bundled_fonts_present_and_thread_safe_registration():
     assert all(res == (FONT_REGULAR, FONT_BOLD) for res in results)
 
 
+def test_ensure_unicode_fonts_registered_does_not_reregister_font_family(monkeypatch):
+    ensure_unicode_fonts_registered()
+
+    family_calls = 0
+    orig_register_family = emr_pdf_service.pdfmetrics.registerFontFamily
+
+    def spy_register_family(*args, **kwargs):
+        nonlocal family_calls
+        family_calls += 1
+        return orig_register_family(*args, **kwargs)
+
+    monkeypatch.setattr(emr_pdf_service.pdfmetrics, "registerFontFamily", spy_register_family)
+
+    assert ensure_unicode_fonts_registered() == (FONT_REGULAR, FONT_BOLD)
+    assert ensure_unicode_fonts_registered() == (FONT_REGULAR, FONT_BOLD)
+    assert family_calls == 0
+
+
+def test_prescription_items_rendered_in_sort_order(monkeypatch):
+    tenant = _make_tenant()
+    enc = _make_encounter()
+    captured = _capture_paragraphs(monkeypatch)
+
+    pdf_bytes = render_prescription_pdf(
+        enc,
+        tenant,
+        paper_size="A4",
+        letterhead_mode="digital",
+        top_margin_mm=35,
+    )
+    _assert_valid_pdf_bytes(pdf_bytes)
+    rendered = "\n".join(captured)
+    azithro_idx = rendered.index("Azithromycin 250 mg")
+    paracetamol_idx = rendered.index("Paracetamol 500 mg")
+    assert azithro_idx < paracetamol_idx
+
+
 def test_render_prescription_pdf_a4_and_a5_dimensions_without_disk_temp_files(monkeypatch, tmp_path):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("TEMP", str(tmp_path))
@@ -302,52 +339,53 @@ def test_digital_vs_preprinted_letterhead_top_margin_clamping_and_prescriber_fal
 
 def test_clinic_logo_ssrf_and_missing_fallback_without_network(monkeypatch, tmp_path):
     reset_storage()
-    storage = LocalStorage(base_dir=str(tmp_path))
-    monkeypatch.setattr(emr_pdf_service, "get_storage", lambda: storage)
+    try:
+        storage = LocalStorage(base_dir=str(tmp_path))
+        monkeypatch.setattr(emr_pdf_service, "get_storage", lambda: storage)
 
-    # Block outbound network sockets to guarantee zero SSRF
-    import socket
+        # Block outbound network sockets to guarantee zero SSRF
+        import socket
 
-    def _forbid_connect(*_args, **_kwargs):
-        raise AssertionError("Network access is forbidden during PDF rendering")
+        def _forbid_connect(*_args, **_kwargs):
+            raise AssertionError("Network access is forbidden during PDF rendering")
 
-    monkeypatch.setattr(socket.socket, "connect", _forbid_connect)
+        monkeypatch.setattr(socket.socket, "connect", _forbid_connect)
 
-    # 1) Valid internal clinic_logos/ key renders with image flowable
-    img_buf = BytesIO()
-    PILImage.new("RGB", (64, 32), color=(15, 118, 110)).save(img_buf, format="PNG")
-    storage.save_file(img_buf.getvalue(), "clinic_logos/clinic-1.png", "image/png")
+        # 1) Valid internal clinic_logos/ key renders with image flowable
+        img_buf = BytesIO()
+        PILImage.new("RGB", (64, 32), color=(15, 118, 110)).save(img_buf, format="PNG")
+        storage.save_file(img_buf.getvalue(), "clinic_logos/clinic-1.png", "image/png")
 
-    tenant_valid = _make_tenant(clinic_logo_url="/uploads/clinic_logos/clinic-1.png")
-    enc = _make_encounter()
-    pdf_with_logo = render_prescription_pdf(
-        enc,
-        tenant_valid,
-        paper_size="A4",
-        letterhead_mode="digital",
-        top_margin_mm=35,
-    )
-    _assert_valid_pdf_bytes(pdf_with_logo)
-
-    # 2) External URL, path traversal, missing key, and corrupt bytes all fall back cleanly
-    storage.save_file(b"not-an-image", "clinic_logos/corrupt.png", "image/png")
-    for bad_logo in (
-        "https://evil.example.com/ssrf-logo.png",
-        "clinic_logos/../../etc/passwd",
-        "clinic_logos/nonexistent.png",
-        "clinic_logos/corrupt.png",
-    ):
-        tenant_bad = _make_tenant(clinic_logo_url=bad_logo)
-        pdf_fallback = render_prescription_pdf(
+        tenant_valid = _make_tenant(clinic_logo_url="/uploads/clinic_logos/clinic-1.png")
+        enc = _make_encounter()
+        pdf_with_logo = render_prescription_pdf(
             enc,
-            tenant_bad,
+            tenant_valid,
             paper_size="A4",
             letterhead_mode="digital",
             top_margin_mm=35,
         )
-        _assert_valid_pdf_bytes(pdf_fallback)
+        _assert_valid_pdf_bytes(pdf_with_logo)
 
-    reset_storage()
+        # 2) External URL, path traversal, missing key, and corrupt bytes all fall back cleanly
+        storage.save_file(b"not-an-image", "clinic_logos/corrupt.png", "image/png")
+        for bad_logo in (
+            "https://evil.example.com/ssrf-logo.png",
+            "clinic_logos/../../etc/passwd",
+            "clinic_logos/nonexistent.png",
+            "clinic_logos/corrupt.png",
+        ):
+            tenant_bad = _make_tenant(clinic_logo_url=bad_logo)
+            pdf_fallback = render_prescription_pdf(
+                enc,
+                tenant_bad,
+                paper_size="A4",
+                letterhead_mode="digital",
+                top_margin_mm=35,
+            )
+            _assert_valid_pdf_bytes(pdf_fallback)
+    finally:
+        reset_storage()
 
 
 def test_unicode_medical_currency_symbols_and_xml_escaping():

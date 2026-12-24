@@ -42,6 +42,7 @@ LETTERHEAD_MODES = ("digital", "preprinted")
 MAX_PREPRINTED_TOP_MARGIN_MM = {"A4": 90, "A5": 65}
 
 _font_lock = threading.Lock()
+_font_family_registered = False
 
 # Palette tokens (clean medical slate + clinical teal/blue accent + semantic alert tones)
 _COLOR_INK = colors.HexColor("#0F172A")
@@ -60,28 +61,35 @@ _COLOR_WARN_TEXT = colors.HexColor("#92400E")
 
 def ensure_unicode_fonts_registered() -> Tuple[str, str]:
     """Thread-safely register bundled DejaVuSans Unicode TTF fonts once per process."""
+    global _font_family_registered
     with _font_lock:
         registered = set(pdfmetrics.getRegisteredFontNames())
         regular_path = FONT_DIR / "DejaVuSans.ttf"
         bold_path = FONT_DIR / "DejaVuSans-Bold.ttf"
 
+        regular_added = False
+        bold_added = False
         if FONT_REGULAR not in registered:
             if not regular_path.is_file():
                 raise FileNotFoundError(f"Bundled Unicode font missing: {regular_path}")
             pdfmetrics.registerFont(TTFont(FONT_REGULAR, str(regular_path)))
+            regular_added = True
 
         if FONT_BOLD not in registered:
             if not bold_path.is_file():
                 raise FileNotFoundError(f"Bundled Unicode bold font missing: {bold_path}")
             pdfmetrics.registerFont(TTFont(FONT_BOLD, str(bold_path)))
+            bold_added = True
 
-        pdfmetrics.registerFontFamily(
-            FONT_REGULAR,
-            normal=FONT_REGULAR,
-            bold=FONT_BOLD,
-            italic=FONT_REGULAR,
-            boldItalic=FONT_BOLD,
-        )
+        if regular_added or bold_added or not _font_family_registered:
+            pdfmetrics.registerFontFamily(
+                FONT_REGULAR,
+                normal=FONT_REGULAR,
+                bold=FONT_BOLD,
+                italic=FONT_REGULAR,
+                boldItalic=FONT_BOLD,
+            )
+            _font_family_registered = True
         return FONT_REGULAR, FONT_BOLD
 
 
@@ -599,21 +607,55 @@ def _build_prescription_items_table(
         )
 
     table = Table(rows, colWidths=col_widths, repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), _COLOR_SURFACE),
-                ("LINEBELOW", (0, 0), (-1, 0), 0.75, _COLOR_ACCENT),
-                ("LINEBELOW", (0, 1), (-1, -1), 0.4, _COLOR_BORDER),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                ("TOPPADDING", (0, 0), (-1, -1), 4 if compact else 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4 if compact else 5),
-            ]
-        )
-    )
+    table.setStyle(_data_table_style(compact=compact))
     return table
+
+
+def _data_table_style(compact: bool = False) -> TableStyle:
+    v_pad = 4 if compact else 5
+    return TableStyle(
+        [
+            ("BACKGROUND", (0, 0), (-1, 0), _COLOR_SURFACE),
+            ("LINEBELOW", (0, 0), (-1, 0), 0.75, _COLOR_ACCENT),
+            ("LINEBELOW", (0, 1), (-1, -1), 0.4, _COLOR_BORDER),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), v_pad),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), v_pad),
+        ]
+    )
+
+
+def _append_allergy_banner(
+    story: List[Any],
+    patient: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+    *,
+    bold_fallback: bool = False,
+    v_pad: int = 3,
+) -> None:
+    allergy_status, allergy_text = _format_allergy_summary(patient)
+    if allergy_status == "RECORDED":
+        allergy_tbl = Table([[Paragraph(_esc(allergy_text), styles["allergy_alert"])]], colWidths=[doc_width])
+        allergy_tbl.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), _COLOR_ALERT_BG),
+                    ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_ALERT_BORDER),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), v_pad),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), v_pad),
+                ]
+            )
+        )
+        story.append(allergy_tbl)
+    elif bold_fallback:
+        story.append(Paragraph(f"<b>{_esc(allergy_text)}</b>", styles["body"]))
+    else:
+        story.append(Paragraph(_esc(allergy_text), styles["body_muted"]))
 
 
 def _make_page_footer_drawer(footer_left: str):
@@ -631,6 +673,159 @@ def _make_page_footer_drawer(footer_left: str):
         canvas_obj.restoreState()
 
     return _draw_footer
+
+
+def _append_rx_patient_and_allergy_section(
+    story: List[Any],
+    patient: Any,
+    encounter: Any,
+    visit_date: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Append the Rx patient/visit header box, allergy banner, and amendment notice."""
+    patient_name = _clean_str(getattr(patient, "full_name", None)) or "Patient"
+    patient_code = _clean_str(getattr(patient, "patient_code", None)) or "-"
+    age_gender = _format_patient_age_gender(patient, reference_date=visit_date)
+    visit_type = (_clean_str(getattr(encounter, "visit_type", None)) or "APPOINTMENT").replace("_", " ")
+    enc_status = (_clean_str(getattr(encounter, "status", None)) or "").upper()
+
+    status_badge = ""
+    if enc_status == "AMENDED":
+        status_badge = "  <font color='#92400E'><b>[AMENDED]</b></font>"
+    elif enc_status == "VOIDED":
+        status_badge = "  <font color='#991B1B'><b>[VOIDED]</b></font>"
+
+    left_patient_html = (
+        f"<b>Patient:</b> {_esc(patient_name)}<br/>"
+        f"<font color='#475569'>ID: {_esc(patient_code)} · {_esc(age_gender)}</font>"
+    )
+    right_visit_html = (
+        f"<b>Date:</b> {_esc(_format_date(visit_date))}{status_badge}<br/>"
+        f"<font color='#475569'>Visit: {_esc(visit_type)}</font>"
+    )
+    patient_box = Table(
+        [[Paragraph(left_patient_html, styles["body"]), Paragraph(right_visit_html, styles["body"])]],
+        colWidths=[doc_width * 0.62, doc_width * 0.38],
+    )
+    patient_box.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), _COLOR_SURFACE),
+                ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(patient_box)
+    story.append(Spacer(1, 4))
+
+    _append_allergy_banner(story, patient, doc_width, styles, bold_fallback=False, v_pad=3)
+    story.append(Spacer(1, 4))
+
+    if enc_status == "AMENDED":
+        amendment_reason = _clean_str(getattr(encounter, "amendment_reason", None))
+        amend_msg = (
+            f"<b>AMENDED PRESCRIPTION</b> — {_esc_ml(amendment_reason)}"
+            if amendment_reason
+            else "<b>AMENDED PRESCRIPTION</b>"
+        )
+        story.append(Paragraph(amend_msg, styles["badge_warn"]))
+        story.append(Spacer(1, 4))
+
+
+def _append_rx_vitals_and_clinical_section(
+    story: List[Any],
+    encounter: Any,
+    tenant: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+    *,
+    include_vitals: bool,
+) -> None:
+    """Append the optional Rx vitals strip, chief complaint, and diagnosis."""
+    if include_vitals:
+        temp_unit = _clean_str(getattr(tenant, "vitals_temp_unit", None)) or "F"
+        vital_pairs = _collect_vitals_pairs(getattr(encounter, "vitals", None), temp_unit)
+        if vital_pairs:
+            vitals_line = "  |  ".join(f"<b>{_esc(k)}:</b> {_esc(v)}" for k, v in vital_pairs)
+            vitals_tbl = Table(
+                [[Paragraph(f"<b>Vitals:</b> {vitals_line}", styles["body"])]],
+                colWidths=[doc_width],
+            )
+            vitals_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), _COLOR_ACCENT_SOFT),
+                        ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ]
+                )
+            )
+            story.append(vitals_tbl)
+            story.append(Spacer(1, 5))
+
+    chief_complaint = _clean_str(getattr(encounter, "chief_complaint", None))
+    diagnosis = _clean_str(getattr(encounter, "diagnosis", None))
+    if chief_complaint:
+        story.append(Paragraph(f"<b>Chief Complaint:</b> {_esc_ml(chief_complaint)}", styles["body"]))
+        story.append(Spacer(1, 2))
+    if diagnosis:
+        story.append(Paragraph(f"<b>Diagnosis:</b> {_esc_ml(diagnosis)}", styles["body"]))
+        story.append(Spacer(1, 4))
+
+
+def _append_rx_medications_and_signature_section(
+    story: List[Any],
+    encounter: Any,
+    prescriber_identity: Tuple[str, Optional[str], Optional[str]],
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+    *,
+    compact: bool,
+) -> None:
+    """Append the Rx table, instructions/advice, follow-up date, and prescriber signature."""
+    story.append(Paragraph("℞", styles["rx_glyph"]))
+    story.append(Spacer(1, 2))
+
+    rx = getattr(encounter, "prescription", None)
+    items = list(getattr(rx, "items", None) or []) if rx is not None else []
+    if items:
+        story.append(_build_prescription_items_table(items, doc_width, styles, compact=compact))
+    else:
+        story.append(Paragraph("<i>No medications prescribed.</i>", styles["body_muted"]))
+    story.append(Spacer(1, 6))
+
+    general_instructions = _clean_str(getattr(rx, "general_instructions", None)) if rx is not None else None
+    advice = _clean_str(getattr(encounter, "advice", None))
+    if general_instructions:
+        story.append(Paragraph(f"<b>Instructions:</b> {_esc_ml(general_instructions)}", styles["body"]))
+        story.append(Spacer(1, 3))
+    if advice and advice != general_instructions:
+        story.append(Paragraph(f"<b>Clinical Advice:</b> {_esc_ml(advice)}", styles["body"]))
+        story.append(Spacer(1, 3))
+
+    follow_up_date = getattr(encounter, "follow_up_date", None)
+    if follow_up_date is not None:
+        story.append(Paragraph(f"<b>Follow-up Date:</b> {_esc(_format_date(follow_up_date))}", styles["body_bold"]))
+        story.append(Spacer(1, 6))
+
+    prescriber_name, prescriber_qual, prescriber_reg = prescriber_identity
+    story.append(Spacer(1, 8))
+    sig_lines = [f"<b>{_esc(prescriber_name)}</b>"]
+    if prescriber_qual:
+        sig_lines.append(_esc(prescriber_qual))
+    if prescriber_reg:
+        sig_lines.append(f"Reg. No: {_esc(prescriber_reg)}")
+    sig_lines.append("<font color='#64748B'>Authorized Signature</font>")
+    story.append(Paragraph("<br/>".join(sig_lines), styles["signature"]))
 
 
 def render_prescription_pdf(
@@ -653,38 +848,30 @@ def render_prescription_pdf(
         raise ValueError(f"Unsupported letterhead mode '{letterhead_mode}'.")
 
     compact = norm_paper == "A5"
-    pagesize = A5 if compact else A4
     side_margin = (11 * mm) if compact else (14 * mm)
-    bottom_margin = 16 * mm
-
-    max_top_mm = MAX_PREPRINTED_TOP_MARGIN_MM[norm_paper]
-    clamped_top_mm = max(0, min(int(top_margin_mm), max_top_mm))
-    if norm_mode == "preprinted":
-        top_margin_pt = max(6, clamped_top_mm) * mm
-    else:
-        top_margin_pt = (11 * mm) if compact else (14 * mm)
+    clamped_top_mm = max(0, min(int(top_margin_mm), MAX_PREPRINTED_TOP_MARGIN_MM[norm_paper]))
+    top_margin_pt = max(6, clamped_top_mm) * mm if norm_mode == "preprinted" else side_margin
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=pagesize,
+        pagesize=A5 if compact else A4,
         leftMargin=side_margin,
         rightMargin=side_margin,
         topMargin=top_margin_pt,
-        bottomMargin=bottom_margin,
+        bottomMargin=16 * mm,
         title="Medical Prescription",
     )
 
     styles = _build_styles(compact=compact)
     story: List[Any] = []
-
     patient = getattr(encounter, "patient", None)
-    prescriber_name, prescriber_qual, prescriber_reg = _resolve_prescriber_identity(encounter, tenant)
+    patient_code = _clean_str(getattr(patient, "patient_code", None)) or "-"
+    prescriber_identity = _resolve_prescriber_identity(encounter, tenant)
     visit_date = getattr(encounter, "visit_date", None)
-    visit_type = (_clean_str(getattr(encounter, "visit_type", None)) or "APPOINTMENT").replace("_", " ")
-    enc_status = (_clean_str(getattr(encounter, "status", None)) or "").upper()
 
     if norm_mode == "digital":
+        prescriber_name, prescriber_qual, prescriber_reg = prescriber_identity
         right_lines: List[Tuple[str, str]] = [(prescriber_name, "doctor_name")]
         if prescriber_qual:
             right_lines.append((prescriber_qual, "doctor_meta"))
@@ -693,147 +880,11 @@ def render_prescription_pdf(
         story.append(_build_digital_clinic_header(tenant, right_lines, doc.width, styles, compact=compact))
         story.append(HRFlowable(width="100%", thickness=1, color=_COLOR_ACCENT, spaceBefore=2, spaceAfter=6))
 
-    # Patient & Visit Strip
-    patient_name = _clean_str(getattr(patient, "full_name", None)) or "Patient"
-    patient_code = _clean_str(getattr(patient, "patient_code", None)) or "-"
-    age_gender = _format_patient_age_gender(patient, reference_date=visit_date)
-
-    status_badge = ""
-    if enc_status == "AMENDED":
-        status_badge = "  <font color='#92400E'><b>[AMENDED]</b></font>"
-    elif enc_status == "VOIDED":
-        status_badge = "  <font color='#991B1B'><b>[VOIDED]</b></font>"
-
-    left_patient_html = (
-        f"<b>Patient:</b> {_esc(patient_name)}<br/>"
-        f"<font color='#475569'>ID: {_esc(patient_code)} · {_esc(age_gender)}</font>"
+    _append_rx_patient_and_allergy_section(story, patient, encounter, visit_date, doc.width, styles)
+    _append_rx_vitals_and_clinical_section(story, encounter, tenant, doc.width, styles, include_vitals=include_vitals)
+    _append_rx_medications_and_signature_section(
+        story, encounter, prescriber_identity, doc.width, styles, compact=compact
     )
-    right_visit_html = (
-        f"<b>Date:</b> {_esc(_format_date(visit_date))}{status_badge}<br/>"
-        f"<font color='#475569'>Visit: {_esc(visit_type)}</font>"
-    )
-    patient_box = Table(
-        [[Paragraph(left_patient_html, styles["body"]), Paragraph(right_visit_html, styles["body"])]],
-        colWidths=[doc.width * 0.62, doc.width * 0.38],
-    )
-    patient_box.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), _COLOR_SURFACE),
-                ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
-    )
-    story.append(patient_box)
-    story.append(Spacer(1, 4))
-
-    # Allergy Banner
-    allergy_status, allergy_text = _format_allergy_summary(patient)
-    if allergy_status == "RECORDED":
-        allergy_tbl = Table([[Paragraph(_esc(allergy_text), styles["allergy_alert"])]], colWidths=[doc.width])
-        allergy_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), _COLOR_ALERT_BG),
-                    ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_ALERT_BORDER),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]
-            )
-        )
-        story.append(allergy_tbl)
-    else:
-        story.append(Paragraph(_esc(allergy_text), styles["body_muted"]))
-    story.append(Spacer(1, 4))
-
-    if enc_status == "AMENDED":
-        amendment_reason = _clean_str(getattr(encounter, "amendment_reason", None))
-        amend_msg = (
-            f"<b>AMENDED PRESCRIPTION</b> — {_esc_ml(amendment_reason)}"
-            if amendment_reason
-            else "<b>AMENDED PRESCRIPTION</b>"
-        )
-        story.append(Paragraph(amend_msg, styles["badge_warn"]))
-        story.append(Spacer(1, 4))
-
-    # Optional Vitals Strip
-    if include_vitals:
-        temp_unit = _clean_str(getattr(tenant, "vitals_temp_unit", None)) or "F"
-        vital_pairs = _collect_vitals_pairs(getattr(encounter, "vitals", None), temp_unit)
-        if vital_pairs:
-            vitals_line = "  |  ".join(f"<b>{_esc(k)}:</b> {_esc(v)}" for k, v in vital_pairs)
-            vitals_tbl = Table(
-                [[Paragraph(f"<b>Vitals:</b> {vitals_line}", styles["body"])]],
-                colWidths=[doc.width],
-            )
-            vitals_tbl.setStyle(
-                TableStyle(
-                    [
-                        ("BACKGROUND", (0, 0), (-1, -1), _COLOR_ACCENT_SOFT),
-                        ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
-                        ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                        ("TOPPADDING", (0, 0), (-1, -1), 4),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ]
-                )
-            )
-            story.append(vitals_tbl)
-            story.append(Spacer(1, 5))
-
-    # Chief Complaint & Diagnosis
-    chief_complaint = _clean_str(getattr(encounter, "chief_complaint", None))
-    diagnosis = _clean_str(getattr(encounter, "diagnosis", None))
-    if chief_complaint:
-        story.append(Paragraph(f"<b>Chief Complaint:</b> {_esc_ml(chief_complaint)}", styles["body"]))
-        story.append(Spacer(1, 2))
-    if diagnosis:
-        story.append(Paragraph(f"<b>Diagnosis:</b> {_esc_ml(diagnosis)}", styles["body"]))
-        story.append(Spacer(1, 4))
-
-    # Rx Section
-    story.append(Paragraph("℞", styles["rx_glyph"]))
-    story.append(Spacer(1, 2))
-
-    rx = getattr(encounter, "prescription", None)
-    items = list(getattr(rx, "items", None) or []) if rx is not None else []
-    if items:
-        story.append(_build_prescription_items_table(items, doc.width, styles, compact=compact))
-    else:
-        story.append(Paragraph("<i>No medications prescribed.</i>", styles["body_muted"]))
-    story.append(Spacer(1, 6))
-
-    # General Instructions & Advice
-    general_instructions = _clean_str(getattr(rx, "general_instructions", None)) if rx is not None else None
-    advice = _clean_str(getattr(encounter, "advice", None))
-    if general_instructions:
-        story.append(Paragraph(f"<b>Instructions:</b> {_esc_ml(general_instructions)}", styles["body"]))
-        story.append(Spacer(1, 3))
-    if advice and advice != general_instructions:
-        story.append(Paragraph(f"<b>Clinical Advice:</b> {_esc_ml(advice)}", styles["body"]))
-        story.append(Spacer(1, 3))
-
-    follow_up_date = getattr(encounter, "follow_up_date", None)
-    if follow_up_date is not None:
-        story.append(Paragraph(f"<b>Follow-up Date:</b> {_esc(_format_date(follow_up_date))}", styles["body_bold"]))
-        story.append(Spacer(1, 6))
-
-    # Signature Block
-    story.append(Spacer(1, 8))
-    sig_lines = [f"<b>{_esc(prescriber_name)}</b>"]
-    if prescriber_qual:
-        sig_lines.append(_esc(prescriber_qual))
-    if prescriber_reg:
-        sig_lines.append(f"Reg. No: {_esc(prescriber_reg)}")
-    sig_lines.append("<font color='#64748B'>Authorized Signature</font>")
-    story.append(Paragraph("<br/>".join(sig_lines), styles["signature"]))
 
     footer_left = f"Patient ID: {patient_code} | Visit: {_format_date(visit_date)}"
     drawer = _make_page_footer_drawer(footer_left)
@@ -851,49 +902,21 @@ def _format_file_size(size_bytes: Optional[int]) -> str:
     return f"{size_bytes / (1024.0 * 1024.0):.1f} MB"
 
 
-def render_patient_chart_pdf(
+def _sort_utc_timestamp(dt: Optional[datetime]) -> datetime:
+    if dt is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _append_chart_demographics_section(
+    story: List[Any],
     patient: Any,
-    encounters: Iterable[Any],
-    attachments: Iterable[Any],
-    tenant: Any,
-    *,
-    generated_at_utc: Optional[datetime] = None,
-) -> bytes:
-    """Render a full clinic-branded patient medical chart export into an in-memory PDF buffer."""
-    ensure_unicode_fonts_registered()
-
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        leftMargin=14 * mm,
-        rightMargin=14 * mm,
-        topMargin=14 * mm,
-        bottomMargin=16 * mm,
-        title="Patient Medical Chart Export",
-    )
-    styles = _build_styles(compact=False)
-    story: List[Any] = []
-
-    gen_utc = generated_at_utc if generated_at_utc is not None else datetime.now(timezone.utc)
-    gen_str = _format_clinic_datetime(gen_utc, tenant)
-
-    # Clinic Header
-    story.append(
-        _build_digital_clinic_header(
-            tenant,
-            right_lines=[
-                ("PATIENT MEDICAL CHART", "doctor_name"),
-                (f"Exported: {gen_str}", "doctor_meta"),
-            ],
-            doc_width=doc.width,
-            styles=styles,
-            compact=False,
-        )
-    )
-    story.append(HRFlowable(width="100%", thickness=1, color=_COLOR_ACCENT, spaceBefore=2, spaceAfter=8))
-
-    # Section 1: Demographics & Clinical Safety Summary
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Append Section 1 of the patient chart: demographics, allergies, and medical history."""
     story.append(Paragraph("1. Patient Demographics & Safety Profile", styles["section_heading"]))
     patient_name = _clean_str(getattr(patient, "full_name", None)) or "Patient"
     patient_code = _clean_str(getattr(patient, "patient_code", None)) or "-"
@@ -921,7 +944,7 @@ def render_patient_chart_pdf(
             Paragraph("", styles["body"]),
         ],
     ]
-    demo_tbl = Table(demo_rows, colWidths=[doc.width * 0.55, doc.width * 0.45])
+    demo_tbl = Table(demo_rows, colWidths=[doc_width * 0.55, doc_width * 0.45])
     demo_tbl.setStyle(
         TableStyle(
             [
@@ -939,24 +962,7 @@ def render_patient_chart_pdf(
     story.append(demo_tbl)
     story.append(Spacer(1, 5))
 
-    allergy_status, allergy_text = _format_allergy_summary(patient)
-    if allergy_status == "RECORDED":
-        allergy_box = Table([[Paragraph(_esc(allergy_text), styles["allergy_alert"])]], colWidths=[doc.width])
-        allergy_box.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), _COLOR_ALERT_BG),
-                    ("BOX", (0, 0), (-1, -1), 0.5, _COLOR_ALERT_BORDER),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
-        )
-        story.append(allergy_box)
-    else:
-        story.append(Paragraph(f"<b>{_esc(allergy_text)}</b>", styles["body"]))
+    _append_allergy_banner(story, patient, doc_width, styles, bold_fallback=True, v_pad=4)
     story.append(Spacer(1, 3))
 
     chronic = [str(c).strip() for c in (getattr(patient, "chronic_conditions", None) or []) if str(c).strip()]
@@ -968,23 +974,15 @@ def render_patient_chart_pdf(
         story.append(Paragraph(f"<b>Medical History Notes:</b> {_esc_ml(med_history)}", styles["body"]))
     story.append(Spacer(1, 8))
 
-    # Sort encounters chronologically (oldest -> newest)
-    def _sort_ts(dt: Optional[datetime]) -> datetime:
-        if dt is None:
-            return datetime.min.replace(tzinfo=timezone.utc)
-        if dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
 
-    enc_list = sorted(
-        list(encounters or []),
-        key=lambda e: (
-            getattr(e, "visit_date", None) or date.min,
-            _sort_ts(getattr(e, "created_at", None)),
-        ),
-    )
-
-    # Section 2: Vitals History (Active Encounters Only — VOIDED excluded)
+def _append_chart_vitals_section(
+    story: List[Any],
+    enc_list: Sequence[Any],
+    tenant: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Append Section 2 of the patient chart: active-encounter vitals history (excluding VOIDED)."""
     story.append(Paragraph("2. Vitals History (Active Encounters)", styles["section_heading"]))
     temp_unit = _clean_str(getattr(tenant, "vitals_temp_unit", None)) or "F"
     temp_label = "Temp (°C)" if temp_unit.upper() == "C" else "Temp (°F)"
@@ -1032,172 +1030,218 @@ def render_patient_chart_pdf(
 
     if len(vitals_rows) > 1:
         vit_widths = [
-            doc.width * 0.18,
-            doc.width * 0.15,
-            doc.width * 0.14,
-            doc.width * 0.15,
-            doc.width * 0.12,
-            doc.width * 0.14,
-            doc.width * 0.12,
+            doc_width * 0.18,
+            doc_width * 0.15,
+            doc_width * 0.14,
+            doc_width * 0.15,
+            doc_width * 0.12,
+            doc_width * 0.14,
+            doc_width * 0.12,
         ]
         vit_tbl = Table(vitals_rows, colWidths=vit_widths, repeatRows=1)
-        vit_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), _COLOR_SURFACE),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.75, _COLOR_ACCENT),
-                    ("LINEBELOW", (0, 1), (-1, -1), 0.4, _COLOR_BORDER),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
-        )
+        vit_tbl.setStyle(_data_table_style(compact=True))
         story.append(vit_tbl)
     else:
         story.append(Paragraph("<i>No active vitals recorded.</i>", styles["body_muted"]))
     story.append(Spacer(1, 8))
 
-    # Section 3: Chronological Encounters
+
+def _append_chart_encounters_section(
+    story: List[Any],
+    enc_list: Sequence[Any],
+    tenant: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Append Section 3 of the patient chart: chronological clinical encounters."""
     story.append(Paragraph("3. Clinical Encounters", styles["section_heading"]))
     if not enc_list:
         story.append(Paragraph("<i>No encounters recorded for this patient.</i>", styles["body_muted"]))
         story.append(Spacer(1, 8))
-    else:
-        for idx, enc in enumerate(enc_list, start=1):
-            enc_status = (_clean_str(getattr(enc, "status", None)) or "DRAFT").upper()
-            v_date = _format_date(getattr(enc, "visit_date", None))
-            v_type = (_clean_str(getattr(enc, "visit_type", None)) or "APPOINTMENT").replace("_", " ")
-            clinician_name, clinician_qual, _ = _resolve_prescriber_identity(enc, tenant)
-            clinician_display = f"{clinician_name} ({clinician_qual})" if clinician_qual else clinician_name
+        return
 
-            badge_color = "#0F766E"
-            if enc_status == "VOIDED":
-                badge_color = "#991B1B"
-            elif enc_status == "AMENDED":
-                badge_color = "#92400E"
-            elif enc_status == "DRAFT":
-                badge_color = "#475569"
+    status_colors = {"VOIDED": "#991B1B", "AMENDED": "#92400E", "DRAFT": "#475569"}
+    for idx, enc in enumerate(enc_list, start=1):
+        enc_status = (_clean_str(getattr(enc, "status", None)) or "DRAFT").upper()
+        v_date = _format_date(getattr(enc, "visit_date", None))
+        v_type = (_clean_str(getattr(enc, "visit_type", None)) or "APPOINTMENT").replace("_", " ")
+        clinician_name, clinician_qual, _ = _resolve_prescriber_identity(enc, tenant)
+        clinician_display = f"{clinician_name} ({clinician_qual})" if clinician_qual else clinician_name
+        badge_color = status_colors.get(enc_status, "#0F766E")
 
-            enc_header_html = (
-                f"<b>Visit #{idx} — {_esc(v_date)} ({_esc(v_type)})</b> · "
-                f"Clinician: {_esc(clinician_display)} "
-                f"<font color='{badge_color}'><b>[{_esc(enc_status)}]</b></font>"
+        enc_header_html = (
+            f"<b>Visit #{idx} — {_esc(v_date)} ({_esc(v_type)})</b> · "
+            f"Clinician: {_esc(clinician_display)} "
+            f"<font color='{badge_color}'><b>[{_esc(enc_status)}]</b></font>"
+        )
+        hdr_tbl = Table([[Paragraph(enc_header_html, styles["body"])]], colWidths=[doc_width])
+        hdr_tbl.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), _COLOR_SURFACE),
+                    ("LINEABOVE", (0, 0), (-1, 0), 0.75, _COLOR_BORDER),
+                    ("LINEBELOW", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
             )
-            hdr_tbl = Table([[Paragraph(enc_header_html, styles["body"])]], colWidths=[doc.width])
-            hdr_tbl.setStyle(
-                TableStyle(
-                    [
-                        ("BACKGROUND", (0, 0), (-1, -1), _COLOR_SURFACE),
-                        ("LINEABOVE", (0, 0), (-1, 0), 0.75, _COLOR_BORDER),
-                        ("LINEBELOW", (0, 0), (-1, -1), 0.5, _COLOR_BORDER),
-                        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                        ("TOPPADDING", (0, 0), (-1, -1), 4),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                    ]
-                )
-            )
-            story.append(hdr_tbl)
+        )
+        story.append(hdr_tbl)
+        story.append(Spacer(1, 3))
+
+        if enc_status == "VOIDED":
+            void_reason = _clean_str(getattr(enc, "void_reason", None)) or "Voided by clinic administrator"
+            story.append(Paragraph(f"<b>VOIDED:</b> {_esc_ml(void_reason)}", styles["badge_void"]))
+            story.append(Spacer(1, 2))
+        elif enc_status == "AMENDED":
+            amend_reason = _clean_str(getattr(enc, "amendment_reason", None))
+            if amend_reason:
+                story.append(Paragraph(f"<b>Amendment Reason:</b> {_esc_ml(amend_reason)}", styles["badge_warn"]))
+                story.append(Spacer(1, 2))
+
+        for label, attr in (
+            ("Chief Complaint", "chief_complaint"),
+            ("Clinical Findings", "clinical_findings"),
+            ("Diagnosis", "diagnosis"),
+            ("Advice", "advice"),
+        ):
+            val = _clean_str(getattr(enc, attr, None))
+            if val:
+                story.append(Paragraph(f"<b>{label}:</b> {_esc_ml(val)}", styles["body"]))
+
+        fu = getattr(enc, "follow_up_date", None)
+        if fu is not None:
+            story.append(Paragraph(f"<b>Follow-up Date:</b> {_esc(_format_date(fu))}", styles["body"]))
+
+        rx = getattr(enc, "prescription", None)
+        rx_items = list(getattr(rx, "items", None) or []) if rx is not None else []
+        if rx_items:
             story.append(Spacer(1, 3))
+            story.append(_build_prescription_items_table(rx_items, doc_width, styles, compact=False))
 
-            if enc_status == "VOIDED":
-                void_reason = _clean_str(getattr(enc, "void_reason", None)) or "Voided by clinic administrator"
-                story.append(Paragraph(f"<b>VOIDED:</b> {_esc_ml(void_reason)}", styles["badge_void"]))
-                story.append(Spacer(1, 2))
-            elif enc_status == "AMENDED":
-                amend_reason = _clean_str(getattr(enc, "amendment_reason", None))
-                if amend_reason:
-                    story.append(Paragraph(f"<b>Amendment Reason:</b> {_esc_ml(amend_reason)}", styles["badge_warn"]))
-                    story.append(Spacer(1, 2))
+        gen_inst = _clean_str(getattr(rx, "general_instructions", None)) if rx is not None else None
+        if gen_inst:
+            story.append(Spacer(1, 2))
+            story.append(Paragraph(f"<b>Rx Instructions:</b> {_esc_ml(gen_inst)}", styles["body"]))
 
-            for label, attr in (
-                ("Chief Complaint", "chief_complaint"),
-                ("Clinical Findings", "clinical_findings"),
-                ("Diagnosis", "diagnosis"),
-                ("Advice", "advice"),
-            ):
-                val = _clean_str(getattr(enc, attr, None))
-                if val:
-                    story.append(Paragraph(f"<b>{label}:</b> {_esc_ml(val)}", styles["body"]))
+        story.append(Spacer(1, 8))
 
-            fu = getattr(enc, "follow_up_date", None)
-            if fu is not None:
-                story.append(Paragraph(f"<b>Follow-up Date:</b> {_esc(_format_date(fu))}", styles["body"]))
 
-            rx = getattr(enc, "prescription", None)
-            rx_items = list(getattr(rx, "items", None) or []) if rx is not None else []
-            if rx_items:
-                story.append(Spacer(1, 3))
-                story.append(_build_prescription_items_table(rx_items, doc.width, styles, compact=False))
-
-            gen_inst = _clean_str(getattr(rx, "general_instructions", None)) if rx is not None else None
-            if gen_inst:
-                story.append(Spacer(1, 2))
-                story.append(Paragraph(f"<b>Rx Instructions:</b> {_esc_ml(gen_inst)}", styles["body"]))
-
-            story.append(Spacer(1, 8))
-
-    # Section 4: Non-Deleted Attachments Index
+def _append_chart_attachments_section(
+    story: List[Any],
+    attachments: Iterable[Any],
+    tenant: Any,
+    doc_width: float,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Append Section 4 of the patient chart: index of non-deleted attachments."""
     story.append(Paragraph("4. Attachments Index", styles["section_heading"]))
     active_attachments = [
         att for att in (attachments or []) if getattr(att, "deleted_at", None) is None
     ]
     if not active_attachments:
         story.append(Paragraph("<i>No active attachments recorded.</i>", styles["body_muted"]))
-    else:
-        att_rows: List[List[Any]] = [
-            [
-                Paragraph("Uploaded", styles["table_header"]),
-                Paragraph("Category", styles["table_header"]),
-                Paragraph("Title / Filename", styles["table_header"]),
-                Paragraph("Type", styles["table_header"]),
-                Paragraph("Size", styles["table_header"]),
-            ]
-        ]
-        for att in active_attachments:
-            title = _clean_str(getattr(att, "title", None))
-            orig = _clean_str(getattr(att, "original_filename", None))
-            display_name = title if title and (not orig or title == orig) else (f"{title} ({orig})" if title and orig else (orig or "-"))
-            category = (_clean_str(getattr(att, "category", None)) or "OTHER").replace("_", " ")
-            mime = _clean_str(getattr(att, "mime_type", None)) or "-"
-            size_str = _format_file_size(getattr(att, "file_size_bytes", None))
-            uploaded_str = _format_clinic_datetime(getattr(att, "created_at", None), tenant)
-            att_rows.append(
-                [
-                    Paragraph(_esc(uploaded_str), styles["table_cell"]),
-                    Paragraph(_esc(category), styles["table_cell"]),
-                    Paragraph(_esc(display_name), styles["table_cell"]),
-                    Paragraph(_esc(mime), styles["table_cell"]),
-                    Paragraph(_esc(size_str), styles["table_cell"]),
-                ]
-            )
+        return
 
-        att_widths = [
-            doc.width * 0.24,
-            doc.width * 0.17,
-            doc.width * 0.34,
-            doc.width * 0.15,
-            doc.width * 0.10,
+    att_rows: List[List[Any]] = [
+        [
+            Paragraph("Uploaded", styles["table_header"]),
+            Paragraph("Category", styles["table_header"]),
+            Paragraph("Title / Filename", styles["table_header"]),
+            Paragraph("Type", styles["table_header"]),
+            Paragraph("Size", styles["table_header"]),
         ]
-        att_tbl = Table(att_rows, colWidths=att_widths, repeatRows=1)
-        att_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), _COLOR_SURFACE),
-                    ("LINEBELOW", (0, 0), (-1, 0), 0.75, _COLOR_ACCENT),
-                    ("LINEBELOW", (0, 1), (-1, -1), 0.4, _COLOR_BORDER),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 4),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
+    ]
+    for att in active_attachments:
+        title = _clean_str(getattr(att, "title", None))
+        orig = _clean_str(getattr(att, "original_filename", None))
+        display_name = (
+            title
+            if title and (not orig or title == orig)
+            else (f"{title} ({orig})" if title and orig else (orig or "-"))
         )
-        story.append(att_tbl)
+        category = (_clean_str(getattr(att, "category", None)) or "OTHER").replace("_", " ")
+        mime = _clean_str(getattr(att, "mime_type", None)) or "-"
+        size_str = _format_file_size(getattr(att, "file_size_bytes", None))
+        uploaded_str = _format_clinic_datetime(getattr(att, "created_at", None), tenant)
+        att_rows.append(
+            [
+                Paragraph(_esc(uploaded_str), styles["table_cell"]),
+                Paragraph(_esc(category), styles["table_cell"]),
+                Paragraph(_esc(display_name), styles["table_cell"]),
+                Paragraph(_esc(mime), styles["table_cell"]),
+                Paragraph(_esc(size_str), styles["table_cell"]),
+            ]
+        )
+
+    att_widths = [
+        doc_width * 0.24,
+        doc_width * 0.17,
+        doc_width * 0.34,
+        doc_width * 0.15,
+        doc_width * 0.10,
+    ]
+    att_tbl = Table(att_rows, colWidths=att_widths, repeatRows=1)
+    att_tbl.setStyle(_data_table_style(compact=True))
+    story.append(att_tbl)
+
+
+def render_patient_chart_pdf(
+    patient: Any,
+    encounters: Iterable[Any],
+    attachments: Iterable[Any],
+    tenant: Any,
+    *,
+    generated_at_utc: Optional[datetime] = None,
+) -> bytes:
+    """Render a full clinic-branded patient medical chart export into an in-memory PDF buffer."""
+    ensure_unicode_fonts_registered()
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=14 * mm,
+        bottomMargin=16 * mm,
+        title="Patient Medical Chart Export",
+    )
+    styles = _build_styles(compact=False)
+    story: List[Any] = []
+
+    gen_utc = generated_at_utc if generated_at_utc is not None else datetime.now(timezone.utc)
+    gen_str = _format_clinic_datetime(gen_utc, tenant)
+    patient_code = _clean_str(getattr(patient, "patient_code", None)) or "-"
+
+    story.append(
+        _build_digital_clinic_header(
+            tenant,
+            right_lines=[
+                ("PATIENT MEDICAL CHART", "doctor_name"),
+                (f"Exported: {gen_str}", "doctor_meta"),
+            ],
+            doc_width=doc.width,
+            styles=styles,
+            compact=False,
+        )
+    )
+    story.append(HRFlowable(width="100%", thickness=1, color=_COLOR_ACCENT, spaceBefore=2, spaceAfter=8))
+
+    enc_list = sorted(
+        list(encounters or []),
+        key=lambda e: (
+            getattr(e, "visit_date", None) or date.min,
+            _sort_utc_timestamp(getattr(e, "created_at", None)),
+        ),
+    )
+
+    _append_chart_demographics_section(story, patient, doc.width, styles)
+    _append_chart_vitals_section(story, enc_list, tenant, doc.width, styles)
+    _append_chart_encounters_section(story, enc_list, tenant, doc.width, styles)
+    _append_chart_attachments_section(story, attachments, tenant, doc.width, styles)
 
     footer_left = f"Patient ID: {patient_code} | Confidential Medical Record"
     drawer = _make_page_footer_drawer(footer_left)
