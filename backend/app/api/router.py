@@ -15,6 +15,7 @@ from app.api.routes import (
     tenant,
     inventory,
     emr_encounters,
+    emr_prescriptions,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -37,5 +38,9 @@ api_router.include_router(
 )
 api_router.include_router(
     emr_encounters.router,
+    dependencies=[Depends(require_tenant_scope)],
+)
+api_router.include_router(
+    emr_prescriptions.router,
     dependencies=[Depends(require_tenant_scope)],
 )
