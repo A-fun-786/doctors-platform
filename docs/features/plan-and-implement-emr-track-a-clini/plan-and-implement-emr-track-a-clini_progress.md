@@ -75,3 +75,18 @@
 - Files: `scripts/test_emr_track_a_credentials.mjs`, `docs/features/plan-and-implement-emr-track-a-clini/plan-and-implement-emr-track-a-clini_progress.md`
 - Tests: 6 passed
 - QA P2 R2 (PASS): None | Tests: 4 passed
+
+## Phase 3: Clinic EMR & Print Preferences UI (`SettingsTab` & `EmrPreferencesSection`) + Full Verification
+- Arch decisions: Created modular `EmrPreferencesSection.tsx` (348 lines) with pure exported helpers (`resolveEmrPreferences`, `buildTimezoneOptions`, `validateAndBuildEmrPayload`), dirty-field diffing across the 5 EMR fields, preserved `marginInput` across letterhead mode toggles, custom IANA timezone preservation, and Patch P4 `fallbackTenant={doctor.tenant}` coalescing in `SettingsTab.tsx`.
+- Files changed: `components/dashboard/settings/EmrPreferencesSection.tsx` (new), `components/dashboard/SettingsTab.tsx`, `scripts/test_subdomain_config_ssot.mjs`, `scripts/test_settings_tab.mjs`.
+- Patterns followed: `Card`/`Badge` UI primitives, `brand-*`/`slate-*` tokens only (zero hardcoded brand strings, `#hex`, or off-theme palettes), `h-10 pl-11 pr-3.5` input ergonomics, and `!isStaff` owner-only edit guard.
+- Contracts for next phase: `SettingsTab` registers `"emr-preferences"` in `SETTINGS_SECTIONS` and synchronizes `EmrPreferencesSection` updates via `onClinicSettingsUpdated`; `EmrPreferencesSection.tsx` is registered in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`.
+- Tests: Not run (delegated to QA verification; `tsc --noEmit` exited 0).
+- QA P3 R1 (PASS): [LOW] In `resolveEmrPreferences`, `rx_letterhead_top_margin_mm` reads from `(clinicSettings ?? fallbackTenant)?.rx_letterhead_top_margin_mm` instead of field-level coalescing (`clinicSettings?.rx_letterhead_top_margin_mm ?? fallbackTenant?.rx_letterhead_top_margin_mm`) used by the other 4 EMR fields.; [LOW] Pre-existing failure on base branch `emr`: 2 tests in `test_phase6_ops_and_dr.py` fail because untouched `.github/workflows/ci.yml` includes `'staging'` in `push.branches`. All 639 other backend tests (including all EMR Track A suites) pass.; [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation; [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production | Tests: 645 passed, 2 failed: `tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation`; `tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production`
+
+### Fix — Phase 3
+- RCA: Commit `8ff05b1` added `staging` branch triggers and `:staging` GHCR image tagging/pushing to `.github/workflows/ci.yml`, leaving `EXPECTED_CI_BRANCHES` (`{"main", "develop", "production"}`) and GHCR assertions stale in `backend/tests/core/test_phase6_ops_and_dr.py`.
+- Fix: Extracted `EXPECTED_CI_BRANCHES` (`{"main", "develop", "staging", "production"}`) and `_assert_ci_triggers_and_alembic()` in `backend/tests/core/test_phase6_ops_and_dr.py`, and updated Docker GHCR login/tag/push assertions to verify `refs/heads/staging` and `type=raw,value=staging` while keeping `develop` excluded.
+- Files: `backend/tests/core/test_phase6_ops_and_dr.py`, `docs/features/plan-and-implement-emr-track-a-clini/plan-and-implement-emr-track-a-clini_progress.md`
+- Tests: 2 passed
+- QA P3 R2 (PASS): [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_k6_multi_scenario_smoke_run | Tests: 25 passed, 1 failed: `tests/core/test_phase6_ops_and_dr.py::test_k6_multi_scenario_smoke_run`

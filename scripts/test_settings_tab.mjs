@@ -52,6 +52,7 @@ const imageUploaderSrc = readRel("components/ui/ImageUploader.tsx");
 const calendarTabSrc = readRel("components/dashboard/CalendarTab.tsx");
 const workingHoursFormSrc = readRel("components/dashboard/settings/WorkingHoursForm.tsx");
 const workingHoursSectionSrc = readRel("components/dashboard/settings/WorkingHoursSection.tsx");
+const emrPreferencesSectionSrc = readRel("components/dashboard/settings/EmrPreferencesSection.tsx");
 
 describe("Settings Tab Admin-Only Visibility & Staff Privacy Guards", () => {
   test("DashboardShell gates Settings nav item behind !isStaff", () => {
@@ -165,7 +166,7 @@ const DEFAULT_CLINIC_LOGO = "/images/clinic-default-logo.png";
 const nodeRequire = createRequire(import.meta.url);
 const lucideReact = await import("lucide-react");
 
-function loadTsxComponent(tsSource, extraMocks = {}) {
+function loadTsxModule(tsSource, extraMocks = {}) {
   const js = ts.transpileModule(tsSource, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -177,21 +178,29 @@ function loadTsxComponent(tsSource, extraMocks = {}) {
 
   const mod = { exports: {} };
   const customRequire = (specifier) => {
-    if (specifier === "@/lib/api") {
-      return { DEFAULT_CLINIC_LOGO };
-    }
     if (specifier === "lucide-react") {
       return lucideReact;
     }
     if (specifier in extraMocks) {
-      return extraMocks[specifier];
+      const stub = extraMocks[specifier];
+      if (stub && typeof stub === "object" && "default" in stub && stub.__esModule !== true) {
+        throw new Error(`Stub "${specifier}" provides default export without __esModule: true`);
+      }
+      return stub;
+    }
+    if (specifier === "@/lib/api") {
+      return { DEFAULT_CLINIC_LOGO };
     }
     return nodeRequire(specifier);
   };
 
   const fn = new Function("exports", "require", "module", js);
   fn(mod.exports, customRequire, mod);
-  return mod.exports.default;
+  return mod.exports;
+}
+
+function loadTsxComponent(tsSource, extraMocks = {}) {
+  return loadTsxModule(tsSource, extraMocks).default;
 }
 
 const ImageUploader = loadTsxComponent(imageUploaderSrc);
@@ -379,6 +388,216 @@ describe("ClinicEditForm Runtime Rendering & Controls", () => {
     assert.ok(savingHtml.includes("Change Logo"));
     assert.ok(savingHtml.includes("Use Default Icon"));
     assert.ok(savingHtml.includes("Saving..."));
+  });
+});
+
+const emrPreferencesMod = loadTsxModule(emrPreferencesSectionSrc, {
+  "@/lib/api": {
+    DEFAULT_CLINIC_LOGO,
+    updateClinicSettings: async (payload) => ({ services: {}, ...payload }),
+  },
+  "@/components/ui/Card": {
+    __esModule: true,
+    Card: ({ children, className, ...rest }) =>
+      React.createElement("div", { className, ...rest }, children),
+    default: ({ children, className, ...rest }) =>
+      React.createElement("div", { className, ...rest }, children),
+  },
+  "@/components/ui/Badge": {
+    __esModule: true,
+    default: ({ children, className }) =>
+      React.createElement("span", { className }, children),
+  },
+});
+
+const EmrPreferencesSection = emrPreferencesMod.default;
+const {
+  EMR_DEFAULTS,
+  buildTimezoneOptions,
+  resolveEmrPreferences,
+  validateAndBuildEmrPayload,
+} = emrPreferencesMod;
+
+describe("SettingsTab EMR Preferences Integration & SSOT (AC-3.1, AC-3.2, AC-3.3)", () => {
+  test("SettingsTab registers emr-preferences section and mounts EmrPreferencesSection with fallbackTenant", () => {
+    assert.match(settingsTabSrc, /SettingsSectionId\s*=[\s\S]*"emr-preferences"/);
+    assert.match(settingsTabSrc, /id:\s*"emr-preferences"/);
+    assert.ok(settingsTabSrc.includes("<EmrPreferencesSection"));
+    assert.ok(settingsTabSrc.includes("fallbackTenant={doctor.tenant}"));
+    assert.ok(settingsTabSrc.includes("onClinicSettingsUpdated?.(updated)"));
+  });
+
+  test("EmrPreferencesSection stays modular (<350 lines) and free of hardcoded brand/palette tokens", () => {
+    const lineCount = emrPreferencesSectionSrc.split("\n").length;
+    assert.ok(lineCount < 350, `EmrPreferencesSection.tsx has ${lineCount} lines (must be <350)`);
+    assert.equal(
+      emrPreferencesSectionSrc.match(/(emerald-|teal-|cyan-|sky-|blue-|indigo-)/),
+      null,
+      "EmrPreferencesSection.tsx must not use off-theme Tailwind palette classes"
+    );
+    assert.equal(
+      emrPreferencesSectionSrc.match(/#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/),
+      null,
+      "EmrPreferencesSection.tsx must not contain raw hex colors"
+    );
+    assert.equal(
+      emrPreferencesSectionSrc.match(/(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i),
+      null,
+      "EmrPreferencesSection.tsx must not hardcode brand names or domains"
+    );
+  });
+
+  test("EmrPreferencesSection preserves margin value across letterhead mode toggles and wires updateClinicSettings + onError", () => {
+    assert.ok(emrPreferencesSectionSrc.includes('draft.rx_letterhead_mode === "preprinted"'));
+    assert.ok(emrPreferencesSectionSrc.includes("updateClinicSettings(payload)"));
+    assert.ok(emrPreferencesSectionSrc.includes("onSettingsUpdated(updated)"));
+    assert.ok(emrPreferencesSectionSrc.includes("onError(err instanceof Error"));
+    assert.ok(
+      emrPreferencesSectionSrc.includes("setDraft((p) => ({ ...p, [field.key]: opt.value }))") &&
+        !emrPreferencesSectionSrc.includes("marginInput: String(EMR_DEFAULTS")
+    );
+  });
+
+  test("resolveEmrPreferences returns defaults and falls back to doctor.tenant when clinicSettings is null", () => {
+    assert.deepEqual(resolveEmrPreferences(null, null), EMR_DEFAULTS);
+
+    const fromTenant = resolveEmrPreferences(null, {
+      id: "t1",
+      slug: "clinic",
+      timezone: "Europe/London",
+      vitals_temp_unit: "C",
+      rx_paper_size: "A5",
+      rx_letterhead_mode: "preprinted",
+      rx_letterhead_top_margin_mm: 48,
+    });
+    assert.deepEqual(fromTenant, {
+      timezone: "Europe/London",
+      vitals_temp_unit: "C",
+      rx_paper_size: "A5",
+      rx_letterhead_mode: "preprinted",
+      rx_letterhead_top_margin_mm: 48,
+    });
+  });
+
+  test("buildTimezoneOptions keeps Asia/Kolkata first and preserves custom IANA timezones", () => {
+    const presetOptions = buildTimezoneOptions("Asia/Kolkata");
+    assert.equal(presetOptions[0].value, "Asia/Kolkata");
+
+    const customOptions = buildTimezoneOptions("Pacific/Auckland");
+    assert.equal(customOptions[0].value, "Pacific/Auckland");
+    assert.ok(customOptions[0].label.includes("Custom"));
+    assert.ok(customOptions.some((opt) => opt.value === "Asia/Kolkata"));
+  });
+
+  test("validateAndBuildEmrPayload blocks blank timezone and invalid margins, accepts 0..120 boundaries, and diffs only EMR fields", () => {
+    const baseline = { ...EMR_DEFAULTS };
+
+    const blankTz = validateAndBuildEmrPayload(
+      { ...baseline, timezone: "   ", marginInput: "35" },
+      baseline
+    );
+    assert.ok(blankTz.error);
+    assert.deepEqual(blankTz.payload, {});
+
+    for (const badMargin of ["", "-1", "121", "12.5", "abc"]) {
+      const invalid = validateAndBuildEmrPayload(
+        { ...baseline, rx_letterhead_mode: "preprinted", marginInput: badMargin },
+        baseline
+      );
+      assert.ok(invalid.error, `Expected validation error for margin "${badMargin}"`);
+      assert.deepEqual(invalid.payload, {});
+    }
+
+    const zeroMargin = validateAndBuildEmrPayload(
+      { ...baseline, rx_letterhead_mode: "preprinted", marginInput: "0" },
+      baseline
+    );
+    assert.equal(zeroMargin.error, null);
+    assert.deepEqual(zeroMargin.payload, {
+      rx_letterhead_mode: "preprinted",
+      rx_letterhead_top_margin_mm: 0,
+    });
+
+    const maxMargin = validateAndBuildEmrPayload(
+      { ...baseline, timezone: "UTC", vitals_temp_unit: "C", rx_paper_size: "A5", rx_letterhead_mode: "preprinted", marginInput: "120" },
+      baseline
+    );
+    assert.equal(maxMargin.error, null);
+    assert.deepEqual(maxMargin.payload, {
+      timezone: "UTC",
+      vitals_temp_unit: "C",
+      rx_paper_size: "A5",
+      rx_letterhead_mode: "preprinted",
+      rx_letterhead_top_margin_mm: 120,
+    });
+    for (const forbidden of ["clinic_name", "location", "clinic_phone", "clinic_email", "clinic_bio", "clinic_logo_url"]) {
+      assert.equal(forbidden in maxMargin.payload, false);
+    }
+  });
+
+  test("EmrPreferencesSection SSR renders owner view, preprinted margin, staff read-only guard, and cached tenant fallback", () => {
+    const ownerHtml = renderToStaticMarkup(
+      React.createElement(EmrPreferencesSection, {
+        clinicSettings: {
+          services: { appointment: true, video_consultation: false, medicine_inventory: false, lab_reports: false },
+          timezone: "Asia/Kolkata",
+          vitals_temp_unit: "F",
+          rx_paper_size: "A4",
+          rx_letterhead_mode: "digital",
+          rx_letterhead_top_margin_mm: 35,
+        },
+        loading: false,
+        isStaff: false,
+        onSettingsUpdated: noop,
+        onSuccess: noop,
+        onError: noop,
+      })
+    );
+    assert.ok(ownerHtml.includes("EMR &amp; Print Preferences"));
+    assert.ok(ownerHtml.includes("Asia/Kolkata"));
+    assert.ok(ownerHtml.includes("°F (Fahrenheit)"));
+    assert.ok(ownerHtml.includes("A4"));
+    assert.ok(ownerHtml.includes("Digital Header"));
+    assert.ok(ownerHtml.includes('aria-label="Edit EMR &amp; Print Preferences"'));
+
+    const preprintedStaffHtml = renderToStaticMarkup(
+      React.createElement(EmrPreferencesSection, {
+        clinicSettings: null,
+        fallbackTenant: {
+          id: "t1",
+          slug: "clinic",
+          timezone: "Pacific/Auckland",
+          vitals_temp_unit: "C",
+          rx_paper_size: "A5",
+          rx_letterhead_mode: "preprinted",
+          rx_letterhead_top_margin_mm: 45,
+        },
+        loading: false,
+        isStaff: true,
+        onSettingsUpdated: noop,
+        onSuccess: noop,
+        onError: noop,
+      })
+    );
+    assert.ok(preprintedStaffHtml.includes("Pacific/Auckland"));
+    assert.ok(preprintedStaffHtml.includes("°C (Celsius)"));
+    assert.ok(preprintedStaffHtml.includes("A5"));
+    assert.ok(preprintedStaffHtml.includes("Pre-printed Letterhead (45 mm top margin)"));
+    assert.ok(!preprintedStaffHtml.includes("Edit EMR &amp; Print Preferences"));
+
+    const emptyLoadingHtml = renderToStaticMarkup(
+      React.createElement(EmrPreferencesSection, {
+        clinicSettings: null,
+        fallbackTenant: null,
+        loading: true,
+        isStaff: false,
+        onSettingsUpdated: noop,
+        onSuccess: noop,
+        onError: noop,
+      })
+    );
+    assert.ok(emptyLoadingHtml.includes("animate-pulse"));
+    assert.ok(emptyLoadingHtml.includes("disabled"));
   });
 });
 
