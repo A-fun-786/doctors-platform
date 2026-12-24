@@ -14,6 +14,7 @@ from app.api.routes import (
     owner,
     tenant,
     inventory,
+    emr_attachments,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -33,4 +34,8 @@ api_router.include_router(staff.router, dependencies=[Depends(require_tenant_sco
 api_router.include_router(
     inventory.router,
     dependencies=[Depends(require_tenant_scope), Depends(require_inventory_access)],
+)
+api_router.include_router(
+    emr_attachments.router,
+    dependencies=[Depends(require_tenant_scope)],
 )
