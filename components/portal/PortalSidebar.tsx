@@ -41,7 +41,13 @@ export function ClinicBrandEmblem({
   clinicName: string;
   sizeClass?: string;
 }) {
-  if (clinicLogoUrl) {
+  const [imgError, setImgError] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgError(false);
+  }, [clinicLogoUrl]);
+
+  if (clinicLogoUrl && !imgError) {
     return (
       <span
         className={`shrink-0 ${sizeClass} rounded-xl border border-hospital-border bg-white p-0.5 shadow-2xs flex items-center justify-center overflow-hidden`}
@@ -50,6 +56,7 @@ export function ClinicBrandEmblem({
         <img
           src={clinicLogoUrl}
           alt={clinicName}
+          onError={() => setImgError(true)}
           className="w-full h-full object-contain"
         />
       </span>

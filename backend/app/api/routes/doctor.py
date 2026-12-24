@@ -1,4 +1,3 @@
-import uuid
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
@@ -8,7 +7,7 @@ from app.api.routes.auth import save_user_avatar
 from app.core.cache import invalidate_slug_cache, trigger_public_clinic_revalidation
 from app.core.database import get_db
 from app.core.storage import get_storage, normalize_storage_key, resolve_storage_url
-from app.core.uploads import validate_and_sanitize_image
+from app.core.uploads import save_clinic_logo
 from app.models.doctor import Doctor
 from app.models.tenant import Tenant
 from app.schemas.profile import (
@@ -248,18 +247,7 @@ def upload_clinic_logo(
             detail="Clinic workspace not found for this account.",
         )
 
-    sanitized_bytes, ext, canonical_mime = validate_and_sanitize_image(file)
-
-    storage = get_storage()
-    filename = f"clinic_logo_{tenant.id}_{uuid.uuid4().hex[:6]}{ext}"
-    storage_path = f"clinic_logos/{filename}"
-
-    storage.save_file(
-        sanitized_bytes,
-        destination_path=storage_path,
-        content_type=canonical_mime,
-    )
-    file_url = storage.get_url(storage_path)
+    file_url, storage_path = save_clinic_logo(tenant.id, file, storage=get_storage())
 
     return {
         "message": "Clinic logo uploaded. Save clinic settings to apply.",

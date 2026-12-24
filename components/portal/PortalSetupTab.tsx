@@ -4,11 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Eye,
-  ImagePlus,
   Loader2,
   Rocket,
-  Upload,
-  X,
 } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import {
@@ -19,10 +16,6 @@ import {
   CardTitle,
 } from "@/components/ui/Card";
 import { CountryPhoneInput } from "@/components/ui/CountryPhoneInput";
-import {
-  ALLOWED_IMAGE_MIME_TYPES,
-  validateImageUploadFile,
-} from "@/components/ui/ImageUploader";
 import Modal from "@/components/ui/Modal";
 import { useBufferedImageUpload } from "@/hooks/useBufferedImageUpload";
 import {
@@ -39,6 +32,7 @@ import {
   normalizeSlugValue,
   sanitizeSlugInput,
 } from "@/lib/slugUtils";
+import PortalLogoUploadField from "./PortalLogoUploadField";
 import PortalSetupPreviewCard from "./PortalSetupPreviewCard";
 
 export interface PortalSetupTabProps {
@@ -77,7 +71,6 @@ export default function PortalSetupTab({
   const [checkingSlug, setCheckingSlug] = useState(false);
   const [submittingSetup, setSubmittingSetup] = useState(false);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
-  const [logoImgError, setLogoImgError] = useState(false);
 
   const {
     pendingFile: pendingLogoFile,
@@ -86,12 +79,8 @@ export default function PortalSetupTab({
     clearPending: clearPendingLogo,
   } = useBufferedImageUpload();
   const displayLogoUrl = pendingLogoPreviewUrl || initialClinicLogoUrl || null;
-
-  const logoInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    setLogoImgError(false);
-  }, [displayLogoUrl]);
+  // Cache uploaded storage key for the current pending file so retries do not orphan duplicate uploads.
+  const uploadedLogoRef = useRef<{ file: File; storageKey: string } | null>(null);
 
   useEffect(() => {
     const trimmed = slug.trim().replace(/-+$/, "");
@@ -124,21 +113,6 @@ export default function PortalSetupTab({
       clearTimeout(timer);
     };
   }, [slug]);
-
-  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    onError(null);
-    const validationError = validateImageUploadFile(file);
-    if (validationError) {
-      onError(validationError);
-      return;
-    }
-
-    selectLogoFile(file);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -173,8 +147,16 @@ export default function PortalSetupTab({
     try {
       let uploadedLogoKey: string | undefined;
       if (pendingLogoFile) {
-        const uploadRes = await uploadOwnerClinicLogo(pendingLogoFile);
-        uploadedLogoKey = uploadRes.storage_path || uploadRes.clinic_logo_url;
+        if (uploadedLogoRef.current?.file === pendingLogoFile) {
+          uploadedLogoKey = uploadedLogoRef.current.storageKey;
+        } else {
+          const uploadRes = await uploadOwnerClinicLogo(pendingLogoFile);
+          uploadedLogoKey = uploadRes.storage_path || uploadRes.clinic_logo_url;
+          uploadedLogoRef.current = {
+            file: pendingLogoFile,
+            storageKey: uploadedLogoKey,
+          };
+        }
       }
 
       await submitOwnerOnboarding({
@@ -184,6 +166,7 @@ export default function PortalSetupTab({
         slug: cleanSlug,
         ...(uploadedLogoKey ? { clinic_logo_url: uploadedLogoKey } : {}),
       });
+      uploadedLogoRef.current = null;
       clearPendingLogo();
       const refreshed = await getOwnerPortal();
       onSetupComplete(
@@ -250,72 +233,20 @@ export default function PortalSetupTab({
             noValidate
             className="space-y-4"
           >
-            <div>
-              <span className="block text-xs font-semibold text-hospital-textMain mb-1.5">
-                Clinic Logo
-              </span>
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0 overflow-hidden">
-                    {displayLogoUrl && !logoImgError ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        src={displayLogoUrl}
-                        alt="Clinic logo preview"
-                        onError={() => setLogoImgError(true)}
-                        className="w-full h-full object-contain bg-white p-0.5"
-                      />
-                    ) : (
-                      <ImagePlus className="w-5 h-5" aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-hospital-textMain">
-                      Upload your clinic logo
-                    </p>
-                    <p className="text-[11px] text-hospital-textMuted">
-                      PNG, JPG, JPEG, or WebP (max 2 MB)
-                    </p>
-                  </div>
-                </div>
-
-                <input
-                  ref={logoInputRef}
-                  type="file"
-                  accept={ALLOWED_IMAGE_MIME_TYPES.join(",")}
-                  onChange={handleLogoFileChange}
-                  className="hidden"
-                  aria-label="Upload clinic logo file"
-                />
-
-                <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
-                  {pendingLogoFile && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearPendingLogo();
-                        onError(null);
-                      }}
-                      disabled={submittingSetup}
-                      className="px-2.5 h-9 rounded-xl bg-white border border-hospital-border hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-xs font-semibold text-hospital-textMuted inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-                      aria-label="Remove selected clinic logo"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Remove</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    disabled={submittingSetup}
-                    className="flex-1 sm:flex-initial px-3.5 h-9 rounded-xl bg-white border border-hospital-border hover:bg-slate-50 text-xs font-semibold text-hospital-textMain inline-flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-brand-600" />
-                    <span>{displayLogoUrl ? "Change Logo" : "Upload Logo"}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
+            <PortalLogoUploadField
+              displayLogoUrl={displayLogoUrl}
+              hasPendingLogo={Boolean(pendingLogoFile)}
+              disabled={submittingSetup}
+              onSelectFile={(file) => {
+                uploadedLogoRef.current = null;
+                selectLogoFile(file);
+              }}
+              onRemovePending={() => {
+                uploadedLogoRef.current = null;
+                clearPendingLogo();
+              }}
+              onError={onError}
+            />
 
             <div>
               <label

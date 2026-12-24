@@ -30,7 +30,6 @@ declare global {
         id: {
           initialize: (config: { client_id: string; callback: (response: { credential: string }) => void }) => void;
           renderButton: (parent: HTMLElement, options: Record<string, unknown>) => void;
-          prompt: () => void;
         };
       };
     };
@@ -300,7 +299,7 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
 
       const container = googleButtonRef.current;
       container.innerHTML = "";
-      const containerWidth = container.offsetWidth;
+      const containerWidth = container.parentElement?.offsetWidth || container.offsetWidth;
       const buttonWidth = containerWidth > 0 ? Math.min(Math.max(containerWidth, 200), 400) : 360;
 
       window.google.accounts.id.renderButton(container, {
@@ -804,59 +803,57 @@ export default function EmailAuthForm({ mode, initialEmail = "", initialToken = 
                 <div className="flex-grow border-t border-hospital-border" />
               </div>
 
-              <div className="relative w-full">
-                <button
-                  type="button"
-                  tabIndex={googleReady && !loading && !googleLoading && !googleScriptError ? -1 : 0}
-                  disabled={loading || googleLoading || (!googleReady && !googleScriptError)}
-                  onClick={() => {
-                    if (googleScriptError) {
-                      setGoogleRetryCount((c) => c + 1);
-                    } else if (googleReady && window.google?.accounts?.id) {
-                      window.google.accounts.id.prompt();
-                    }
-                  }}
-                  className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-hospital-card hover:bg-hospital-surface border border-hospital-border rounded-xl text-sm font-semibold text-hospital-textMain shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  {googleLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-brand-600" aria-hidden="true" />
-                      <span>Authenticating with Google...</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                        />
-                      </svg>
-                      <span>Continue with Google</span>
-                    </>
-                  )}
-                </button>
+              <div className="w-full">
+                {!(googleReady && !loading && !googleLoading && !googleScriptError) && (
+                  <button
+                    type="button"
+                    disabled={loading || googleLoading || (!googleReady && !googleScriptError)}
+                    onClick={() => {
+                      if (googleScriptError) {
+                        setGoogleRetryCount((c) => c + 1);
+                      }
+                    }}
+                    className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-hospital-card hover:bg-hospital-surface border border-hospital-border rounded-xl text-sm font-semibold text-hospital-textMain shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {googleLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-brand-600" aria-hidden="true" />
+                        <span>Authenticating with Google...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                          />
+                        </svg>
+                        <span>Continue with Google</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
                 <div
+                  ref={googleButtonRef}
                   className={
-                    loading || googleLoading || !googleReady || googleScriptError
-                      ? "pointer-events-none absolute inset-0 overflow-hidden opacity-0"
-                      : "absolute inset-0 overflow-hidden rounded-xl opacity-[0.001] cursor-pointer flex items-center justify-center"
+                    googleReady && !loading && !googleLoading && !googleScriptError
+                      ? "w-full flex justify-center min-h-[44px]"
+                      : "hidden"
                   }
-                >
-                  <div ref={googleButtonRef} className="w-full flex justify-center scale-110" />
-                </div>
+                />
               </div>
 
               {!googleLoading && googleScriptError && (

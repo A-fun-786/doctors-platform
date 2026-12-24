@@ -43,6 +43,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 | Document | Description |
 | :--- | :--- |
 | [`docs/production/deployment.md`](./production/deployment.md) | Production deployment guide and environment configuration. |
+| [`docs/production/staging_pipeline.md`](./production/staging_pipeline.md) | Staging deployment and verification pipeline (`staging` branch, Neon RLS, CI smoke checks). |
 | [`docs/production/dr_and_cutover_runbook.md`](./production/dr_and_cutover_runbook.md) | Disaster recovery, Neon PostgreSQL RLS provisioning, and production cutover runbook. |
 | [`docs/production/architecture_hardening_log.md`](./production/architecture_hardening_log.md) | Architectural hardening log (calendar N+1 fixes, moving-window rate limiting, scheduling row locks, `apiFetch` resilience). |
 | [`docs/production/pre_prod_audit_and_hardening.md`](./production/pre_prod_audit_and_hardening.md) | Pre-production security audit and hardening checklist. |

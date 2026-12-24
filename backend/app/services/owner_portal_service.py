@@ -41,7 +41,7 @@ DELETED_SLUG_HOLD_DAYS = 90
 STANDARD_SLOTS_PER_DOCTOR_PER_DAY = 16
 
 
-def _require_owner_tenant(db: Session, doctor: Doctor) -> Tenant:
+def require_owner_tenant(db: Session, doctor: Doctor) -> Tenant:
     tenant = doctor.tenant
     if tenant is None:
         raise HTTPException(
@@ -58,7 +58,7 @@ def get_owner_portal(db: Session, doctor: Doctor) -> OwnerPortalResponse:
     `ix_appointments_tenant_date_status(tenant_id, date, status)` (FR-12).
     """
     cfg = get_settings()
-    tenant = _require_owner_tenant(db, doctor)
+    tenant = require_owner_tenant(db, doctor)
 
     today = clinic_time.get_clinic_now().date()
     start_7d = today - timedelta(days=6)
@@ -248,7 +248,7 @@ def complete_owner_onboarding(
     """
     cfg = get_settings()
     lock_doctor_for_scheduling(db, doctor.id)
-    tenant = _require_owner_tenant(db, doctor)
+    tenant = require_owner_tenant(db, doctor)
 
     if tenant.status == "deleted":
         raise HTTPException(
@@ -398,7 +398,7 @@ def update_owner_services(
 ) -> OwnerServicesFlags:
     """Toggle enabled clinic services on `/portal` and revalidate public clinic page (FR-12)."""
     cfg = get_settings()
-    tenant = _require_owner_tenant(db, doctor)
+    tenant = require_owner_tenant(db, doctor)
 
     updates = payload.model_dump(exclude_unset=True)
     for field_name, val in updates.items():
@@ -452,7 +452,7 @@ def update_owner_clinic_status(
         current_time = current_time.replace(tzinfo=timezone.utc)
 
     lock_doctor_for_scheduling(db, doctor.id)
-    tenant = _require_owner_tenant(db, doctor)
+    tenant = require_owner_tenant(db, doctor)
 
     if tenant.status == "deleted":
         raise HTTPException(

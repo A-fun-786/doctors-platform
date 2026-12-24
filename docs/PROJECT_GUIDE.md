@@ -310,7 +310,7 @@ HTTP Client (Browser / Frontend / cURL)
   │     └── GET /api/v1/auth/me                 → returns current authenticated doctor or staff profile
   │
   ├── /api/v1/owner ────────────────── app/main.py → app/api/routes/owner.py [Owner Only]
-  │     └── GET/PATCH /api/v1/owner/portal, status, handoff → Owner Portal setup & cross-domain handoff
+  │     └── GET /api/v1/owner/portal, POST/PATCH /onboarding, PATCH /services, POST /clinic-logo, POST /status (handoff via POST /api/v1/auth/handoff)
   │
   ├── /api/v1/doctor ───────────────── app/main.py → app/api/routes/doctor.py [Tenant Scoped]
   │     ├── GET / PUT /api/v1/doctor/profile          → doctor profile, clinic info & 4 service flags
@@ -619,7 +619,7 @@ export default function Home() {
 **Key content:**
 - Supports `mode="login"` and `mode="register"` inside `AuthSplitShell` (swapping the curved brand welcome panel between left on login and right on register).
 - Uses `AuthInput`, `PasswordStrengthMeter`, `PasswordStrengthChecklist`, and `StatusBanner` for accessible validation and feedback.
-- Integrates Google Identity Services SDK (`https://accounts.google.com/gsi/client`), conditionally rendering the "Continue with Google" section (divider, button, loading, and retry states) only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured.
+- Integrates Google Identity Services SDK (`https://accounts.google.com/gsi/client`), rendering the official GIS button directly when ready (`googleReady`) and falling back to a styled `Continue with Google` button during loading or script-error retry states (only when `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is configured).
 - Links to `/auth/forgot-password`, `/terms`, and `/privacy`, and redirects authenticated owners to `/portal`.
 
 ---
@@ -1181,7 +1181,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Browser tab title / SEO description** | [`app/layout.tsx`](../app/layout.tsx) | `metadata` object (`BRAND_CONFIG.formatMetaTitle()`, `openGraph`, `twitter`) |
 | **Navbar links or logo** | [`Navbar.tsx`](../components/landing/Navbar.tsx) | `navLinks`, `BrandLogo`, and mobile drawer |
 | **Hero gallery or CTAs** | [`Hero.tsx`](../components/landing/Hero.tsx), [`landingConfig.ts`](../components/landing/landingConfig.ts) & [`MobileCarousel.tsx`](../components/ui/MobileCarousel.tsx) | `getHeroGallerySlides` (`public/images/landing/*.jpg`), desktop track & mobile carousel |
-| **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx), [`PortalHeader.tsx`](../components/portal/PortalHeader.tsx), [`PortalSidebar.tsx`](../components/portal/PortalSidebar.tsx), [`PortalOverviewTab.tsx`](../components/portal/PortalOverviewTab.tsx), [`PortalAnalyticsRow.tsx`](../components/portal/PortalAnalyticsRow.tsx), [`PortalAccountTab.tsx`](../components/portal/PortalAccountTab.tsx), [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx) & [`portalConfig.ts`](../components/portal/portalConfig.ts) | 5-viewport Dashboard-matched Owner Portal shell, `Portal Summary`, `Service Benefits` & expandable module toggles (`EMR Service`), slug setup (`lib/slugUtils.ts`), and subdomain handoff launch |
+| **Owner Portal & Practice Onboarding** | [`OwnerPortal.tsx`](../components/portal/OwnerPortal.tsx), [`PortalHeader.tsx`](../components/portal/PortalHeader.tsx), [`PortalSidebar.tsx`](../components/portal/PortalSidebar.tsx), [`PortalOverviewTab.tsx`](../components/portal/PortalOverviewTab.tsx), [`PortalAnalyticsRow.tsx`](../components/portal/PortalAnalyticsRow.tsx), [`PortalAccountTab.tsx`](../components/portal/PortalAccountTab.tsx), [`PortalSetupTab.tsx`](../components/portal/PortalSetupTab.tsx), [`PortalSetupPreviewCard.tsx`](../components/portal/PortalSetupPreviewCard.tsx), [`PortalLogoUploadField.tsx`](../components/portal/PortalLogoUploadField.tsx) & [`portalConfig.ts`](../components/portal/portalConfig.ts) | 5-viewport Dashboard-matched Owner Portal shell, `Portal Summary`, `Service Benefits` & expandable module toggles (`EMR Service`), live clinic preview card, buffered logo upload (`PortalLogoUploadField`), slug setup (`lib/slugUtils.ts`), and subdomain handoff launch |
 | **Auth pages & split-panel shell** | [`EmailAuthForm.tsx`](../components/auth/EmailAuthForm.tsx) & [`AuthSplitShell.tsx`](../components/auth/AuthSplitShell.tsx) | Login/register flows, `AuthInput`, email verification, Google Sign-In |
 | **Default doctor & clinic fallback assets** | [`lib/api.ts`](../lib/api.ts) | `DEFAULT_DOCTOR_AVATAR` and `DEFAULT_CLINIC_LOGO` |
 | **Dashboard Shell, Header & Profile Identity** | [`DashboardShell.tsx`](../components/dashboard/DashboardShell.tsx) | `MobileTopBar`, `ClinicHeaderBrand` (mobile), `ProfileDropdownMenu`, `resolveProfileIdentity` (`profileIdentity.ts`), `UserAvatar`, nav item RBAC & mobile drawer |
@@ -1190,7 +1190,7 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Inventory & Pharmacy Dispatch** | [`InventoryTab.tsx`](../components/dashboard/inventory/InventoryTab.tsx) & [`inventory/*`](../components/dashboard/inventory/) | `DispatchItemsTable` (FEFO dispatch), owner-only `StockIntakeTab`, `InventoryHistoryTab` (reversals), `InventoryItemDrawer` |
 | **Fonts (sans / display / mono)** | [`app/layout.tsx`](../app/layout.tsx) & [`tailwind.config.ts`](../tailwind.config.ts) | `next/font/google` loaders and `fontFamily` mapping |
 | **Staff Management & Directory** | [`StaffTab.tsx`](../components/dashboard/StaffTab.tsx) & [`StaffMemberForm.tsx`](../components/dashboard/StaffMemberForm.tsx) | 5-viewport `StaffDirectory`, `StaffCalendarPopover`, centered Add/Edit Staff modals (`StaffMemberForm` / `StaffTab`), `StaffResetCodeCard`, and `PortalLoginAccessCard` |
-| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `CopyButton`, `DatePickerPopover`, `MobileCarousel`, `MobileTopBar`, `PageHeader`, `MobileSearchFilterBar`, `MobileSummaryCard`, `FloatingActionButton` |
+| **Mobile & Shared UI Primitives** | [`components/ui/`](../components/ui/) | `Badge`, `Card`, `CopyButton`, `DatePickerPopover`, `FloatingActionButton`, `ImageUploader`, `MobileCarousel`, `MobileSearchFilterBar`, `MobileSummaryCard`, `MobileTopBar`, `Modal`, `PageHeader`, `SegmentedTabs`, `StatusBadge`, `StatusBanner`, `SummarySection`, `Toast` |
 | **Doctor profile & service toggles** | [`ProfileTab.tsx`](../components/dashboard/ProfileTab.tsx) & [`profile/*`](../components/dashboard/profile/) | `ProfileViewCard`, `ProfileEditForm`, and `AvatarUploader` |
 | **Patient Webpage (Subdomain ISR & Views)** | [`app/tenant-site/[slug]/page.tsx`](../app/tenant-site/%5Bslug%5D/page.tsx) & [`PublicClinicPortal.tsx`](../components/public-booking/PublicClinicPortal.tsx) | SSR/ISR metadata, sticky service tabs, Practice Home, medicine orders, lab reports |
 | **Public Appointment Booking Flow** | [`AppointmentBookingForm.tsx`](../components/public-booking/AppointmentBookingForm.tsx) | Practitioner picker, `TimeSlotPicker`, and `BookingConfirmationCard` |
@@ -1210,6 +1210,8 @@ android-template/app/src/main/kotlin/com/docspace/template/
 | **Tenant database columns & services** | [`backend/app/models/tenant.py`](../backend/app/models/tenant.py) | `Tenant` class mapped columns + service toggles |
 | **Profile validation schemas** | [`backend/app/schemas/profile.py`](../backend/app/schemas/profile.py) | `DoctorProfileUpdateRequest`, `ClinicSettingsResponse`, `ClinicSettingsUpdateRequest`, `ServicesConfig` |
 | **Doctor profile & clinic settings API** | [`backend/app/api/routes/doctor.py`](../backend/app/api/routes/doctor.py) | `get_doctor_profile`, `update_doctor_profile`, `get_clinic_settings`, `update_clinic_settings`, `upload_clinic_logo` |
+| **Owner Portal API & Service** | [`backend/app/api/routes/owner.py`](../backend/app/api/routes/owner.py) & [`owner_portal_service.py`](../backend/app/services/owner_portal_service.py) | `get_owner_portal`, `complete_owner_onboarding`, `update_owner_services`, `update_owner_clinic_status`, `upload_owner_clinic_logo` |
+| **Image Validation & Uploads** | [`backend/app/core/uploads.py`](../backend/app/core/uploads.py) | `validate_and_sanitize_image` and shared `save_clinic_logo` helper |
 | **Media & file storage abstraction** | [`backend/app/core/storage.py`](../backend/app/core/storage.py) | `LocalStorage`, `S3Storage`, `normalize_storage_key`, `resolve_storage_url` |
 | **Android APK build API endpoints** | [`backend/app/api/routes/app_build.py`](../backend/app/api/routes/app_build.py) | Preview, icon upload, build trigger, status poll, log fetch, download routes |
 | **APK compilation & template injection logic** | [`backend/app/services/app_build_service.py`](../backend/app/services/app_build_service.py) | `prepare_project_workspace`, `run_gradle_build`, `trigger_app_build` |
