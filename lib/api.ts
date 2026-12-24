@@ -797,10 +797,128 @@ export class ApiError extends Error {
   }
 }
 
-async function executeApiRequest(
+export type RxPaperSize = "A4" | "A5";
+export type RxLetterheadMode = "digital" | "preprinted";
+
+export interface RxPdfOptions {
+  paper?: RxPaperSize;
+  letterhead?: RxLetterheadMode;
+  includeVitals?: boolean;
+}
+
+export interface PdfBlobResult {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+}
+
+export interface ApiFetchBlobOptions extends ApiFetchOptions {
+  fallbackFilename?: string;
+}
+
+async function parseApiErrorResponse(
+  response: Response
+): Promise<{ errorDetail: string; rawDetail: unknown }> {
+  let errorDetail = `Request failed with status ${response.status}`;
+  let rawDetail: unknown = undefined;
+
+  try {
+    const errorData = await response.json();
+    rawDetail = errorData?.detail;
+    if (
+      Array.isArray(errorData?.errors) &&
+      errorData.errors.length > 0 &&
+      errorData.errors[0]?.msg
+    ) {
+      errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
+    } else if (errorData?.detail) {
+      if (typeof errorData.detail === "string") {
+        errorDetail = errorData.detail;
+      } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
+        const firstErr = errorData.detail[0];
+        errorDetail = firstErr?.msg
+          ? firstErr.msg.replace(/^Value error,\s*/i, "")
+          : JSON.stringify(errorData.detail);
+      } else if (
+        typeof errorData.detail === "object" &&
+        errorData.detail !== null &&
+        typeof (errorData.detail as { message?: unknown }).message === "string"
+      ) {
+        errorDetail = (errorData.detail as { message: string }).message;
+      } else {
+        errorDetail = JSON.stringify(errorData.detail);
+      }
+    } else if (errorData?.error && typeof errorData.error === "string") {
+      errorDetail = errorData.error;
+    }
+  } catch {
+    // Fallback to generic message
+  }
+
+  if (response.status === 429) {
+    const retryAfter =
+      response.headers.get("Retry-After") || response.headers.get("retry-after");
+    let cooldownMsg = "";
+    if (retryAfter) {
+      const seconds = parseInt(retryAfter, 10);
+      if (!isNaN(seconds) && seconds > 0) {
+        cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
+      }
+    }
+    if (errorDetail.startsWith("Request failed with status 429")) {
+      errorDetail =
+        cooldownMsg || "Too many requests. Please wait a moment before trying again.";
+    } else if (
+      cooldownMsg &&
+      !errorDetail.toLowerCase().includes("wait") &&
+      !errorDetail.toLowerCase().includes("second")
+    ) {
+      errorDetail = `${errorDetail}. ${cooldownMsg}`;
+    }
+  }
+
+  return { errorDetail, rawDetail };
+}
+
+function extractFilenameFromContentDisposition(
+  disposition: string | null,
+  fallbackFilename: string
+): string {
+  if (!disposition) return fallbackFilename;
+
+  const utf8Match = disposition.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\s]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1].replace(/^["']|["']$/g, ""));
+      const clean = decoded.replace(/[/\\]/g, "_").trim();
+      if (clean) return clean;
+    } catch {
+      // Fall through to standard filename parameter
+    }
+  }
+
+  const quotedMatch = disposition.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    const clean = quotedMatch[1].replace(/[/\\]/g, "_").trim();
+    if (clean) return clean;
+  }
+
+  const plainMatch = disposition.match(/filename\s*=\s*([^;\s]+)/i);
+  if (plainMatch?.[1]) {
+    const clean = plainMatch[1]
+      .replace(/^["']|["']$/g, "")
+      .replace(/[/\\]/g, "_")
+      .trim();
+    if (clean) return clean;
+  }
+
+  return fallbackFilename;
+}
+
+async function apiFetchRaw(
   endpoint: string,
   options: ApiFetchOptions = {}
-): Promise<Response> {
+): Promise<{ response: Response; method: string; durationMs: number; requestId: string }> {
   const {
     requireAuth = false,
     silentAuth = false,
@@ -834,11 +952,7 @@ async function executeApiRequest(
   }
 
   let body = customInit.body;
-  if (
-    body &&
-    typeof body === "object" &&
-    !(body instanceof FormData)
-  ) {
+  if (body && typeof body === "object" && !(body instanceof FormData)) {
     body = JSON.stringify(body);
   }
 
@@ -922,7 +1036,7 @@ async function executeApiRequest(
               seenCrossTabRefreshFailedSeq
             );
             if (refreshed) {
-              return executeApiRequest(endpoint, {
+              return apiFetchRaw(endpoint, {
                 ...options,
                 _retriedAfterRefresh: true,
               });
@@ -946,52 +1060,7 @@ async function executeApiRequest(
           throw new Error("Session expired. Please log in again.");
         }
 
-        let errorDetail = `Request failed with status ${response.status}`;
-        let rawDetail: unknown = undefined;
-        try {
-          const errorData = await response.json();
-          rawDetail = errorData?.detail;
-          if (Array.isArray(errorData?.errors) && errorData.errors.length > 0 && errorData.errors[0]?.msg) {
-            errorDetail = String(errorData.errors[0].msg).replace(/^Value error,\s*/i, "");
-          } else if (errorData?.detail) {
-            if (typeof errorData.detail === "string") {
-              errorDetail = errorData.detail;
-            } else if (Array.isArray(errorData.detail) && errorData.detail.length > 0) {
-              const firstErr = errorData.detail[0];
-              errorDetail = firstErr?.msg
-                ? firstErr.msg.replace(/^Value error,\s*/i, "")
-                : JSON.stringify(errorData.detail);
-            } else if (
-              typeof errorData.detail === "object" &&
-              errorData.detail !== null &&
-              typeof (errorData.detail as { message?: unknown }).message === "string"
-            ) {
-              errorDetail = (errorData.detail as { message: string }).message;
-            } else {
-              errorDetail = JSON.stringify(errorData.detail);
-            }
-          } else if (errorData?.error && typeof errorData.error === "string") {
-            errorDetail = errorData.error;
-          }
-        } catch {
-          // Fallback to generic message
-        }
-
-        if (response.status === 429) {
-          const retryAfter = response.headers.get("Retry-After") || response.headers.get("retry-after");
-          let cooldownMsg = "";
-          if (retryAfter) {
-            const seconds = parseInt(retryAfter, 10);
-            if (!isNaN(seconds) && seconds > 0) {
-              cooldownMsg = `Please wait ${seconds} second${seconds === 1 ? "" : "s"} before trying again.`;
-            }
-          }
-          if (errorDetail.startsWith("Request failed with status 429")) {
-            errorDetail = cooldownMsg || "Too many requests. Please wait a moment before trying again.";
-          } else if (cooldownMsg && !errorDetail.toLowerCase().includes("wait") && !errorDetail.toLowerCase().includes("second")) {
-            errorDetail = `${errorDetail}. ${cooldownMsg}`;
-          }
-        }
+        const { errorDetail, rawDetail } = await parseApiErrorResponse(response);
 
         logger.api(
           "ApiClient",
@@ -1023,7 +1092,7 @@ async function executeApiRequest(
         requestId,
       });
 
-      return response;
+      return { response, method, durationMs, requestId };
     }
 
     throw new Error("Request failed after maximum retry attempts");
@@ -1055,11 +1124,61 @@ export async function apiFetch<T = unknown>(
   endpoint: string,
   options: ApiFetchOptions = {}
 ): Promise<T> {
-  const response = await executeApiRequest(endpoint, options);
+  const { response, method, durationMs, requestId } = await apiFetchRaw(endpoint, options);
   if (response.status === 204) {
     return undefined as unknown as T;
   }
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch (err: unknown) {
+    if (err instanceof Error) {
+      logger.error(
+        "ApiClient",
+        `JSON parse failure for ${method} ${endpoint}: ${err.message}`,
+        err,
+        { method, url: endpoint, durationMs, requestId }
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * Binary HTTP client mirroring apiFetch's auth refresh, GET retries, timeout, and
+ * structured ApiError handling while returning a typed Blob + Content-Disposition filename.
+ */
+export async function apiFetchBlob(
+  endpoint: string,
+  options: ApiFetchBlobOptions = {}
+): Promise<PdfBlobResult> {
+  const { fallbackFilename = "document.pdf", ...fetchOptions } = options;
+  const { response, method, durationMs, requestId } = await apiFetchRaw(endpoint, {
+    ...fetchOptions,
+    headers: {
+      Accept: "application/pdf, application/json",
+      ...fetchOptions.headers,
+    },
+  });
+  try {
+    const blob = await response.blob();
+    const contentType =
+      response.headers.get("Content-Type") || blob.type || "application/pdf";
+    const filename = extractFilenameFromContentDisposition(
+      response.headers.get("Content-Disposition"),
+      fallbackFilename
+    );
+    return { blob, filename, contentType };
+  } catch (err: unknown) {
+    if (err instanceof Error) {
+      logger.error(
+        "ApiClient",
+        `Blob read failure for ${method} ${endpoint}: ${err.message}`,
+        err,
+        { method, url: endpoint, durationMs, requestId }
+      );
+    }
+    throw err;
+  }
 }
 
 /**
@@ -2823,7 +2942,7 @@ export async function fetchEmrAttachmentBlob(
   const disposition = options?.disposition ?? "inline";
   const qs = new URLSearchParams({ disposition, mode: "stream" });
   const endpoint = `/api/v1/emr/attachments/${encodeURIComponent(attachmentId)}/download?${qs.toString()}`;
-  const response = await executeApiRequest(endpoint, {
+  const { response } = await apiFetchRaw(endpoint, {
     method: "GET",
     requireAuth: true,
     signal: options?.signal,
@@ -3084,6 +3203,50 @@ export async function getInventoryTransactions(
     {
       method: "GET",
       requireAuth: true,
+    }
+  );
+}
+
+/**
+ * Fetch an encounter's printable prescription PDF with optional layout overrides.
+ */
+export async function fetchEncounterPrescriptionPdf(
+  encounterId: string,
+  options?: RxPdfOptions
+): Promise<PdfBlobResult> {
+  const params = new URLSearchParams();
+  if (options?.paper) {
+    params.set("paper", options.paper);
+  }
+  if (options?.letterhead) {
+    params.set("letterhead", String(options.letterhead === "preprinted"));
+  }
+  if (options?.includeVitals !== undefined) {
+    params.set("include_vitals", String(options.includeVitals));
+  }
+  const query = params.toString();
+  return apiFetchBlob(
+    `/api/v1/emr/encounters/${encodeURIComponent(encounterId)}/prescription/pdf${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+      fallbackFilename: "prescription.pdf",
+    }
+  );
+}
+
+/**
+ * Fetch a patient's full chronological medical chart export PDF (clinic owner only).
+ */
+export async function fetchPatientChartExportPdf(
+  patientId: string
+): Promise<PdfBlobResult> {
+  return apiFetchBlob(
+    `/api/v1/patients/${encodeURIComponent(patientId)}/export/pdf`,
+    {
+      method: "GET",
+      requireAuth: true,
+      fallbackFilename: "patient-chart.pdf",
     }
   );
 }

@@ -1359,8 +1359,8 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     assert "type=raw,value=latest" in tags_cfg
     assert "refs/heads/main" in tags_cfg
     assert "refs/heads/staging" in tags_cfg
-    assert "type=raw,value=staging" in tags_cfg
     assert "refs/heads/production" in tags_cfg
+    assert "type=raw,value=staging" in tags_cfg
     assert "type=raw,value=production" in tags_cfg
     assert "type=sha,prefix=sha-,format=short" in tags_cfg
 
