@@ -197,4 +197,23 @@ body {
   .staff-desktop-table {
     display: none;
   }
+  .inv-summary-carousel {
+    display: block;
+  }
+  .inv-summary-grid {
+    display: none;
+  }
+  .inv-mobile-cards {
+    display: none;
+  }
+  .inv-desktop-table-wrap {
+    display: block;
+  }
+  .inv-desktop-only-col,
+  .inv-tablet-landscape-col {
+    display: none;
+  }
+  .inv-tablet-portrait-sub {
+    display: block;
+  }
 }

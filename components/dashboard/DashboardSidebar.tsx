@@ -1,15 +1,22 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
+  History,
   LogOut,
+  PackagePlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Truck,
 } from "lucide-react";
 import { DEFAULT_CLINIC_LOGO } from "@/lib/api";
 import type { DashboardTabId } from "./DashboardShell";
+
+export type SidebarInventorySubTabId = "dispatch" | "intake" | "history";
 
 export interface DashboardSidebarNavItem {
   id: DashboardTabId;
@@ -21,6 +28,9 @@ interface DashboardSidebarProps {
   navItems: DashboardSidebarNavItem[];
   activeTab: DashboardTabId;
   onTabChange: (tab: DashboardTabId) => void;
+  inventorySubTab?: SidebarInventorySubTabId;
+  onInventorySubTabChange?: (subTab: SidebarInventorySubTabId) => void;
+  showInventoryIntake?: boolean;
   navBadges?: Partial<Record<DashboardTabId, number>>;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -34,14 +44,29 @@ interface DashboardSidebarProps {
   onLogout: () => void;
 }
 
+const INVENTORY_SUB_ITEMS: ReadonlyArray<{
+  id: SidebarInventorySubTabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  ownerOnly: boolean;
+}> = [
+  { id: "dispatch", label: "Dispatch", icon: Truck, ownerOnly: false },
+  { id: "intake", label: "Stock Intake", icon: PackagePlus, ownerOnly: true },
+  { id: "history", label: "History", icon: History, ownerOnly: false },
+];
+
 /**
  * Desktop / tablet (>= md) full-height workspace sidebar:
- * clinic brand block, "Workspace" navigation, Owner Portal link and Sign Out.
+ * clinic brand block, "MENU" navigation with expandable Inventory submenu,
+ * Owner Portal link and Sign Out.
  */
 export default function DashboardSidebar({
   navItems,
   activeTab,
   onTabChange,
+  inventorySubTab = "dispatch",
+  onInventorySubTabChange,
+  showInventoryIntake = true,
   navBadges,
   collapsed,
   onToggleCollapsed,
@@ -55,6 +80,17 @@ export default function DashboardSidebar({
   onLogout,
 }: DashboardSidebarProps) {
   const isDefaultLogo = clinicLogo === DEFAULT_CLINIC_LOGO;
+  const [inventoryExpanded, setInventoryExpanded] = useState(activeTab === "inventory");
+
+  useEffect(() => {
+    if (activeTab === "inventory") {
+      setInventoryExpanded(true);
+    }
+  }, [activeTab]);
+
+  const visibleSubItems = INVENTORY_SUB_ITEMS.filter(
+    (sub) => !sub.ownerOnly || showInventoryIntake
+  );
 
   return (
     <aside
@@ -110,7 +146,7 @@ export default function DashboardSidebar({
         </button>
       </div>
 
-      {/* Workspace Label & Collapse Toggle */}
+      {/* Menu Label & Collapse Toggle */}
       <div
         className={`pt-5 pb-2 flex items-center shrink-0 ${
           collapsed ? "justify-center px-2" : "justify-between px-4"
@@ -118,7 +154,7 @@ export default function DashboardSidebar({
       >
         {!collapsed && (
           <span className="text-[11px] font-semibold uppercase tracking-wider text-hospital-textMuted">
-            Workspace
+            Menu
           </span>
         )}
         <button
@@ -143,48 +179,114 @@ export default function DashboardSidebar({
       >
         {navItems.map((item) => {
           const Icon = item.icon;
+          const isInventory = item.id === "inventory";
           const isActive = activeTab === item.id;
           const badge = navBadges?.[item.id] ?? 0;
+          const showSubmenu = isInventory && !collapsed && inventoryExpanded;
+
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onTabChange(item.id)}
-              title={item.label}
-              aria-current={isActive ? "page" : undefined}
-              className={`relative flex items-center rounded-xl text-sm transition-colors text-left w-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                collapsed ? "justify-center p-2.5" : "gap-3 px-3 py-2"
-              } ${
-                isActive
-                  ? "bg-brand-50 text-brand-700 font-semibold"
-                  : "text-hospital-textMain font-medium hover:bg-slate-50"
-              }`}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 ${
-                  isActive ? "text-brand-600" : "text-hospital-textMuted"
+            <div key={item.id} className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isInventory) {
+                    if (activeTab === "inventory" && !collapsed) {
+                      setInventoryExpanded((prev) => !prev);
+                    } else {
+                      setInventoryExpanded(true);
+                      onTabChange("inventory");
+                    }
+                  } else {
+                    onTabChange(item.id);
+                  }
+                }}
+                title={item.label}
+                aria-current={isActive ? "page" : undefined}
+                aria-expanded={isInventory && !collapsed ? inventoryExpanded : undefined}
+                className={`relative flex items-center rounded-xl text-sm transition-colors text-left w-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 cursor-pointer ${
+                  collapsed ? "justify-center p-2.5" : "gap-3 px-3 py-2"
+                } ${
+                  isActive
+                    ? "bg-brand-50 text-brand-700 font-semibold"
+                    : "text-hospital-textMain font-medium hover:bg-slate-50"
                 }`}
-                aria-hidden="true"
-              />
-              {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
-              {!collapsed && badge > 0 && (
-                <span className="min-w-[20px] h-5 px-1.5 inline-flex items-center justify-center rounded-full bg-brand-100 text-brand-700 text-[11px] font-semibold tabular-nums">
-                  {badge}
-                </span>
-              )}
-              {!collapsed && isActive && badge === 0 && (
-                <span
-                  className="w-1.5 h-1.5 rounded-full bg-brand-500 shrink-0"
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? "text-brand-700" : "text-hospital-textMuted"
+                  }`}
                   aria-hidden="true"
                 />
+                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                {!collapsed && isInventory && (
+                  inventoryExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0 text-brand-700" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 text-hospital-textSubtle" aria-hidden="true" />
+                  )
+                )}
+                {!collapsed && !isInventory && badge > 0 && (
+                  <span className="min-w-[20px] h-5 px-1.5 inline-flex items-center justify-center rounded-full bg-brand-100 text-brand-700 text-[11px] font-semibold tabular-nums">
+                    {badge}
+                  </span>
+                )}
+                {!collapsed && !isInventory && isActive && badge === 0 && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-brand-600 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                {collapsed && badge > 0 && (
+                  <span
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand-500"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {showSubmenu && (
+                <div
+                  role="group"
+                  aria-label="Inventory sections"
+                  className="ml-5 pl-2.5 mt-1 border-l border-hospital-border flex flex-col gap-0.5"
+                >
+                  {visibleSubItems.map((sub) => {
+                    const SubIcon = sub.icon;
+                    const subActive = activeTab === "inventory" && inventorySubTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => {
+                          onTabChange("inventory");
+                          onInventorySubTabChange?.(sub.id);
+                        }}
+                        aria-current={subActive ? "page" : undefined}
+                        className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] transition-colors text-left w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                          subActive
+                            ? "bg-brand-100/80 text-brand-800 font-semibold"
+                            : "text-hospital-textMuted font-medium hover:bg-slate-50 hover:text-hospital-textMain"
+                        }`}
+                      >
+                        <SubIcon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            subActive ? "text-brand-700" : "text-hospital-textSubtle"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1 truncate">{sub.label}</span>
+                        {subActive && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-brand-700 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-              {collapsed && badge > 0 && (
-                <span
-                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand-500"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+            </div>
           );
         })}
       </nav>

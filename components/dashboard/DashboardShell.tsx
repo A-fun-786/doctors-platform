@@ -29,7 +29,7 @@ import {
   hasInventoryAccess,
 } from "@/lib/api";
 import UserAvatar from "./UserAvatar";
-import DashboardSidebar from "./DashboardSidebar";
+import DashboardSidebar, { type SidebarInventorySubTabId } from "./DashboardSidebar";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import { resolveProfileIdentity } from "./profileIdentity";
 
@@ -57,7 +57,7 @@ export const DASHBOARD_TAB_REGISTRY: Record<
 
 export const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
   appointment: DASHBOARD_TAB_REGISTRY.appointment.label,
-  inventory: DASHBOARD_TAB_REGISTRY.inventory.label,
+  inventory: "Clinic Inventory",
   staff: DASHBOARD_TAB_REGISTRY.staff.label,
   settings: DASHBOARD_TAB_REGISTRY.settings.label,
   profile: DASHBOARD_TAB_REGISTRY.profile.label,
@@ -127,6 +127,8 @@ interface DashboardShellProps {
   profile: DoctorProfileResponse | null;
   activeTab: DashboardTabId;
   onTabChange: (tab: DashboardTabId) => void;
+  inventorySubTab?: SidebarInventorySubTabId;
+  onInventorySubTabChange?: (subTab: SidebarInventorySubTabId) => void;
   onLogout: () => void;
   onOpenDiagnostics?: () => void;
   enableAndroidBuild: boolean;
@@ -351,6 +353,8 @@ export default function DashboardShell({
   profile,
   activeTab,
   onTabChange,
+  inventorySubTab = "dispatch",
+  onInventorySubTabChange,
   onLogout,
   onOpenDiagnostics,
   enableAndroidBuild,
@@ -569,6 +573,9 @@ export default function DashboardShell({
         navItems={desktopNavItems}
         activeTab={activeTab}
         onTabChange={onTabChange}
+        inventorySubTab={inventorySubTab}
+        onInventorySubTabChange={onInventorySubTabChange}
+        showInventoryIntake={!isStaff && doctor.scope !== "owner_portal"}
         navBadges={navBadges}
         collapsed={isSidebarCollapsed}
         onToggleCollapsed={() => setIsSidebarCollapsed((prev) => !prev)}

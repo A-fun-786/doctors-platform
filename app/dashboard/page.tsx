@@ -20,6 +20,7 @@ import {
   DoctorProfileResponse,
 } from "@/lib/api";
 import DashboardShell, { DashboardTabId } from "@/components/dashboard/DashboardShell";
+import type { SidebarInventorySubTabId } from "@/components/dashboard/DashboardSidebar";
 import OverviewTab from "@/components/dashboard/OverviewTab";
 import ErrorBoundary from "@/components/ui/ErrorBoundary";
 import Toast from "@/components/ui/Toast";
@@ -79,6 +80,7 @@ export default function DashboardPage() {
   });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
   const [todayBookedCount, setTodayBookedCount] = useState(0);
+  const [inventorySubTab, setInventorySubTab] = useState<SidebarInventorySubTabId>("dispatch");
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -446,6 +448,14 @@ export default function DashboardPage() {
       profile={profile}
       activeTab={activeTab}
       onTabChange={handleTabChange}
+      inventorySubTab={inventorySubTab}
+      onInventorySubTabChange={(nextSub) => {
+        if (nextSub === "intake" && doctor?.user_type === "staff") {
+          setInventorySubTab("dispatch");
+          return;
+        }
+        setInventorySubTab(nextSub);
+      }}
       onLogout={handleLogout}
       enableAndroidBuild={ENABLE_ANDROID_BUILD}
       navBadges={{ appointment: todayBookedCount }}
@@ -497,7 +507,11 @@ export default function DashboardPage() {
           )}
 
           {activeTab === "inventory" && hasInventoryAccess(doctor) && (
-            <InventoryTab doctor={doctor} />
+            <InventoryTab
+              doctor={doctor}
+              activeSubTab={inventorySubTab}
+              onSubTabChange={setInventorySubTab}
+            />
           )}
 
           {activeTab === "staff" && doctor.can_manage_staff !== false && (
