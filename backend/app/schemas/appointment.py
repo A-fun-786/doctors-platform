@@ -83,6 +83,8 @@ class AppointmentResponse(BaseModel):
     reason: Optional[str] = None
     notes: Optional[str] = None
     status: str
+    emr_encounter_id: Optional[uuid.UUID] = None
+    emr_encounter_status: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

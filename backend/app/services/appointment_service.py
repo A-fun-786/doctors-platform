@@ -1,15 +1,16 @@
 import logging
 import uuid
-from datetime import date, datetime, time
-from typing import List, Optional, Tuple
-from fastapi import HTTPException, status
+from datetime import date, datetime, time, timezone
+from typing import List, Optional, Sequence, Tuple
+from fastapi import HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core import time as clinic_time
 from app.core.database import set_db_tenant_context
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
+from app.models.emr import EmrEncounter, EmrEncounterAmendment, EmrPrescription
 from app.models.staff import StaffMember, is_doctor_role
 from app.models.schedule import Schedule
 from app.models.tenant import Tenant
@@ -21,6 +22,7 @@ from app.schemas.appointment import (
 )
 from app.schemas.schedule import get_shifts_for_day, resolve_doctor_working_hours
 from app.services import idempotency_service
+from app.services.audit_service import record_audit_event
 from app.services.schedule_service import lock_doctor_for_scheduling
 
 logger = logging.getLogger(__name__)
@@ -429,14 +431,66 @@ def create_appointment_with_idempotency(
     return response_data, False
 
 
+def _attach_emr_encounter_summary(
+    db: Session,
+    appointments: Sequence[Appointment],
+) -> None:
+    """Attach non-voided EMR encounter id/status onto Appointment instances in O(1) queries."""
+    if not appointments:
+        return
+    tenant_id = getattr(appointments[0], "tenant_id", None)
+    if tenant_id is not None:
+        set_db_tenant_context(db, tenant_id)
+    appt_ids = [a.id for a in appointments]
+    rows = (
+        db.query(EmrEncounter.appointment_id, EmrEncounter.id, EmrEncounter.status)
+        .filter(
+            EmrEncounter.appointment_id.in_(appt_ids),
+            EmrEncounter.status != "VOIDED",
+        )
+        .all()
+    )
+    by_appt = {row.appointment_id: (row.id, row.status) for row in rows}
+    for appt in appointments:
+        enc = by_appt.get(appt.id)
+        if enc is not None:
+            appt.emr_encounter_id = enc[0]
+            appt.emr_encounter_status = enc[1]
+        else:
+            appt.emr_encounter_id = None
+            appt.emr_encounter_status = None
+
+
+def _encounter_has_clinical_content(encounter: EmrEncounter) -> bool:
+    """Return True if a DRAFT encounter has any clinical note field or prescription item."""
+    has_notes = any(
+        isinstance(val, str) and bool(val.strip())
+        for val in (
+            encounter.chief_complaint,
+            encounter.clinical_findings,
+            encounter.diagnosis,
+            encounter.advice,
+        )
+    ) or (encounter.follow_up_date is not None)
+    has_rx_items = bool(
+        encounter.prescription is not None and len(encounter.prescription.items) > 0
+    )
+    return has_notes or has_rx_items
+
+
 def cancel_appointment(
     doctor_id: uuid.UUID,
     appointment_id: uuid.UUID,
     db: Session,
+    actor_type: str = "doctor",
+    actor_id: Optional[uuid.UUID] = None,
+    request: Optional[Request] = None,
 ) -> Appointment:
     """
     Cancel an appointment:
     - Verify doctor ownership and status == BOOKED
+    - Auto-void linked empty DRAFT encounter (no clinical notes or Rx items) with EMR_VOIDED audit event
+    - Reject with 409 Conflict if linked DRAFT has clinical notes or Rx items
     - Transition to CANCELLED
     """
     appointment = (
@@ -466,11 +520,82 @@ def cancel_appointment(
             detail="Only BOOKED appointments can be cancelled",
         )
 
+    lock_doctor_for_scheduling(db, doctor_id)
+
     tenant_id = appointment.tenant_id
+    if tenant_id is not None:
+        set_db_tenant_context(db, tenant_id)
+
+    linked_encounter = (
+        db.query(EmrEncounter)
+        .options(
+            joinedload(EmrEncounter.prescription).joinedload(EmrPrescription.items)
+        )
+        .filter(
+            EmrEncounter.appointment_id == appointment.id,
+            EmrEncounter.status != "VOIDED",
+        )
+        .first()
+    )
+    if linked_encounter is not None:
+        if linked_encounter.status != "DRAFT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot cancel appointment with a finalized EMR encounter.",
+            )
+        if _encounter_has_clinical_content(linked_encounter):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Cannot cancel appointment because the linked EMR draft already "
+                    "contains clinical notes or prescription items."
+                ),
+            )
+
+        resolved_actor_id = actor_id if actor_id is not None else doctor_id
+        prev_version = linked_encounter.version
+        now_utc = datetime.now(timezone.utc)
+        linked_encounter.status = "VOIDED"
+        linked_encounter.voided_at = now_utc
+        linked_encounter.voided_by_id = resolved_actor_id
+        linked_encounter.void_reason = "Appointment cancelled"
+        linked_encounter.version += 1
+
+        db.add(
+            EmrEncounterAmendment(
+                tenant_id=linked_encounter.tenant_id,
+                encounter_id=linked_encounter.id,
+                action="VOID",
+                actor_id=resolved_actor_id,
+                reason="Appointment cancelled",
+                before_snapshot={"status": "DRAFT", "version": prev_version},
+                after_snapshot={"status": "VOIDED", "version": linked_encounter.version},
+            )
+        )
+        record_audit_event(
+            db,
+            tenant_id=linked_encounter.tenant_id,
+            actor_type=actor_type,
+            actor_id=resolved_actor_id,
+            action="EMR_VOIDED",
+            request=request,
+            metadata={
+                "encounter_id": str(linked_encounter.id),
+                "patient_id": str(linked_encounter.patient_id),
+                "appointment_id": str(appointment.id),
+                "actor_type": actor_type,
+                "previous_status": "DRAFT",
+                "reason": "appointment_cancelled",
+            },
+            commit=False,
+        )
+
     appointment.status = "CANCELLED"
     db.commit()
     set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
+    appointment.emr_encounter_id = None
+    appointment.emr_encounter_status = None
     return appointment
 
 
@@ -516,6 +641,7 @@ def complete_appointment(
     db.commit()
     set_db_tenant_context(db, tenant_id)
     db.refresh(appointment)
+    _attach_emr_encounter_summary(db, [appointment])
     return appointment
 
 
@@ -613,10 +739,26 @@ def reschedule_appointment(
         appointment.reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
     if "notes" in payload.model_fields_set:
         appointment.notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+
+    if tenant_id is not None:
+        set_db_tenant_context(db, tenant_id)
+    linked_draft = (
+        db.query(EmrEncounter)
+        .filter(
+            EmrEncounter.appointment_id == appointment.id,
+            EmrEncounter.status == "DRAFT",
+        )
+        .first()
+    )
+    if linked_draft is not None:
+        linked_draft.visit_date = appointment.date
+        linked_draft.attending_staff_id = appointment.staff_id
+
     try:
         db.commit()
         set_db_tenant_context(db, tenant_id)
         db.refresh(appointment)
+        _attach_emr_encounter_summary(db, [appointment])
         return appointment
     except IntegrityError:
         db.rollback()
@@ -641,6 +783,7 @@ def get_appointment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Appointment not found",
         )
+    _attach_emr_encounter_summary(db, [appointment])
     return appointment
 
 
@@ -659,7 +802,7 @@ def list_appointments(
     Retrieve paginated appointments for doctor with optional status, date, staff, and cursor filters.
     """
     try:
-        return AppointmentRepository(db).list_for_doctor_paginated(
+        items, total, next_cursor, has_more = AppointmentRepository(db).list_for_doctor_paginated(
             doctor_id=doctor_id,
             status_filter=status_filter,
             staff_id=staff_id,
@@ -669,6 +812,8 @@ def list_appointments(
             page_size=page_size,
             cursor=cursor,
         )
+        _attach_emr_encounter_summary(db, items)
+        return items, total, next_cursor, has_more
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

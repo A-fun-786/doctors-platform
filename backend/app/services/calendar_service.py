@@ -1,11 +1,12 @@
 import collections
 import uuid
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
+from app.models.emr import EmrEncounter
 from app.models.schedule import Schedule
 from app.models.staff import StaffMember, is_doctor_role
 from app.services.schedule_service import generate_available_slots
@@ -61,6 +62,21 @@ def get_doctor_calendar(
         .order_by(Appointment.date.asc(), Appointment.start_time.asc())
         .all()
     )
+
+    encounter_by_appt_id: Dict[uuid.UUID, Tuple[str, str]] = {}
+    if appointments:
+        appt_ids = [a.id for a in appointments]
+        enc_rows = (
+            db.query(EmrEncounter.appointment_id, EmrEncounter.id, EmrEncounter.status)
+            .filter(
+                EmrEncounter.appointment_id.in_(appt_ids),
+                EmrEncounter.status != "VOIDED",
+            )
+            .all()
+        )
+        for row in enc_rows:
+            if row.appointment_id is not None:
+                encounter_by_appt_id[row.appointment_id] = (str(row.id), row.status)
 
     schedules_by_date: Dict[date, List[Schedule]] = collections.defaultdict(list)
     for s in schedules:
@@ -181,6 +197,10 @@ def get_doctor_calendar(
                 ev["staff_name"] = a.staff_name
             if a.doctor_name:
                 ev["doctor_name"] = a.doctor_name
+            enc_info = encounter_by_appt_id.get(a.id)
+            if enc_info is not None:
+                ev["emr_encounter_id"] = enc_info[0]
+                ev["emr_encounter_status"] = enc_info[1]
             events.append(ev)
 
         # Step D: Sort chronologically by start time, then end time

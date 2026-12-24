@@ -28,6 +28,8 @@ class CalendarEvent(BaseModel):
     staff_name: Optional[str] = Field(None, description="Staff doctor name")
     doctor_name: Optional[str] = Field(None, description="Doctor full name")
     patient_id: Optional[str] = Field(None, description="Patient UUID string if linked")
+    emr_encounter_id: Optional[str] = Field(None, description="Linked non-voided EMR encounter UUID string")
+    emr_encounter_status: Optional[str] = Field(None, description="Linked non-voided EMR encounter status")
     created_at: Optional[str] = Field(None, description="Creation timestamp ISO string")
 
 

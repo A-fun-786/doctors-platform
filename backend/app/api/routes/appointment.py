@@ -188,10 +188,18 @@ def cancel_appointment(
             detail="Staff doctors are not permitted to cancel appointments. Please contact clinic reception.",
         )
 
+    is_staff = bool(getattr(current_doctor, "_is_staff", False))
+    current_staff = getattr(current_doctor, "_current_staff", None) if is_staff else None
+    actor_type = "staff" if current_staff is not None else "doctor"
+    actor_id = current_staff.id if current_staff is not None else current_doctor.id
+
     appointment = appointment_service.cancel_appointment(
         doctor_id=current_doctor.id,
         appointment_id=id,
         db=db,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        request=request,
     )
     invalidate_slot_cache(current_doctor.id)
     return AppointmentResponse.model_validate(appointment)
