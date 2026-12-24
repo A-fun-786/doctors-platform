@@ -65,3 +65,23 @@
 ### Open Gaps / Assumptions
 - **Python virtualenv path in worktrees:** Assumed Phase 1–3 implementation/QA will use the shared repo virtualenv (`../../backend/.venv/bin/pip` & `../../backend/.venv/bin/pytest`) or create worktree `.venv`; `backend/requirements.txt` must also be updated for container builds.
 - **Bundled font source:** Assumed `DejaVuSans.ttf` / `DejaVuSans-Bold.ttf` + `LICENSE.txt` will be sourced cleanly (e.g., from system/package distribution or verified upstream DejaVu archive) without violating license terms.
+
+## Phase 1: ReportLab Dependency, Bundled Unicode Font & Core PDF Rendering Service
+- **Arch decisions:**
+  - Pinned `reportlab>=4.2.0,<5.0.0` in `backend/requirements.txt` (and installed into `../../backend/.venv`); vendored `DejaVuSans.ttf`, `DejaVuSans-Bold.ttf`, and Bitstream/DejaVu `LICENSE.txt` under `backend/app/assets/fonts/`.
+  - Implemented in-memory ReportLab rendering (`BytesIO`, zero disk temp files) with thread-safe idempotent font registration (`_font_lock`), `xml.sax.saxutils.escape` sanitization, and Patch P1 fail-closed clinic logo loading (only internal `clinic_logos/` keys without `..` or `\`, normalized to PNG via Pillow, fallback to text header on error).
+  - Clamped pre-printed letterhead top margin (`0..90mm` A4, `0..65mm` A5) in both `resolve_rx_print_options()` and `render_prescription_pdf()` to prevent `LayoutError`.
+- **Files changed:**
+  - `backend/requirements.txt`
+  - `backend/app/assets/fonts/DejaVuSans.ttf`, `DejaVuSans-Bold.ttf`, `LICENSE.txt`
+  - `backend/app/services/emr_pdf_service.py`
+  - `backend/tests/test_emr_pdf_service.py`
+- **Patterns followed:**
+  - Prescriber identity fallback order (`EmrPrescription.prescribed_by_*` -> `attending_staff` -> `doctor`/`tenant.doctor`), clinic-timezone formatting via `DEFAULT_CLINIC_TIMEZONE` (`app.core.emr_access`), `vitals_temp_unit` (`F`/`C`) conversion, and PHI-free structured logging via `structlog`.
+- **Contracts for next phase:**
+  - `ensure_unicode_fonts_registered() -> Tuple[str, str]`
+  - `resolve_rx_print_options(tenant, paper=None, letterhead=None) -> Tuple[str, str, int]`
+  - `render_prescription_pdf(encounter, tenant, *, paper_size, letterhead_mode, top_margin_mm, include_vitals=True) -> bytes`
+  - `render_patient_chart_pdf(patient, encounters, attachments, tenant, *, generated_at_utc=None) -> bytes`
+- **Tests:** Not run (deferred to QA per Phase 1 scope); `py_compile` passed on `emr_pdf_service.py` and `test_emr_pdf_service.py`.
+- QA P1 R1 (PASS): [MEDIUM] render_patient_chart_pdf (~350 lines) and render_prescription_pdf (~200 lines) inline multiple report sections in long functions.; [LOW] ensure_unicode_fonts_registered() calls pdfmetrics.registerFontFamily() on every invocation even after both fonts are already registered.; [LOW] Minor test hygiene/assertion gaps: reset_storage() is not in try/finally, and medicine sort_order ordering is not explicitly asserted. | Tests: 13 passed
