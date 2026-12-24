@@ -9,8 +9,6 @@ import {
   Loader2,
   AlertTriangle,
   Download,
-  Copy,
-  Check,
   Terminal,
 } from "lucide-react";
 import {
@@ -28,6 +26,7 @@ import {
 } from "@/lib/api";
 import { BRAND_CONFIG } from "@/config/brand.config";
 import { Card } from "@/components/ui/Card";
+import CopyButton from "@/components/ui/CopyButton";
 import { logger } from "@/lib/logger";
 
 interface AndroidAppTabProps {
@@ -44,7 +43,6 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
   const [buildTaskId, setBuildTaskId] = useState<string | null>(null);
   const [buildStatus, setBuildStatus] = useState<AppBuildStatusResponse | null>(null);
   const [buildError, setBuildError] = useState<string | null>(null);
-  const [copiedApkUrl, setCopiedApkUrl] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [buildLogs, setBuildLogs] = useState<string>("");
 
@@ -160,29 +158,6 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
       const msg = err instanceof Error ? err.message : "Failed to initiate app compilation";
       logger.error("AndroidAppTab", msg, err);
       setBuildError(msg);
-    }
-  };
-
-  const handleCopyApkUrl = async (taskId: string) => {
-    const url = getAppDownloadUrl(taskId);
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-        setCopiedApkUrl(true);
-        setTimeout(() => setCopiedApkUrl(false), 2000);
-        logger.action("AndroidAppTab", "Copied APK download link to clipboard", { taskId });
-      } else {
-        throw new Error("Clipboard API unavailable in this environment");
-      }
-    } catch (err: unknown) {
-      logger.warn("AndroidAppTab", "Failed to copy APK download link to clipboard", {
-        error: err instanceof Error ? err.message : String(err),
-        taskId,
-        url,
-      });
-      if (typeof window !== "undefined") {
-        window.prompt("Copy APK download link:", url);
-      }
     }
   };
 
@@ -452,23 +427,28 @@ export default function AndroidAppTab({ doctor, profile }: AndroidAppTabProps) {
                     <span>Download APK</span>
                   </a>
 
-                  <button
-                    type="button"
-                    onClick={() => handleCopyApkUrl(buildStatus.task_id)}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-xl border border-slate-300 shadow-xs transition-colors cursor-pointer"
-                  >
-                    {copiedApkUrl ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-brand-600" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Copy Link</span>
-                      </>
-                    )}
-                  </button>
+                  <CopyButton
+                    value={getAppDownloadUrl(buildStatus.task_id)}
+                    tooltip="Copy APK Download Link"
+                    copiedTooltip="Copied Link"
+                    variant="outline"
+                    size="md"
+                    onCopy={() => {
+                      logger.action("AndroidAppTab", "Copied APK download link to clipboard", {
+                        taskId: buildStatus.task_id,
+                      });
+                    }}
+                    onCopyError={(err, url) => {
+                      logger.warn("AndroidAppTab", "Failed to copy APK download link to clipboard", {
+                        error: err instanceof Error ? err.message : String(err),
+                        taskId: buildStatus.task_id,
+                        url,
+                      });
+                      if (typeof window !== "undefined") {
+                        window.prompt("Copy APK download link:", url);
+                      }
+                    }}
+                  />
                 </div>
               </div>
             </div>

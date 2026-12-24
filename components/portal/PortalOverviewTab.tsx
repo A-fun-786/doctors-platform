@@ -7,8 +7,6 @@ import {
   BarChart3,
   Building2,
   Calendar,
-  Check,
-  Copy,
   ExternalLink,
   Globe,
   Loader2,
@@ -18,6 +16,7 @@ import {
 } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import CopyButton from "@/components/ui/CopyButton";
 import SegmentedTabs from "@/components/ui/SegmentedTabs";
 import SummarySection, {
   type SummarySectionItem,
@@ -35,9 +34,9 @@ import {
 export interface PortalOverviewTabProps {
   portal: OwnerPortalResponse;
   metrics: PortalComputedMetrics;
-  copiedUrl: boolean;
+  copiedUrl?: boolean;
   launchingDashboard: boolean;
-  onCopyUrl: (urlText: string) => void;
+  onCopyUrl?: (urlText: string) => void;
   onOpenClinicDashboard: () => void;
   onNavigateSetup: () => void;
   onNavigateAccount: () => void;
@@ -49,7 +48,6 @@ const PILL_ACTION_CLASS =
 export default function PortalOverviewTab({
   portal,
   metrics,
-  copiedUrl,
   launchingDashboard,
   onCopyUrl,
   onOpenClinicDashboard,
@@ -210,18 +208,14 @@ export default function PortalOverviewTab({
             </button>
           )}
           {staffLoginUrl && (
-            <button
-              type="button"
-              onClick={() => onCopyUrl(staffLoginUrl)}
-              className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-hospital-border bg-hospital-surface hover:bg-brand-50 text-xs font-semibold text-hospital-textMain hover:text-brand-700 transition-colors cursor-pointer"
-            >
-              {copiedUrl ? (
-                <Check className="w-3.5 h-3.5 text-brand-600" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-brand-600" />
-              )}
-              <span>{copiedUrl ? "Copied URL" : "Copy Staff URL"}</span>
-            </button>
+            <CopyButton
+              value={staffLoginUrl}
+              tooltip="Copy Staff URL"
+              copiedTooltip="Copied Staff URL"
+              variant="outline"
+              size="md"
+              onCopy={onCopyUrl}
+            />
           )}
           <SegmentedTabs
             options={PORTAL_PERIOD_OPTIONS}
@@ -303,18 +297,14 @@ export default function PortalOverviewTab({
               {staffLoginUrl || "Activate setup to unlock staff login"}
             </span>
             {staffLoginUrl && (
-              <button
-                type="button"
-                onClick={() => onCopyUrl(staffLoginUrl)}
-                className="inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-800 shrink-0 cursor-pointer"
-              >
-                {copiedUrl ? (
-                  <Check className="w-3.5 h-3.5 text-brand-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedUrl ? "Copied" : "Copy"}</span>
-              </button>
+              <CopyButton
+                value={staffLoginUrl}
+                tooltip="Copy Staff URL"
+                copiedTooltip="Copied!"
+                variant="ghost"
+                size="sm"
+                onCopy={onCopyUrl}
+              />
             )}
           </div>
         </Card>

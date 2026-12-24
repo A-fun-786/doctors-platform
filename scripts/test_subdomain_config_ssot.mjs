@@ -771,6 +771,7 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
   };
 
   const slugUtilsMod = loadComponent("lib/slugUtils.ts", {});
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
 
   function createHookHarness(relPath, initialOverrides = {}) {
     const src = fs.readFileSync(path.join(root, relPath), "utf8");
@@ -781,6 +782,7 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
     const mod = loadComponent(relPath, {
       "@/lib/api": apiMock,
       "@/lib/slugUtils": slugUtilsMod,
+      "@/components/ui/CopyButton": copyButtonMod,
       react: {
         ...React,
         __esModule: true,

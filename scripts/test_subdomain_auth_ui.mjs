@@ -339,6 +339,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
     "components/portal/portalConfig.ts",
+    "components/ui/CopyButton.tsx",
   ];
   const portalSrc = fs.readFileSync(path.join(root, "components/portal/OwnerPortal.tsx"), "utf8");
   const portalAllSrc = portalFiles
@@ -474,9 +475,11 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -833,9 +836,11 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
