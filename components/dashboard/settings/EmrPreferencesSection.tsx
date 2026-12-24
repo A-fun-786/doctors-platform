@@ -89,12 +89,12 @@ export function resolveEmrPreferences(
   clinicSettings: ClinicSettingsResponse | null,
   fallbackTenant?: Tenant | null
 ): ResolvedEmrPreferences {
-  const src = clinicSettings ?? fallbackTenant;
   const rawTz = (clinicSettings?.timezone ?? fallbackTenant?.timezone ?? EMR_DEFAULTS.timezone).trim();
   const rawTemp = clinicSettings?.vitals_temp_unit ?? fallbackTenant?.vitals_temp_unit;
   const rawPaper = clinicSettings?.rx_paper_size ?? fallbackTenant?.rx_paper_size;
   const rawMode = clinicSettings?.rx_letterhead_mode ?? fallbackTenant?.rx_letterhead_mode;
-  const rawMargin = src?.rx_letterhead_top_margin_mm;
+  const rawMargin =
+    clinicSettings?.rx_letterhead_top_margin_mm ?? fallbackTenant?.rx_letterhead_top_margin_mm;
 
   return {
     timezone: rawTz || EMR_DEFAULTS.timezone,

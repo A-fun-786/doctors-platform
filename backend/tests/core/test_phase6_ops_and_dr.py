@@ -482,6 +482,14 @@ echo "031_rls_cross_tenant_helpers (head)"
     assert "DB=postgresql+psycopg://postgres:secret@localhost:5432/dr_verify_" in logged
 
 
+def _resolve_node_bin() -> str | None:
+    """Resolve `node` from PATH or standard macOS/Linux install locations for non-login shells."""
+    fallback_path = os.pathsep.join(
+        [p for p in [os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin"] if p]
+    )
+    return shutil.which("node") or shutil.which("node", path=fallback_path)
+
+
 def test_k6_multi_scenario_smoke_run(tmp_path):
     """
     E2E test for scripts/load-test.js:
@@ -493,7 +501,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
        and asserts expected statuses (200, 201 vs 409 on contention, 401/429 on login storm)
        with zero 5xx errors and valid SLA thresholds.
     """
-    node_bin = shutil.which("node")
+    node_bin = _resolve_node_bin()
     assert node_bin is not None, "node is required to validate scripts/load-test.js"
     assert LOAD_TEST_JS.exists()
 

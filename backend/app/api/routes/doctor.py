@@ -208,7 +208,7 @@ def update_clinic_settings(
     if "clinic_name" in fields_set:
         if payload.clinic_name is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Clinic name cannot be null.",
             )
         tenant.clinic_name = payload.clinic_name.strip()
@@ -246,7 +246,7 @@ def update_clinic_settings(
             value = getattr(payload, field_name)
             if value is None:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"{label} cannot be null.",
                 )
             setattr(tenant, field_name, value)

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.storage import resolve_storage_url
 from app.schemas.auth import validate_email_id
+from app.schemas.staff import normalize_optional_credential as _normalize_optional_credential
 
 CLINIC_PHONE_REGEX = re.compile(r"^[0-9+()\s-]*$")
 VitalsTempUnit = Literal["F", "C"]
@@ -74,12 +75,7 @@ class DoctorProfileUpdateRequest(BaseModel):
     @field_validator("qualification", "registration_number", mode="before")
     @classmethod
     def normalize_optional_credential(cls, v: Any) -> Optional[str]:
-        if v is None:
-            return None
-        if not isinstance(v, str):
-            raise ValueError("Credential must be a string.")
-        cleaned = v.strip()
-        return cleaned if cleaned else None
+        return _normalize_optional_credential(v)
 
     @field_validator("avatar_url", "app_icon_url", mode="after")
     @classmethod

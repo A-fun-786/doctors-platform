@@ -333,6 +333,22 @@ check("AC-2.3: StaffTab conditionally renders, clears on role switch, submits, a
   assert(staffTabSrc.includes("maxLength={120}"));
   assert(staffTabSrc.includes("maxLength={80}"));
   assert(staffTabSrc.includes("h-10 pl-11 pr-3.5"));
+  // Verify create role select and custom_role input clear credentials when switching to non-doctor
+  const createClearMatches = staffTabSrc.match(
+    /qualification:\s*isDoc\s*\?\s*staffForm\.qualification\s*:\s*"",\s*registration_number:\s*isDoc\s*\?\s*staffForm\.registration_number\s*:\s*"",/g
+  );
+  assert(
+    createClearMatches && createClearMatches.length === 2,
+    "Create modal role select and custom_role input must both clear qualification and registration_number on non-doctor role switch"
+  );
+  // Verify edit role select and editCustomRole input clear credentials when switching to non-doctor
+  const editClearMatches = staffTabSrc.match(
+    /qualification:\s*isDoc\s*\?\s*\(editingStaff\.qualification\s*\|\|\s*""\)\s*:\s*"",\s*registration_number:\s*isDoc\s*\?\s*\(editingStaff\.registration_number\s*\|\|\s*""\)\s*:\s*"",/g
+  );
+  assert(
+    editClearMatches && editClearMatches.length === 2,
+    "Edit modal role select and editCustomRole input must both clear qualification and registration_number on non-doctor role switch"
+  );
   assert.match(
     staffTabSrc,
     /createStaffMember\(\{[\s\S]*?qualification:\s*isDoc\s*\?\s*\(staffForm\.qualification\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,[\s\S]*?registration_number:\s*isDoc\s*\?\s*\(staffForm\.registration_number\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,/,

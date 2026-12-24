@@ -1,5 +1,6 @@
 import io
 import uuid
+import warnings
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -700,6 +701,8 @@ def test_clinic_emr_settings_validation_rejects_invalid_and_null_values(client, 
         {"rx_letterhead_top_margin_mm": False},
         {"rx_letterhead_top_margin_mm": "abc"},
         {"rx_letterhead_top_margin_mm": 12.5},
+    ]
+    null_payloads = [
         {"timezone": None},
         {"vitals_temp_unit": None},
         {"rx_paper_size": None},
@@ -710,6 +713,17 @@ def test_clinic_emr_settings_validation_rejects_invalid_and_null_values(client, 
     for payload in invalid_payloads:
         res = client.put("/api/v1/doctor/clinic-settings", headers=owner_headers, json=payload)
         assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}: {res.text}"
+
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always", DeprecationWarning)
+        for payload in null_payloads:
+            res = client.put("/api/v1/doctor/clinic-settings", headers=owner_headers, json=payload)
+            assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}: {res.text}"
+
+    entity_deprecations = [
+        w for w in caught_warnings if "HTTP_422_UNPROCESSABLE_ENTITY" in str(w.message)
+    ]
+    assert not entity_deprecations, f"Unexpected deprecated 422 constant warning: {entity_deprecations}"
 
     # Persisted defaults must remain intact
     get_res = client.get("/api/v1/doctor/clinic-settings", headers=owner_headers)

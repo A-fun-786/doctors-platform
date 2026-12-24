@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import date, datetime
-from typing import Optional, Literal
+from typing import Any, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.storage import resolve_storage_url
 from app.models.staff import is_doctor_role
@@ -87,7 +87,7 @@ def validate_non_blank_text(val: Optional[str], field_name: str) -> Optional[str
     return cleaned
 
 
-def normalize_optional_credential(val: Optional[str]) -> Optional[str]:
+def normalize_optional_credential(val: Any) -> Optional[str]:
     """Strip whitespace from optional doctor credential strings; blank normalizes to None."""
     if val is None:
         return None

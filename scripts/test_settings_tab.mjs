@@ -477,6 +477,29 @@ describe("SettingsTab EMR Preferences Integration & SSOT (AC-3.1, AC-3.2, AC-3.3
       rx_letterhead_mode: "preprinted",
       rx_letterhead_top_margin_mm: 48,
     });
+
+    const partialClinic = resolveEmrPreferences(
+      {
+        timezone: "America/New_York",
+        vitals_temp_unit: "C",
+      },
+      {
+        id: "t1",
+        slug: "clinic",
+        timezone: "Europe/London",
+        vitals_temp_unit: "F",
+        rx_paper_size: "A5",
+        rx_letterhead_mode: "preprinted",
+        rx_letterhead_top_margin_mm: 52,
+      }
+    );
+    assert.deepEqual(partialClinic, {
+      timezone: "America/New_York",
+      vitals_temp_unit: "C",
+      rx_paper_size: "A5",
+      rx_letterhead_mode: "preprinted",
+      rx_letterhead_top_margin_mm: 52,
+    });
   });
 
   test("buildTimezoneOptions keeps Asia/Kolkata first and preserves custom IANA timezones", () => {
