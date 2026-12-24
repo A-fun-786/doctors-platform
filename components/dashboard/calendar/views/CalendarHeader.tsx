@@ -25,6 +25,7 @@ interface CalendarHeaderProps {
   onNextWeek: () => void;
   onToday?: () => void;
   onBookAppointment?: () => void;
+  onStartWalkIn?: () => void;
   practitioners?: Practitioner[];
   selectedPractitionerId?: string | null;
   onPractitionerChange?: (staffId: string | null) => void;
@@ -55,6 +56,7 @@ export default function CalendarHeader({
   onNextWeek,
   onToday,
   onBookAppointment,
+  onStartWalkIn,
   practitioners = [],
   selectedPractitionerId = null,
   onPractitionerChange,
@@ -639,6 +641,18 @@ export default function CalendarHeader({
               Month
             </button>
           </div>
+
+          {/* Walk-in Visit Action (Owner & Triage) */}
+          {onStartWalkIn && (
+            <button
+              type="button"
+              onClick={onStartWalkIn}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 text-xs font-bold rounded-xl shadow-2xs transition-colors shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Walk-in Visit</span>
+            </button>
+          )}
 
           {/* Primary Action: Book Appointment */}
           {onBookAppointment && (

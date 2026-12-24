@@ -23,14 +23,16 @@ import {
 } from "lucide-react";
 import {
   CalendarEvent,
+  DoctorMeResponse,
   getAppointment,
   completeAppointment,
   cancelAppointment,
   AppointmentEntry,
 } from "@/lib/api";
+import { resolveEmrVisitActionLabel } from "@/lib/emrEncountersApi";
 import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
-import { format12Hour, WorkingHoursConfig } from "../calendarUtils";
+import { format12Hour, formatDateToYYYYMMDD, WorkingHoursConfig } from "../calendarUtils";
 import AppointmentRescheduleForm from "./AppointmentRescheduleForm";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 
@@ -38,8 +40,10 @@ interface AppointmentDetailsPanelProps {
   event: CalendarEvent;
   date: string;
   doctorUuid?: string;
+  doctor?: DoctorMeResponse;
   onClose: () => void;
   onRefreshCalendar: () => void;
+  onOpenVisit?: (event: CalendarEvent, date: string) => Promise<void> | void;
   showToast?: (msg: string) => void;
   existingEvents?: CalendarEvent[];
   workingHoursConfig?: WorkingHoursConfig;
@@ -51,8 +55,10 @@ export default function AppointmentDetailsPanel({
   event: initialEvent,
   date: initialDate,
   doctorUuid,
+  doctor,
   onClose,
   onRefreshCalendar,
+  onOpenVisit,
   showToast,
   existingEvents,
   workingHoursConfig,
@@ -66,10 +72,13 @@ export default function AppointmentDetailsPanel({
   const [hydrating, setHydrating] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
+  const [showDraftCompletePrompt, setShowDraftCompletePrompt] = useState(false);
+  const [openingVisit, setOpeningVisit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useBackOverlay(isEditing, () => setIsEditing(false));
   useBackOverlay(showCancelModal, () => setShowCancelModal(false));
+  useBackOverlay(showDraftCompletePrompt, () => setShowDraftCompletePrompt(false));
 
   const getStatusBadgeStyle = (status?: string) => {
     switch (status?.toUpperCase()) {
@@ -98,6 +107,28 @@ export default function AppointmentDetailsPanel({
       showToast?.(msg);
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleCompleteClick = () => {
+    if (
+      canComplete &&
+      currentEvent.emr_encounter_status?.toUpperCase() === "DRAFT" &&
+      onOpenVisit
+    ) {
+      setShowDraftCompletePrompt(true);
+      return;
+    }
+    void handleComplete();
+  };
+
+  const handleOpenVisitClick = async () => {
+    if (!onOpenVisit || openingVisit) return;
+    setOpeningVisit(true);
+    try {
+      await onOpenVisit(currentEvent, currentDate);
+    } finally {
+      setOpeningVisit(false);
     }
   };
 
@@ -142,6 +173,14 @@ export default function AppointmentDetailsPanel({
             reason: full.reason !== undefined ? (full.reason ?? "") : prev.reason,
             notes: full.notes !== undefined ? (full.notes ?? "") : prev.notes,
             status: full.status || prev.status,
+            emr_encounter_id:
+              full.emr_encounter_id !== undefined
+                ? full.emr_encounter_id
+                : prev.emr_encounter_id,
+            emr_encounter_status:
+              full.emr_encounter_status !== undefined
+                ? full.emr_encounter_status
+                : prev.emr_encounter_status,
           }));
         }
       } catch (err) {
@@ -228,6 +267,16 @@ export default function AppointmentDetailsPanel({
   const effectivePatientId = currentEvent.patient_id || (currentEvent.appointment_id ? `PAT-${currentEvent.appointment_id.slice(0, 8)}` : null);
   const patientEmail = currentEvent.patient_email || (currentEvent.patient_contact?.includes("@") ? currentEvent.patient_contact : null);
   const patientPhone = currentEvent.patient_contact && !currentEvent.patient_contact.includes("@") ? currentEvent.patient_contact : null;
+  const isTodayVisit = currentDate === formatDateToYYYYMMDD(new Date());
+  const emrActionLabel =
+    doctor && onOpenVisit
+      ? resolveEmrVisitActionLabel({
+          actor: doctor,
+          encounterStatus: currentEvent.emr_encounter_status,
+          appointmentStatus: currentEvent.status,
+          isToday: isTodayVisit,
+        })
+      : null;
 
   return (
     <div className="space-y-6">
@@ -552,7 +601,23 @@ export default function AppointmentDetailsPanel({
           Close
         </button>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto flex-wrap justify-end">
+          {emrActionLabel && currentEvent.appointment_id && (
+            <button
+              type="button"
+              disabled={isSubmitting || openingVisit}
+              onClick={handleOpenVisitClick}
+              className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-bold text-brand-800 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              {openingVisit ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+              ) : (
+                <Stethoscope className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{emrActionLabel}</span>
+            </button>
+          )}
+
           {currentEvent.status !== "CANCELLED" &&
             currentEvent.status !== "COMPLETED" &&
             currentEvent.appointment_id && (
@@ -573,7 +638,7 @@ export default function AppointmentDetailsPanel({
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    onClick={handleComplete}
+                    onClick={handleCompleteClick}
                     className="w-full sm:w-auto px-3.5 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 shadow-2xs cursor-pointer"
                   >
                     {isSubmitting ? (
@@ -603,7 +668,69 @@ export default function AppointmentDetailsPanel({
         </div>
       </div>
 
-      {/* 6. Cancel Confirmation Modal */}
+      {/* 6. Draft Encounter Complete Guard Modal */}
+      {showDraftCompletePrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="draft-complete-dialog-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4 animate-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl border border-amber-200 shrink-0">
+                <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h4 id="draft-complete-dialog-title" className="text-sm font-bold text-slate-900">
+                  Draft Clinical Visit Open
+                </h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  This appointment has an unlocked draft clinical visit. Open &amp; lock the visit so clinical notes and prescriptions are finalized, or mark only the appointment complete.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={openingVisit}
+                onClick={() => {
+                  setShowDraftCompletePrompt(false);
+                  void handleOpenVisitClick();
+                }}
+                className="w-full px-4 py-2.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors shadow-xs flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <Stethoscope className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open &amp; Lock Visit</span>
+              </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => setShowDraftCompletePrompt(false)}
+                  className="flex-1 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setShowDraftCompletePrompt(false);
+                    void handleComplete();
+                  }}
+                  className="flex-1 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                >
+                  Complete Anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. Cancel Confirmation Modal */}
       {showCancelModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"

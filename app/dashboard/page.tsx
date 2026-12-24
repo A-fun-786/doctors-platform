@@ -58,7 +58,8 @@ const ALLOWED_DASHBOARD_TABS = new Set<DashboardTabId>([
 
 function parseDashboardTab(raw: string | null): DashboardTabId {
   if (!raw) return "overview";
-  const candidate = raw as DashboardTabId;
+  const normalized = raw === "calendar" ? "appointment" : raw;
+  const candidate = normalized as DashboardTabId;
   if (!ALLOWED_DASHBOARD_TABS.has(candidate)) return "overview";
   if (candidate === "android" && !ENABLE_ANDROID_BUILD) return "overview";
   return candidate;

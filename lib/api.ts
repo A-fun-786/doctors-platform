@@ -294,6 +294,8 @@ export interface AppointmentEntry {
   reason?: string;
   notes?: string;
   status: AppointmentStatus;
+  emr_encounter_id?: string | null;
+  emr_encounter_status?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -368,6 +370,8 @@ export interface CalendarEvent {
   doctor_name?: string | null;
   patient_id?: string;
   patient_email?: string;
+  emr_encounter_id?: string | null;
+  emr_encounter_status?: string | null;
   created_at?: string;
 }
 

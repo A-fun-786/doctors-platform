@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { Loader2 } from "lucide-react";
 import Toast from "@/components/ui/Toast";
+import { useUrlTabState } from "@/hooks/useUrlTabState";
 import { CalendarTabProps } from "./calendar/types";
 import { useCalendarData } from "./calendar/hooks/useCalendarData";
 import { useCalendarModals } from "./calendar/hooks/useCalendarModals";
@@ -24,8 +27,39 @@ import CalendarDrawer from "./calendar/panels/CalendarDrawer";
 import AppointmentDetailsPanel from "./calendar/panels/AppointmentDetailsPanel";
 import LeaveDetailsPanel from "./calendar/panels/LeaveDetailsPanel";
 import { format12Hour, saveDoctorWorkingHours, parseYYYYMMDD, formatDateToYYYYMMDD } from "./calendar/calendarUtils";
-import { getDoctorWorkingHours, getClinicPractitioners, Practitioner, isDoctorRole } from "@/lib/api";
+import {
+  CalendarEvent,
+  canUploadEmrAttachments,
+  canUseEmrTriage,
+  getDoctorWorkingHours,
+  getClinicPractitioners,
+  Practitioner,
+  isDoctorRole,
+} from "@/lib/api";
+import {
+  createOrGetEncounter,
+  EncounterDetailResponse,
+  listWalkIns,
+  WalkInListItem,
+} from "@/lib/emrEncountersApi";
+import WalkInQueueStrip from "./emr/WalkInQueueStrip";
+import StartWalkInModal from "./emr/StartWalkInModal";
 import { logger } from "@/lib/logger";
+
+const VisitWorkspace = dynamic(() => import("./emr/VisitWorkspace"), {
+  loading: () => (
+    <div className="flex items-center justify-center py-16 text-slate-500 text-sm gap-2">
+      <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
+      <span>Loading clinical visit workspace...</span>
+    </div>
+  ),
+});
+
+function parseVisitParam(raw: string | null): string | null {
+  if (!raw || raw === "null" || raw === "undefined") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: CalendarTabProps) {
   // Calendar data & date state hook
@@ -53,6 +87,52 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   const isStaff = doctor.user_type === "staff";
   const isStaffDoctor = isStaff && isDoctorRole(doctor.role);
   const canCompleteAppointment = isStaffDoctor;
+  const hasEmrAccess = canUploadEmrAttachments(doctor);
+  const canCreateWalkIn = canUseEmrTriage(doctor) && !isStaffDoctor;
+  const todayDateStr = useMemo(() => formatDateToYYYYMMDD(new Date()), []);
+
+  const [activeVisitId, pushActiveVisitId] = useUrlTabState<string | null>({
+    paramName: "visit",
+    defaultValue: null,
+    parse: parseVisitParam,
+    serialize: (val) => (val && val !== "null" ? val : null),
+    stateKey: "__dpEmrVisit",
+  });
+
+  const [walkInItems, setWalkInItems] = useState<WalkInListItem[]>([]);
+  const [walkInsLoading, setWalkInsLoading] = useState(false);
+  const [walkInsError, setWalkInsError] = useState<string | null>(null);
+  const [showStartWalkInModal, setShowStartWalkInModal] = useState(false);
+
+  const fetchWalkIns = useCallback(
+    async (dateStr: string, signal?: AbortSignal) => {
+      if (!hasEmrAccess) {
+        setWalkInItems([]);
+        setWalkInsError(null);
+        return;
+      }
+      try {
+        setWalkInsLoading(true);
+        setWalkInsError(null);
+        const res = await listWalkIns(dateStr, { signal });
+        setWalkInItems(res.items || []);
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        const msg =
+          err instanceof Error ? err.message : "Could not load walk-in queue.";
+        setWalkInsError(msg);
+      } finally {
+        setWalkInsLoading(false);
+      }
+    },
+    [hasEmrAccess]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchWalkIns(selectedDate, controller.signal);
+    return () => controller.abort();
+  }, [fetchWalkIns, selectedDate]);
 
   useEffect(() => {
     if (isStaffDoctor && doctor.staff_id) {
@@ -143,6 +223,42 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   // Right-side Drawer Hook
   const { drawerState, openEventDrawer, closeDrawer } = useCalendarDrawer();
 
+  const handleOpenVisitFromAppointment = useCallback(
+    async (event: CalendarEvent) => {
+      if (event.emr_encounter_id && event.emr_encounter_status !== "VOIDED") {
+        closeDrawer();
+        pushActiveVisitId(event.emr_encounter_id);
+        return;
+      }
+      if (!event.appointment_id) {
+        showToast("Appointment ID is unavailable for this visit.");
+        return;
+      }
+      try {
+        const encounter = await createOrGetEncounter({
+          visit_type: "APPOINTMENT",
+          appointment_id: event.appointment_id,
+        });
+        refreshCurrentWeek();
+        closeDrawer();
+        pushActiveVisitId(encounter.id);
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : "Could not open clinical visit.";
+        showToast(msg);
+      }
+    },
+    [closeDrawer, pushActiveVisitId, refreshCurrentWeek, showToast]
+  );
+
+  const handleWalkInCreated = useCallback(
+    (encounter: EncounterDetailResponse) => {
+      void fetchWalkIns(selectedDate);
+      pushActiveVisitId(encounter.id);
+    },
+    [fetchWalkIns, pushActiveVisitId, selectedDate]
+  );
+
   // Mobile bottom sheet toggles for MiniCalendar & WorkingHours
   const [showMobileMiniCal, setShowMobileMiniCal] = useState(false);
   const [showMobileWorkingHours, setShowMobileWorkingHours] = useState(false);
@@ -220,28 +336,61 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
       {/* Toast Feedback */}
       <Toast message={toastMessage} type="success" />
 
-      {/* Top Header Bar (Fixed / Sticky on scroll) */}
-      <div className="sticky top-0 z-30 bg-slate-50/95 backdrop-blur-md pt-0.5 pb-2 -mt-1">
-        <CalendarHeader
-          weekRangeTitle={weekRangeTitle}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          onPrevWeek={handleStepPrev}
-          onNextWeek={handleStepNext}
-          onToday={handleGoToToday}
-          onBookAppointment={
-            isStaffDoctor
-              ? undefined
-              : () => openAddAppointment(selectedDate, "10:00", "10:30", effectiveStaffId)
-          }
-          practitioners={practitioners}
-          selectedPractitionerId={practitionerFilter}
-          onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
-          isStaffDoctor={isStaffDoctor}
+      {activeVisitId ? (
+        <VisitWorkspace
+          encounterId={activeVisitId}
+          doctor={doctor}
+          onBackToCalendar={() => pushActiveVisitId(null)}
+          onEncounterUpdated={() => {
+            refreshCurrentWeek();
+            void fetchWalkIns(selectedDate);
+          }}
+          showToast={showToast}
         />
-      </div>
+      ) : (
+        <>
+          {/* Top Header Bar (Fixed / Sticky on scroll) */}
+          <div className="sticky top-0 z-30 bg-slate-50/95 backdrop-blur-md pt-0.5 pb-2 -mt-1">
+            <CalendarHeader
+              weekRangeTitle={weekRangeTitle}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              onPrevWeek={handleStepPrev}
+              onNextWeek={handleStepNext}
+              onToday={handleGoToToday}
+              onStartWalkIn={
+                canCreateWalkIn ? () => setShowStartWalkInModal(true) : undefined
+              }
+              onBookAppointment={
+                isStaffDoctor
+                  ? undefined
+                  : () => openAddAppointment(selectedDate, "10:00", "10:30", effectiveStaffId)
+              }
+              practitioners={practitioners}
+              selectedPractitionerId={practitionerFilter}
+              onPractitionerChange={isStaffDoctor ? undefined : setPractitionerFilter}
+              isStaffDoctor={isStaffDoctor}
+            />
+          </div>
+
+          {/* Walk-in Queue Strip (Role-aware: hidden for Pharmacist / non-EMR staff) */}
+          {hasEmrAccess && (
+            <WalkInQueueStrip
+              doctor={doctor}
+              selectedDate={selectedDate}
+              todayDate={todayDateStr}
+              items={walkInItems}
+              loading={walkInsLoading}
+              error={walkInsError}
+              onOpenVisit={(encounterId) => pushActiveVisitId(encounterId)}
+              onStartWalkIn={
+                canCreateWalkIn ? () => setShowStartWalkInModal(true) : undefined
+              }
+              onRefresh={() => void fetchWalkIns(selectedDate)}
+            />
+          )}
 
       {/* Mobile-Only Smart Controls Island (Visible on < xl) */}
       <div className="xl:hidden space-y-3">
@@ -315,18 +464,33 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
             />
           )}
         </div>
-
-        {/* Right Column: Mini Calendar & Working Hours Schedule */}
-        <div className="hidden" aria-hidden="true">
-          <CalendarSidebar
-            miniCalMonth={miniCalMonth}
-            setMiniCalMonth={setMiniCalMonth}
-            miniCalDays={miniCalDays}
-            onSelectDate={setSelectedDate}
-            workingHoursConfig={workingHoursConfig}
-          />
-        </div>
       </div>
+        </>
+      )}
+
+      {/* Keep CalendarSidebar mounted (hidden) across calendar/visit states */}
+      <div className="hidden" aria-hidden="true">
+        <CalendarSidebar
+          miniCalMonth={miniCalMonth}
+          setMiniCalMonth={setMiniCalMonth}
+          miniCalDays={miniCalDays}
+          onSelectDate={setSelectedDate}
+          workingHoursConfig={workingHoursConfig}
+        />
+      </div>
+
+      {/* MODAL: Start Walk-in Visit */}
+      {canCreateWalkIn && (
+        <StartWalkInModal
+          isOpen={showStartWalkInModal}
+          onClose={() => setShowStartWalkInModal(false)}
+          selectedDate={selectedDate}
+          practitioners={practitioners}
+          defaultStaffId={effectiveStaffId}
+          onCreated={handleWalkInCreated}
+          showToast={showToast}
+        />
+      )}
 
       {/* MODAL: Slot Action (Empty slot click -> Book Patient or Doctor Leave) */}
       <SlotActionModal
@@ -453,8 +617,10 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         event={drawerState.event}
         date={drawerState.date}
         doctorUuid={doctor?.id}
+        doctor={doctor}
         onClose={closeDrawer}
         onRefreshCalendar={refreshCurrentWeek}
+        onOpenVisit={handleOpenVisitFromAppointment}
         showToast={showToast}
         existingEvents={getEventsForDate(drawerState.date)}
         workingHoursConfig={workingHoursConfig}

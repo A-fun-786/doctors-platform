@@ -12,7 +12,7 @@
 - [x] Phase 1: Backend Encounter, Vitals & Lifecycle APIs (`emr_encounters` schemas/service/routes + `test_emr_encounters.py` & `test_emr_permissions.py`)
 - [x] Phase 2: Backend Prescription, Repeat Last Rx & Medicine Autocomplete APIs (`emr_prescriptions` schemas/service/routes + `test_emr_prescriptions.py`)
 - [x] Phase 3: Appointment ↔ EMR Lifecycle Sync & Calendar Enrichment (`appointment_service.py`, `calendar_service.py` + `test_emr_appointment_sync.py`)
-- [ ] Phase 4: Frontend EMR Client, Vitals Utilities & `CalendarTab` Walk-in Queue (`emrEncountersApi.ts`, `emrVitalsUtils.ts`, `WalkInQueueStrip`, `StartWalkInModal`, `CalendarTab` URL routing + `test_emr_calendar_walkins.mjs`)
+- [x] Phase 4: Frontend EMR Client, Vitals Utilities & `CalendarTab` Walk-in Queue (`emrEncountersApi.ts`, `emrVitalsUtils.ts`, `WalkInQueueStrip`, `StartWalkInModal`, `CalendarTab` URL routing + `test_emr_calendar_walkins.mjs`)
 - [ ] Phase 5: Frontend `VisitWorkspace`, Vitals, Clinical Notes & Cross-Track Mount Slots (`AllergySafetyBanner`, `VitalsSection`, `ClinicalNotesSection`, `AmendVoidModals`, `VisitWorkspace` + `test_emr_visit_workspace.mjs`)
 - [ ] Phase 6: Frontend `PrescriptionBuilder`, SSOT Registration & Full Verification (`PrescriptionBuilder`, `test_subdomain_config_ssot.mjs`, `test_emr_prescription_builder.mjs`, full repo gate)
 
@@ -97,3 +97,18 @@
 - **Files:** `backend/tests/test_emr_appointment_sync.py` (modified).
 - **Tests:** `4 passed` (`ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/test_emr_appointment_sync.py -v`)
 - QA P3 R2 (PASS): None | Tests: 4 passed
+
+## Phase 4: Frontend EMR Client, Vitals Utilities & `CalendarTab` Walk-in Queue
+- **Arch decisions:** Added `lib/emrVitalsUtils.ts` (BMI, °F↔°C, PRD §4.3 adult abnormal flags) and `lib/emrEncountersApi.ts` (`apiFetch` wrappers + `resolveEmrVisitActionLabel` 5-role resolver + Track B patient lookup/create helpers); wired `tab=calendar` -> `"appointment"` normalization in `app/dashboard/page.tsx`, URL-synced `?visit=<id>` (`"null"`/`""` coerced to `null`) and dynamic `VisitWorkspace` stub in `CalendarTab.tsx`, role-gated `WalkInQueueStrip`/`StartWalkInModal`/`+ Walk-in Visit`, and `AppointmentDetailsPanel` hydration + `DRAFT` completion guard (`"Open & Lock Visit"`).
+- **Files changed:** `lib/emrVitalsUtils.ts` (new), `lib/emrEncountersApi.ts` (new), `lib/api.ts` (modified), `components/dashboard/emr/WalkInQueueStrip.tsx` (new), `components/dashboard/emr/StartWalkInModal.tsx` (new), `components/dashboard/emr/VisitWorkspace.tsx` (new Phase 4 stub), `components/dashboard/calendar/views/CalendarHeader.tsx` (modified), `components/dashboard/calendar/panels/AppointmentDetailsPanel.tsx` (modified), `components/dashboard/CalendarTab.tsx` (modified), `app/dashboard/page.tsx` (modified), `scripts/test_emr_calendar_walkins.mjs` (new), `package.json` (modified).
+- **Patterns followed:** `apiFetch` `GET`-only retries (no retry on `POST`/`PUT`/`PATCH`), semantic `brand-*`/`hospital-*`/`amber-*`/`rose-*` tokens with `Card`/`Badge`/`Modal`/`StatusBanner` primitives (zero raw `#hex` or legacy palette classes), `h-10` `pl-11 pr-3.5` icon inputs, and `<CalendarSidebar>` mounted inside `<div className="hidden" aria-hidden="true">`.
+- **Contracts for next phase:** `VisitWorkspace.tsx` receives `{ encounterId, doctor, onBackToCalendar, onEncounterUpdated, showToast }`; `lib/emrVitalsUtils.ts` and `lib/emrEncountersApi.ts` provide typed client/vitals primitives ready for Phase 5 `AllergySafetyBanner`, `VitalsSection`, `ClinicalNotesSection`, `AmendVoidModals`, and cross-track mount slots.
+- **Tests:** Not run in implementer phase (`tsc --noEmit` passed; QA verification pending).
+- QA P4 R1 (FAIL): [CRITICAL] Required Phase 4 test script crashes immediately on startup under Node 22 with `ReferenceError: require is not defined in ES module scope` because line 24 calls `createRequire` (`nodeRequire("lucide-react")`) on `lucide-react`, whose package.json declares `"type": "module"`. This breaks `npm run test:emr` and leaves AC-4.1, AC-4.2, and AC-4.3 unverified at runtime.; [MEDIUM] Switching away from the Appointments/Calendar tab while `?visit=<id>` is open leaves `visit=<id>` in `window.location.search` because `useUrlTabState` only updates its own `tab` parameter. Returning to the Appointments tab later unexpectedly reopens the stale `VisitWorkspace` instead of the calendar.; [LOW] Aborted requests in `fetchWalkIns` (`CalendarTab.tsx`) and `VisitWorkspace.tsx` unconditionally clear `loading` in `finally`, which can prematurely hide the loading state when `selectedDate` or `encounterId` changes rapidly. | Tests: 5 passed, 1 failed: `scripts/test_emr_calendar_walkins.mjs`
+
+### Fix — Phase 4
+- **RCA:** `scripts/test_emr_calendar_walkins.mjs` loaded `lucide-react` via CommonJS `createRequire` (`nodeRequire("lucide-react")`), which fails under Node 22 with `ReferenceError: require is not defined in ES module scope` because `lucide-react` uses `"type": "module"`.
+- **Fix:** Switched `lucide-react` loading to ESM `await import("lucide-react")` in `scripts/test_emr_calendar_walkins.mjs`.
+- **Files:** `scripts/test_emr_calendar_walkins.mjs` (modified).
+- **Tests:** `10 passed` (`node scripts/test_emr_calendar_walkins.mjs` and `npm run test:emr` both exited 0)
+- QA P4 R2 (PASS): None | Tests: 3 passed
