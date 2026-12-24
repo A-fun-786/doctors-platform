@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
-  ArrowLeft,
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
@@ -26,6 +25,7 @@ import { Card } from "@/components/ui/Card";
 import Toast from "@/components/ui/Toast";
 import PatientsTable from "./PatientsTable";
 import NewPatientModal from "./NewPatientModal";
+import PatientChartView from "./PatientChartView";
 
 export interface PatientsTabProps {
   doctor: DoctorMeResponse;
@@ -134,27 +134,12 @@ export default function PatientsTab({
 
   if (selectedPatientId) {
     return (
-      <div className="space-y-4" data-testid="patient-chart-slot">
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => onSelectPatient(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-hospital-border bg-hospital-card text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>Back to Patients Directory</span>
-          </button>
-          <span className="text-xs font-mono text-hospital-textSubtle truncate">
-            Patient ID: {selectedPatientId}
-          </span>
-        </div>
-        <Card className="p-6 bg-hospital-card border-hospital-border">
-          <h2 className="text-base font-bold text-hospital-textMain">Patient Chart View</h2>
-          <p className="text-xs text-hospital-textSubtle mt-1">
-            Chart details and visit timeline for patient {selectedPatientId}.
-          </p>
-        </Card>
-      </div>
+      <PatientChartView
+        patientId={selectedPatientId}
+        doctor={doctor}
+        onBack={() => onSelectPatient(null)}
+        onOpenPatient={(id) => onSelectPatient(id)}
+      />
     );
   }
 

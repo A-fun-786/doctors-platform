@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
-const root = process.cwd();
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function loadTsModule(relPath, customRequire = () => { throw new Error("Unexpected import"); }) {
   const src = fs.readFileSync(path.join(root, relPath), "utf8");
@@ -276,12 +277,13 @@ const flakyMockServer = http.createServer((req, res) => {
     return;
   }
   if (flakyMode === "timeout") {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (!res.writableEnded) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ slug: "flaky", status: "active", host_type: "primary" }));
       }
-    }, 350);
+    }, 500);
+    timer.unref?.();
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
@@ -302,7 +304,7 @@ const flakyOpts = {
   backendUrl: `http://127.0.0.1:${flakyPort}`,
   proxySecret: "edge-secret-123",
   baseDomain: "gosmartclinic.com",
-  timeoutMs: 80,
+  timeoutMs: 150,
 };
 
 async function withKvEnv(overrides, fn) {
@@ -691,9 +693,10 @@ try {
 
       // Immediate recovery on next request once backend returns 200 (no poisoned cache)
       flakyMode = "ok";
+      const recoveredOpts = { ...flakyOpts, timeoutMs: 1000 };
       const recoveredSub = await edgeMod.evaluateEdgeRequest(
         { rawHost: "flaky.gosmartclinic.com", pathname: "/", protocol: "https" },
-        flakyOpts
+        recoveredOpts
       );
       assert.equal(recoveredSub.action, "rewrite");
       assert.equal(recoveredSub.target, "/tenant-site/flaky");
@@ -701,7 +704,7 @@ try {
 
       const recoveredLegacy = await edgeMod.evaluateEdgeRequest(
         { rawHost: "gosmartclinic.com", pathname: "/dr/flaky", protocol: "https" },
-        flakyOpts
+        recoveredOpts
       );
       assert.equal(recoveredLegacy.action, "redirect");
       assert.equal(recoveredLegacy.status, 301);
@@ -740,12 +743,13 @@ try {
         return;
       }
       if (kvBehavior === "timeout") {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           if (!res.writableEnded) {
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ result: null }));
           }
-        }, 250);
+        }, 500);
+        timer.unref?.();
         return;
       }
       if (kvBehavior === "error") {
@@ -807,7 +811,7 @@ try {
           // First resolve misses KV, fetches backend, writes via POST / JSON ["SET", ...]
           const first = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
             ...mockOpts,
-            kvTimeoutMs: 100,
+            kvTimeoutMs: 1000,
           });
           assert.equal(first.found, true);
           assert.equal(resolveCalls - beforeBackendCalls, 1);
@@ -818,7 +822,7 @@ try {
           edgeMod.clearLocalTenantEdgeCache();
           const second = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
             ...mockOpts,
-            kvTimeoutMs: 100,
+            kvTimeoutMs: 1000,
           });
           assert.equal(second.found, true);
           assert.equal(second.branding?.clinic_name, "Apollo Clinic");
@@ -828,7 +832,7 @@ try {
           const purgeRes = await edgeMod.purgeTenantEdgeCache(
             ["apollo.gosmartclinic.com", "old-apollo.gosmartclinic.com"],
             fetch,
-            100
+            1000
           );
           assert.deepEqual(purgeRes, { backend: "kv", purged: 1, ok: true });
           assert.ok(!kvStore.has("tenant-host:apollo.gosmartclinic.com"));
@@ -844,7 +848,7 @@ try {
           // After KV purge, next resolve hits backend again
           await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
             ...mockOpts,
-            kvTimeoutMs: 100,
+            kvTimeoutMs: 1000,
           });
           assert.equal(resolveCalls - beforeBackendCalls, 2);
 
@@ -853,10 +857,10 @@ try {
             kvBehavior = failMode;
             const res = await edgeMod.resolveEdgeTenant("apollo.gosmartclinic.com", {
               ...mockOpts,
-              kvTimeoutMs: 60,
+              kvTimeoutMs: 100,
             });
             assert.equal(res.found, true, `Expected fail-open backend resolve when KV=${failMode}`);
-            const failPurge = await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"], fetch, 60);
+            const failPurge = await edgeMod.purgeTenantEdgeCache(["apollo.gosmartclinic.com"], fetch, 100);
             assert.deepEqual(failPurge, { backend: "kv", purged: 0, ok: false });
           }
         }

@@ -196,6 +196,16 @@ function loadPatientsTab(reactInstance, apiMod, utilsMod) {
   const { Card, Toast } = loadUiPrimitives();
   const PatientsTable = loadPatientsTable(React, utilsMod);
   const NewPatientModal = loadNewPatientModal(React, apiMod, utilsMod);
+  const PatientChartViewStub = ({ patientId, onBack }) =>
+    React.createElement(
+      "div",
+      { "data-testid": "patient-chart-slot", "data-patient-id": patientId },
+      React.createElement(
+        "button",
+        { type: "button", onClick: onBack },
+        "Back to Patients Directory"
+      )
+    );
   const sandboxRequire = (id) => {
     if (id === "react") return reactInstance;
     if (id === "lucide-react") return lucideReact;
@@ -205,6 +215,7 @@ function loadPatientsTab(reactInstance, apiMod, utilsMod) {
     if (id === "@/components/ui/Toast") return { __esModule: true, default: Toast };
     if (id === "./PatientsTable") return { __esModule: true, default: PatientsTable };
     if (id === "./NewPatientModal") return { __esModule: true, default: NewPatientModal };
+    if (id === "./PatientChartView") return { __esModule: true, default: PatientChartViewStub };
     return nodeRequire(id);
   };
   const fn = new Function("exports", "require", "module", transpileCjs(patientsTabSource));

@@ -20,12 +20,25 @@ BACKEND_DIR = REPO_ROOT / "backend"
 LOAD_TEST_JS = REPO_ROOT / "scripts" / "load-test.js"
 VERIFY_DR_SH = REPO_ROOT / "scripts" / "verify_dr_restore.sh"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+EXPECTED_CI_BRANCHES = {"main", "develop", "staging", "production"}
 DR_BACKUP_YML = REPO_ROOT / ".github" / "workflows" / "dr-backup.yml"
 MAINTENANCE_CLEANUP_YML = REPO_ROOT / ".github" / "workflows" / "maintenance-cleanup.yml"
 RUNBOOK_MD = REPO_ROOT / "docs" / "production" / "dr_and_cutover_runbook.md"
 DEPLOYMENT_MD = REPO_ROOT / "docs" / "production" / "deployment.md"
 CHECK_BRANCHES_SH = REPO_ROOT / "scripts" / "check_release_branches.sh"
 PRE_PROD_AUDIT_MD = REPO_ROOT / "docs" / "production" / "pre_prod_audit_and_hardening.md"
+
+
+def _resolve_node_bin() -> str | None:
+    """Resolve the Node binary across ambient PATH and common macOS install prefixes."""
+    extra_paths = ["/opt/homebrew/bin", "/usr/local/bin"]
+    nvm_dir = Path.home() / ".nvm" / "versions" / "node"
+    if nvm_dir.is_dir():
+        extra_paths.extend(str(p / "bin") for p in sorted(nvm_dir.iterdir(), reverse=True) if (p / "bin").is_dir())
+    search_path = os.pathsep.join(
+        p for p in [os.environ.get("PATH", ""), *extra_paths] if p
+    )
+    return shutil.which("node", path=search_path)
 
 
 def _free_port() -> int:
@@ -44,8 +57,8 @@ def test_ci_and_dr_workflow_yaml_validation():
 
     # PyYAML parses unquoted `on:` as boolean True
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == EXPECTED_CI_BRANCHES
+    assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text
     assert "alembic check" in ci_text
@@ -487,7 +500,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
        and asserts expected statuses (200, 201 vs 409 on contention, 401/429 on login storm)
        with zero 5xx errors and valid SLA thresholds.
     """
-    node_bin = shutil.which("node")
+    node_bin = _resolve_node_bin()
     assert node_bin is not None, "node is required to validate scripts/load-test.js"
     assert LOAD_TEST_JS.exists()
 
@@ -1330,11 +1343,11 @@ def test_maintenance_cleanup_postgres_rls_context_sequence(client, db_session, m
 
 
 def test_ci_workflow_pushes_docker_on_main_and_production():
-    """Verify ci.yml pushes GHCR images on both main and production with expected tags."""
+    """Verify ci.yml pushes GHCR images on main, staging, and production with expected tags."""
     ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == EXPECTED_CI_BRANCHES
+    assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
 
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text
@@ -1347,6 +1360,7 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     login_if = login_step["if"]
     assert "github.event_name == 'push'" in login_if
     assert "refs/heads/main" in login_if
+    assert "refs/heads/staging" in login_if
     assert "refs/heads/production" in login_if
     assert "refs/heads/develop" not in login_if
 
@@ -1354,6 +1368,8 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     tags_cfg = meta_step["with"]["tags"]
     assert "type=raw,value=latest" in tags_cfg
     assert "refs/heads/main" in tags_cfg
+    assert "type=raw,value=staging" in tags_cfg
+    assert "refs/heads/staging" in tags_cfg
     assert "refs/heads/production" in tags_cfg
     assert "type=raw,value=production" in tags_cfg
     assert "type=sha,prefix=sha-,format=short" in tags_cfg
@@ -1362,6 +1378,7 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     push_expr = str(push_step["with"]["push"])
     assert "github.event_name == 'push'" in push_expr
     assert "refs/heads/main" in push_expr
+    assert "refs/heads/staging" in push_expr
     assert "refs/heads/production" in push_expr
     assert "refs/heads/develop" not in push_expr
 
