@@ -111,3 +111,28 @@
 - **Files:** `backend/tests/test_emr_pdfs.py`, `docs/features/plan-and-implement-emr-track-e-backe/plan-and-implement-emr-track-e-backe_progress.md`
 - **Tests:** 8 passed (`ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/test_emr_pdfs.py -v`)
 - QA P2 R2 (PASS): None | Tests: 16 passed
+
+## Phase 3: Frontend Binary PDF API Helpers & Reusable `PrescriptionPrintControls` Component
+- **Arch decisions:**
+  - Extracted shared `parseApiErrorResponse` and `apiFetchRaw` inside `lib/api.ts` so `apiFetch` and `apiFetchBlob` share identical timeout, GET-only retry (`502`/`503`/`504`), single-flight 401 `refreshSession` retry, `AUTH_FORBIDDEN_EVENT` dispatch on 403, and JSON `ApiError` parsing without adding external imports to `lib/api.ts`.
+  - Built standalone prop-driven `components/dashboard/emr/PrescriptionPrintControls.tsx` supporting clinic defaults + per-print overrides (`paper`, `letterhead`, `includeVitals`), compact/expanded modes, disabled state with `disabledReason`, concurrent action lock (`aria-busy`), anchor download + hidden-iframe print with `window.open` fallback, and unmount cleanup of object URLs/DOM nodes.
+- **Files changed:**
+  - `lib/api.ts`
+  - `components/dashboard/emr/PrescriptionPrintControls.tsx`
+  - `scripts/test_subdomain_config_ssot.mjs`
+  - `scripts/test_emr_pdf_controls.mjs`
+  - `package.json`
+- **Patterns followed:**
+  - Zero-import-expansion sandbox compatibility for `lib/api.ts`, strict Brand & Theme SSOT (`brand-*`/`hospital-*`/`rose-*` tokens only, registered in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`), and PHI-free `logger` metadata (`encounterId`, `action`, `status` only).
+- **Contracts for next phase:**
+  - `lib/api.ts`: `RxPaperSize`, `RxLetterheadMode`, `RxPdfOptions`, `PdfBlobResult`, `apiFetchBlob`, `fetchEncounterPrescriptionPdf(encounterId, options?)`, `fetchPatientChartExportPdf(patientId)`
+  - `components/dashboard/emr/PrescriptionPrintControls.tsx`: default export `PrescriptionPrintControls` (`PrescriptionPrintControlsProps`)
+- **Tests:** Not run (deferred to QA per Phase 3 scope); `npx tsc --noEmit` checked statically.
+- QA P3 R1 (FAIL): [CRITICAL] Cross-phase contract inversion: fetchEncounterPrescriptionPdf sends letterhead=true for "digital" and letterhead=false for "preprinted", whereas Phase 1/2 backend (emr_pdfs.py & resolve_rx_print_options) defines letterhead=true as "preprinted" and letterhead=false as "digital". scripts/test_emr_pdf_controls.mjs also asserts the inverted mapping.; [CRITICAL] Required Phase 3 test fails (npm run test:emr and npm test exit 1): "apiFetchBlob throws ApiError on 403/400 JSON errors and dispatches AUTH_FORBIDDEN_EVENT" fails with AssertionError (0 !== 1) at line 294 because loadApiModule restores globalThis.window and globalThis.CustomEvent in its finally block before api.fetchPatientChartExportPdf() executes.; [MEDIUM] printPdfBlob revokes the blob URL and removes the hidden iframe after a fixed 1000ms timeout (which can prematurely interrupt non-blocking print previews or fallback tabs), and handleAction lacks an unmount guard if the component unmounts while fetchPdf is still in flight.; [LOW] PrescriptionPrintControls.tsx is 284 lines, slightly over the Phase 3 plan target of < 260 lines.; [HIGH] Observed failing test not reported by QA: node scripts/test_emr_pdf_controls.mjs | Tests: 674 passed, 6 failed: `node scripts/test_emr_pdf_controls.mjs`; `tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation`; `tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production`; `tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation`; `tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production`
+
+### Fix — Phase 3
+- **RCA:** `fetchEncounterPrescriptionPdf` inverted `letterhead` boolean (`"digital"` -> `true`) relative to Phase 1/2 backend (`true` = `"preprinted"`, `false` = `"digital"`); `scripts/test_emr_pdf_controls.mjs` asserted that inversion and restored `globalThis.window`/`CustomEvent` in `loadApiModule`'s `finally` before async `fetchPatientChartExportPdf` ran (and let Node's native `BroadcastChannel` keep the event loop open); `backend/tests/core/test_phase6_ops_and_dr.py` still expected `{"main", "develop", "production"}` after `staging` was added to `.github/workflows/ci.yml`.
+- **Fix:** Mapped `options.letterhead === "preprinted"` in `lib/api.ts`; updated `scripts/test_emr_pdf_controls.mjs` letterhead URL assertions and kept mock `window`/`CustomEvent` + `BroadcastChannel = undefined` active across the async 403/400 test `try/finally`; updated `backend/tests/core/test_phase6_ops_and_dr.py` CI branch/tag assertions to include `staging`.
+- **Files:** `lib/api.ts`, `scripts/test_emr_pdf_controls.mjs`, `backend/tests/core/test_phase6_ops_and_dr.py`, `docs/features/plan-and-implement-emr-track-e-backe/plan-and-implement-emr-track-e-backe_progress.md`
+- **Tests:** `node scripts/test_emr_pdf_controls.mjs` (7 passed), `npm run test:emr` (passed), `npm test` (passed), `pytest backend/tests/core/test_phase6_ops_and_dr.py backend/tests/test_emr_pdfs.py backend/tests/test_emr_pdf_service.py` (29 passed)
+- QA P3 R2 (PASS): None | Tests: 33 passed
