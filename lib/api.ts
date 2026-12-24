@@ -16,6 +16,10 @@ export interface ServicesConfig {
   lab_reports: boolean;
 }
 
+export type VitalsTempUnit = "F" | "C";
+export type RxPaperSize = "A4" | "A5";
+export type RxLetterheadMode = "digital" | "preprinted";
+
 export interface Tenant {
   id: string;
   slug: string;
@@ -31,6 +35,11 @@ export interface Tenant {
   service_video_consultation?: boolean;
   service_medicine_inventory?: boolean;
   service_lab_reports?: boolean;
+  timezone?: string;
+  vitals_temp_unit?: VitalsTempUnit;
+  rx_paper_size?: RxPaperSize;
+  rx_letterhead_mode?: RxLetterheadMode;
+  rx_letterhead_top_margin_mm?: number;
 }
 
 export interface Doctor {
@@ -41,6 +50,8 @@ export interface Doctor {
   phone?: string | null;
   avatar_url?: string | null;
   speciality?: string | null;
+  qualification?: string | null;
+  registration_number?: string | null;
   bio?: string | null;
   onboarding_completed: boolean;
   email_verified?: boolean;
@@ -67,6 +78,8 @@ export interface DoctorMeResponse {
   phone?: string | null;
   avatar_url?: string | null;
   speciality?: string | null;
+  qualification?: string | null;
+  registration_number?: string | null;
   bio?: string | null;
   onboarding_completed: boolean;
   email_verified?: boolean;
@@ -90,6 +103,8 @@ export interface DoctorProfileResponse {
   avatar_url?: string | null;
   app_icon_url?: string | null;
   speciality?: string | null;
+  qualification?: string | null;
+  registration_number?: string | null;
   bio?: string | null;
   onboarding_completed: boolean;
   tenant_id?: string | null;
@@ -109,6 +124,11 @@ export interface ClinicSettingsResponse {
   clinic_bio?: string | null;
   clinic_logo_url?: string | null;
   services: ServicesConfig;
+  timezone?: string;
+  vitals_temp_unit?: VitalsTempUnit;
+  rx_paper_size?: RxPaperSize;
+  rx_letterhead_mode?: RxLetterheadMode;
+  rx_letterhead_top_margin_mm?: number;
 }
 
 export interface ClinicSettingsUpdateRequest {
@@ -118,6 +138,11 @@ export interface ClinicSettingsUpdateRequest {
   clinic_email?: string;
   clinic_bio?: string;
   clinic_logo_url?: string;
+  timezone?: string;
+  vitals_temp_unit?: VitalsTempUnit;
+  rx_paper_size?: RxPaperSize;
+  rx_letterhead_mode?: RxLetterheadMode;
+  rx_letterhead_top_margin_mm?: number;
 }
 
 export interface DoctorProfileUpdateRequest {
@@ -126,6 +151,8 @@ export interface DoctorProfileUpdateRequest {
   avatar_url?: string;
   app_icon_url?: string;
   speciality?: string;
+  qualification?: string | null;
+  registration_number?: string | null;
   bio?: string;
   clinic_name?: string;
   location?: string;
@@ -1847,6 +1874,8 @@ export interface StaffMember {
   phone?: string | null;
   role: string;
   speciality?: string | null;
+  qualification?: string | null;
+  registration_number?: string | null;
   department: string;
   employment_type: string;
   status: string;
@@ -1871,6 +1900,8 @@ export interface StaffMemberCreatePayload {
   phone?: string | null;
   role: string;
   speciality?: string;
+  qualification?: string | null;
+  registration_number?: string | null;
   department?: string;
   employment_type?: string;
   status?: string;
@@ -1934,6 +1965,8 @@ export interface StaffMemberUpdatePayload {
   phone?: string | null;
   role?: string;
   speciality?: string | null;
+  qualification?: string | null;
+  registration_number?: string | null;
   department?: string;
   employment_type?: string;
   status?: string;

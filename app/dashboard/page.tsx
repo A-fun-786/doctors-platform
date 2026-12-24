@@ -308,6 +308,17 @@ export default function DashboardPage() {
                     service_medicine_inventory:
                       updated.services.medicine_inventory,
                     service_lab_reports: updated.services.lab_reports,
+                    timezone: updated.timezone ?? prev.tenant.timezone,
+                    vitals_temp_unit:
+                      updated.vitals_temp_unit ?? prev.tenant.vitals_temp_unit,
+                    rx_paper_size:
+                      updated.rx_paper_size ?? prev.tenant.rx_paper_size,
+                    rx_letterhead_mode:
+                      updated.rx_letterhead_mode ??
+                      prev.tenant.rx_letterhead_mode,
+                    rx_letterhead_top_margin_mm:
+                      updated.rx_letterhead_top_margin_mm ??
+                      prev.tenant.rx_letterhead_top_margin_mm,
                   }
                 : prev.tenant,
             }
@@ -330,6 +341,9 @@ export default function DashboardPage() {
               full_name: updated.full_name,
               phone: updated.phone,
               avatar_url: updated.avatar_url,
+              speciality: updated.speciality,
+              qualification: updated.qualification,
+              registration_number: updated.registration_number,
               tenant: prev.tenant
                 ? {
                     ...prev.tenant,
