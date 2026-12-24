@@ -7,6 +7,7 @@ import { Activity, Loader2, AlertTriangle, ExternalLink } from "lucide-react";
 import {
   ApiError,
   buildApexDomainUrl,
+  canAccessPatientsDirectory,
   clearLegacyAuthStorage,
   getCurrentDoctor,
   getDoctorProfile,
@@ -34,6 +35,7 @@ const TabLoader = () => (
 );
 
 const CalendarTab = dynamic(() => import("@/components/dashboard/CalendarTab"), { loading: TabLoader });
+const PatientsTab = dynamic(() => import("@/components/dashboard/patients/PatientsTab"), { loading: TabLoader });
 const InventoryTab = dynamic(() => import("@/components/dashboard/inventory/InventoryTab"), { loading: TabLoader });
 const StaffTab = dynamic(() => import("@/components/dashboard/StaffTab"), { loading: TabLoader });
 const SettingsTab = dynamic(() => import("@/components/dashboard/SettingsTab"), { loading: TabLoader });
@@ -49,12 +51,29 @@ const ENABLE_ANDROID_BUILD = process.env.NEXT_PUBLIC_ENABLE_ANDROID_BUILD === "t
 const ALLOWED_DASHBOARD_TABS = new Set<DashboardTabId>([
   "overview",
   "appointment",
+  "patients",
   "inventory",
   "staff",
   "settings",
   "profile",
   "android",
 ]);
+
+const UUID_PARAM_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parsePatientParam(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.toLowerCase() === "null" ||
+    trimmed.toLowerCase() === "undefined"
+  ) {
+    return null;
+  }
+  return UUID_PARAM_RE.test(trimmed) ? trimmed : null;
+}
 
 function parseDashboardTab(raw: string | null): DashboardTabId {
   if (!raw) return "overview";
@@ -79,6 +98,14 @@ export default function DashboardPage() {
     clearParamsWhen: (tab) =>
       tab !== "appointment" ? [{ paramName: "visit", stateKey: "__dpEmrVisit" }] : [],
   });
+  const [selectedPatientId, pushSelectedPatientId, setSelectedPatientId] =
+    useUrlTabState<string | null>({
+      paramName: "patient",
+      defaultValue: null,
+      parse: parsePatientParam,
+      serialize: (id) => (id ? id : null),
+      stateKey: "__dpPatient",
+    });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);
   const syncInFlightRef = React.useRef<Promise<void> | null>(null);
@@ -131,6 +158,7 @@ export default function DashboardPage() {
             });
             setProfile(null);
             setActiveTab("overview");
+            setSelectedPatientId(null);
             showSessionToast(
               "Session updated in another tab. Dashboard synced to your active account."
             );
@@ -206,7 +234,7 @@ export default function DashboardPage() {
       syncInFlightRef.current = task;
       return task;
     },
-    [router, setActiveTab, showSessionToast]
+    [router, setActiveTab, setSelectedPatientId, showSessionToast]
   );
 
   useEffect(() => {
@@ -256,8 +284,13 @@ export default function DashboardPage() {
     }
     if (doctor && activeTab === "inventory" && !hasInventoryAccess(doctor)) {
       setActiveTab("overview");
+      return;
     }
-  }, [doctor, activeTab, setActiveTab]);
+    if (doctor && activeTab === "patients" && !canAccessPatientsDirectory(doctor)) {
+      setActiveTab("overview");
+      setSelectedPatientId(null);
+    }
+  }, [doctor, activeTab, setActiveTab, setSelectedPatientId]);
 
   const handleTabChange = (newTab: DashboardTabId) => {
     if (newTab === "settings" && doctor?.user_type === "staff") {
@@ -269,12 +302,20 @@ export default function DashboardPage() {
     if (newTab === "inventory" && !hasInventoryAccess(doctor)) {
       return;
     }
+    if (newTab === "patients" && !canAccessPatientsDirectory(doctor)) {
+      return;
+    }
     if (newTab !== activeTab) {
       logger.action("Dashboard", `Tab changed to "${newTab}"`, {
         from: activeTab,
         to: newTab,
       });
       pushActiveTab(newTab);
+      if (newTab !== "patients") {
+        setSelectedPatientId(null);
+      }
+    } else if (newTab === "patients" && selectedPatientId) {
+      pushSelectedPatientId(null);
     }
   };
 
@@ -479,6 +520,14 @@ export default function DashboardPage() {
 
           {activeTab === "appointment" && (
             <CalendarTab doctor={doctor} onNavigateTab={handleTabChange} />
+          )}
+
+          {activeTab === "patients" && canAccessPatientsDirectory(doctor) && (
+            <PatientsTab
+              doctor={doctor}
+              selectedPatientId={selectedPatientId}
+              onSelectPatient={(patientId) => pushSelectedPatientId(patientId)}
+            />
           )}
 
           {activeTab === "inventory" && hasInventoryAccess(doctor) && (

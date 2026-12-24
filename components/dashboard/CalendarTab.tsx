@@ -190,6 +190,8 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     modalEndTime,
     setModalEndTime,
     modalSubmitting,
+    newPatientId,
+    setNewPatientId,
     newPatientName,
     setNewPatientName,
     newPatientContact,
@@ -516,6 +518,7 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
         existingEvents={getEventsForDate(modalDate)}
         selectedStaffId={selectedStaffId}
         setSelectedStaffId={setSelectedStaffId}
+        doctor={doctor}
         onBookPatient={(formData) =>
           handleSlotBookingSubmit(
             formData,
@@ -555,6 +558,9 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
     existingEvents={getEventsForDate(modalDate)}
     selectedStaffId={selectedStaffId}
     setSelectedStaffId={setSelectedStaffId}
+    doctor={doctor}
+    selectedPatientId={newPatientId}
+    setSelectedPatientId={setNewPatientId}
     onSubmit={(e) =>
       handleAddAppointmentSubmit(
         e,

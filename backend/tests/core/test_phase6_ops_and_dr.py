@@ -20,13 +20,13 @@ BACKEND_DIR = REPO_ROOT / "backend"
 LOAD_TEST_JS = REPO_ROOT / "scripts" / "load-test.js"
 VERIFY_DR_SH = REPO_ROOT / "scripts" / "verify_dr_restore.sh"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+EXPECTED_CI_BRANCHES = {"main", "develop", "staging", "production"}
 DR_BACKUP_YML = REPO_ROOT / ".github" / "workflows" / "dr-backup.yml"
 MAINTENANCE_CLEANUP_YML = REPO_ROOT / ".github" / "workflows" / "maintenance-cleanup.yml"
 RUNBOOK_MD = REPO_ROOT / "docs" / "production" / "dr_and_cutover_runbook.md"
 DEPLOYMENT_MD = REPO_ROOT / "docs" / "production" / "deployment.md"
 CHECK_BRANCHES_SH = REPO_ROOT / "scripts" / "check_release_branches.sh"
 PRE_PROD_AUDIT_MD = REPO_ROOT / "docs" / "production" / "pre_prod_audit_and_hardening.md"
-EXPECTED_CI_BRANCHES = {"main", "develop", "staging", "production"}
 
 
 def _assert_ci_triggers_and_alembic(ci_data: dict, ci_text: str) -> None:
@@ -37,6 +37,18 @@ def _assert_ci_triggers_and_alembic(ci_data: dict, ci_text: str) -> None:
     assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
     assert "alembic upgrade head" in ci_text
     assert "alembic check" in ci_text
+
+
+def _resolve_node_bin() -> str | None:
+    """Resolve the Node binary across ambient PATH and common macOS install prefixes."""
+    extra_paths = ["/opt/homebrew/bin", "/usr/local/bin"]
+    nvm_dir = Path.home() / ".nvm" / "versions" / "node"
+    if nvm_dir.is_dir():
+        extra_paths.extend(str(p / "bin") for p in sorted(nvm_dir.iterdir(), reverse=True) if (p / "bin").is_dir())
+    search_path = os.pathsep.join(
+        p for p in [os.environ.get("PATH", ""), *extra_paths] if p
+    )
+    return shutil.which("node", path=search_path)
 
 
 def _free_port() -> int:

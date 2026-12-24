@@ -175,3 +175,7 @@
 - **Fix:** Removed the duplicate `RxPaperSize`/`RxLetterheadMode` declarations in `lib/api.ts` and removed the redundant early shortcut in `backend/app/core/emr_access.py`.
 - **Verification:** `npx tsc --noEmit`, `npm run lint`, `npm run build`, `npm test`, and backend EMR + ops pytest suites (`79 passed`) all passed after fixes (pre-fix full `pytest backend/tests`: `707 passed, 7 skipped`).
 - QA P6 R5 (PASS): None | Tests: 1495 passed
+
+## Merge Conflict Resolution (Track B `emr` -> `fix/plan-and-implement-emr-track-d-clini-branched-1`)
+- Resolved union conflicts without duplicates across `backend/app/api/router.py` (`patient`, `emr_encounters`, `emr_prescriptions`), `backend/app/services/appointment_service.py` (`EmrEncounter`/`EmrEncounterAmendment`/`EmrPrescription` + `Patient`), `package.json` (`test:emr` combining shared, Track B patient, and Track D EMR scripts), and `scripts/test_subdomain_config_ssot.mjs` (both `components/dashboard/patients/*` and `components/dashboard/emr/*` in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`).
+- Verified cross-track integration after resolution: `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests` (`720 passed, 7 skipped`), `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build` all exited 0.
