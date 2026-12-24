@@ -12,6 +12,7 @@ import {
   Edit3,
   AtSign,
   BadgeCheck,
+  GraduationCap,
   Trash2,
   Loader2,
 } from "lucide-react";
@@ -30,6 +31,8 @@ export default function ProfileViewCard({
   clinicName,
   location,
   speciality,
+  qualification,
+  registrationNumber,
   bio,
   phone,
   avatarUrl,
@@ -262,6 +265,34 @@ export default function ProfileViewCard({
               </span>
               <p className="text-xs font-semibold text-slate-800 truncate">
                 {realEmail || <span className="text-slate-400 font-normal italic">Not specified</span>}
+              </p>
+            </div>
+          )}
+
+          {(!isStaff || Boolean(qualification.trim())) && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <GraduationCap className="w-3 h-3 text-slate-400" />
+                <span>Qualification</span>
+              </span>
+              <p className="text-xs font-semibold text-slate-800">
+                {qualification.trim() || (
+                  <span className="text-slate-400 font-normal italic">Not specified</span>
+                )}
+              </p>
+            </div>
+          )}
+
+          {(!isStaff || Boolean(registrationNumber.trim())) && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <BadgeCheck className="w-3 h-3 text-slate-400" />
+                <span>Registration Number</span>
+              </span>
+              <p className="text-xs font-semibold text-slate-800">
+                {registrationNumber.trim() || (
+                  <span className="text-slate-400 font-normal italic">Not specified</span>
+                )}
               </p>
             </div>
           )}

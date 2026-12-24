@@ -454,6 +454,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/StaffTab.tsx",
   "components/dashboard/StaffResetCodeCard.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/settings/EmrPreferencesSection.tsx",
   "components/dashboard/inventory/inventoryConstants.ts",
   "components/dashboard/inventory/inventoryDispatchUtils.ts",
   "components/dashboard/inventory/DispatchItemsTable.tsx",
@@ -489,6 +490,8 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/patients/PatientAttachmentsSubTab.tsx",
   "components/dashboard/patients/PatientProfileSubTab.tsx",
   "components/dashboard/patients/PatientPastVisitsDrawer.tsx",
+  "components/dashboard/emr/PrescriptionPrintControls.tsx",
+  "components/dashboard/emr/pdfPrintUtils.ts",
   "components/landing/ApexOwnerAutoRedirect.tsx",
   "components/landing/Footer.tsx",
   "app/privacy/page.tsx",
@@ -496,6 +499,9 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/legal/LegalDocumentLayout.tsx",
   "components/legal/privacyContent.ts",
   "components/legal/termsContent.ts",
+  "components/emr/emrAttachmentConstants.ts",
+  "components/emr/EmrAttachmentLightbox.tsx",
+  "components/emr/EmrAttachmentsPanel.tsx",
 ];
 
 const SUBDOMAIN_PALETTE_STRICT_FILES = [
@@ -524,6 +530,7 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/portal/PortalAccountTab.tsx",
   "components/portal/portalConfig.ts",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
+  "components/dashboard/settings/EmrPreferencesSection.tsx",
   "components/dashboard/inventory/inventoryConstants.ts",
   "components/dashboard/inventory/inventoryDispatchUtils.ts",
   "components/dashboard/inventory/DispatchItemsTable.tsx",
@@ -559,6 +566,8 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/dashboard/patients/PatientAttachmentsSubTab.tsx",
   "components/dashboard/patients/PatientProfileSubTab.tsx",
   "components/dashboard/patients/PatientPastVisitsDrawer.tsx",
+  "components/dashboard/emr/PrescriptionPrintControls.tsx",
+  "components/dashboard/emr/pdfPrintUtils.ts",
   "components/landing/ApexOwnerAutoRedirect.tsx",
   "components/landing/Footer.tsx",
   "app/privacy/page.tsx",
@@ -566,6 +575,9 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/legal/LegalDocumentLayout.tsx",
   "components/legal/privacyContent.ts",
   "components/legal/termsContent.ts",
+  "components/emr/emrAttachmentConstants.ts",
+  "components/emr/EmrAttachmentLightbox.tsx",
+  "components/emr/EmrAttachmentsPanel.tsx",
 ];
 
 const HARDCODED_PALETTE_RE = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;

@@ -29,6 +29,16 @@ CHECK_BRANCHES_SH = REPO_ROOT / "scripts" / "check_release_branches.sh"
 PRE_PROD_AUDIT_MD = REPO_ROOT / "docs" / "production" / "pre_prod_audit_and_hardening.md"
 
 
+def _assert_ci_triggers_and_alembic(ci_data: dict, ci_text: str) -> None:
+    """Assert ci.yml triggers on expected branches and enforces Alembic checks."""
+    # PyYAML parses unquoted `on:` as boolean True
+    ci_on = ci_data.get("on", ci_data.get(True))
+    assert set(ci_on["push"]["branches"]) == EXPECTED_CI_BRANCHES
+    assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
+    assert "alembic upgrade head" in ci_text
+    assert "alembic check" in ci_text
+
+
 def _resolve_node_bin() -> str | None:
     """Resolve the Node binary across ambient PATH and common macOS install prefixes."""
     extra_paths = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -55,13 +65,8 @@ def test_ci_and_dr_workflow_yaml_validation():
     ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
     dr_data = yaml.safe_load(DR_BACKUP_YML.read_text(encoding="utf-8"))
 
-    # PyYAML parses unquoted `on:` as boolean True
-    ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == EXPECTED_CI_BRANCHES
-    assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
     ci_text = CI_YML.read_text(encoding="utf-8")
-    assert "alembic upgrade head" in ci_text
-    assert "alembic check" in ci_text
+    _assert_ci_triggers_and_alembic(ci_data, ci_text)
 
     dr_on = dr_data.get("on", dr_data.get(True))
     assert "schedule" in dr_on and any("cron" in entry for entry in dr_on["schedule"])
@@ -1345,13 +1350,8 @@ def test_maintenance_cleanup_postgres_rls_context_sequence(client, db_session, m
 def test_ci_workflow_pushes_docker_on_main_and_production():
     """Verify ci.yml pushes GHCR images on main, staging, and production with expected tags."""
     ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
-    ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == EXPECTED_CI_BRANCHES
-    assert set(ci_on["pull_request"]["branches"]) == EXPECTED_CI_BRANCHES
-
     ci_text = CI_YML.read_text(encoding="utf-8")
-    assert "alembic upgrade head" in ci_text
-    assert "alembic check" in ci_text
+    _assert_ci_triggers_and_alembic(ci_data, ci_text)
 
     docker_job = ci_data["jobs"]["docker-build-push"]
     steps_by_name = {step.get("name"): step for step in docker_job["steps"]}
@@ -1368,9 +1368,9 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     tags_cfg = meta_step["with"]["tags"]
     assert "type=raw,value=latest" in tags_cfg
     assert "refs/heads/main" in tags_cfg
-    assert "type=raw,value=staging" in tags_cfg
     assert "refs/heads/staging" in tags_cfg
     assert "refs/heads/production" in tags_cfg
+    assert "type=raw,value=staging" in tags_cfg
     assert "type=raw,value=production" in tags_cfg
     assert "type=sha,prefix=sha-,format=short" in tags_cfg
 

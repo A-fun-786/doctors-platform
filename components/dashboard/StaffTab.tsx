@@ -33,6 +33,8 @@ import {
   FileText,
   UserPlus,
   Package,
+  GraduationCap,
+  BadgeCheck,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -68,6 +70,63 @@ import {
 interface StaffTabProps {
   doctor: DoctorMeResponse;
   onNavigateTab?: (tab: DashboardTabId) => void;
+}
+
+interface DoctorCredentialFieldsProps {
+  qualification: string;
+  registrationNumber: string;
+  onQualificationChange: (value: string) => void;
+  onRegistrationNumberChange: (value: string) => void;
+}
+
+/** Shared conditional doctor credential inputs for Add and Edit Staff modals. */
+function DoctorCredentialFields({
+  qualification,
+  registrationNumber,
+  onQualificationChange,
+  onRegistrationNumberChange,
+}: DoctorCredentialFieldsProps) {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 pt-1 animate-in fade-in duration-150">
+      <div>
+        <div className="h-5 flex items-center justify-between mb-1.5">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+            Qualification <span className="text-slate-400 font-normal lowercase">(optional)</span>
+          </label>
+        </div>
+        <div className="relative flex items-center group">
+          <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
+          <input
+            type="text"
+            maxLength={120}
+            placeholder="e.g. MBBS, MD"
+            value={qualification}
+            onChange={(e) => onQualificationChange(e.target.value)}
+            className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 transition-all shadow-2xs font-medium"
+          />
+        </div>
+      </div>
+
+      <div>
+        <div className="h-5 flex items-center justify-between mb-1.5">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+            Registration Number <span className="text-slate-400 font-normal lowercase">(optional)</span>
+          </label>
+        </div>
+        <div className="relative flex items-center group">
+          <BadgeCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none group-focus-within:text-brand-600 transition-colors shrink-0" />
+          <input
+            type="text"
+            maxLength={80}
+            placeholder="e.g. NMC-123456"
+            value={registrationNumber}
+            onChange={(e) => onRegistrationNumberChange(e.target.value)}
+            className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 transition-all shadow-2xs font-medium"
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function StaffTab({ doctor }: StaffTabProps) {
@@ -106,6 +165,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
       ...staff,
       role: isPresetRole ? staff.role : "Other",
       speciality: isDoc ? (staff.speciality || "General Physician") : (staff.speciality || ""),
+      qualification: isDoc ? (staff.qualification || "") : "",
+      registration_number: isDoc ? (staff.registration_number || "") : "",
     });
     setEditCustomRole(isPresetRole ? "" : (staff.role || ""));
     setSelectedStaff(null);
@@ -175,6 +236,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
     role: "Doctor",
     custom_role: "",
     speciality: "General Physician",
+    qualification: "",
+    registration_number: "",
     employment_type: "full_time",
     base_salary_rupees: "",
     emergency_contact: "",
@@ -291,6 +354,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         phone: staffForm.phone.trim() || undefined,
         role: effectiveRole,
         speciality: isDoc ? (staffForm.speciality || "General Physician") : undefined,
+        qualification: isDoc ? (staffForm.qualification.trim() || null) : null,
+        registration_number: isDoc ? (staffForm.registration_number.trim() || null) : null,
         employment_type: staffForm.employment_type,
         base_salary_paise: paise,
         emergency_contact: staffForm.emergency_contact || undefined,
@@ -320,6 +385,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         role: "Doctor",
         custom_role: "",
         speciality: "General Physician",
+        qualification: "",
+        registration_number: "",
         employment_type: "full_time",
         base_salary_rupees: "",
         emergency_contact: "",
@@ -391,6 +458,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
         phone: editingStaff.phone?.trim() || null,
         role: effectiveRole,
         speciality: isDoc ? (editingStaff.speciality || "General Physician") : null,
+        qualification: isDoc ? (editingStaff.qualification?.trim() || null) : null,
+        registration_number: isDoc ? (editingStaff.registration_number?.trim() || null) : null,
         employment_type: editingStaff.employment_type,
         status: editingStaff.status,
         base_salary_paise: editingStaff.base_salary_paise,
@@ -594,6 +663,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                               role: newRole,
                               custom_role: newRole === "Other" ? staffForm.custom_role : "",
                               speciality: isDoc ? (staffForm.speciality || "General Physician") : "",
+                              qualification: isDoc ? staffForm.qualification : "",
+                              registration_number: isDoc ? staffForm.registration_number : "",
                             });
                           }}
                           className="w-full h-10 pl-11 pr-9 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-semibold transition-all shadow-2xs appearance-none cursor-pointer"
@@ -622,6 +693,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                                 ...staffForm,
                                 custom_role: val,
                                 speciality: isDoc ? (staffForm.speciality || "General Physician") : "",
+                                qualification: isDoc ? staffForm.qualification : "",
+                                registration_number: isDoc ? staffForm.registration_number : "",
                               });
                             }}
                             className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 transition-all shadow-2xs font-medium"
@@ -661,6 +734,19 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       </div>
                     )}
                   </div>
+                );
+              })()}
+
+              {(() => {
+                const effectiveCreateRole = staffForm.role === "Other" ? staffForm.custom_role : staffForm.role;
+                if (!isDoctorRole(effectiveCreateRole)) return null;
+                return (
+                  <DoctorCredentialFields
+                    qualification={staffForm.qualification}
+                    registrationNumber={staffForm.registration_number}
+                    onQualificationChange={(value) => setStaffForm({ ...staffForm, qualification: value })}
+                    onRegistrationNumberChange={(value) => setStaffForm({ ...staffForm, registration_number: value })}
+                  />
                 );
               })()}
 
@@ -906,6 +992,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                               ...editingStaff,
                               role: newRole,
                               speciality: isDoc ? (editingStaff.speciality || "General Physician") : undefined,
+                              qualification: isDoc ? (editingStaff.qualification || "") : "",
+                              registration_number: isDoc ? (editingStaff.registration_number || "") : "",
                             });
                           }}
                           className="w-full h-10 pl-11 pr-9 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 font-semibold transition-all shadow-2xs appearance-none cursor-pointer"
@@ -934,6 +1022,8 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                               setEditingStaff({
                                 ...editingStaff,
                                 speciality: isDoc ? (editingStaff.speciality || "General Physician") : undefined,
+                                qualification: isDoc ? (editingStaff.qualification || "") : "",
+                                registration_number: isDoc ? (editingStaff.registration_number || "") : "",
                               });
                             }}
                             className="w-full h-10 pl-11 pr-3.5 bg-white hover:bg-slate-50/50 focus:bg-white border border-slate-200 hover:border-slate-300 focus:border-brand-600 focus:ring-4 focus:ring-brand-500/10 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 transition-all shadow-2xs font-medium"
@@ -973,6 +1063,19 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       </div>
                     )}
                   </div>
+                );
+              })()}
+
+              {(() => {
+                const effectiveEditRole = editingStaff.role === "Other" ? editCustomRole : editingStaff.role;
+                if (!isDoctorRole(effectiveEditRole)) return null;
+                return (
+                  <DoctorCredentialFields
+                    qualification={editingStaff.qualification || ""}
+                    registrationNumber={editingStaff.registration_number || ""}
+                    onQualificationChange={(value) => setEditingStaff({ ...editingStaff, qualification: value })}
+                    onRegistrationNumberChange={(value) => setEditingStaff({ ...editingStaff, registration_number: value })}
+                  />
                 );
               })()}
 
@@ -1400,6 +1503,30 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   <ShieldAlert className="w-4 h-4 text-slate-400 shrink-0" />
                 </div>
               </div>
+
+              {isDoctorRole(selectedStaff.role) &&
+                (selectedStaff.qualification || selectedStaff.registration_number) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Qualification</span>
+                        <span className="text-xs font-bold text-slate-900 mt-1 block truncate">
+                          {selectedStaff.qualification || "—"}
+                        </span>
+                      </div>
+                      <GraduationCap className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Registration Number</span>
+                        <span className="text-xs font-bold text-slate-900 mt-1 block truncate">
+                          {selectedStaff.registration_number || "—"}
+                        </span>
+                      </div>
+                      <BadgeCheck className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                  </div>
+                )}
 
               {selectedStaff.notes && (
                 <div className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200/80 flex items-start gap-3">

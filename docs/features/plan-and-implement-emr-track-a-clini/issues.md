@@ -1,0 +1,8 @@
+# Feature Issues: Plan and implement EMR Track A: Clinic EMR Se...
+
+- [RESOLVED] [LOW] `[feat:plan-and-implement-emr-track-a-clini:4dc9dc29]` (Phase 1): normalize_optional_credential logic is duplicated between backend/app/schemas/profile.py and backend/app/schemas/staff.py.
+- [RESOLVED] [LOW] `[feat:plan-and-implement-emr-track-a-clini:bf46dadb]` (Phase 1): New explicit-null EMR guard uses deprecated status.HTTP_422_UNPROCESSABLE_ENTITY (consistent with existing line 206, triggers StarletteDeprecationWarning).
+- [RESOLVED] [LOW] `[feat:plan-and-implement-emr-track-a-clini:4c6cadb5]` (Phase 2): The `AC-2.3` check in `scripts/test_staff_tab_suite.mjs` names role-switch clearing in its title but does not assert the role-switch clearing logic in `StaffTab.tsx` (though the implementation itself clears both fields correctly).
+- [RESOLVED] [LOW] `[feat:plan-and-implement-emr-track-a-clini:fc0077fc]` (Phase 3): In `resolveEmrPreferences`, `rx_letterhead_top_margin_mm` reads from `(clinicSettings ?? fallbackTenant)?.rx_letterhead_top_margin_mm` instead of field-level coalescing (`clinicSettings?.rx_letterhead_top_margin_mm ?? fallbackTenant?.rx_letterhead_top_margin_mm`) used by the other 4 EMR fields.
+- [RESOLVED] [LOW] `[feat:plan-and-implement-emr-track-a-clini:a74f797e]` (Phase 3): Pre-existing failure on base branch `emr`: 2 tests in `test_phase6_ops_and_dr.py` fail because untouched `.github/workflows/ci.yml` includes `'staging'` in `push.branches`. All 639 other backend tests (including all EMR Track A suites) pass.
+- [RESOLVED] [HIGH] `[feat:plan-and-implement-emr-track-a-clini:c968dcd5]` (Phase 3): Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_k6_multi_scenario_smoke_run

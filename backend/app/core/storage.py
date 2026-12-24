@@ -134,20 +134,17 @@ class S3Storage(BaseStorage):
     Zero egress cost with Cloudflare R2.
     """
 
-    def __init__(self):
+    @staticmethod
+    def _create_s3_client(settings: Any):
         import boto3
         from botocore.config import Config
-
-        settings = get_settings()
-        self.bucket_name = settings.S3_BUCKET_NAME
-        self.public_domain = settings.S3_PUBLIC_CUSTOM_DOMAIN.rstrip("/")
 
         boto_config = Config(
             signature_version="s3v4",
             retries={"max_attempts": 3, "mode": "standard"},
         )
 
-        client_kwargs = {
+        client_kwargs: Dict[str, Any] = {
             "service_name": "s3",
             "aws_access_key_id": settings.S3_ACCESS_KEY_ID,
             "aws_secret_access_key": settings.S3_SECRET_ACCESS_KEY,
@@ -159,7 +156,13 @@ class S3Storage(BaseStorage):
         if settings.S3_REGION_NAME:
             client_kwargs["region_name"] = settings.S3_REGION_NAME
 
-        self.s3_client = boto3.client(**client_kwargs)
+        return boto3.client(**client_kwargs)
+
+    def __init__(self):
+        settings = get_settings()
+        self.bucket_name = settings.S3_BUCKET_NAME
+        self.public_domain = settings.S3_PUBLIC_CUSTOM_DOMAIN.rstrip("/")
+        self.s3_client = self._create_s3_client(settings)
         logger.info(
             "initialized_s3_storage",
             bucket=self.bucket_name,
@@ -246,6 +249,99 @@ class S3Storage(BaseStorage):
 
 
 _storage_instance: Optional[BaseStorage] = None
+_private_storage_instance: Optional[BaseStorage] = None
+
+
+class PrivateLocalStorage(LocalStorage):
+    """Isolated local filesystem storage backend for private EMR attachments."""
+
+    def __init__(self, base_dir: Optional[str] = None):
+        settings = get_settings()
+        raw_dir = base_dir if base_dir is not None else settings.PRIVATE_STORAGE_LOCAL_DIR
+        cleaned_dir = (raw_dir or "").strip() if isinstance(raw_dir, str) else ""
+        if not cleaned_dir:
+            raise ValueError("PRIVATE_STORAGE_LOCAL_DIR must not be blank.")
+
+        resolved_private = Path(cleaned_dir).resolve()
+        public_dir_raw = getattr(settings, "STORAGE_LOCAL_DIR", "")
+        if isinstance(public_dir_raw, str) and public_dir_raw.strip():
+            resolved_public = Path(public_dir_raw.strip()).resolve()
+            if (
+                resolved_private == resolved_public
+                or resolved_private.is_relative_to(resolved_public)
+                or resolved_public.is_relative_to(resolved_private)
+            ):
+                raise ValueError(
+                    "PrivateLocalStorage directory must not equal or overlap STORAGE_LOCAL_DIR."
+                )
+
+        super().__init__(base_dir=str(resolved_private))
+
+    def get_url(self, file_path: str, expires_in: int = 3600) -> str:
+        raise NotImplementedError(
+            "Private local storage files must be served via authenticated streaming."
+        )
+
+
+class PrivateS3Storage(S3Storage):
+    """Isolated private S3/R2 storage backend for EMR attachments."""
+
+    def __init__(self, bucket_name: Optional[str] = None):
+        settings = get_settings()
+        raw_bucket = bucket_name if bucket_name is not None else getattr(settings, "EMR_S3_BUCKET", "")
+        resolved_bucket = raw_bucket.strip() if isinstance(raw_bucket, str) else ""
+        if not resolved_bucket:
+            raise ValueError("EMR_S3_BUCKET must be set when using PrivateS3Storage.")
+
+        raw_public_bucket = getattr(settings, "S3_BUCKET_NAME", "")
+        public_bucket = raw_public_bucket.strip() if isinstance(raw_public_bucket, str) else ""
+        if public_bucket and resolved_bucket == public_bucket:
+            raise ValueError("EMR_S3_BUCKET must not equal S3_BUCKET_NAME.")
+
+        if not getattr(settings, "S3_ACCESS_KEY_ID", "") or not getattr(settings, "S3_SECRET_ACCESS_KEY", ""):
+            raise ValueError(
+                "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set for PrivateS3Storage."
+            )
+
+        self.bucket_name = resolved_bucket
+        self.public_domain = ""  # Never expose private EMR files via S3_PUBLIC_CUSTOM_DOMAIN
+        self.s3_client = self._create_s3_client(settings)
+        logger.info(
+            "initialized_private_s3_storage",
+            bucket=self.bucket_name,
+            endpoint=getattr(settings, "S3_ENDPOINT_URL", "") or "default_aws",
+        )
+
+    def get_url(
+        self,
+        file_path: str,
+        expires_in: int = 300,
+        response_content_disposition: Optional[str] = None,
+        response_content_type: Optional[str] = None,
+    ) -> str:
+        settings = get_settings()
+        key = file_path.lstrip("/")
+        configured_ttl = getattr(settings, "EMR_PRESIGNED_URL_TTL_SECONDS", 300)
+        if isinstance(configured_ttl, bool) or not isinstance(configured_ttl, int):
+            configured_ttl = 300
+        ttl_cap = max(1, min(configured_ttl, 300))
+        effective_ttl = min(max(1, expires_in), ttl_cap)
+
+        params: Dict[str, Any] = {
+            "Bucket": self.bucket_name,
+            "Key": key,
+            "ResponseCacheControl": "private, no-store",
+        }
+        if response_content_disposition is not None:
+            params["ResponseContentDisposition"] = response_content_disposition
+        if response_content_type is not None:
+            params["ResponseContentType"] = response_content_type
+
+        return self.s3_client.generate_presigned_url(
+            "get_object",
+            Params=params,
+            ExpiresIn=effective_ttl,
+        )
 
 
 def get_storage() -> BaseStorage:
@@ -264,6 +360,29 @@ def reset_storage():
     """Reset storage instance (used for testing)."""
     global _storage_instance
     _storage_instance = None
+
+
+def get_private_storage() -> BaseStorage:
+    """Singleton getter for the isolated private EMR storage provider."""
+    global _private_storage_instance
+    if _private_storage_instance is None:
+        settings = get_settings()
+        raw_private = getattr(settings, "PRIVATE_STORAGE_BACKEND", "")
+        private_backend = raw_private.strip().lower() if isinstance(raw_private, str) else ""
+        effective_backend = private_backend or settings.STORAGE_BACKEND.lower()
+        if effective_backend == "s3":
+            _private_storage_instance = PrivateS3Storage()
+        elif effective_backend in ("", "local"):
+            _private_storage_instance = PrivateLocalStorage()
+        else:
+            raise ValueError(f"Unsupported private storage backend: {effective_backend}")
+    return _private_storage_instance
+
+
+def reset_private_storage() -> None:
+    """Reset private storage instance (used for testing)."""
+    global _private_storage_instance
+    _private_storage_instance = None
 
 
 def normalize_storage_key(value: Optional[str], prefix: str = "clinic_logos/") -> Optional[str]:

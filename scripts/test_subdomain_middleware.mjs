@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -163,6 +163,7 @@ console.log("============================================================");
 // Mock internal tenant-resolve backend
 let resolveCalls = 0;
 const mockServer = http.createServer((req, res) => {
+  res.setHeader("Connection", "close");
   if (!req.url?.startsWith("/api/v1/internal/tenant-resolve")) {
     res.writeHead(404);
     res.end();
@@ -239,6 +240,7 @@ const mockOpts = {
 // Dynamic backend behavior for 503 / timeout / bad-JSON / recovery tests
 let flakyMode = "503";
 const flakyMockServer = http.createServer((req, res) => {
+  res.setHeader("Connection", "close");
   if (!req.url?.startsWith("/api/v1/internal/tenant-resolve")) {
     res.writeHead(404);
     res.end();
@@ -304,7 +306,7 @@ const flakyOpts = {
   backendUrl: `http://127.0.0.1:${flakyPort}`,
   proxySecret: "edge-secret-123",
   baseDomain: "gosmartclinic.com",
-  timeoutMs: 150,
+  timeoutMs: 200,
 };
 
 async function withKvEnv(overrides, fn) {
@@ -939,7 +941,7 @@ try {
   });
 
   if (!process.env.SUBDOMAIN_MW_POLLUTED_CHILD) {
-    await testCase("test_suite_env_isolation_against_partial_kv_and_vercel_preview_env", () => {
+    await testCase("test_suite_env_isolation_against_partial_kv_and_vercel_preview_env", async () => {
       const childEnv = {
         ...process.env,
         SUBDOMAIN_MW_POLLUTED_CHILD: "1",
@@ -951,10 +953,17 @@ try {
       };
       delete childEnv.KV_REST_API_TOKEN;
       delete childEnv.UPSTASH_REDIS_REST_TOKEN;
-      const res = spawnSync(process.execPath, ["scripts/test_subdomain_middleware.mjs"], {
-        cwd: root,
-        env: childEnv,
-        encoding: "utf8",
+      const res = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["scripts/test_subdomain_middleware.mjs"], {
+          cwd: root,
+          env: childEnv,
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => { stdout += d; });
+        child.stderr.on("data", (d) => { stderr += d; });
+        child.on("error", reject);
+        child.on("close", (status) => resolve({ status, stdout, stderr }));
       });
       assert.equal(
         res.status,

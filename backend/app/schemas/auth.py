@@ -336,6 +336,11 @@ class TenantResponse(BaseModel):
     service_video_consultation: bool = True
     service_medicine_inventory: bool = False
     service_lab_reports: bool = False
+    timezone: str = "Asia/Kolkata"
+    vitals_temp_unit: Literal["F", "C"] = "F"
+    rx_paper_size: Literal["A4", "A5"] = "A4"
+    rx_letterhead_mode: Literal["digital", "preprinted"] = "digital"
+    rx_letterhead_top_margin_mm: int = 35
 
     @field_validator("clinic_logo_url", mode="after")
     @classmethod
@@ -449,6 +454,8 @@ class DoctorMeResponse(BaseModel):
     phone: Optional[str] = None
     avatar_url: Optional[str] = None
     speciality: Optional[str] = None
+    qualification: Optional[str] = None
+    registration_number: Optional[str] = None
     bio: Optional[str] = None
     onboarding_completed: bool = False
     auth_provider: str = "google"

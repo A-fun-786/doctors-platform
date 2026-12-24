@@ -44,6 +44,8 @@ def _build_profile_response(doctor: Doctor) -> DoctorProfileResponse:
         avatar_url=doctor.avatar_url,
         app_icon_url=doctor.app_icon_url,
         speciality=doctor.speciality,
+        qualification=doctor.qualification,
+        registration_number=doctor.registration_number,
         bio=doctor.bio,
         onboarding_completed=doctor.onboarding_completed,
         tenant_id=tenant.id if tenant else None,
@@ -80,6 +82,11 @@ def update_doctor_profile(
         current_doctor.app_icon_url = normalize_storage_key(payload.app_icon_url.strip(), prefix="icons/") or ""
     if payload.speciality is not None:
         current_doctor.speciality = payload.speciality.strip()
+    profile_fields_set = payload.model_fields_set
+    if "qualification" in profile_fields_set:
+        current_doctor.qualification = payload.qualification
+    if "registration_number" in profile_fields_set:
+        current_doctor.registration_number = payload.registration_number
     if payload.bio is not None:
         current_doctor.bio = payload.bio.strip()
     if payload.onboarding_completed is not None:
@@ -157,6 +164,15 @@ def _build_clinic_settings_response(doctor: Doctor) -> ClinicSettingsResponse:
         clinic_bio=tenant.clinic_bio if tenant else None,
         clinic_logo_url=resolved_logo,
         services=services,
+        timezone=tenant.timezone if tenant and tenant.timezone else "Asia/Kolkata",
+        vitals_temp_unit=tenant.vitals_temp_unit if tenant and tenant.vitals_temp_unit else "F",
+        rx_paper_size=tenant.rx_paper_size if tenant and tenant.rx_paper_size else "A4",
+        rx_letterhead_mode=tenant.rx_letterhead_mode if tenant and tenant.rx_letterhead_mode else "digital",
+        rx_letterhead_top_margin_mm=(
+            tenant.rx_letterhead_top_margin_mm
+            if tenant and tenant.rx_letterhead_top_margin_mm is not None
+            else 35
+        ),
     )
 
 
@@ -192,7 +208,7 @@ def update_clinic_settings(
     if "clinic_name" in fields_set:
         if payload.clinic_name is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Clinic name cannot be null.",
             )
         tenant.clinic_name = payload.clinic_name.strip()
@@ -217,6 +233,23 @@ def update_clinic_settings(
             tenant.clinic_logo_url = normalized_logo
         else:
             tenant.clinic_logo_url = None
+
+    non_null_emr_fields = (
+        ("timezone", "Timezone"),
+        ("vitals_temp_unit", "Vitals temperature unit"),
+        ("rx_paper_size", "Prescription paper size"),
+        ("rx_letterhead_mode", "Prescription letterhead mode"),
+        ("rx_letterhead_top_margin_mm", "Prescription letterhead top margin"),
+    )
+    for field_name, label in non_null_emr_fields:
+        if field_name in fields_set:
+            value = getattr(payload, field_name)
+            if value is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"{label} cannot be null.",
+                )
+            setattr(tenant, field_name, value)
 
     db.add(tenant)
     db.commit()

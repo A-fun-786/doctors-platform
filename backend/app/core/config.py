@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import List, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import field_validator, model_validator
@@ -93,6 +94,12 @@ class Settings(BaseSettings):
     S3_SECRET_ACCESS_KEY: str = ""
     S3_REGION_NAME: str = "auto"
     S3_PUBLIC_CUSTOM_DOMAIN: str = ""  # e.g. https://uploads.yourdomain.com
+
+    # Isolated Private EMR Storage (never served via /uploads or S3_PUBLIC_CUSTOM_DOMAIN)
+    PRIVATE_STORAGE_BACKEND: str = ""  # "" inherits STORAGE_BACKEND; when set must be "local" or "s3"
+    PRIVATE_STORAGE_LOCAL_DIR: str = "private_emr_storage"
+    EMR_S3_BUCKET: str = ""
+    EMR_PRESIGNED_URL_TTL_SECONDS: int = 300
 
     # Email Delivery Service
     EMAIL_BACKEND: str = "console"  # "console", "memory", "smtp", "resend", "ses"
@@ -337,6 +344,52 @@ class Settings(BaseSettings):
                 raise ValueError("S3_BUCKET_NAME must be set when STORAGE_BACKEND is 's3'.")
             if not self.S3_ACCESS_KEY_ID or not self.S3_SECRET_ACCESS_KEY:
                 raise ValueError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND is 's3'.")
+
+        private_backend = (self.PRIVATE_STORAGE_BACKEND or "").strip().lower()
+        if private_backend and private_backend not in {"local", "s3"}:
+            raise ValueError(
+                f"PRIVATE_STORAGE_BACKEND must be 'local' or 's3' when set, got '{self.PRIVATE_STORAGE_BACKEND}'."
+            )
+        self.PRIVATE_STORAGE_BACKEND = private_backend
+
+        if not (30 <= self.EMR_PRESIGNED_URL_TTL_SECONDS <= 300):
+            raise ValueError(
+                "EMR_PRESIGNED_URL_TTL_SECONDS must be between 30 and 300 seconds."
+            )
+
+        effective_private_backend = private_backend or self.STORAGE_BACKEND.lower()
+        private_local_raw = (self.PRIVATE_STORAGE_LOCAL_DIR or "").strip()
+        public_local_raw = (self.STORAGE_LOCAL_DIR or "").strip()
+
+        if effective_private_backend == "local" and not private_local_raw:
+            raise ValueError(
+                "PRIVATE_STORAGE_LOCAL_DIR must not be blank when private storage backend is 'local'."
+            )
+
+        if private_local_raw and public_local_raw:
+            public_dir = Path(public_local_raw).resolve()
+            private_dir = Path(private_local_raw).resolve()
+            if (
+                private_dir == public_dir
+                or private_dir.is_relative_to(public_dir)
+                or public_dir.is_relative_to(private_dir)
+            ):
+                raise ValueError(
+                    "PRIVATE_STORAGE_LOCAL_DIR must not equal, nest inside, or contain STORAGE_LOCAL_DIR."
+                )
+
+        emr_bucket = (self.EMR_S3_BUCKET or "").strip()
+        public_bucket = (self.S3_BUCKET_NAME or "").strip()
+        if emr_bucket and public_bucket and emr_bucket == public_bucket:
+            raise ValueError("EMR_S3_BUCKET must not equal S3_BUCKET_NAME.")
+
+        if private_backend == "s3":
+            if not emr_bucket:
+                raise ValueError("EMR_S3_BUCKET must be set when PRIVATE_STORAGE_BACKEND is 's3'.")
+            if not self.S3_ACCESS_KEY_ID or not self.S3_SECRET_ACCESS_KEY:
+                raise ValueError(
+                    "S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when PRIVATE_STORAGE_BACKEND is 's3'."
+                )
 
         if self.APK_BUILD_WEBHOOK_URL and not self.APK_BUILD_WEBHOOK_URL.strip().startswith(("http://", "https://")):
             raise ValueError("APK_BUILD_WEBHOOK_URL must start with http:// or https://.")
