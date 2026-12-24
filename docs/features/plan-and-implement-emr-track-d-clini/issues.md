@@ -1,3 +1,5 @@
 # Feature Issues: Plan and implement EMR Track D: Clinical Visi...
 
-_No open issues._
+- [DEFERRED] [MEDIUM] `[feat:plan-and-implement-emr-track-d-clini:24df8892]` (Phase 1): `get_encounter_for_actor` commits `EMR_VIEWED` (`commit=True`) before `_project_encounter`, expiring eager-loaded relationships and causing lazy-load N+1 queries; `_project_encounter` also calls `can_download_emr_attachment` per attachment, repeating `has_active_assigned_visit` queries for `STAFF_DOCTOR`.
+- [DEFERRED] [MEDIUM] `[feat:plan-and-implement-emr-track-d-clini:f708bbab]` (Phase 1): `amend_encounter` checks `payload.version` in memory without row locking or an atomic version predicate, and calls `_upsert_vitals_row` which overwrites omitted vitals fields to `None` when a partial vitals payload is submitted in an amendment.
+- [DEFERRED] [MEDIUM] `[feat:plan-and-implement-emr-track-d-clini:2f7e270a]` (Phase 1): `VitalsUpsertRequest` accepts `height_cm > 0` (e.g. `1 cm`), which produces a computed BMI exceeding PostgreSQL `Numeric(5, 2)` max (`999.99`) on `EmrVitals.bmi`.
