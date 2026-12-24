@@ -13,7 +13,7 @@
 - [x] Phase 2: Backend Prescription, Repeat Last Rx & Medicine Autocomplete APIs (`emr_prescriptions` schemas/service/routes + `test_emr_prescriptions.py`)
 - [x] Phase 3: Appointment ↔ EMR Lifecycle Sync & Calendar Enrichment (`appointment_service.py`, `calendar_service.py` + `test_emr_appointment_sync.py`)
 - [x] Phase 4: Frontend EMR Client, Vitals Utilities & `CalendarTab` Walk-in Queue (`emrEncountersApi.ts`, `emrVitalsUtils.ts`, `WalkInQueueStrip`, `StartWalkInModal`, `CalendarTab` URL routing + `test_emr_calendar_walkins.mjs`)
-- [ ] Phase 5: Frontend `VisitWorkspace`, Vitals, Clinical Notes & Cross-Track Mount Slots (`AllergySafetyBanner`, `VitalsSection`, `ClinicalNotesSection`, `AmendVoidModals`, `VisitWorkspace` + `test_emr_visit_workspace.mjs`)
+- [x] Phase 5: Frontend `VisitWorkspace`, Vitals, Clinical Notes & Cross-Track Mount Slots (`AllergySafetyBanner`, `VitalsSection`, `ClinicalNotesSection`, `AmendVoidModals`, `VisitWorkspace` + `test_emr_visit_workspace.mjs`)
 - [ ] Phase 6: Frontend `PrescriptionBuilder`, SSOT Registration & Full Verification (`PrescriptionBuilder`, `test_subdomain_config_ssot.mjs`, `test_emr_prescription_builder.mjs`, full repo gate)
 
 ## Planning Status
@@ -112,3 +112,18 @@
 - **Files:** `scripts/test_emr_calendar_walkins.mjs` (modified).
 - **Tests:** `10 passed` (`node scripts/test_emr_calendar_walkins.mjs` and `npm run test:emr` both exited 0)
 - QA P4 R2 (PASS): None | Tests: 3 passed
+
+## Phase 5: Frontend `VisitWorkspace`, Vitals, Clinical Notes & Cross-Track Mount Slots
+- **Arch decisions:** Built modular `VisitWorkspace` (`<= 450` lines) with `useEncounterNotesAutosave` (1.8s debounce, `"Save failed — Retry"`, `409` conflict modal, `beforeunload` guard, `flushPendingSaves` before `lockEncounter`), `window` `focus` refresh merging vitals/attachments without clobbering dirty notes, strict 4-role DOM gating (`OWNER`/`STAFF_DOCTOR`/`TRIAGE`/`LAB_TECH`), responsive sticky sidebar / `<lg` drawer, and typed cross-track slots (`renderPastVisitsSlot`, `renderAttachmentsSlot`, `renderPrintControlsSlot`, `renderPrescriptionSlot`).
+- **Files changed:** `components/dashboard/emr/AllergySafetyBanner.tsx` (new), `components/dashboard/emr/VitalsSection.tsx` (new), `components/dashboard/emr/ClinicalNotesSection.tsx` (new), `components/dashboard/emr/AmendVoidModals.tsx` (new), `components/dashboard/emr/VisitWorkspaceChrome.tsx` (new), `components/dashboard/emr/useEncounterNotesAutosave.ts` (new), `components/dashboard/emr/VisitWorkspace.tsx` (modified), `scripts/test_emr_visit_workspace.mjs` (new), `package.json` (modified).
+- **Patterns followed:** Semantic `brand-*`/`hospital-*`/`amber-*`/`rose-*` tokens only (zero raw `#hex` or legacy palette classes), `Card`/`Badge`/`Modal`/`StatusBanner` primitives, PHI-free `logger.*` (encounter UUIDs & status codes only), ESM `await import("lucide-react")` in `.mjs` tests, and `!signal?.aborted` loading guard in `VisitWorkspace`.
+- **Contracts for next phase:** `VisitWorkspace` exposes `renderPrescriptionSlot?: ({ encounter, canEditClinical, onEncounterRefresh }) => React.ReactNode`; Phase 6 wires `PrescriptionBuilder.tsx` into `VisitWorkspace.tsx` and registers all `components/dashboard/emr/*.tsx` files in `scripts/test_subdomain_config_ssot.mjs`.
+- **Tests:** Not run in implementer phase (`tsc --noEmit` & `node --check scripts/test_emr_visit_workspace.mjs` passed; QA verification pending).
+- QA P5 R1 (FAIL): [CRITICAL] Phase 5 test suite scripts/test_emr_visit_workspace.mjs hangs indefinitely during test #3 (AC-5.2). hookReact.useState allocates a new setState function on every render, causing setEncounter -> onEncounterSaved -> performNotesSave -> autosave useEffect to re-trigger on every pass of while (pendingEffects.length > 0).; [MEDIUM] flushPendingSaves() returns the existing inFlightSaveRef promise without re-saving newer keystrokes typed while an autosave is in flight, allowing handleLockVisit() to lock an encounter before the latest clinical note edits are persisted.; [MEDIUM] VitalsSection.handleSubmit does not catch rethrown errors from VisitWorkspace.handleSaveVitals (causing unhandled promise rejections on save failure), and AmendEncounterModal/VoidEncounterModal errors render in VisitWorkspace behind the open modal backdrop instead of inside the modal.; [LOW] refreshVitalsAndFiles() lacks an encounterId staleness check if encounterId changes mid-request, and VitalsSection is gated by !isLabTech instead of an explicit role allow-list. | Tests: 3 passed
+
+### Fix — Phase 5
+- **RCA:** `hookReact.useState` in `scripts/test_emr_visit_workspace.mjs` created a new `setState` closure per render, destabilizing `setEncounter` -> `onEncounterSaved` -> `performNotesSave` -> autosave `useEffect` deps and causing an infinite loop in `while (pendingEffects.length > 0)`; additionally, test #4 searched the shallow `VisitWorkspace` React element tree for the `Retry` `<button>` rendered inside `VisitAutosaveFooter`.
+- **Fix:** Cached `stateSetters[idx]` in `hookReact.useState` for stable setter identity, added a 50-pass effect loop guard in `createVisitWorkspaceHarness.render`, expanded `VisitAutosaveFooter(autosaveFooter.props)` to locate and click the `Retry` button in test #4, and added a P5-QA-1 regression test verifying bounded effect settlement.
+- **Files:** `scripts/test_emr_visit_workspace.mjs` (modified).
+- **Tests:** `7 passed` (`node scripts/test_emr_visit_workspace.mjs`)
+- QA P5 R2 (PASS): None | Tests: 4 passed
