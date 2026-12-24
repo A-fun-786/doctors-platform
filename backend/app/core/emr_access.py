@@ -308,8 +308,6 @@ def can_download_emr_attachment(
     if role == EmrActorRole.OWNER:
         return True
     if role == EmrActorRole.STAFF_DOCTOR:
-        if has_active_visit is not None:
-            return has_active_visit
         staff_id = _get_staff_id(current_doctor)
         if staff_id is None:
             return False

@@ -167,3 +167,11 @@
 ## Merge Conflict Resolution (`emr` -> `fix/plan-and-implement-emr-track-d-clini-branched-1`)
 - Resolved conflicts in `backend/app/api/router.py` (retained all 4 EMR routers with `Depends(require_tenant_scope)`), `backend/tests/core/test_phase6_ops_and_dr.py` (adopted `_assert_ci_triggers_and_alembic`, single `staging` tag assertion, and `_find_node_binary()` while removing unused `_resolve_node_bin()`), `package.json` (combined unique `test:emr` scripts), and `scripts/test_subdomain_config_ssot.mjs` (kept all 13 `components/dashboard/emr/*` entries in `SUBDOMAIN_BRAND_SCOPED_FILES` and `SUBDOMAIN_PALETTE_STRICT_FILES`).
 - Verified zero conflict markers and passing targeted suites: `pytest backend/tests/core/test_phase6_ops_and_dr.py` (14 passed), `npm run test:emr` (all 7 EMR scripts passed), and `npm run test:subdomains` (all 4 suites passed).
+
+## Post-Sync Verification — Fixes
+- **RCA:**
+  - `lib/api.ts`: Merge of Track A and Track E left duplicate `export type RxPaperSize` and `export type RxLetterheadMode` declarations (lines 20–21 and 831–832), failing `npx tsc --noEmit`.
+  - `backend/app/core/emr_access.py`: `can_download_emr_attachment` retained an earlier `if has_active_visit is not None: return has_active_visit` shortcut before the merged `staff_id is None` and `attachment.patient_id == encounter.patient_id` guard, making the stricter guard unreachable.
+- **Fix:** Removed the duplicate `RxPaperSize`/`RxLetterheadMode` declarations in `lib/api.ts` and removed the redundant early shortcut in `backend/app/core/emr_access.py`.
+- **Verification:** `npx tsc --noEmit`, `npm run lint`, `npm run build`, `npm test`, and backend EMR + ops pytest suites (`79 passed`) all passed after fixes (pre-fix full `pytest backend/tests`: `707 passed, 7 skipped`).
+- QA P6 R5 (PASS): None | Tests: 1495 passed

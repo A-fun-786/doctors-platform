@@ -828,9 +828,6 @@ export class ApiError extends Error {
   }
 }
 
-export type RxPaperSize = "A4" | "A5";
-export type RxLetterheadMode = "digital" | "preprinted";
-
 export interface RxPdfOptions {
   paper?: RxPaperSize;
   letterhead?: RxLetterheadMode;
