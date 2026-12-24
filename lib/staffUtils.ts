@@ -227,6 +227,8 @@ export function isStaffMemberDirty(
   if ((editing.full_name || "").trim() !== (original.full_name || "").trim()) return true;
   if (effectiveRole !== original.role) return true;
   if ((editing.speciality || "").trim() !== (original.speciality || "").trim()) return true;
+  if ((editing.qualification || "").trim() !== (original.qualification || "").trim()) return true;
+  if ((editing.registration_number || "").trim() !== (original.registration_number || "").trim()) return true;
   if ((editing.phone || "").trim() !== (original.phone || "").trim()) return true;
   if ((editing.email || "").trim() !== (original.email || "").trim()) return true;
   if (editing.status !== original.status) return true;

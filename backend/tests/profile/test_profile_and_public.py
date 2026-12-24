@@ -497,3 +497,98 @@ def test_public_booking_practitioner_selection_and_idempotency(client, db_sessio
     assert res_rebook.status_code == 201
     assert res_rebook.json()["appointment_id"] != first_data["appointment_id"]
     assert db_session.query(Appointment).filter(Appointment.doctor_id == doctor.id).count() == 2
+
+
+def test_doctor_profile_credentials_lifecycle_validation_and_rbac(client, db_session):
+    doctor, _ = _seed_clinic(db_session)
+    owner_hdrs = {"Authorization": f"Bearer {create_access_token(str(doctor.id))}"}
+    _, staff_doc_hdrs = _staff_headers(
+        db_session, doctor.id, role="Doctor", username="dr.staffcheck"
+    )
+
+    # Initial credentials are None
+    init_res = client.get("/api/v1/doctor/profile", headers=owner_hdrs)
+    assert init_res.status_code == 200
+    assert init_res.json()["qualification"] is None
+    assert init_res.json()["registration_number"] is None
+
+    # Set trimmed qualification and registration_number
+    set_res = client.put(
+        "/api/v1/doctor/profile",
+        headers=owner_hdrs,
+        json={
+            "qualification": "  MBBS, MD (Medicine)  ",
+            "registration_number": "  KMC-12345  ",
+        },
+    )
+    assert set_res.status_code == 200
+    assert set_res.json()["qualification"] == "MBBS, MD (Medicine)"
+    assert set_res.json()["registration_number"] == "KMC-12345"
+
+    # Omitting credentials preserves existing values
+    omit_res = client.put(
+        "/api/v1/doctor/profile",
+        headers=owner_hdrs,
+        json={"bio": "Updated clinical bio"},
+    )
+    assert omit_res.status_code == 200
+    assert omit_res.json()["qualification"] == "MBBS, MD (Medicine)"
+    assert omit_res.json()["registration_number"] == "KMC-12345"
+
+    # GET /doctor/profile and GET /auth/me reflect credentials
+    get_res = client.get("/api/v1/doctor/profile", headers=owner_hdrs)
+    assert get_res.status_code == 200
+    assert get_res.json()["qualification"] == "MBBS, MD (Medicine)"
+    assert get_res.json()["registration_number"] == "KMC-12345"
+
+    me_res = client.get("/api/v1/auth/me", headers=owner_hdrs)
+    assert me_res.status_code == 200
+    assert me_res.json()["qualification"] == "MBBS, MD (Medicine)"
+    assert me_res.json()["registration_number"] == "KMC-12345"
+
+    # Clear qualification via "" and registration_number via null
+    clear_res = client.put(
+        "/api/v1/doctor/profile",
+        headers=owner_hdrs,
+        json={"qualification": "   ", "registration_number": None},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["qualification"] is None
+    assert clear_res.json()["registration_number"] is None
+
+    # Boundary lengths succeed (120 / 80), oversized (>120 / >80) return 422
+    max_res = client.put(
+        "/api/v1/doctor/profile",
+        headers=owner_hdrs,
+        json={"qualification": "Q" * 120, "registration_number": "R" * 80},
+    )
+    assert max_res.status_code == 200
+    assert len(max_res.json()["qualification"]) == 120
+    assert len(max_res.json()["registration_number"]) == 80
+
+    assert (
+        client.put(
+            "/api/v1/doctor/profile",
+            headers=owner_hdrs,
+            json={"qualification": "Q" * 121},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            "/api/v1/doctor/profile",
+            headers=owner_hdrs,
+            json={"registration_number": "R" * 81},
+        ).status_code
+        == 422
+    )
+
+    # Non-owner staff doctor cannot mutate owner profile (403)
+    assert (
+        client.put(
+            "/api/v1/doctor/profile",
+            headers=staff_doc_hdrs,
+            json={"qualification": "Hijacked"},
+        ).status_code
+        == 403
+    )
