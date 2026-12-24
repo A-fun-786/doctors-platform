@@ -1290,3 +1290,184 @@ def test_create_staff_integrity_retry_rebinds_rls_and_records_audit(db_session, 
     )
     assert len(audits) == 1
     assert audits[0].metadata_json["username"] == created.username
+
+
+def test_staff_doctor_credentials_lifecycle_role_clearing_and_auth_me(
+    client, test_doctor_and_auth
+):
+    doctor, owner_headers = test_doctor_and_auth
+
+    # 1. Create staff doctor with qualification & registration_number
+    create_res = client.post(
+        "/api/v1/staff",
+        headers=owner_headers,
+        json={
+            "full_name": "Dr. Kavya Rao",
+            "phone": "+91 98765 44321",
+            "role": "Doctor",
+            "speciality": "Dermatologist",
+            "qualification": "  MBBS, DDVL  ",
+            "registration_number": "  KMC-98765  ",
+            "can_login": True,
+        },
+    )
+    assert create_res.status_code == 201
+    doc_staff = create_res.json()
+    staff_id = doc_staff["id"]
+    assert doc_staff["qualification"] == "MBBS, DDVL"
+    assert doc_staff["registration_number"] == "KMC-98765"
+
+    # Surface in GET /staff and GET /staff/{id}
+    list_res = client.get("/api/v1/staff", headers=owner_headers)
+    assert list_res.status_code == 200
+    listed = next(item for item in list_res.json() if item["id"] == staff_id)
+    assert listed["qualification"] == "MBBS, DDVL"
+    assert listed["registration_number"] == "KMC-98765"
+
+    detail_res = client.get(f"/api/v1/staff/{staff_id}", headers=owner_headers)
+    assert detail_res.status_code == 200
+    assert detail_res.json()["qualification"] == "MBBS, DDVL"
+    assert detail_res.json()["registration_number"] == "KMC-98765"
+
+    # Surface in staff doctor's GET /auth/me alongside clinic EMR defaults
+    staff_doc_token = create_access_token(
+        str(staff_id),
+        claims={
+            "user_type": "staff",
+            "doctor_id": str(doctor.id),
+            "token_version": 1,
+        },
+    )
+    staff_doc_headers = {"Authorization": f"Bearer {staff_doc_token}"}
+    me_res = client.get("/api/v1/auth/me", headers=staff_doc_headers)
+    assert me_res.status_code == 200
+    me_data = me_res.json()
+    assert me_data["qualification"] == "MBBS, DDVL"
+    assert me_data["registration_number"] == "KMC-98765"
+    assert me_data["tenant"]["timezone"] == "Asia/Kolkata"
+    assert me_data["tenant"]["vitals_temp_unit"] == "F"
+    assert me_data["tenant"]["rx_paper_size"] == "A4"
+    assert me_data["tenant"]["rx_letterhead_mode"] == "digital"
+    assert me_data["tenant"]["rx_letterhead_top_margin_mm"] == 35
+
+    # Non-owner staff cannot mutate staff roster (403)
+    assert (
+        client.post(
+            "/api/v1/staff",
+            headers=staff_doc_headers,
+            json={"full_name": "Unauthorized Nurse", "role": "Nurse"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            f"/api/v1/staff/{staff_id}",
+            headers=staff_doc_headers,
+            json={"qualification": "Changed"},
+        ).status_code
+        == 403
+    )
+
+    # 2. Omitting credentials on PUT preserves them; blank "" / null clears them
+    preserve_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        headers=owner_headers,
+        json={"department": "OPD"},
+    )
+    assert preserve_res.status_code == 200
+    assert preserve_res.json()["qualification"] == "MBBS, DDVL"
+    assert preserve_res.json()["registration_number"] == "KMC-98765"
+
+    clear_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        headers=owner_headers,
+        json={"qualification": "   ", "registration_number": None},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["qualification"] is None
+    assert clear_res.json()["registration_number"] is None
+
+    # Re-populate then downgrade to Receptionist -> credentials cleared
+    readd_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        headers=owner_headers,
+        json={"qualification": "MBBS", "registration_number": "KMC-11111"},
+    )
+    assert readd_res.status_code == 200
+    assert readd_res.json()["qualification"] == "MBBS"
+
+    downgrade_res = client.put(
+        f"/api/v1/staff/{staff_id}",
+        headers=owner_headers,
+        json={"role": "Receptionist"},
+    )
+    assert downgrade_res.status_code == 200
+    assert downgrade_res.json()["qualification"] is None
+    assert downgrade_res.json()["registration_number"] is None
+
+    # 3. Non-doctor staff creation & partial update omitting role coerce credentials to None
+    nurse_res = client.post(
+        "/api/v1/staff",
+        headers=owner_headers,
+        json={
+            "full_name": "Nurse Priya",
+            "role": "Nurse",
+            "qualification": "MBBS",
+            "registration_number": "REG-999",
+        },
+    )
+    assert nurse_res.status_code == 201
+    nurse_id = nurse_res.json()["id"]
+    assert nurse_res.json()["qualification"] is None
+    assert nurse_res.json()["registration_number"] is None
+
+    partial_non_doc = client.put(
+        f"/api/v1/staff/{nurse_id}",
+        headers=owner_headers,
+        json={"qualification": "MD", "registration_number": "REG-888"},
+    )
+    assert partial_non_doc.status_code == 200
+    assert partial_non_doc.json()["qualification"] is None
+    assert partial_non_doc.json()["registration_number"] is None
+
+    # 4. Oversized credentials return 422 on create & update
+    assert (
+        client.post(
+            "/api/v1/staff",
+            headers=owner_headers,
+            json={
+                "full_name": "Dr. Too Long",
+                "role": "Doctor",
+                "qualification": "Q" * 121,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/staff",
+            headers=owner_headers,
+            json={
+                "full_name": "Dr. Too Long Reg",
+                "role": "Doctor",
+                "registration_number": "R" * 81,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/v1/staff/{staff_id}",
+            headers=owner_headers,
+            json={"role": "Doctor", "qualification": "Q" * 121},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.put(
+            f"/api/v1/staff/{staff_id}",
+            headers=owner_headers,
+            json={"role": "Doctor", "registration_number": "R" * 81},
+        ).status_code
+        == 422
+    )

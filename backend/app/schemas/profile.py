@@ -1,12 +1,17 @@
 import re
 import uuid
 from urllib.parse import unquote, urlparse
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.storage import resolve_storage_url
 from app.schemas.auth import validate_email_id
 
 CLINIC_PHONE_REGEX = re.compile(r"^[0-9+()\s-]*$")
+VitalsTempUnit = Literal["F", "C"]
+RxPaperSize = Literal["A4", "A5"]
+RxLetterheadMode = Literal["digital", "preprinted"]
+MAX_RX_LETTERHEAD_TOP_MARGIN_MM = 120
 
 
 class ServicesConfig(BaseModel):
@@ -28,6 +33,8 @@ class DoctorProfileResponse(BaseModel):
     avatar_url: Optional[str] = None
     app_icon_url: Optional[str] = None
     speciality: Optional[str] = None
+    qualification: Optional[str] = None
+    registration_number: Optional[str] = None
     bio: Optional[str] = None
     onboarding_completed: bool = False
     
@@ -56,11 +63,23 @@ class DoctorProfileUpdateRequest(BaseModel):
     avatar_url: Optional[str] = None
     app_icon_url: Optional[str] = None
     speciality: Optional[str] = None
+    qualification: Optional[str] = Field(default=None, max_length=120)
+    registration_number: Optional[str] = Field(default=None, max_length=80)
     bio: Optional[str] = None
     clinic_name: Optional[str] = None
     location: Optional[str] = None
     services: Optional[ServicesConfig] = None
     onboarding_completed: Optional[bool] = None
+
+    @field_validator("qualification", "registration_number", mode="before")
+    @classmethod
+    def normalize_optional_credential(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError("Credential must be a string.")
+        cleaned = v.strip()
+        return cleaned if cleaned else None
 
     @field_validator("avatar_url", "app_icon_url", mode="after")
     @classmethod
@@ -91,6 +110,11 @@ class ClinicSettingsResponse(BaseModel):
     clinic_bio: Optional[str] = None
     clinic_logo_url: Optional[str] = None
     services: ServicesConfig
+    timezone: str = "Asia/Kolkata"
+    vitals_temp_unit: VitalsTempUnit = "F"
+    rx_paper_size: RxPaperSize = "A4"
+    rx_letterhead_mode: RxLetterheadMode = "digital"
+    rx_letterhead_top_margin_mm: int = 35
 
 
 class ClinicSettingsUpdateRequest(BaseModel):
@@ -107,6 +131,34 @@ class ClinicSettingsUpdateRequest(BaseModel):
     clinic_email: Optional[str] = Field(default=None, max_length=255)
     clinic_bio: Optional[str] = Field(default=None, max_length=500)
     clinic_logo_url: Optional[str] = Field(default=None, max_length=1000)
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    vitals_temp_unit: Optional[VitalsTempUnit] = None
+    rx_paper_size: Optional[RxPaperSize] = None
+    rx_letterhead_mode: Optional[RxLetterheadMode] = None
+    rx_letterhead_top_margin_mm: Optional[int] = Field(
+        default=None, ge=0, le=MAX_RX_LETTERHEAD_TOP_MARGIN_MM
+    )
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Timezone cannot be empty or whitespace.")
+        try:
+            ZoneInfo(cleaned)
+        except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+            raise ValueError(f"Invalid IANA timezone: '{cleaned}'.") from exc
+        return cleaned
+
+    @field_validator("rx_letterhead_top_margin_mm", mode="before")
+    @classmethod
+    def reject_bool_margin(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError("Letterhead top margin must be an integer, not a boolean.")
+        return v
 
     @field_validator("clinic_name")
     @classmethod

@@ -266,6 +266,7 @@ class StaffService:
                     detail="An account with this email already exists as a clinic administrator",
                 )
 
+        is_doctor = is_doctor_role(data.role)
         staff = StaffMember(
             doctor_id=doctor_id,
             tenant_id=tenant.id if tenant is not None else None,
@@ -275,6 +276,16 @@ class StaffService:
             phone=data.phone.strip() if data.phone else None,
             role=data.role.strip(),
             speciality=data.speciality.strip() if data.speciality else None,
+            qualification=(
+                data.qualification.strip()
+                if is_doctor and data.qualification and data.qualification.strip()
+                else None
+            ),
+            registration_number=(
+                data.registration_number.strip()
+                if is_doctor and data.registration_number and data.registration_number.strip()
+                else None
+            ),
             department=data.department.strip() if data.department else "Clinical",
             employment_type=data.employment_type,
             status=data.status,
@@ -448,6 +459,9 @@ class StaffService:
             if field == "email":
                 norm_email = value.strip().lower() if (value and isinstance(value, str) and value.strip()) else None
                 setattr(staff, "email", norm_email)
+            elif field in ("qualification", "registration_number"):
+                norm_val = value.strip() if (value and isinstance(value, str) and value.strip()) else None
+                setattr(staff, field, norm_val)
             elif value is not None and isinstance(value, str):
                 setattr(staff, field, value.strip())
             else:
@@ -457,6 +471,11 @@ class StaffService:
         if "role" in update_dict and not staff.is_doctor:
             if "speciality" not in update_dict:
                 staff.speciality = None
+
+        # Non-doctor staff members never retain doctor credentials (even when role is omitted)
+        if not staff.is_doctor:
+            staff.qualification = None
+            staff.registration_number = None
 
         if tenant is not None:
             if "role" in update_dict and staff.role != previous_role:

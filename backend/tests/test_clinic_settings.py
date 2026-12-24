@@ -591,3 +591,175 @@ def test_clinic_settings_rejects_foreign_tenant_logo_key(
     assert res.status_code == 403
     db_session.refresh(tenant_a)
     assert tenant_a.clinic_logo_url is None
+
+
+def test_clinic_emr_settings_defaults_and_partial_updates(client, db_session):
+    _, _, _, owner_token, staff_token = _seed_clinic(db_session)
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+    staff_headers = {"Authorization": f"Bearer {staff_token}"}
+
+    # AC-1.1: Default EMR values on GET /clinic-settings and GET /auth/me
+    for hdrs in (owner_headers, staff_headers):
+        res = client.get("/api/v1/doctor/clinic-settings", headers=hdrs)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["timezone"] == "Asia/Kolkata"
+        assert data["vitals_temp_unit"] == "F"
+        assert data["rx_paper_size"] == "A4"
+        assert data["rx_letterhead_mode"] == "digital"
+        assert data["rx_letterhead_top_margin_mm"] == 35
+
+        me_res = client.get("/api/v1/auth/me", headers=hdrs)
+        assert me_res.status_code == 200
+        tenant_me = me_res.json()["tenant"]
+        assert tenant_me["timezone"] == "Asia/Kolkata"
+        assert tenant_me["vitals_temp_unit"] == "F"
+        assert tenant_me["rx_paper_size"] == "A4"
+        assert tenant_me["rx_letterhead_mode"] == "digital"
+        assert tenant_me["rx_letterhead_top_margin_mm"] == 35
+
+    # AC-1.2: Full EMR update leaves clinic profile fields untouched
+    full_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=owner_headers,
+        json={
+            "timezone": "America/New_York",
+            "vitals_temp_unit": "C",
+            "rx_paper_size": "A5",
+            "rx_letterhead_mode": "preprinted",
+            "rx_letterhead_top_margin_mm": 0,
+        },
+    )
+    assert full_res.status_code == 200
+    full_data = full_res.json()
+    assert full_data["timezone"] == "America/New_York"
+    assert full_data["vitals_temp_unit"] == "C"
+    assert full_data["rx_paper_size"] == "A5"
+    assert full_data["rx_letterhead_mode"] == "preprinted"
+    assert full_data["rx_letterhead_top_margin_mm"] == 0
+    assert full_data["clinic_name"] == "Original Clinic"
+    assert full_data["location"] == "Bengaluru"
+    assert full_data["clinic_phone"] == "+91 80 1234 5678"
+    assert full_data["clinic_email"] == "desk@clinic.com"
+    assert full_data["clinic_bio"] == "Original clinic description"
+
+    # Partial update at upper margin boundary (120) preserves other EMR & profile fields
+    partial_res = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=owner_headers,
+        json={"rx_letterhead_top_margin_mm": 120},
+    )
+    assert partial_res.status_code == 200
+    partial_data = partial_res.json()
+    assert partial_data["rx_letterhead_top_margin_mm"] == 120
+    assert partial_data["timezone"] == "America/New_York"
+    assert partial_data["vitals_temp_unit"] == "C"
+    assert partial_data["rx_paper_size"] == "A5"
+    assert partial_data["rx_letterhead_mode"] == "preprinted"
+
+    # Reverse partial update: clinic profile edit preserves EMR settings
+    profile_edit = client.put(
+        "/api/v1/doctor/clinic-settings",
+        headers=owner_headers,
+        json={"clinic_bio": "Updated description"},
+    )
+    assert profile_edit.status_code == 200
+    assert profile_edit.json()["timezone"] == "America/New_York"
+    assert profile_edit.json()["rx_letterhead_top_margin_mm"] == 120
+
+    # Staff GET /clinic-settings and GET /auth/me reflect saved EMR values
+    staff_get = client.get("/api/v1/doctor/clinic-settings", headers=staff_headers)
+    assert staff_get.status_code == 200
+    assert staff_get.json()["timezone"] == "America/New_York"
+    assert staff_get.json()["rx_letterhead_top_margin_mm"] == 120
+
+    staff_me = client.get("/api/v1/auth/me", headers=staff_headers)
+    assert staff_me.status_code == 200
+    assert staff_me.json()["tenant"]["rx_paper_size"] == "A5"
+    assert staff_me.json()["tenant"]["rx_letterhead_mode"] == "preprinted"
+
+
+def test_clinic_emr_settings_validation_rejects_invalid_and_null_values(client, db_session):
+    _, _, _, owner_token, _ = _seed_clinic(db_session)
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+
+    invalid_payloads = [
+        {"timezone": ""},
+        {"timezone": "   "},
+        {"timezone": "Mars/Olympus"},
+        {"timezone": "IST"},
+        {"timezone": "../etc/passwd"},
+        {"vitals_temp_unit": "K"},
+        {"vitals_temp_unit": "f"},
+        {"rx_paper_size": "Letter"},
+        {"rx_paper_size": "a4"},
+        {"rx_letterhead_mode": "custom"},
+        {"rx_letterhead_top_margin_mm": -1},
+        {"rx_letterhead_top_margin_mm": 121},
+        {"rx_letterhead_top_margin_mm": True},
+        {"rx_letterhead_top_margin_mm": False},
+        {"rx_letterhead_top_margin_mm": "abc"},
+        {"rx_letterhead_top_margin_mm": 12.5},
+        {"timezone": None},
+        {"vitals_temp_unit": None},
+        {"rx_paper_size": None},
+        {"rx_letterhead_mode": None},
+        {"rx_letterhead_top_margin_mm": None},
+    ]
+
+    for payload in invalid_payloads:
+        res = client.put("/api/v1/doctor/clinic-settings", headers=owner_headers, json=payload)
+        assert res.status_code == 422, f"Expected 422 for {payload}, got {res.status_code}: {res.text}"
+
+    # Persisted defaults must remain intact
+    get_res = client.get("/api/v1/doctor/clinic-settings", headers=owner_headers)
+    assert get_res.status_code == 200
+    data = get_res.json()
+    assert data["timezone"] == "Asia/Kolkata"
+    assert data["vitals_temp_unit"] == "F"
+    assert data["rx_paper_size"] == "A4"
+    assert data["rx_letterhead_mode"] == "digital"
+    assert data["rx_letterhead_top_margin_mm"] == 35
+
+
+def test_clinic_emr_settings_rbac_blocks_non_owner_staff_mutations(client, db_session):
+    doctor, _, _, owner_token, staff_token = _seed_clinic(db_session)
+    staff_doc = StaffMember(
+        doctor_id=doctor.id,
+        full_name="Dr. Junior",
+        role="Junior Doctor",
+        department="Clinical",
+        can_login=True,
+        username="dr_junior",
+        hashed_password=hash_password("Secret@123"),
+        must_change_password=False,
+        token_version=1,
+        status="active",
+    )
+    db_session.add(staff_doc)
+    db_session.commit()
+    db_session.refresh(staff_doc)
+    staff_doc_token = create_access_token(
+        str(staff_doc.id),
+        claims={
+            "user_type": "staff",
+            "doctor_id": str(doctor.id),
+            "token_version": staff_doc.token_version,
+        },
+    )
+
+    for token in (staff_token, staff_doc_token):
+        res = client.put(
+            "/api/v1/doctor/clinic-settings",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"vitals_temp_unit": "C", "rx_paper_size": "A5"},
+        )
+        assert res.status_code == 403
+
+    owner_get = client.get(
+        "/api/v1/doctor/clinic-settings",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert owner_get.status_code == 200
+    assert owner_get.json()["vitals_temp_unit"] == "F"
+    assert owner_get.json()["rx_paper_size"] == "A4"
