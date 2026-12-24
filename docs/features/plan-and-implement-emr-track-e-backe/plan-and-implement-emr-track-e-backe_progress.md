@@ -85,3 +85,29 @@
   - `render_patient_chart_pdf(patient, encounters, attachments, tenant, *, generated_at_utc=None) -> bytes`
 - **Tests:** Not run (deferred to QA per Phase 1 scope); `py_compile` passed on `emr_pdf_service.py` and `test_emr_pdf_service.py`.
 - QA P1 R1 (PASS): [MEDIUM] render_patient_chart_pdf (~350 lines) and render_prescription_pdf (~200 lines) inline multiple report sections in long functions.; [LOW] ensure_unicode_fonts_registered() calls pdfmetrics.registerFontFamily() on every invocation even after both fonts are already registered.; [LOW] Minor test hygiene/assertion gaps: reset_storage() is not in try/finally, and medicine sort_order ordering is not explicitly asserted. | Tests: 13 passed
+
+## Phase 2: EMR PDF API Router, Clinic-Timezone RBAC & PHI-Free Audit Logging
+- **Arch decisions:**
+  - Added dedicated `backend/app/api/routes/emr_pdfs.py` mounted under `require_tenant_scope` in `backend/app/api/router.py`, and exposed `Content-Disposition` in `backend/app/main.py` CORS `expose_headers`.
+  - Applied Patch P2 (403-before-400 RBAC ordering using `get_clinic_today(tenant)`, `resolve_emr_actor_role`, and `can_print_encounter_rx` defense-in-depth), Patch P3 (canonical `"doctor"`/`"staff"` `AuditEvent` mapping with UUID/metadata-only `RX_PRINTED`/`CHART_EXPORTED` events committed only on success), and Patch P4 (`_sanitize_filename_token` ASCII sanitization for `Content-Disposition`).
+  - Returned materialized PDF bytes via `fastapi.Response(..., media_type="application/pdf")` with `Cache-Control: private, no-store`, `Pragma: no-cache`, and `X-Content-Type-Options: nosniff` for clean `Content-Length` under `GZipMiddleware`.
+- **Files changed:**
+  - `backend/app/api/routes/emr_pdfs.py`
+  - `backend/app/api/router.py`
+  - `backend/app/main.py`
+  - `backend/tests/test_emr_pdfs.py`
+- **Patterns followed:**
+  - Eager-loaded `EmrEncounter` / `Patient` relationships (`joinedload`/`selectinload`) + `set_db_tenant_context(db, tenant.id)` before tenant-scoped queries (`404` on missing/cross-tenant).
+  - Route guards via `require_emr_triage_or_doctor` (Rx PDF) and `require_emr_owner` (Chart Export) with strict `Literal["A4", "A5"]` / `Optional[bool]` query validation (`422`).
+- **Contracts for next phase:**
+  - `GET /api/v1/emr/encounters/{encounter_id}/prescription/pdf?paper=A4|A5&letterhead=true|false&include_vitals=true|false` -> `application/pdf`, `Content-Disposition: attachment; filename="rx-<patient_code>-<visit_date>.pdf"`
+  - `GET /api/v1/patients/{patient_id}/export/pdf` -> `application/pdf`, `Content-Disposition: attachment; filename="chart-<patient_code>.pdf"`
+- **Tests:** Not run (deferred to QA per Phase 2 scope); `py_compile` passed on `emr_pdfs.py`, `router.py`, `main.py`, and `test_emr_pdfs.py`.
+- QA P2 R1 (FAIL): [CRITICAL] All 8 Phase 2 integration tests in backend/tests/test_emr_pdfs.py fail during fixture seeding with TypeError: 'prescribed_by_reg_number' is an invalid keyword argument for EmrPrescription (actual column is prescribed_by_registration_no).; [CRITICAL] EmrPrescriptionItem fixture constructors in backend/tests/test_emr_pdfs.py pass invalid kwarg `instructions` (line 273; actual columns are `meal_timing`/`notes`) and omit required NOT NULL `tenant_id` in both _seed_clinic_fixture (line 266) and _add_encounter (line 337).; [HIGH] Observed failing test not reported by QA: tests/test_emr_pdfs.py::test_rx_pdf_happy_path_headers_cors_and_clinic_defaults; [HIGH] Observed failing test not reported by QA: tests/test_emr_pdfs.py::test_rx_pdf_filename_sanitizes_malformed_patient_code; [HIGH] Observed failing test not reported by QA: tests/test_emr_pdfs.py::test_rx_pdf_query_overrides_and_validation | Tests: 14 passed, 9 failed: `tests/test_emr_pdfs.py::test_rx_pdf_happy_path_headers_cors_and_clinic_defaults`; `tests/test_emr_pdfs.py::test_rx_pdf_filename_sanitizes_malformed_patient_code`; `tests/test_emr_pdfs.py::test_rx_pdf_query_overrides_and_validation`; `tests/test_emr_pdfs.py::test_rx_pdf_five_role_rbac_and_403_before_400_precedence`; `tests/test_emr_pdfs.py::test_rx_pdf_clinic_timezone_midnight_boundary`
+
+### Fix — Phase 2
+- **RCA:** Test fixture helpers in `backend/tests/test_emr_pdfs.py` used stale ORM kwargs (`prescribed_by_reg_number` on `EmrPrescription`, `instructions` on `EmrPrescriptionItem`) and omitted required `tenant_id` on `EmrPrescriptionItem`.
+- **Fix:** Updated `_seed_clinic_fixture` and `_add_encounter` in `backend/tests/test_emr_pdfs.py` to use `prescribed_by_registration_no`, `meal_timing`/`notes`, and explicit `tenant_id` on `EmrPrescriptionItem`.
+- **Files:** `backend/tests/test_emr_pdfs.py`, `docs/features/plan-and-implement-emr-track-e-backe/plan-and-implement-emr-track-e-backe_progress.md`
+- **Tests:** 8 passed (`ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/test_emr_pdfs.py -v`)
+- QA P2 R2 (PASS): None | Tests: 16 passed
