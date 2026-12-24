@@ -57,7 +57,7 @@ class PrescriptionUpsertRequest(BaseModel):
     """Create or replace structured prescription items on a DRAFT encounter."""
 
     general_instructions: Optional[str] = Field(None, max_length=5000)
-    items: List[PrescriptionItemInput] = Field(default_factory=list)
+    items: List[PrescriptionItemInput] = Field(default_factory=list, max_length=100)
 
     @field_validator("general_instructions", mode="before")
     @classmethod

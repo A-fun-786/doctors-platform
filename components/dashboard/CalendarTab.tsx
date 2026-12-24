@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import Toast from "@/components/ui/Toast";
@@ -103,26 +103,38 @@ export default function CalendarTab({ doctor, onNavigateTab: _onNavigateTab }: C
   const [walkInsLoading, setWalkInsLoading] = useState(false);
   const [walkInsError, setWalkInsError] = useState<string | null>(null);
   const [showStartWalkInModal, setShowStartWalkInModal] = useState(false);
+  const walkInReqIdRef = useRef(0);
 
   const fetchWalkIns = useCallback(
     async (dateStr: string, signal?: AbortSignal) => {
       if (!hasEmrAccess) {
         setWalkInItems([]);
         setWalkInsError(null);
+        setWalkInsLoading(false);
         return;
       }
+      const reqId = ++walkInReqIdRef.current;
       try {
         setWalkInsLoading(true);
         setWalkInsError(null);
         const res = await listWalkIns(dateStr, { signal });
+        if (signal?.aborted || reqId !== walkInReqIdRef.current) return;
         setWalkInItems(res.items || []);
       } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          signal?.aborted ||
+          reqId !== walkInReqIdRef.current ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         const msg =
           err instanceof Error ? err.message : "Could not load walk-in queue.";
         setWalkInsError(msg);
       } finally {
-        setWalkInsLoading(false);
+        if (!signal?.aborted && reqId === walkInReqIdRef.current) {
+          setWalkInsLoading(false);
+        }
       }
     },
     [hasEmrAccess]

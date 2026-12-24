@@ -1043,6 +1043,238 @@ await testCase("Regression (P5-QA-1): hookReact.useState preserves setter identi
   harness.unmount();
 });
 
+// 8. Regression (P5-QA-2): flushPendingSaves re-saves keystrokes typed while autosave is in flight before Lock
+await testCase("Regression (P5-QA-2): flushPendingSaves flushes keystrokes typed during in-flight autosave before Lock", async () => {
+  const savedPayloads = [];
+  let lockCalled = false;
+  let resolveFirstSave;
+  let saveCallCount = 0;
+
+  const harness = createVisitWorkspaceHarness({
+    getEncounter: async () => makeBaseEncounter({ version: 1, chief_complaint: "" }),
+    updateEncounterNotes: async (_id, payload) => {
+      saveCallCount += 1;
+      savedPayloads.push(payload);
+      if (saveCallCount === 1) {
+        return await new Promise((resolve) => {
+          resolveFirstSave = resolve;
+        });
+      }
+      return makeBaseEncounter({
+        version: payload.version + 1,
+        chief_complaint: payload.chief_complaint,
+      });
+    },
+    lockEncounter: async () => {
+      lockCalled = true;
+      return makeBaseEncounter({ status: "LOCKED", version: 3 });
+    },
+  });
+
+  const props = {
+    encounterId: "enc-100",
+    doctor: { user_type: "doctor", scope: "tenant", role: "Owner" },
+    onBackToCalendar: () => {},
+  };
+
+  await harness.render(props);
+
+  // Type first draft and trigger autosave timer (now in-flight)
+  let [notesEl] = findElements(harness.getTree(), (n) => n.type === harness.modules.notesMod.default);
+  notesEl.props.onChange("chief_complaint", "First note");
+  await harness.render(props);
+
+  // Fire autosave timer without awaiting completion of first save
+  const firstTimerPromise = harness.runPendingTimersAndRender(props);
+  await Promise.resolve();
+  assert.equal(savedPayloads.length, 1);
+  assert.equal(savedPayloads[0].chief_complaint, "First note");
+
+  // While first save is in flight, type newer text and click Lock Visit
+  [notesEl] = findElements(harness.getTree(), (n) => n.type === harness.modules.notesMod.default);
+  notesEl.props.onChange("chief_complaint", "First note + newer edit");
+  await harness.render(props);
+
+  const lockBtn = findElements(harness.getTree(), (n) => n.type === "button" && textContent(n).includes("Lock Visit"))[0];
+  assert.ok(lockBtn);
+  const lockPromise = lockBtn.props.onClick();
+
+  // Resolve first in-flight save -> flushPendingSaves must immediately save newer edit BEFORE lockEncounter
+  resolveFirstSave(makeBaseEncounter({ version: 2, chief_complaint: "First note" }));
+  await firstTimerPromise;
+  await lockPromise;
+  await harness.flushMicrotasksAndRender(props);
+
+  assert.equal(savedPayloads.length, 2, "Expected second save for keystrokes typed during in-flight save");
+  assert.equal(savedPayloads[1].chief_complaint, "First note + newer edit");
+  assert.equal(savedPayloads[1].version, 2);
+  assert.equal(lockCalled, true);
+  harness.unmount();
+});
+
+// 9. Regression (P5-QA-3): VitalsSection catches submit errors and Amend/Void modals render errors inside modal
+await testCase("Regression (P5-QA-3): VitalsSection catches save failures and Amend/Void modals render errors internally", async () => {
+  const modalMock = ({ isOpen, children, title }) =>
+    isOpen ? React.createElement("div", { "data-modal": title }, children) : null;
+  const sharedUi = {
+    "@/components/ui/Card": { Card: ({ children, ...p }) => React.createElement("div", p, children) },
+    "@/components/ui/Badge": { __esModule: true, default: ({ children, ...p }) => React.createElement("span", p, children) },
+    "@/components/ui/StatusBanner": { __esModule: true, default: ({ message }) => (message ? React.createElement("div", null, message) : null) },
+    "@/components/ui/Modal": { __esModule: true, default: modalMock },
+    "@/lib/emrVitalsUtils": loadTsModule("lib/emrVitalsUtils.ts"),
+  };
+
+  // Use a lightweight hook React so VitalsSection / AmendModal / VoidModal state updates can be invoked directly
+  const makeHookRunner = (rel) => {
+    let cursor = 0;
+    const slots = [];
+    let lastTree = null;
+    const hReact = {
+      ...React,
+      useState(init) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = typeof init === "function" ? init() : init;
+        return [slots[i], (v) => { slots[i] = typeof v === "function" ? v(slots[i]) : v; }];
+      },
+      useMemo(fn) {
+        const i = cursor++;
+        slots[i] = fn();
+        return slots[i];
+      },
+      useEffect() {},
+    };
+    const mod = loadTsModule(rel, { ...sharedUi, react: hReact });
+    return {
+      mod,
+      render(Comp, props) {
+        cursor = 0;
+        lastTree = Comp(props);
+        return lastTree;
+      },
+    };
+  };
+
+  const vitalsRunner = makeHookRunner("components/dashboard/emr/VitalsSection.tsx");
+  const vitalsProps = {
+    vitals: null,
+    seedHint: null,
+    defaultTempUnit: "F",
+    canEditVitals: true,
+    saving: false,
+    refreshing: false,
+    onSaveVitals: async () => { throw new Error("Vitals save 500"); },
+    onRefreshVitalsAndFiles: () => {},
+  };
+  let tree = vitalsRunner.render(vitalsRunner.mod.default, vitalsProps);
+  const form = findElements(tree, (n) => n.type === "form")[0];
+  await form.props.onSubmit({ preventDefault: () => {} });
+  tree = vitalsRunner.render(vitalsRunner.mod.default, vitalsProps);
+  assert.ok(renderToStaticMarkup(tree).includes("Vitals save 500"), "VitalsSection must display caught save error");
+
+  const amendRunner = makeHookRunner("components/dashboard/emr/AmendVoidModals.tsx");
+  const amendProps = {
+    isOpen: true,
+    encounter: makeBaseEncounter({ status: "LOCKED" }),
+    onClose: () => {},
+    onSubmit: async () => { throw new Error("Amend version conflict"); },
+  };
+  let amendTree = amendRunner.render(amendRunner.mod.AmendEncounterModal, amendProps);
+  const reasonArea = findElements(amendTree, (n) => n.type === "textarea" && n.props.required)[0];
+  reasonArea.props.onChange({ target: { value: "Fix typo" } });
+  amendTree = amendRunner.render(amendRunner.mod.AmendEncounterModal, amendProps);
+  const amendForm = findElements(amendTree, (n) => n.type === "form")[0];
+  await amendForm.props.onSubmit({ preventDefault: () => {} });
+  amendTree = amendRunner.render(amendRunner.mod.AmendEncounterModal, amendProps);
+  assert.ok(renderToStaticMarkup(amendTree).includes("Amend version conflict"), "AmendEncounterModal must render submission error inside modal");
+
+  const voidProps = {
+    isOpen: true,
+    onClose: () => {},
+    onSubmit: async () => { throw new Error("Void server error"); },
+  };
+  let voidTree = amendRunner.render(amendRunner.mod.VoidEncounterModal, voidProps);
+  const voidArea = findElements(voidTree, (n) => n.type === "textarea" && n.props.required)[0];
+  voidArea.props.onChange({ target: { value: "Duplicate entry" } });
+  voidTree = amendRunner.render(amendRunner.mod.VoidEncounterModal, voidProps);
+  const voidForm = findElements(voidTree, (n) => n.type === "form")[0];
+  await voidForm.props.onSubmit({ preventDefault: () => {} });
+  voidTree = amendRunner.render(amendRunner.mod.VoidEncounterModal, voidProps);
+  assert.ok(renderToStaticMarkup(voidTree).includes("Void server error"), "VoidEncounterModal must render submission error inside modal");
+});
+
+// 10. Regression (P5-QA-4): VitalsSection allow-list gating & refreshVitalsAndFiles encounterId staleness check
+await testCase("Regression (P5-QA-4): VitalsSection uses role allow-list and refreshVitalsAndFiles ignores stale encounterId responses", async () => {
+  // Part A: NONE role must not mount VitalsSection
+  const noneHarness = createVisitWorkspaceHarness({
+    getEncounter: async () => makeBaseEncounter({
+      actor_permissions: {
+        role: "NONE",
+        can_edit_vitals: false,
+        can_edit_clinical: false,
+        can_upload_attachments: false,
+        can_lock: false,
+        can_amend: false,
+        can_void: false,
+        can_print_rx: false,
+        can_view_past_visits: false,
+      },
+    }),
+  });
+  const noneTree = await noneHarness.render({
+    encounterId: "enc-none",
+    doctor: { user_type: "staff", scope: "tenant", role: "Pharmacist" },
+    onBackToCalendar: () => {},
+  });
+  assert.ok(!renderToStaticMarkup(noneTree).includes("Vitals &amp; Measurements"), "NONE role must NOT mount VitalsSection");
+  noneHarness.unmount();
+
+  // Part B: refreshVitalsAndFiles discards stale response when encounterId changes mid-request
+  let resolveStaleRefresh;
+  let fetchCount = 0;
+  const staleHarness = createVisitWorkspaceHarness({
+    getEncounter: async (id) => {
+      fetchCount += 1;
+      if (fetchCount === 1) return makeBaseEncounter({ id: "enc-100", diagnosis: "Initial 100" });
+      if (fetchCount === 2) {
+        return await new Promise((resolve) => {
+          resolveStaleRefresh = resolve;
+        });
+      }
+      return makeBaseEncounter({ id, diagnosis: "Fresh 200" });
+    },
+  });
+
+  await staleHarness.render({
+    encounterId: "enc-100",
+    doctor: { user_type: "doctor", scope: "tenant", role: "Owner" },
+    onBackToCalendar: () => {},
+  });
+
+  // Trigger refreshVitalsAndFiles for enc-100
+  const [vitalsEl] = findElements(staleHarness.getTree(), (n) => n.type === staleHarness.modules.vitalsMod.default);
+  const refreshPromise = vitalsEl.props.onRefreshVitalsAndFiles();
+
+  // Switch encounterId to enc-200 mid-request
+  await staleHarness.render({
+    encounterId: "enc-200",
+    doctor: { user_type: "doctor", scope: "tenant", role: "Owner" },
+    onBackToCalendar: () => {},
+  });
+
+  // Now stale enc-100 refresh resolves -> must NOT clobber enc-200
+  resolveStaleRefresh(makeBaseEncounter({ id: "enc-100", diagnosis: "Stale 100 Overwrite" }));
+  await refreshPromise;
+  const finalTree = await staleHarness.flushMicrotasksAndRender({
+    encounterId: "enc-200",
+    doctor: { user_type: "doctor", scope: "tenant", role: "Owner" },
+    onBackToCalendar: () => {},
+  });
+  const finalHtml = renderToStaticMarkup(finalTree);
+  assert.ok(finalHtml.includes("Fresh 200"), "Expected enc-200 diagnosis to remain active");
+  assert.ok(!finalHtml.includes("Stale 100 Overwrite"), "Stale enc-100 refresh must not overwrite enc-200");
+  staleHarness.unmount();
+});
+
 console.log("============================================================");
 console.log(`🏁 Phase 5 VisitWorkspace & Vitals: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

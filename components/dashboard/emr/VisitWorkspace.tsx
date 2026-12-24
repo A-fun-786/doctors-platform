@@ -97,6 +97,9 @@ export default function VisitWorkspace({
   const [showPastVisitsDrawer, setShowPastVisitsDrawer] = useState(false);
   const [rxSyncState, setRxSyncState] = useState<PrescriptionSyncState>({ dirty: false, saving: false, error: null });
   const rxFlushRef = useRef<(() => Promise<boolean>) | null>(null);
+  const encounterIdRef = useRef(encounterId);
+  encounterIdRef.current = encounterId;
+  const loadReqIdRef = useRef(0);
   const mountedRef = useRef<boolean>(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -105,7 +108,7 @@ export default function VisitWorkspace({
 
   const perms = encounter?.actor_permissions;
   const role = perms?.role || "NONE";
-  const isLabTech = role === "LAB_TECH";
+  const canViewVitals = role === "OWNER" || role === "STAFF_DOCTOR" || role === "TRIAGE";
   const isDoctorOrOwner = role === "OWNER" || role === "STAFF_DOCTOR";
   const canEditClinical = Boolean(perms?.can_edit_clinical);
 
@@ -142,18 +145,42 @@ export default function VisitWorkspace({
   }, [syncNotesFromServer]);
 
   const loadEncounter = useCallback(async (signal?: AbortSignal) => {
+    const reqId = ++loadReqIdRef.current;
+    const targetEncounterId = encounterId;
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await getEncounter(encounterId, { signal });
-      if (!mountedRef.current) return;
+      const data = await getEncounter(targetEncounterId, { signal });
+      if (
+        !mountedRef.current ||
+        signal?.aborted ||
+        encounterIdRef.current !== targetEncounterId ||
+        reqId !== loadReqIdRef.current
+      ) {
+        return;
+      }
       syncEncounter(data, true);
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      logger.warn("VisitWorkspace", "Failed to load encounter", { encounterId, status: getHttpStatus(err) });
-      if (mountedRef.current) setLoadError(err instanceof Error ? err.message : "Failed to load visit.");
+      if (
+        signal?.aborted ||
+        reqId !== loadReqIdRef.current ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      logger.warn("VisitWorkspace", "Failed to load encounter", { encounterId: targetEncounterId, status: getHttpStatus(err) });
+      if (mountedRef.current && encounterIdRef.current === targetEncounterId) {
+        setLoadError(err instanceof Error ? err.message : "Failed to load visit.");
+      }
     } finally {
-      if (mountedRef.current && !signal?.aborted) setLoading(false);
+      if (
+        mountedRef.current &&
+        !signal?.aborted &&
+        encounterIdRef.current === targetEncounterId &&
+        reqId === loadReqIdRef.current
+      ) {
+        setLoading(false);
+      }
     }
   }, [encounterId, syncEncounter]);
 
@@ -165,17 +192,21 @@ export default function VisitWorkspace({
   }, [loadEncounter, resetForEncounterChange]);
 
   const refreshVitalsAndFiles = useCallback(async () => {
-    if (!encounterId || refreshing) return;
+    const targetEncounterId = encounterIdRef.current;
+    if (!targetEncounterId || refreshing) return;
     setRefreshing(true);
     try {
-      const fresh = await getEncounter(encounterId);
-      if (mountedRef.current) syncEncounter(fresh, false);
+      const fresh = await getEncounter(targetEncounterId);
+      if (!mountedRef.current || encounterIdRef.current !== targetEncounterId) return;
+      syncEncounter(fresh, false);
     } catch (err: unknown) {
-      logger.warn("VisitWorkspace", "Encounter refresh failed", { encounterId, status: getHttpStatus(err) });
+      logger.warn("VisitWorkspace", "Encounter refresh failed", { encounterId: targetEncounterId, status: getHttpStatus(err) });
     } finally {
-      if (mountedRef.current) setRefreshing(false);
+      if (mountedRef.current && encounterIdRef.current === targetEncounterId) {
+        setRefreshing(false);
+      }
     }
-  }, [encounterId, refreshing, syncEncounter]);
+  }, [refreshing, syncEncounter]);
 
   useEffect(() => {
     if (!encounter) return;
@@ -236,8 +267,6 @@ export default function VisitWorkspace({
       setShowAmendModal(false);
       onEncounterUpdated?.();
       showToast?.("Encounter amendment recorded.");
-    } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Amendment failed.");
     } finally {
       if (mountedRef.current) setAmending(false);
     }
@@ -254,15 +283,29 @@ export default function VisitWorkspace({
       setShowVoidModal(false);
       onEncounterUpdated?.();
       showToast?.("Encounter voided.");
-    } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : "Void failed.");
     } finally {
       if (mountedRef.current) setVoiding(false);
     }
   };
 
   const handleBackClick = () => {
-    if (hasUnsavedChanges && typeof window !== "undefined" && !window.confirm("You have unsaved clinical notes. Leave without saving?")) return;
+    if (hasUnsavedChanges && typeof window !== "undefined") {
+      const hasNotesUnsaved =
+        saveStatus === "dirty" || saveStatus === "saving" || saveStatus === "error";
+      const hasRxUnsaved =
+        rxSyncState.dirty || rxSyncState.saving || Boolean(rxSyncState.error);
+      let confirmMessage = "You have unsaved changes. Leave without saving?";
+      if (hasNotesUnsaved && hasRxUnsaved) {
+        confirmMessage =
+          "You have unsaved clinical notes and prescription changes. Leave without saving?";
+      } else if (hasRxUnsaved) {
+        confirmMessage =
+          "You have unsaved prescription changes. Leave without saving?";
+      } else if (hasNotesUnsaved) {
+        confirmMessage = "You have unsaved clinical notes. Leave without saving?";
+      }
+      if (!window.confirm(confirmMessage)) return;
+    }
     onBackToCalendar();
   };
 
@@ -372,7 +415,7 @@ export default function VisitWorkspace({
           </aside>
         )}
         <div className="flex-1 min-w-0 w-full space-y-4">
-          {!isLabTech && (
+          {canViewVitals && (
             <VitalsSection
               vitals={encounter.vitals}
               seedHint={encounter.vitals_seed_hint}

@@ -282,8 +282,21 @@ def test_cancel_appointment_blocks_with_409_when_draft_has_notes_or_rx_items(
         end_time=time(11, 30),
         status="BOOKED",
     )
-    # 3. Appointment with no encounter (verifies backward-compatible service signature)
-    appt_plain = Appointment(
+    # 3. Appointment with follow_up_date-only DRAFT
+    appt_followup = Appointment(
+        id=uuid.uuid4(),
+        doctor_id=clinic["owner"].id,
+        tenant_id=clinic["tenant"].id,
+        staff_id=clinic["doc_a"].id,
+        patient_id=clinic["patient"].id,
+        patient_name=clinic["patient"].full_name,
+        date=visit_date,
+        start_time=time(11, 30),
+        end_time=time(12, 0),
+        status="BOOKED",
+    )
+    # 4. Appointments with LOCKED and AMENDED encounters
+    appt_locked = Appointment(
         id=uuid.uuid4(),
         doctor_id=clinic["owner"].id,
         tenant_id=clinic["tenant"].id,
@@ -295,7 +308,32 @@ def test_cancel_appointment_blocks_with_409_when_draft_has_notes_or_rx_items(
         end_time=time(12, 30),
         status="BOOKED",
     )
-    db_session.add_all([appt_notes, appt_rx, appt_plain])
+    appt_amended = Appointment(
+        id=uuid.uuid4(),
+        doctor_id=clinic["owner"].id,
+        tenant_id=clinic["tenant"].id,
+        staff_id=clinic["doc_a"].id,
+        patient_id=clinic["patient"].id,
+        patient_name=clinic["patient"].full_name,
+        date=visit_date,
+        start_time=time(12, 30),
+        end_time=time(13, 0),
+        status="BOOKED",
+    )
+    # 5. Appointment with no encounter (verifies backward-compatible service signature)
+    appt_plain = Appointment(
+        id=uuid.uuid4(),
+        doctor_id=clinic["owner"].id,
+        tenant_id=clinic["tenant"].id,
+        staff_id=clinic["doc_a"].id,
+        patient_id=clinic["patient"].id,
+        patient_name=clinic["patient"].full_name,
+        date=visit_date,
+        start_time=time(13, 0),
+        end_time=time(13, 30),
+        status="BOOKED",
+    )
+    db_session.add_all([appt_notes, appt_rx, appt_followup, appt_locked, appt_amended, appt_plain])
     db_session.flush()
 
     enc_notes = EmrEncounter(
@@ -321,7 +359,41 @@ def test_cancel_appointment_blocks_with_409_when_draft_has_notes_or_rx_items(
         visit_date=visit_date,
         status="DRAFT",
     )
-    db_session.add_all([enc_notes, enc_rx])
+    enc_followup = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=clinic["tenant"].id,
+        doctor_id=clinic["owner"].id,
+        patient_id=clinic["patient"].id,
+        appointment_id=appt_followup.id,
+        attending_staff_id=clinic["doc_a"].id,
+        visit_type="APPOINTMENT",
+        visit_date=visit_date,
+        status="DRAFT",
+        follow_up_date=visit_date + timedelta(days=5),
+    )
+    enc_locked = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=clinic["tenant"].id,
+        doctor_id=clinic["owner"].id,
+        patient_id=clinic["patient"].id,
+        appointment_id=appt_locked.id,
+        attending_staff_id=clinic["doc_a"].id,
+        visit_type="APPOINTMENT",
+        visit_date=visit_date,
+        status="LOCKED",
+    )
+    enc_amended = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=clinic["tenant"].id,
+        doctor_id=clinic["owner"].id,
+        patient_id=clinic["patient"].id,
+        appointment_id=appt_amended.id,
+        attending_staff_id=clinic["doc_a"].id,
+        visit_type="APPOINTMENT",
+        visit_date=visit_date,
+        status="AMENDED",
+    )
+    db_session.add_all([enc_notes, enc_rx, enc_followup, enc_locked, enc_amended])
     db_session.flush()
 
     rx = EmrPrescription(
@@ -355,11 +427,35 @@ def test_cancel_appointment_blocks_with_409_when_draft_has_notes_or_rx_items(
     )
     assert resp_rx.status_code == 409
 
+    resp_followup = client.post(
+        f"/api/v1/doctor/appointments/{appt_followup.id}/cancel",
+        headers=clinic["owner_headers"],
+    )
+    assert resp_followup.status_code == 409
+
+    resp_locked = client.post(
+        f"/api/v1/doctor/appointments/{appt_locked.id}/cancel",
+        headers=clinic["owner_headers"],
+    )
+    assert resp_locked.status_code == 409
+
+    resp_amended = client.post(
+        f"/api/v1/doctor/appointments/{appt_amended.id}/cancel",
+        headers=clinic["owner_headers"],
+    )
+    assert resp_amended.status_code == 409
+
     db_session.expire_all()
     assert db_session.query(Appointment).filter(Appointment.id == appt_notes.id).one().status == "BOOKED"
     assert db_session.query(EmrEncounter).filter(EmrEncounter.id == enc_notes.id).one().status == "DRAFT"
     assert db_session.query(Appointment).filter(Appointment.id == appt_rx.id).one().status == "BOOKED"
     assert db_session.query(EmrEncounter).filter(EmrEncounter.id == enc_rx.id).one().status == "DRAFT"
+    assert db_session.query(Appointment).filter(Appointment.id == appt_followup.id).one().status == "BOOKED"
+    assert db_session.query(EmrEncounter).filter(EmrEncounter.id == enc_followup.id).one().status == "DRAFT"
+    assert db_session.query(Appointment).filter(Appointment.id == appt_locked.id).one().status == "BOOKED"
+    assert db_session.query(EmrEncounter).filter(EmrEncounter.id == enc_locked.id).one().status == "LOCKED"
+    assert db_session.query(Appointment).filter(Appointment.id == appt_amended.id).one().status == "BOOKED"
+    assert db_session.query(EmrEncounter).filter(EmrEncounter.id == enc_amended.id).one().status == "AMENDED"
 
     # Backward-compatible 3-arg service call still works
     cancelled_plain = appointment_service.cancel_appointment(
@@ -671,3 +767,58 @@ def test_calendar_and_appointment_endpoints_include_non_voided_emr_summary_in_o1
     assert by_id[str(appt_draft.id)]["emr_encounter_id"] == str(enc_draft.id)
     assert by_id[str(appt_draft.id)]["emr_encounter_status"] == "DRAFT"
     assert by_id[str(appt_voided.id)]["emr_encounter_id"] is None
+
+
+def test_get_doctor_calendar_direct_call_sets_tenant_context(db_session, monkeypatch):
+    from app.services import calendar_service
+
+    clinic = _seed_clinic(db_session, "sync-cal-rls")
+    q_date = date(2026, 12, 30)
+    appt = Appointment(
+        id=uuid.uuid4(),
+        doctor_id=clinic["owner"].id,
+        tenant_id=clinic["tenant"].id,
+        staff_id=clinic["doc_a"].id,
+        patient_id=clinic["patient"].id,
+        patient_name=clinic["patient"].full_name,
+        date=q_date,
+        start_time=time(9, 0),
+        end_time=time(9, 30),
+        status="BOOKED",
+    )
+    db_session.add(appt)
+    db_session.flush()
+    enc = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=clinic["tenant"].id,
+        doctor_id=clinic["owner"].id,
+        patient_id=clinic["patient"].id,
+        appointment_id=appt.id,
+        attending_staff_id=clinic["doc_a"].id,
+        visit_type="APPOINTMENT",
+        visit_date=q_date,
+        status="DRAFT",
+    )
+    db_session.add(enc)
+    db_session.commit()
+
+    recorded_tenants = []
+    orig_set_ctx = calendar_service.set_db_tenant_context
+
+    def _spy_set_ctx(db, tenant_id):
+        recorded_tenants.append(tenant_id)
+        return orig_set_ctx(db, tenant_id)
+
+    monkeypatch.setattr(calendar_service, "set_db_tenant_context", _spy_set_ctx)
+    cal = calendar_service.get_doctor_calendar(
+        doctor_id=clinic["owner"].id,
+        from_date=q_date,
+        to_date=q_date,
+        db=db_session,
+        doctor=clinic["owner"],
+    )
+    assert clinic["tenant"].id in recorded_tenants
+    events = cal["dates"][0]["events"]
+    appt_ev = next(ev for ev in events if ev["type"] == "APPOINTMENT")
+    assert appt_ev["emr_encounter_id"] == str(enc.id)
+    assert appt_ev["emr_encounter_status"] == "DRAFT"

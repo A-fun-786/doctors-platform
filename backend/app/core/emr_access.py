@@ -168,6 +168,8 @@ def can_read_patient_timeline(
     current_doctor: Doctor,
     patient: Patient,
     clinic_today: date,
+    *,
+    has_active_visit: Optional[bool] = None,
 ) -> bool:
     """Return True if caller may view full patient history, past notes, and old lab files."""
     if not _same_tenant(current_doctor, patient.tenant_id):
@@ -176,6 +178,8 @@ def can_read_patient_timeline(
     if role == EmrActorRole.OWNER:
         return True
     if role == EmrActorRole.STAFF_DOCTOR:
+        if has_active_visit is not None:
+            return has_active_visit
         staff_id = _get_staff_id(current_doctor)
         return staff_id is not None and has_active_assigned_visit(
             db, patient.tenant_id, staff_id, patient.id, clinic_today
@@ -287,6 +291,8 @@ def can_download_emr_attachment(
     attachment: EmrAttachment,
     encounter: EmrEncounter,
     clinic_today: date,
+    *,
+    has_active_visit: Optional[bool] = None,
 ) -> bool:
     """Return True if caller may download/view a non-deleted private EMR attachment."""
     if attachment.deleted_at is not None:
@@ -302,6 +308,8 @@ def can_download_emr_attachment(
     if role == EmrActorRole.OWNER:
         return True
     if role == EmrActorRole.STAFF_DOCTOR:
+        if has_active_visit is not None:
+            return has_active_visit
         staff_id = _get_staff_id(current_doctor)
         return staff_id is not None and has_active_assigned_visit(
             db, encounter.tenant_id, staff_id, attachment.patient_id, clinic_today

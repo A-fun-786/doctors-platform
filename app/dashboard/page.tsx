@@ -76,6 +76,8 @@ export default function DashboardPage() {
     parse: parseDashboardTab,
     serialize: (tab) => (tab === "overview" ? null : tab),
     stateKey: "__dpTab",
+    clearParamsWhen: (tab) =>
+      tab !== "appointment" ? [{ paramName: "visit", stateKey: "__dpEmrVisit" }] : [],
   });
   const [sessionToast, setSessionToast] = useState<string | null>(null);
   const doctorRef = React.useRef<DoctorMeResponse | null>(null);

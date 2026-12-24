@@ -256,6 +256,20 @@ def _load_encounter(
     )
 
 
+def _lock_encounter_row(
+    db: Session,
+    tenant_id: uuid.UUID,
+    encounter_id: uuid.UUID,
+) -> None:
+    """Serialize concurrent encounter mutations on PostgreSQL via row-level FOR UPDATE."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.query(EmrEncounter.id).filter(
+            EmrEncounter.id == encounter_id,
+            EmrEncounter.tenant_id == tenant_id,
+        ).with_for_update().first()
+
+
 def _require_encounter(
     db: Session,
     tenant_id: uuid.UUID,
@@ -345,13 +359,36 @@ def _project_encounter(
     role: EmrActorRole,
     staff: Optional[StaffMember],
     clinic_today: date,
+    *,
+    precomputed_active_visit: Optional[bool] = None,
 ) -> EncounterDetailResponse:
     staff_id = staff.id if staff is not None else None
+    active_visit_cache: Dict[uuid.UUID, bool] = {}
+    if precomputed_active_visit is not None:
+        active_visit_cache[encounter.patient_id] = precomputed_active_visit
+
+    def _staff_has_active_visit(patient_id: uuid.UUID) -> Optional[bool]:
+        if role != EmrActorRole.STAFF_DOCTOR:
+            return None
+        if staff_id is None:
+            return False
+        if patient_id not in active_visit_cache:
+            active_visit_cache[patient_id] = has_active_assigned_visit(
+                db, tenant.id, staff_id, patient_id, clinic_today
+            )
+        return active_visit_cache[patient_id]
+
     can_vitals = can_edit_encounter_vitals(current_doctor, encounter, clinic_today)
     can_clinical = can_edit_encounter_clinical(current_doctor, encounter, clinic_today)
     can_upload = can_upload_encounter_attachment(current_doctor, encounter, clinic_today)
     can_print = can_print_encounter_rx(current_doctor, encounter, clinic_today)
-    can_view_past = can_read_patient_timeline(db, current_doctor, encounter.patient, clinic_today)
+    can_view_past = can_read_patient_timeline(
+        db,
+        current_doctor,
+        encounter.patient,
+        clinic_today,
+        has_active_visit=_staff_has_active_visit(encounter.patient_id),
+    )
 
     permissions = EncounterActorPermissions(
         role=role.value,
@@ -381,7 +418,14 @@ def _project_encounter(
             uploaded_by_id=att.uploaded_by_id,
             uploaded_by_role=att.uploaded_by_role,
             created_at=att.created_at,
-            can_download=can_download_emr_attachment(db, current_doctor, att, encounter, clinic_today),
+            can_download=can_download_emr_attachment(
+                db,
+                current_doctor,
+                att,
+                encounter,
+                clinic_today,
+                has_active_visit=_staff_has_active_visit(att.patient_id),
+            ),
             can_delete=_can_delete_attachment(att, encounter, role, staff_id, clinic_today),
         )
         for att in active_attachments
@@ -470,6 +514,8 @@ def _upsert_vitals_row(
     payload: VitalsUpsertRequest,
     actor_id: uuid.UUID,
     role: EmrActorRole,
+    *,
+    partial: bool = False,
 ) -> EmrVitals:
     vitals = encounter.vitals
     if vitals is None:
@@ -481,15 +527,47 @@ def _upsert_vitals_row(
         db.add(vitals)
         encounter.vitals = vitals
 
-    vitals.bp_systolic = payload.bp_systolic
-    vitals.bp_diastolic = payload.bp_diastolic
-    vitals.pulse_bpm = payload.pulse_bpm
-    vitals.temperature_c = payload.temperature_c
-    vitals.spo2_pct = payload.spo2_pct
-    vitals.weight_kg = payload.weight_kg
-    vitals.height_cm = payload.height_cm
-    vitals.bmi = compute_bmi(payload.weight_kg, payload.height_cm)
-    vitals.respiratory_rate = payload.respiratory_rate
+    if partial:
+        fields_set = payload.model_fields_set
+        for field in (
+            "bp_systolic",
+            "bp_diastolic",
+            "pulse_bpm",
+            "spo2_pct",
+            "weight_kg",
+            "height_cm",
+            "respiratory_rate",
+        ):
+            if field in fields_set:
+                setattr(vitals, field, getattr(payload, field))
+        if "temperature_c" in fields_set or "temperature" in fields_set:
+            vitals.temperature_c = payload.temperature_c
+        if (
+            vitals.bp_systolic is not None
+            and vitals.bp_diastolic is not None
+            and vitals.bp_systolic <= vitals.bp_diastolic
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="bp_systolic must be greater than bp_diastolic.",
+            )
+    else:
+        vitals.bp_systolic = payload.bp_systolic
+        vitals.bp_diastolic = payload.bp_diastolic
+        vitals.pulse_bpm = payload.pulse_bpm
+        vitals.temperature_c = payload.temperature_c
+        vitals.spo2_pct = payload.spo2_pct
+        vitals.weight_kg = payload.weight_kg
+        vitals.height_cm = payload.height_cm
+        vitals.respiratory_rate = payload.respiratory_rate
+
+    computed_bmi = compute_bmi(vitals.weight_kg, vitals.height_cm)
+    if computed_bmi is not None and computed_bmi > Decimal("999.99"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Computed BMI exceeds maximum supported value (999.99).",
+        )
+    vitals.bmi = computed_bmi
     vitals.recorded_by_id = actor_id
     vitals.recorded_by_role = role.value
     vitals.updated_at = datetime.now(timezone.utc)
@@ -842,6 +920,7 @@ def get_encounter_for_actor(
     )
     encounter = _require_encounter(db, tenant.id, encounter_id)
 
+    precomputed_active_visit: Optional[bool] = None
     if role == EmrActorRole.STAFF_DOCTOR:
         if encounter.status == "VOIDED":
             raise HTTPException(
@@ -853,15 +932,18 @@ def get_encounter_for_actor(
             and encounter.attending_staff_id == staff.id
             and encounter.visit_date == clinic_today
         )
-        has_active_visit = (
-            staff is not None
-            and has_active_assigned_visit(db, tenant.id, staff.id, encounter.patient_id, clinic_today)
-        )
-        if not (is_own_today or has_active_visit):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to view this encounter.",
+        if not is_own_today:
+            precomputed_active_visit = (
+                staff is not None
+                and has_active_assigned_visit(
+                    db, tenant.id, staff.id, encounter.patient_id, clinic_today
+                )
             )
+            if not precomputed_active_visit:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have permission to view this encounter.",
+                )
     elif role in (EmrActorRole.TRIAGE, EmrActorRole.LAB_TECH):
         if encounter.status == "VOIDED" or encounter.visit_date != clinic_today:
             raise HTTPException(
@@ -869,6 +951,16 @@ def get_encounter_for_actor(
                 detail="Staff may only access non-voided encounters for today's clinic date.",
             )
 
+    projected = _project_encounter(
+        db,
+        current_doctor,
+        tenant,
+        encounter,
+        role,
+        staff,
+        clinic_today,
+        precomputed_active_visit=precomputed_active_visit,
+    )
     record_audit_event(
         db,
         tenant_id=tenant.id,
@@ -884,7 +976,7 @@ def get_encounter_for_actor(
         commit=True,
     )
     set_db_tenant_context(db, tenant.id)
-    return _project_encounter(db, current_doctor, tenant, encounter, role, staff, clinic_today)
+    return projected
 
 
 def upsert_vitals(
@@ -1023,6 +1115,14 @@ def lock_encounter(
 
     if encounter.appointment_id is not None:
         lock_doctor_for_scheduling(db, encounter.doctor_id)
+        _lock_encounter_row(db, tenant.id, encounter.id)
+        db.expire(encounter)
+        encounter = _require_encounter(db, tenant.id, encounter.id)
+        if encounter.status != "DRAFT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot lock encounter in '{encounter.status}' status.",
+            )
         appointment = (
             db.query(Appointment)
             .filter(
@@ -1039,6 +1139,15 @@ def lock_encounter(
                 )
             if appointment.status == "BOOKED":
                 appointment.status = "COMPLETED"
+    else:
+        _lock_encounter_row(db, tenant.id, encounter.id)
+        db.expire(encounter)
+        encounter = _require_encounter(db, tenant.id, encounter.id)
+        if encounter.status != "DRAFT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot lock encounter in '{encounter.status}' status.",
+            )
 
     now_utc = datetime.now(timezone.utc)
     encounter.status = "LOCKED"
@@ -1162,6 +1271,7 @@ def amend_encounter(
             detail="Only the clinic administrator can amend locked encounters.",
         )
 
+    _lock_encounter_row(db, tenant.id, encounter_id)
     encounter = _require_encounter(db, tenant.id, encounter_id)
     if encounter.status not in ("LOCKED", "AMENDED"):
         raise HTTPException(
@@ -1177,34 +1287,56 @@ def amend_encounter(
 
     before_snapshot = _build_encounter_snapshot(encounter)
     changed_fields: List[str] = []
+    now_utc = datetime.now(timezone.utc)
+    update_values: Dict[str, Any] = {
+        "status": "AMENDED",
+        "last_amended_at": now_utc,
+        "last_amended_by_id": actor_id,
+        "amendment_reason": payload.amendment_reason,
+        "version": payload.version + 1,
+        "updated_at": now_utc,
+    }
 
     for field in _NOTE_FIELDS:
         if field in payload.model_fields_set:
             new_val = getattr(payload, field)
             if getattr(encounter, field) != new_val:
-                setattr(encounter, field, new_val)
+                update_values[field] = new_val
                 changed_fields.append(field)
 
     if "vitals" in payload.model_fields_set and payload.vitals is not None:
-        _upsert_vitals_row(db, encounter, payload.vitals, actor_id, role)
+        _upsert_vitals_row(db, encounter, payload.vitals, actor_id, role, partial=True)
         changed_fields.append("vitals")
 
     if "prescription" in payload.model_fields_set and payload.prescription is not None:
         _apply_amend_prescription(db, tenant.id, encounter, payload.prescription)
         changed_fields.append("prescription")
 
-    now_utc = datetime.now(timezone.utc)
-    encounter.status = "AMENDED"
-    encounter.last_amended_at = now_utc
-    encounter.last_amended_by_id = actor_id
-    encounter.amendment_reason = payload.amendment_reason
-    encounter.version += 1
-    db.flush()
+    updated_rows = (
+        db.query(EmrEncounter)
+        .filter(
+            EmrEncounter.id == encounter.id,
+            EmrEncounter.tenant_id == tenant.id,
+            EmrEncounter.status.in_(("LOCKED", "AMENDED")),
+            EmrEncounter.version == payload.version,
+        )
+        .update(update_values, synchronize_session=False)
+    )
+    if updated_rows != 1:
+        db.rollback()
+        set_db_tenant_context(db, tenant.id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Encounter version mismatch. Please reload before amending.",
+        )
 
-    after_snapshot = _build_encounter_snapshot(encounter)
+    db.flush()
+    db.expire_all()
+    amended_encounter = _require_encounter(db, tenant.id, encounter.id)
+    after_snapshot = _build_encounter_snapshot(amended_encounter)
     amendment = EmrEncounterAmendment(
         tenant_id=tenant.id,
-        encounter_id=encounter.id,
+        encounter_id=amended_encounter.id,
         action="AMEND",
         actor_id=actor_id,
         reason=payload.amendment_reason,
@@ -1221,8 +1353,8 @@ def amend_encounter(
         action="EMR_AMENDED",
         request=request,
         metadata={
-            "encounter_id": str(encounter.id),
-            "patient_id": str(encounter.patient_id),
+            "encounter_id": str(amended_encounter.id),
+            "patient_id": str(amended_encounter.patient_id),
             "actor_role": role.value,
             "changed_fields": changed_fields,
         },
@@ -1232,7 +1364,7 @@ def amend_encounter(
     db.commit()
     set_db_tenant_context(db, tenant.id)
     db.expire_all()
-    refreshed = _require_encounter(db, tenant.id, encounter.id)
+    refreshed = _require_encounter(db, tenant.id, encounter_id)
     return _project_encounter(db, current_doctor, tenant, refreshed, role, staff, clinic_today)
 
 

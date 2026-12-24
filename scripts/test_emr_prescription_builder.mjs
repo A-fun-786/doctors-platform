@@ -343,7 +343,14 @@ function createHookHarness(apiMocks) {
   }
 
   const autosaveHookMod = loadWithHookReact("components/dashboard/emr/useEncounterNotesAutosave.ts");
-  const rxRowMod = loadTsModule("components/dashboard/emr/PrescriptionRowCard.tsx", sharedUi);
+  const rxRowMod = loadTsModule("components/dashboard/emr/PrescriptionRowCard.tsx", {
+    ...sharedUi,
+    react: {
+      ...React,
+      useRef: (initial) => ({ current: initial }),
+      useEffect: () => {},
+    },
+  });
   const prescriptionMod = loadWithHookReact("components/dashboard/emr/PrescriptionBuilder.tsx", {
     "./PrescriptionRowCard": rxRowMod,
     "./useEncounterNotesAutosave": autosaveHookMod,
@@ -387,10 +394,13 @@ function createHookHarness(apiMocks) {
         cursor = 0;
         rawTree = Component(props);
       }
+      const tree = expandSubtrees(rawTree, expandSet);
+      const html = renderToStaticMarkup(rawTree);
+      pendingEffects.length = 0;
       return {
         rawTree,
-        tree: expandSubtrees(rawTree, expandSet),
-        html: renderToStaticMarkup(rawTree),
+        tree,
+        html,
       };
     } finally {
       restoreGlobals();
@@ -429,6 +439,7 @@ function createHookHarness(apiMocks) {
     PrescriptionBuilder: prescriptionMod.default,
     VisitWorkspace: workspaceMod.default,
     rxRowMod,
+    loadWithHookReact,
     renderTree,
     runTimers,
     fakeWindow,
@@ -444,6 +455,11 @@ function createHookHarness(apiMocks) {
     flushMicrotasks: async () => {
       for (let i = 0; i < 6; i++) await Promise.resolve();
     },
+    getTimerCount: () => timers.size,
+    getTimerIds: (msFilter) =>
+      Array.from(timers.entries())
+        .filter(([, entry]) => msFilter === undefined || entry.ms === msFilter)
+        .map(([id]) => id),
   };
 }
 
@@ -949,6 +965,124 @@ await testCase("AC-6.2: PrescriptionBuilder & PrescriptionRowCard registered in 
     assert.equal(src.match(/(GoSmartClinic|GoSmart Clinic|gosmartclinic\.com)/i), null, `${rel} has hardcoded brand literal`);
   }
 });
+
+// 8. Regression (P6-MED-1, P6-LOW-1): True debounce timer reset on keystrokes, accurate back confirmation copy, and blur timer cleanup
+await testCase(
+  "Regression (P6-MED-1, P6-LOW-1): PrescriptionBuilder resets debounce timer on subsequent edits, VisitWorkspace prompts prescription copy when only Rx is dirty, and PrescriptionRowCard cleans up blur timer on unmount",
+  async () => {
+    let savedCount = 0;
+    const enc = makeBaseEncounter({ prescription: null });
+    const harness = createHookHarness({
+      getEncounter: async () => enc,
+      upsertEncounterPrescription: async (_id, payload) => {
+        savedCount += 1;
+        return {
+          id: "rx-debounced",
+          encounter_id: enc.id,
+          patient_id: enc.patient_id,
+          prescribed_by_id: null,
+          prescribed_by_name: "Dr. Meera Nair",
+          prescribed_by_qualification: null,
+          prescribed_by_registration_no: null,
+          general_instructions: payload.general_instructions,
+          items: payload.items.map((it, idx) => ({ ...it, id: `i-${idx}`, sort_order: idx })),
+          created_at: "2026-12-24T10:00:00Z",
+          updated_at: "2026-12-24T10:05:00Z",
+        };
+      },
+    });
+
+    const props = { encounter: enc, canEditClinical: true };
+    let view = await harness.renderTree(harness.PrescriptionBuilder, props);
+    const addBtn = findElements(view.tree, (n) => n.type === "button" && textContent(n).includes("Add Medicine"))[0];
+    harness.withGlobals(() => addBtn.props.onClick());
+    view = await harness.renderTree(harness.PrescriptionBuilder, props);
+    const timersAfterFirstEdit = harness.getTimerIds(1800);
+    assert.equal(timersAfterFirstEdit.length, 1, "First edit should schedule 1800ms debounce timer");
+
+    // Subsequent edit must cancel previous timer and schedule a new timer ID
+    const medInput = findElements(
+      view.tree,
+      (n) => n.type === "input" && n.props.placeholder?.includes("Search stock")
+    )[0];
+    harness.withGlobals(() => medInput.props.onChange({ target: { value: "Paracetamol" } }));
+    view = await harness.renderTree(harness.PrescriptionBuilder, props);
+    const timersAfterSecondEdit = harness.getTimerIds(1800);
+    assert.equal(timersAfterSecondEdit.length, 1, "Should still have exactly 1 active 1800ms debounce timer");
+    assert.notEqual(
+      timersAfterSecondEdit[0],
+      timersAfterFirstEdit[0],
+      "Subsequent keystroke must reset the 1800ms debounce timer (new timer ID)"
+    );
+    await harness.runTimers(harness.PrescriptionBuilder, props, 1800);
+    assert.equal(savedCount, 1);
+    harness.unmount();
+
+    // P6-LOW-1 Part A: VisitWorkspace back confirmation mentions prescription when only rxSyncState.dirty is true
+    const confirmMessages = [];
+    const wsHarness = createHookHarness({
+      getEncounter: async () => makeBaseEncounter({ prescription: null }),
+    });
+    const wsProps = {
+      encounterId: "enc-rx-1",
+      doctor: { id: "doc-1", name: "Dr. Meera Nair", email: "doc@test.com" },
+      onBackToCalendar: () => {},
+    };
+    let wsView = await wsHarness.renderTree(wsHarness.VisitWorkspace, wsProps);
+    const rxInWs = findElements(wsView.rawTree, (n) => n.type === wsHarness.PrescriptionBuilder)[0];
+    wsHarness.withGlobals(() => {
+      rxInWs.props.onDirtyStateChange({ dirty: true, saving: false, error: null });
+    });
+    wsView = await wsHarness.renderTree(wsHarness.VisitWorkspace, wsProps);
+    const backBtn = findElements(wsView.rawTree, (n) => n.type === "button" && textContent(n).includes("Back to Calendar"))[0];
+    wsHarness.withGlobals(() => {
+      wsHarness.fakeWindow.confirm = (msg) => {
+        confirmMessages.push(msg);
+        return false;
+      };
+      backBtn.props.onClick();
+    });
+    assert.equal(confirmMessages.length, 1);
+    assert.ok(confirmMessages[0].toLowerCase().includes("prescription"), `Expected prescription copy, got: ${confirmMessages[0]}`);
+    assert.ok(!confirmMessages[0].toLowerCase().includes("clinical notes"), `Should not mention clinical notes when only Rx is dirty: ${confirmMessages[0]}`);
+    wsHarness.unmount();
+
+    // P6-LOW-1 Part B: PrescriptionRowCard clears blur timeout on unmount
+    const rowHarness = createHookHarness({});
+    const hookedRowMod = rowHarness.loadWithHookReact("components/dashboard/emr/PrescriptionRowCard.tsx");
+    let dismissCount = 0;
+    const rowProps = {
+      idx: 0,
+      row: {
+        clientKey: "r1",
+        inventory_item_id: null,
+        medicine_name: "Amox",
+        dosage: "",
+        frequency: "",
+        meal_timing: null,
+        duration: "",
+        notes: "",
+      },
+      totalRows: 1,
+      isDropdownOpen: true,
+      searching: false,
+      suggestions: [],
+      onMedicineChange: () => {},
+      onSelectSuggestion: () => {},
+      onDismissSuggestions: () => { dismissCount += 1; },
+      onUpdateRow: () => {},
+      onMoveRow: () => {},
+      onDeleteRow: () => {},
+    };
+    const rowView = await rowHarness.renderTree(hookedRowMod.PrescriptionRowCard, rowProps);
+    const rowInput = findElements(rowView.rawTree, (n) => n.type === "input" && n.props.placeholder?.includes("Search stock"))[0];
+    rowHarness.withGlobals(() => rowInput.props.onBlur());
+    assert.equal(rowHarness.getTimerCount(), 1, "onBlur should schedule 150ms dismiss timer");
+    rowHarness.unmount();
+    assert.equal(rowHarness.getTimerCount(), 0, "Unmounting PrescriptionRowCard must clear pending blur timeout");
+    assert.equal(dismissCount, 0);
+  }
+);
 
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);
 if (failed > 0) process.exit(1);

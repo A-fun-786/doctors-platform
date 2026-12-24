@@ -4,12 +4,15 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import uuid
 
+from sqlalchemy import event
+
 from app.core.emr_access import get_clinic_today
 from app.core.security import create_access_token, hash_password
 from app.models import (
     Appointment,
     AuditEvent,
     Doctor,
+    EmrAttachment,
     EmrEncounter,
     EmrEncounterAmendment,
     Patient,
@@ -558,3 +561,151 @@ def test_lock_rejects_cancelled_appointment(client, db_session):
         headers=clinic["owner_headers"],
     )
     assert lock_res.status_code == 409
+
+
+def test_get_encounter_bounded_queries_without_lazy_n_plus_1(client, db_session):
+    clinic = _seed_clinic(db_session, "no-nplus1")
+    today = get_clinic_today(clinic["tenant"])
+
+    enc = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=clinic["tenant"].id,
+        doctor_id=clinic["doctor"].id,
+        patient_id=clinic["patient"].id,
+        attending_staff_id=clinic["staff_doc"].id,
+        visit_type="WALK_IN",
+        visit_date=today,
+        status="DRAFT",
+        chief_complaint="Follow-up",
+    )
+    db_session.add(enc)
+    db_session.flush()
+
+    for idx in range(5):
+        db_session.add(
+            EmrAttachment(
+                id=uuid.uuid4(),
+                tenant_id=clinic["tenant"].id,
+                encounter_id=enc.id,
+                patient_id=clinic["patient"].id,
+                category="LAB_REPORT",
+                title=f"Report {idx}",
+                original_filename=f"report_{idx}.pdf",
+                mime_type="application/pdf",
+                file_size_bytes=1024,
+                storage_key=f"emr/{clinic['tenant'].id}/{enc.id}/r{idx}.pdf",
+                uploaded_by_id=clinic["staff_doc"].id,
+                uploaded_by_role="STAFF_DOCTOR",
+            )
+        )
+    db_session.commit()
+
+    engine = db_session.get_bind()
+    query_count = 0
+
+    def _count_queries(_conn, _cursor, _statement, _parameters, _context, _executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(engine, "before_cursor_execute", _count_queries)
+    try:
+        res = client.get(
+            f"/api/v1/emr/encounters/{enc.id}",
+            headers=clinic["staff_doc_headers"],
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _count_queries)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["attachments"]) == 5
+    assert all(att["can_download"] is True for att in data["attachments"])
+    # Bounded query count (auth + encounter eager load + 1 active_visit check + audit insert), no N+1 per attachment
+    assert query_count <= 14, f"Expected bounded O(1) query count without N+1, got {query_count}"
+
+
+def test_amend_encounter_partial_vitals_preserves_existing_fields(client, db_session):
+    clinic = _seed_clinic(db_session, "partial-amend-vitals")
+    enc_res = client.post(
+        "/api/v1/emr/encounters",
+        json={"visit_type": "WALK_IN", "patient_id": str(clinic["patient"].id)},
+        headers=clinic["owner_headers"],
+    )
+    enc_id = enc_res.json()["id"]
+
+    vitals_res = client.put(
+        f"/api/v1/emr/encounters/{enc_id}/vitals",
+        json={
+            "bp_systolic": 120,
+            "bp_diastolic": 80,
+            "pulse_bpm": 72,
+            "weight_kg": "70",
+            "height_cm": "175",
+            "respiratory_rate": 16,
+        },
+        headers=clinic["owner_headers"],
+    )
+    assert vitals_res.status_code == 200
+
+    lock_res = client.post(
+        f"/api/v1/emr/encounters/{enc_id}/lock",
+        headers=clinic["owner_headers"],
+    )
+    assert lock_res.status_code == 200
+    locked_version = lock_res.json()["version"]
+
+    # Partial vitals amendment should only update submitted fields and preserve others
+    amend_res = client.post(
+        f"/api/v1/emr/encounters/{enc_id}/amend",
+        json={
+            "version": locked_version,
+            "amendment_reason": "Corrected BP reading",
+            "vitals": {"bp_systolic": 132, "bp_diastolic": 84},
+        },
+        headers=clinic["owner_headers"],
+    )
+    assert amend_res.status_code == 200, amend_res.text
+    v = amend_res.json()["vitals"]
+    assert v["bp_systolic"] == 132
+    assert v["bp_diastolic"] == 84
+    assert v["pulse_bpm"] == 72
+    assert Decimal(v["weight_kg"]) == Decimal("70.00")
+    assert Decimal(v["height_cm"]) == Decimal("175.00")
+    assert Decimal(v["bmi"]) == Decimal("22.86")
+    assert v["respiratory_rate"] == 16
+
+    # Stale version returns 409
+    stale_amend = client.post(
+        f"/api/v1/emr/encounters/{enc_id}/amend",
+        json={
+            "version": locked_version,
+            "amendment_reason": "Stale attempt",
+            "diagnosis": "Should fail",
+        },
+        headers=clinic["owner_headers"],
+    )
+    assert stale_amend.status_code == 409
+
+
+def test_vitals_rejects_unrealistic_height_and_bmi_overflow(client, db_session):
+    clinic = _seed_clinic(db_session, "bmi-overflow")
+    enc_res = client.post(
+        "/api/v1/emr/encounters",
+        json={"visit_type": "WALK_IN", "patient_id": str(clinic["patient"].id)},
+        headers=clinic["owner_headers"],
+    )
+    enc_id = enc_res.json()["id"]
+
+    too_short = client.put(
+        f"/api/v1/emr/encounters/{enc_id}/vitals",
+        json={"weight_kg": "50", "height_cm": "1"},
+        headers=clinic["nurse_headers"],
+    )
+    assert too_short.status_code == 422
+
+    bmi_overflow = client.put(
+        f"/api/v1/emr/encounters/{enc_id}/vitals",
+        json={"weight_kg": "500", "height_cm": "20"},
+        headers=clinic["nurse_headers"],
+    )
+    assert bmi_overflow.status_code == 422

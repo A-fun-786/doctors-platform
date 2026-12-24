@@ -639,6 +639,122 @@ await testCase("Phase 4 EMR files obey SSOT palette, zero raw hex, and zero hard
   }
 });
 
+await testCase("Regression (P4-MED-01, P4-LOW-01): switching away from appointment tab clears ?visit= and aborted fetchWalkIns preserves loading", async () => {
+  const prevWindow = globalThis.window;
+  let currentHref = "https://clinic.example.com/dashboard?tab=appointment&visit=enc-123";
+  let currentState = { __dpTab: "appointment", __dpEmrVisit: "enc-123" };
+  const urlFromHref = (href) => new URL(href);
+
+  const fakeWindow = {
+    location: {
+      get href() {
+        return currentHref;
+      },
+      get search() {
+        return urlFromHref(currentHref).search;
+      },
+    },
+    history: {
+      get state() {
+        return currentState;
+      },
+      replaceState(state, _title, nextUrl) {
+        currentState = state;
+        currentHref = new URL(nextUrl, "https://clinic.example.com").toString();
+      },
+      pushState(state, _title, nextUrl) {
+        currentState = state;
+        currentHref = new URL(nextUrl, "https://clinic.example.com").toString();
+      },
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  let cursor = 0;
+  const slots = [];
+  const effects = [];
+  const hookReact = {
+    ...React,
+    useState(init) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = typeof init === "function" ? init() : init;
+      return [slots[i], (v) => { slots[i] = typeof v === "function" ? v(slots[i]) : v; }];
+    },
+    useRef(init) {
+      const i = cursor++;
+      if (!(i in slots)) slots[i] = { current: init };
+      return slots[i];
+    },
+    useCallback(fn) {
+      const i = cursor++;
+      slots[i] = fn;
+      return fn;
+    },
+    useEffect(fn, deps) {
+      const i = cursor++;
+      if (!effects[i]) {
+        effects[i] = { deps };
+        effects[i].cleanup = fn();
+      }
+    },
+  };
+
+  globalThis.window = fakeWindow;
+  try {
+    const mod = { exports: {} };
+    const src = readRel("hooks/useUrlTabState.ts");
+    const sandboxRequire = (id) => {
+      if (id === "react") return hookReact;
+      if (id === "@/lib/historyStack") return { subscribeTabPopstate: () => () => {} };
+      return nodeRequire(id);
+    };
+    new Function("exports", "require", "module", transpileCjs(src))(mod.exports, sandboxRequire, mod);
+
+    let result;
+    const renderHook = () => {
+      cursor = 0;
+      result = mod.exports.useUrlTabState({
+        paramName: "tab",
+        defaultValue: "overview",
+        parse: (raw) => raw || "overview",
+        serialize: (v) => (v === "overview" ? null : v),
+        stateKey: "__dpTab",
+        clearParamsWhen: (tab) =>
+          tab !== "appointment" ? [{ paramName: "visit", stateKey: "__dpEmrVisit" }] : [],
+      });
+    };
+
+    renderHook();
+    renderHook();
+    assert.equal(result[0], "appointment");
+    assert.ok(fakeWindow.location.search.includes("visit=enc-123"));
+
+    // Switch tab away from appointment -> ?visit= and __dpEmrVisit must be cleared
+    result[1]("overview");
+    renderHook();
+    assert.equal(result[0], "overview");
+    assert.equal(fakeWindow.location.search, "", "Switching away from appointment tab must clear ?visit=");
+    assert.equal(fakeWindow.history.state.__dpEmrVisit, null);
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  // Verify app/dashboard/page.tsx wires clearParamsWhen and CalendarTab/VisitWorkspace guard aborted loading clears
+  const dashSrc = readRel("app/dashboard/page.tsx");
+  assert.ok(dashSrc.includes("clearParamsWhen"), "DashboardPage must configure clearParamsWhen");
+  const calSrc = readRel("components/dashboard/CalendarTab.tsx");
+  assert.ok(
+    calSrc.includes("!signal?.aborted && reqId === walkInReqIdRef.current"),
+    "CalendarTab fetchWalkIns finally block must guard against aborted or superseded requests"
+  );
+  const wsSrc = readRel("components/dashboard/emr/VisitWorkspace.tsx");
+  assert.ok(
+    wsSrc.includes("!signal?.aborted &&") && wsSrc.includes("reqId === loadReqIdRef.current"),
+    "VisitWorkspace loadEncounter finally block must guard against aborted or stale requests"
+  );
+});
+
 console.log("============================================================");
 console.log(`🏁 Phase 4 EMR Calendar & Walk-ins: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

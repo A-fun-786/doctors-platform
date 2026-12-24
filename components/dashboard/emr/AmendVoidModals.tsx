@@ -54,15 +54,19 @@ export function AmendEncounterModal({
       return;
     }
     setError(null);
-    await onSubmit({
-      version: encounter.version,
-      amendment_reason: cleaned,
-      chief_complaint: chiefComplaint.trim() || null,
-      clinical_findings: clinicalFindings.trim() || null,
-      diagnosis: diagnosis.trim() || null,
-      advice: advice.trim() || null,
-      follow_up_date: followUpDate || null,
-    });
+    try {
+      await onSubmit({
+        version: encounter.version,
+        amendment_reason: cleaned,
+        chief_complaint: chiefComplaint.trim() || null,
+        clinical_findings: clinicalFindings.trim() || null,
+        diagnosis: diagnosis.trim() || null,
+        advice: advice.trim() || null,
+        follow_up_date: followUpDate || null,
+      });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Amendment failed.");
+    }
   };
 
   const inputClass =
@@ -156,7 +160,11 @@ export function VoidEncounterModal({
       return;
     }
     setError(null);
-    await onSubmit({ void_reason: cleaned });
+    try {
+      await onSubmit({ void_reason: cleaned });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Void failed.");
+    }
   };
 
   return (

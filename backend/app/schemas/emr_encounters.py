@@ -16,6 +16,8 @@ _MIN_TEMP_C = Decimal("25.0")
 _MAX_TEMP_C = Decimal("45.0")
 _MIN_TEMP_F = Decimal("77.0")
 _MAX_TEMP_F = Decimal("113.0")
+_MIN_HEIGHT_CM = Decimal("20")
+_MAX_BMI = Decimal("999.99")
 
 
 def _quantize_2dp(value: Decimal) -> Decimal:
@@ -55,7 +57,7 @@ class VitalsUpsertRequest(BaseModel):
     temperature_unit: Optional[TemperatureUnit] = None
     spo2_pct: Optional[int] = Field(None, ge=0, le=100)
     weight_kg: Optional[Decimal] = Field(None, gt=Decimal("0"), le=Decimal("500"))
-    height_cm: Optional[Decimal] = Field(None, gt=Decimal("0"), le=Decimal("300"))
+    height_cm: Optional[Decimal] = Field(None, ge=_MIN_HEIGHT_CM, le=Decimal("300"))
     respiratory_rate: Optional[int] = Field(None, ge=4, le=80)
 
     @model_validator(mode="after")
@@ -92,6 +94,13 @@ class VitalsUpsertRequest(BaseModel):
             self.weight_kg = _quantize_2dp(self.weight_kg)
         if self.height_cm is not None:
             self.height_cm = _quantize_2dp(self.height_cm)
+        if self.weight_kg is not None and self.height_cm is not None:
+            height_m = self.height_cm / Decimal("100")
+            computed_bmi = _quantize_2dp(self.weight_kg / (height_m * height_m))
+            if computed_bmi > _MAX_BMI:
+                raise ValueError(
+                    f"Computed BMI ({computed_bmi}) exceeds maximum supported value ({_MAX_BMI})."
+                )
         return self
 
 

@@ -1,7 +1,10 @@
 """Integration tests for EMR prescriptions, repeat last Rx, and medicine autocomplete."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
+
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 from app.core.emr_access import get_clinic_today
 from app.core.security import create_access_token, hash_password
@@ -671,3 +674,109 @@ def test_medicine_autocomplete_ranking_dedup_and_isolation(client, db_session):
     syn_names = [it["name"] for it in syn_res.json()["items"]]
     assert "Paracetamol 500mg Tablet" in syn_names
     assert "Paracetamol 650mg Tablet" in syn_names
+
+
+def test_prescription_bounds_autocomplete_query_cap_and_integrity_conflict(
+    client, db_session, monkeypatch
+):
+    c1 = _seed_clinic(db_session, "rx-bounds")
+    clinic_today = get_clinic_today(c1["tenant"])
+
+    enc = _create_walkin_encounter(
+        client, c1["owner_headers"], c1["patient"].id, attending_staff_id=c1["doc_a"].id
+    )
+
+    # 1. Overly long autocomplete query (>120 chars) rejected with 422
+    long_q = "a" * 121
+    res_long = client.get(
+        f"/api/v1/emr/medicines/autocomplete?q={long_q}",
+        headers=c1["owner_headers"],
+    )
+    assert res_long.status_code == 422
+
+    # 2. >100 prescription items rejected with 422
+    too_many_items = [{"medicine_name": f"Med {i}"} for i in range(101)]
+    res_many = client.put(
+        f"/api/v1/emr/encounters/{enc['id']}/prescription",
+        json={"items": too_many_items},
+        headers=c1["owner_headers"],
+    )
+    assert res_many.status_code == 422
+
+    # 3. Simulated IntegrityError on concurrent first-time Rx insert returns 409 cleanly
+    from app.services import emr_prescriptions_service
+
+    original_commit = db_session.commit
+
+    def _raise_integrity_once():
+        raise IntegrityError("INSERT", {}, Exception("uq_emr_prescriptions_encounter_id"))
+
+    monkeypatch.setattr(db_session, "commit", _raise_integrity_once)
+    try:
+        try:
+            emr_prescriptions_service.upsert_prescription(
+                db=db_session,
+                current_doctor=c1["owner"],
+                encounter_id=uuid.UUID(enc["id"]),
+                payload=emr_prescriptions_service.PrescriptionUpsertRequest(
+                    items=[{"medicine_name": "Paracetamol 500mg"}]
+                ),
+            )
+            assert False, "Expected HTTPException 409"
+        except HTTPException as exc:
+            assert exc.status_code == 409
+    finally:
+        monkeypatch.setattr(db_session, "commit", original_commit)
+
+    # 4. get_last_prescription_for_patient prefers non-null locked_at over NULL locked_at on same visit_date
+    enc_null_locked = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=c1["tenant"].id,
+        doctor_id=c1["owner"].id,
+        patient_id=c1["patient"].id,
+        attending_staff_id=c1["doc_a"].id,
+        visit_type="WALK_IN",
+        visit_date=clinic_today,
+        status="LOCKED",
+        locked_at=None,
+    )
+    enc_with_locked = EmrEncounter(
+        id=uuid.uuid4(),
+        tenant_id=c1["tenant"].id,
+        doctor_id=c1["owner"].id,
+        patient_id=c1["patient"].id,
+        attending_staff_id=c1["doc_a"].id,
+        visit_type="WALK_IN",
+        visit_date=clinic_today,
+        status="LOCKED",
+        locked_at=datetime.now(timezone.utc),
+    )
+    db_session.add_all([enc_null_locked, enc_with_locked])
+    db_session.flush()
+    db_session.add_all(
+        [
+            EmrPrescription(
+                id=uuid.uuid4(),
+                tenant_id=c1["tenant"].id,
+                encounter_id=enc_null_locked.id,
+                patient_id=c1["patient"].id,
+                general_instructions="Old NULL locked_at",
+            ),
+            EmrPrescription(
+                id=uuid.uuid4(),
+                tenant_id=c1["tenant"].id,
+                encounter_id=enc_with_locked.id,
+                patient_id=c1["patient"].id,
+                general_instructions="Properly locked",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    last_res = client.get(
+        f"/api/v1/emr/patients/{c1['patient'].id}/last-prescription",
+        headers=c1["owner_headers"],
+    )
+    assert last_res.status_code == 200
+    assert last_res.json()["source_encounter_id"] == str(enc_with_locked.id)
+    assert last_res.json()["general_instructions"] == "Properly locked"

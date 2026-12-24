@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeTabPopstate } from "@/lib/historyStack";
 
+export interface UrlTabClearParam {
+  paramName: string;
+  stateKey?: string;
+}
+
 export interface UseUrlTabStateOptions<T> {
   paramName: string;
   defaultValue: T;
@@ -10,14 +15,23 @@ export interface UseUrlTabStateOptions<T> {
   /** Return `null` to omit the query param (e.g., for the default/root tab). */
   serialize?: (value: T) => string | null;
   stateKey: string;
+  /** Optional sibling params/state keys to clear whenever this tab changes to a matching value. */
+  clearParamsWhen?: (value: T) => UrlTabClearParam[];
 }
 
-function buildUrlWithParam(paramName: string, serialized: string | null): string {
+function buildUrlWithParam(
+  paramName: string,
+  serialized: string | null,
+  extraClearParams: string[] = []
+): string {
   const url = new URL(window.location.href);
   if (serialized === null) {
     url.searchParams.delete(paramName);
   } else {
     url.searchParams.set(paramName, serialized);
+  }
+  for (const extraParam of extraClearParams) {
+    url.searchParams.delete(extraParam);
   }
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -32,6 +46,7 @@ export function useUrlTabState<T>({
   parse,
   serialize,
   stateKey,
+  clearParamsWhen,
 }: UseUrlTabStateOptions<T>): [T, (next: T) => void, (next: T) => void] {
   const [value, setValue] = useState<T>(defaultValue);
   const valueRef = useRef<T>(defaultValue);
@@ -41,6 +56,8 @@ export function useUrlTabState<T>({
   parseRef.current = parse;
   const serializeRef = useRef(serialize);
   serializeRef.current = serialize;
+  const clearParamsWhenRef = useRef(clearParamsWhen);
+  clearParamsWhenRef.current = clearParamsWhen;
 
   const toSerialized = useCallback(
     (val: T): string | null => {
@@ -50,6 +67,25 @@ export function useUrlTabState<T>({
       return val === defaultValue ? null : String(val);
     },
     [defaultValue]
+  );
+
+  const buildNextStateAndUrl = useCallback(
+    (prevState: Record<string, unknown>, next: T): [Record<string, unknown>, string] => {
+      const clears = clearParamsWhenRef.current ? clearParamsWhenRef.current(next) : [];
+      const nextState: Record<string, unknown> = { ...prevState, [stateKey]: next };
+      const extraClearParams: string[] = [];
+      for (const item of clears) {
+        extraClearParams.push(item.paramName);
+        if (item.stateKey) {
+          nextState[item.stateKey] = null;
+        }
+      }
+      return [
+        nextState,
+        buildUrlWithParam(paramName, toSerialized(next), extraClearParams),
+      ];
+    },
+    [paramName, stateKey, toSerialized]
   );
 
   useEffect(() => {
@@ -62,13 +98,10 @@ export function useUrlTabState<T>({
 
     const prevState =
       window.history.state && typeof window.history.state === "object"
-        ? window.history.state
+        ? (window.history.state as Record<string, unknown>)
         : {};
-    window.history.replaceState(
-      { ...prevState, [stateKey]: initial },
-      "",
-      buildUrlWithParam(paramName, toSerialized(initial))
-    );
+    const [nextState, nextUrl] = buildNextStateAndUrl(prevState, initial);
+    window.history.replaceState(nextState, "", nextUrl);
 
     return subscribeTabPopstate((event) => {
       const stateObj = event.state as Record<string, unknown> | null;
@@ -78,7 +111,7 @@ export function useUrlTabState<T>({
       valueRef.current = restored;
       setValue(restored);
     });
-  }, [paramName, stateKey, toSerialized]);
+  }, [buildNextStateAndUrl, paramName, stateKey]);
 
   const pushValue = useCallback(
     (next: T) => {
@@ -88,15 +121,12 @@ export function useUrlTabState<T>({
       if (typeof window === "undefined") return;
       const prevState =
         window.history.state && typeof window.history.state === "object"
-          ? window.history.state
+          ? (window.history.state as Record<string, unknown>)
           : {};
-      window.history.pushState(
-        { ...prevState, [stateKey]: next },
-        "",
-        buildUrlWithParam(paramName, toSerialized(next))
-      );
+      const [nextState, nextUrl] = buildNextStateAndUrl(prevState, next);
+      window.history.pushState(nextState, "", nextUrl);
     },
-    [paramName, stateKey, toSerialized]
+    [buildNextStateAndUrl]
   );
 
   const replaceValue = useCallback(
@@ -106,15 +136,12 @@ export function useUrlTabState<T>({
       if (typeof window === "undefined") return;
       const prevState =
         window.history.state && typeof window.history.state === "object"
-          ? window.history.state
+          ? (window.history.state as Record<string, unknown>)
           : {};
-      window.history.replaceState(
-        { ...prevState, [stateKey]: next },
-        "",
-        buildUrlWithParam(paramName, toSerialized(next))
-      );
+      const [nextState, nextUrl] = buildNextStateAndUrl(prevState, next);
+      window.history.replaceState(nextState, "", nextUrl);
     },
-    [paramName, stateKey, toSerialized]
+    [buildNextStateAndUrl]
   );
 
   return [value, pushValue, replaceValue];

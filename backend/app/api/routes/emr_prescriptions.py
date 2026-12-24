@@ -71,7 +71,7 @@ def get_patient_last_prescription(
 @limiter.limit(settings.RATE_LIMIT_GLOBAL)
 def autocomplete_medicines(
     request: Request,
-    q: str = Query(""),
+    q: str = Query("", max_length=120),
     limit: int = Query(15, ge=1, le=30),
     current_doctor: Doctor = Depends(require_emr_doctor),
     db: Session = Depends(get_db),

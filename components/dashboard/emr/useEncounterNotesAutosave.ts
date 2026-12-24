@@ -161,8 +161,18 @@ export function useEncounterNotesAutosave({
       clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
-    return performNotesSave();
-  }, [performNotesSave]);
+    while (mountedRef.current && (inFlightSaveRef.current || (notesDirtyRef.current && canEditClinical))) {
+      if (inFlightSaveRef.current) {
+        const ok = await inFlightSaveRef.current;
+        if (!ok) return false;
+      }
+      if (mountedRef.current && notesDirtyRef.current && canEditClinical) {
+        const ok = await performNotesSave();
+        if (!ok) return false;
+      }
+    }
+    return true;
+  }, [canEditClinical, performNotesSave]);
 
   useEffect(() => {
     if (

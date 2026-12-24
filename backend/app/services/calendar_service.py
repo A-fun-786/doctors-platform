@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
+from app.core.database import set_db_tenant_context
 from app.models.appointment import Appointment
 from app.models.doctor import Doctor
 from app.models.emr import EmrEncounter
@@ -65,10 +66,16 @@ def get_doctor_calendar(
 
     encounter_by_appt_id: Dict[uuid.UUID, Tuple[str, str]] = {}
     if appointments:
+        tenant_id = getattr(appointments[0], "tenant_id", None)
+        if tenant_id is None and doctor is not None:
+            tenant_id = getattr(doctor, "tenant_id", None)
+        if tenant_id is not None:
+            set_db_tenant_context(db, tenant_id)
         appt_ids = [a.id for a in appointments]
         enc_rows = (
             db.query(EmrEncounter.appointment_id, EmrEncounter.id, EmrEncounter.status)
             .filter(
+                EmrEncounter.doctor_id == doctor_id,
                 EmrEncounter.appointment_id.in_(appt_ids),
                 EmrEncounter.status != "VOIDED",
             )

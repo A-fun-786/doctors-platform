@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { ArrowDown, ArrowUp, Loader2, Search, Trash2 } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import {
@@ -147,6 +147,17 @@ export function PrescriptionRowCard({
   onMoveRow,
   onDeleteRow,
 }: PrescriptionRowCardProps) {
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) {
+        clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+    };
+  }, []);
+
   return (
     <div className="rounded-xl border border-hospital-border bg-white p-3.5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -205,7 +216,13 @@ export function PrescriptionRowCard({
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === "Escape") onDismissSuggestions(idx);
               }}
-              onBlur={() => setTimeout(() => onDismissSuggestions(idx), 150)}
+              onBlur={() => {
+                if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = setTimeout(() => {
+                  blurTimerRef.current = null;
+                  onDismissSuggestions(idx);
+                }, 150);
+              }}
               placeholder="Search stock or type custom medicine..."
               maxLength={200}
               className="w-full h-10 pl-11 pr-3.5 text-xs text-hospital-textMain bg-white border border-hospital-border rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500"

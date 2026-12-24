@@ -53,6 +53,7 @@ export default function PrescriptionBuilder({
     () => encounter.prescription?.general_instructions || ""
   );
   const [dirty, setDirty] = useState(false);
+  const [editCounter, setEditCounter] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -135,6 +136,7 @@ export default function PrescriptionBuilder({
     setRows(nextRows);
     setGeneralInstructions(nextInst);
     setDirty(true);
+    setEditCounter((c) => c + 1);
     setSaveError(null);
   }, []);
 
@@ -219,7 +221,7 @@ export default function PrescriptionBuilder({
         autosaveTimerRef.current = null;
       }
     };
-  }, [dirty, canEditClinical, saving, saveError, savePrescription]);
+  }, [dirty, editCounter, canEditClinical, saving, saveError, savePrescription]);
 
   const runAutocomplete = useCallback((rowIdx: number, query: string) => {
     if (autocompleteTimerRef.current) clearTimeout(autocompleteTimerRef.current);

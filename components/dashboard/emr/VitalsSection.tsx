@@ -175,9 +175,13 @@ export default function VitalsSection({
     const payload = validateAndBuildPayload();
     if (!payload) return;
     setValidationError(null);
-    await onSaveVitals(payload);
-    setDirty(false);
-    setSavedFeedback(true);
+    try {
+      await onSaveVitals(payload);
+      setDirty(false);
+      setSavedFeedback(true);
+    } catch (err: unknown) {
+      setValidationError(err instanceof Error ? err.message : "Failed to save vitals.");
+    }
   };
 
   const fields: Array<{ key: keyof VitalsFormState; label: string; placeholder: string; step?: string }> = [

@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import Text, cast, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import set_db_tenant_context
@@ -27,11 +28,14 @@ from app.schemas.emr_prescriptions import (
     PrescriptionUpsertRequest,
 )
 from app.services.emr_encounters_service import (
+    _lock_encounter_row,
     _require_encounter,
     _resolve_tenant_and_actor,
 )
 
 _PRINTABLE_RX_STATUSES = ("LOCKED", "AMENDED")
+_MAX_AUTOCOMPLETE_QUERY_LEN = 120
+_MAX_AUTOCOMPLETE_TOKENS = 5
 
 
 def _escape_like(token: str) -> str:
@@ -88,6 +92,7 @@ def upsert_prescription(
     tenant, role, _actor_type, _actor_id, _staff, clinic_today = _resolve_tenant_and_actor(
         db, current_doctor
     )
+    _lock_encounter_row(db, tenant.id, encounter_id)
     encounter = _require_encounter(db, tenant.id, encounter_id)
 
     if role == EmrActorRole.OWNER:
@@ -133,50 +138,58 @@ def upsert_prescription(
     p_id, p_name, p_qual, p_reg = _resolve_prescriber_snapshot(encounter)
     now = datetime.now(timezone.utc)
 
-    rx = encounter.prescription
-    if rx is None:
-        rx = EmrPrescription(
-            tenant_id=tenant.id,
-            encounter_id=encounter.id,
-            patient_id=encounter.patient_id,
-            prescribed_by_id=p_id,
-            prescribed_by_name=p_name,
-            prescribed_by_qualification=p_qual,
-            prescribed_by_registration_no=p_reg,
-        )
-        db.add(rx)
-        encounter.prescription = rx
-        db.flush()
-    else:
-        rx.prescribed_by_id = p_id
-        rx.prescribed_by_name = p_name
-        rx.prescribed_by_qualification = p_qual
-        rx.prescribed_by_registration_no = p_reg
-
-    rx.general_instructions = payload.general_instructions
-    rx.updated_at = now
-    rx.items.clear()
-    db.flush()
-
-    for idx, item_in in enumerate(payload.items):
-        rx.items.append(
-            EmrPrescriptionItem(
+    try:
+        rx = encounter.prescription
+        if rx is None:
+            rx = EmrPrescription(
                 tenant_id=tenant.id,
-                prescription_id=rx.id,
-                inventory_item_id=item_in.inventory_item_id,
-                medicine_name=item_in.medicine_name,
-                dosage=item_in.dosage,
-                frequency=item_in.frequency,
-                meal_timing=item_in.meal_timing,
-                duration=item_in.duration,
-                notes=item_in.notes,
-                sort_order=item_in.sort_order if item_in.sort_order is not None else idx,
+                encounter_id=encounter.id,
+                patient_id=encounter.patient_id,
+                prescribed_by_id=p_id,
+                prescribed_by_name=p_name,
+                prescribed_by_qualification=p_qual,
+                prescribed_by_registration_no=p_reg,
             )
-        )
+            db.add(rx)
+            encounter.prescription = rx
+            db.flush()
+        else:
+            rx.prescribed_by_id = p_id
+            rx.prescribed_by_name = p_name
+            rx.prescribed_by_qualification = p_qual
+            rx.prescribed_by_registration_no = p_reg
 
-    # Keep EmrEncounter.version unchanged so concurrent/subsequent PATCH /notes autosaves do not spuriously 409.
-    encounter.updated_at = now
-    db.commit()
+        rx.general_instructions = payload.general_instructions
+        rx.updated_at = now
+        rx.items.clear()
+        db.flush()
+
+        for idx, item_in in enumerate(payload.items):
+            rx.items.append(
+                EmrPrescriptionItem(
+                    tenant_id=tenant.id,
+                    prescription_id=rx.id,
+                    inventory_item_id=item_in.inventory_item_id,
+                    medicine_name=item_in.medicine_name,
+                    dosage=item_in.dosage,
+                    frequency=item_in.frequency,
+                    meal_timing=item_in.meal_timing,
+                    duration=item_in.duration,
+                    notes=item_in.notes,
+                    sort_order=item_in.sort_order if item_in.sort_order is not None else idx,
+                )
+            )
+
+        # Keep EmrEncounter.version unchanged so concurrent/subsequent PATCH /notes autosaves do not spuriously 409.
+        encounter.updated_at = now
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        set_db_tenant_context(db, tenant.id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Prescription save conflicted with a concurrent update. Please retry.",
+        )
     set_db_tenant_context(db, tenant.id)
 
     refreshed = (
@@ -234,7 +247,7 @@ def get_last_prescription_for_patient(
         )
         .order_by(
             EmrEncounter.visit_date.desc(),
-            EmrEncounter.locked_at.desc(),
+            EmrEncounter.locked_at.desc().nullslast(),
             EmrEncounter.created_at.desc(),
         )
         .first()
@@ -275,12 +288,12 @@ def autocomplete_medicines(
             detail="Only doctors can access medicine autocomplete.",
         )
 
-    cleaned = (q or "").strip()
+    cleaned = (q or "").strip()[:_MAX_AUTOCOMPLETE_QUERY_LEN]
     if not cleaned:
         return MedicineAutocompleteResponse(q="", items=[], total=0)
 
     bounded_limit = max(1, min(limit, 30))
-    tokens = cleaned.lower().split()
+    tokens = cleaned.lower().split()[:_MAX_AUTOCOMPLETE_TOKENS]
 
     inv_query = db.query(InventoryItem).filter(
         InventoryItem.tenant_id == tenant.id,
