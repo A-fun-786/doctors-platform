@@ -45,10 +45,12 @@ export function useEncounterNotesAutosave({
   encounter,
   canEditClinical,
   onEncounterSaved,
+  extraUnsaved = false,
 }: {
   encounter: EncounterDetailResponse | null;
   canEditClinical: boolean;
   onEncounterSaved: (updated: EncounterDetailResponse) => void;
+  extraUnsaved?: boolean;
 }) {
   const [notes, setNotes] = useState<ClinicalNotesFormValues>(EMPTY_CLINICAL_NOTES);
   const [notesDirty, setNotesDirty] = useState(false);
@@ -184,7 +186,7 @@ export function useEncounterNotesAutosave({
   }, [notesDirty, canEditClinical, saveStatus, performNotesSave]);
 
   const hasUnsavedChanges =
-    notesDirty || saveStatus === "saving" || saveStatus === "error";
+    notesDirty || saveStatus === "saving" || saveStatus === "error" || extraUnsaved;
 
   useEffect(() => {
     if (!hasUnsavedChanges) return;

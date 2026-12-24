@@ -14,7 +14,7 @@
 - [x] Phase 3: Appointment ↔ EMR Lifecycle Sync & Calendar Enrichment (`appointment_service.py`, `calendar_service.py` + `test_emr_appointment_sync.py`)
 - [x] Phase 4: Frontend EMR Client, Vitals Utilities & `CalendarTab` Walk-in Queue (`emrEncountersApi.ts`, `emrVitalsUtils.ts`, `WalkInQueueStrip`, `StartWalkInModal`, `CalendarTab` URL routing + `test_emr_calendar_walkins.mjs`)
 - [x] Phase 5: Frontend `VisitWorkspace`, Vitals, Clinical Notes & Cross-Track Mount Slots (`AllergySafetyBanner`, `VitalsSection`, `ClinicalNotesSection`, `AmendVoidModals`, `VisitWorkspace` + `test_emr_visit_workspace.mjs`)
-- [ ] Phase 6: Frontend `PrescriptionBuilder`, SSOT Registration & Full Verification (`PrescriptionBuilder`, `test_subdomain_config_ssot.mjs`, `test_emr_prescription_builder.mjs`, full repo gate)
+- [x] Phase 6: Frontend `PrescriptionBuilder`, SSOT Registration & Full Verification (`PrescriptionBuilder`, `test_subdomain_config_ssot.mjs`, `test_emr_prescription_builder.mjs`, full repo gate)
 
 ## Planning Status
 - Planning complete. No source or test files modified.
@@ -127,3 +127,18 @@
 - **Files:** `scripts/test_emr_visit_workspace.mjs` (modified).
 - **Tests:** `7 passed` (`node scripts/test_emr_visit_workspace.mjs`)
 - QA P5 R2 (PASS): None | Tests: 4 passed
+
+## Phase 6: Frontend `PrescriptionBuilder`, SSOT Registration & Full Verification
+- **Arch decisions:** Implemented `PrescriptionBuilder.tsx` + `PrescriptionRowCard.tsx` (`<= 450` lines each) with debounced `autocompleteMedicines` prioritizing Clinic Inventory before Master Catalogue using monotonic sequence/abort guards, custom free-text support (`inventory_item_id: null`), non-mutating 1-click `"Repeat Last Rx"`, frequency/meal-timing chips, row reorder/delete (including empty `items: []` save), and read-only medicine table when `!canEditClinical`; wired into `VisitWorkspace.tsx` (`<= 450` lines) with `rxFlushRef` pre-lock flushing and focus-refresh dirty preservation (`Patch P5`), and registered all `components/dashboard/emr/*` files in `scripts/test_subdomain_config_ssot.mjs`.
+- **Files changed:** `components/dashboard/emr/PrescriptionRowCard.tsx` (new), `components/dashboard/emr/PrescriptionBuilder.tsx` (new), `components/dashboard/emr/useEncounterNotesAutosave.ts` (modified), `components/dashboard/emr/VisitWorkspace.tsx` (modified), `scripts/test_emr_visit_workspace.mjs` (modified), `scripts/test_emr_prescription_builder.mjs` (new), `scripts/test_subdomain_config_ssot.mjs` (modified), `package.json` (modified).
+- **Patterns followed:** Semantic `brand-*`/`hospital-*`/`amber-*`/`rose-*` tokens only (zero raw `#hex`, legacy palettes, or hardcoded brand strings), `Card`/`Badge`/`StatusBanner` primitives, `h-10` `pl-11 pr-3.5` icon inputs, PHI-free `logger.*`, and ESM `await import("lucide-react")` in `.mjs` tests.
+- **Contracts for next phase:** Final phase complete; all EMR Track D modules and SSOT guards ready for QA full-suite verification (`pytest`, `npm test`, `tsc --noEmit`, `lint`, `build`).
+- **Tests:** Not run in implementer phase (`tsc --noEmit` & `node --check` passed; QA verification pending).
+- QA P6 R1 (PASS): [MEDIUM] Autosave `useEffect` depends on boolean `dirty` rather than edit state/counter, so subsequent keystrokes do not reset the 1800ms timer (acting as a fixed delay from the first edit rather than a true debounce). Core persistence and pre-lock flushing remain intact via `generationRef` and `flushPendingPrescription`.; [LOW] `handleBackClick` confirmation copy mentions only 'unsaved clinical notes' even when triggered by `rxSyncState.dirty`, and `PrescriptionRowCard` input `onBlur` schedules a 150ms `setTimeout` without unmount cleanup.; [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation; [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_k6_multi_scenario_smoke_run; [HIGH] Observed failing test not reported by QA: tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production | Tests: 657 passed, 3 failed: `tests/core/test_phase6_ops_and_dr.py::test_ci_and_dr_workflow_yaml_validation`; `tests/core/test_phase6_ops_and_dr.py::test_k6_multi_scenario_smoke_run`; `tests/core/test_phase6_ops_and_dr.py::test_ci_workflow_pushes_docker_on_main_and_production`
+
+### Fix — Phase 6
+- **RCA:** `.github/workflows/ci.yml` (`8ff05b1`) added the `staging` branch trigger and GHCR staging push/tag while `test_ci_and_dr_workflow_yaml_validation` and `test_ci_workflow_pushes_docker_on_main_and_production` still asserted `{"main", "develop", "production"}`; additionally, `test_k6_multi_scenario_smoke_run` relied solely on `shutil.which("node")`, returning `None` in non-interactive shells lacking `/opt/homebrew/bin` in `PATH`.
+- **Fix:** Updated CI workflow branch assertions to `{"main", "develop", "staging", "production"}` and verified `refs/heads/staging` / `type=raw,value=staging` in Docker push/metadata checks; added `_find_node_binary()` fallback across standard macOS/Linux paths (`/opt/homebrew/bin/node`, `/usr/local/bin/node`, `/usr/bin/node`, `NODE_BIN`) plus a regression test (`test_find_node_binary_fallback_when_path_empty`).
+- **Files:** `backend/tests/core/test_phase6_ops_and_dr.py` (modified).
+- **Tests:** `14 passed` (`ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/core/test_phase6_ops_and_dr.py -v`)
+- QA P6 R2 (PASS): None | Tests: 14 passed

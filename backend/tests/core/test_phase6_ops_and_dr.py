@@ -34,6 +34,31 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _find_node_binary() -> str | None:
+    """Resolve `node` from PATH or standard macOS/Linux install locations."""
+    found = shutil.which("node")
+    if found:
+        return found
+    candidates = [
+        os.environ.get("NODE_BIN"),
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/usr/bin/node",
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def test_find_node_binary_fallback_when_path_empty(monkeypatch):
+    """Ensure _find_node_binary locates node even when non-interactive shells omit Homebrew/usr/local from PATH."""
+    monkeypatch.setenv("PATH", "")
+    resolved = _find_node_binary()
+    assert resolved is not None
+    assert os.path.isfile(resolved) and os.access(resolved, os.X_OK)
+
+
 def test_ci_and_dr_workflow_yaml_validation():
     """Validate ci.yml and dr-backup.yml YAML syntax, triggers, secret guards, and DR restore steps."""
     assert CI_YML.exists(), f"Missing {CI_YML}"
@@ -44,8 +69,8 @@ def test_ci_and_dr_workflow_yaml_validation():
 
     # PyYAML parses unquoted `on:` as boolean True
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == {"main", "develop", "staging", "production"}
+    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "staging", "production"}
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text
     assert "alembic check" in ci_text
@@ -487,7 +512,7 @@ def test_k6_multi_scenario_smoke_run(tmp_path):
        and asserts expected statuses (200, 201 vs 409 on contention, 401/429 on login storm)
        with zero 5xx errors and valid SLA thresholds.
     """
-    node_bin = shutil.which("node")
+    node_bin = _find_node_binary()
     assert node_bin is not None, "node is required to validate scripts/load-test.js"
     assert LOAD_TEST_JS.exists()
 
@@ -1330,11 +1355,11 @@ def test_maintenance_cleanup_postgres_rls_context_sequence(client, db_session, m
 
 
 def test_ci_workflow_pushes_docker_on_main_and_production():
-    """Verify ci.yml pushes GHCR images on both main and production with expected tags."""
+    """Verify ci.yml pushes GHCR images on main, staging, and production with expected tags."""
     ci_data = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
     ci_on = ci_data.get("on", ci_data.get(True))
-    assert set(ci_on["push"]["branches"]) == {"main", "develop", "production"}
-    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "production"}
+    assert set(ci_on["push"]["branches"]) == {"main", "develop", "staging", "production"}
+    assert set(ci_on["pull_request"]["branches"]) == {"main", "develop", "staging", "production"}
 
     ci_text = CI_YML.read_text(encoding="utf-8")
     assert "alembic upgrade head" in ci_text
@@ -1347,6 +1372,7 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     login_if = login_step["if"]
     assert "github.event_name == 'push'" in login_if
     assert "refs/heads/main" in login_if
+    assert "refs/heads/staging" in login_if
     assert "refs/heads/production" in login_if
     assert "refs/heads/develop" not in login_if
 
@@ -1354,6 +1380,8 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     tags_cfg = meta_step["with"]["tags"]
     assert "type=raw,value=latest" in tags_cfg
     assert "refs/heads/main" in tags_cfg
+    assert "refs/heads/staging" in tags_cfg
+    assert "type=raw,value=staging" in tags_cfg
     assert "refs/heads/production" in tags_cfg
     assert "type=raw,value=production" in tags_cfg
     assert "type=sha,prefix=sha-,format=short" in tags_cfg
@@ -1362,6 +1390,7 @@ def test_ci_workflow_pushes_docker_on_main_and_production():
     push_expr = str(push_step["with"]["push"])
     assert "github.event_name == 'push'" in push_expr
     assert "refs/heads/main" in push_expr
+    assert "refs/heads/staging" in push_expr
     assert "refs/heads/production" in push_expr
     assert "refs/heads/develop" not in push_expr
 

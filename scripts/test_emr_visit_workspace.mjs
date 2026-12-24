@@ -422,7 +422,30 @@ function createVisitWorkspaceHarness(apiMocks) {
     "@/components/ui/StatusBanner": statusBannerMod,
     "@/components/ui/Modal": modalMod,
     "@/lib/api": { ApiError: FakeApiError },
-    "@/lib/emrEncountersApi": apiMocks,
+    "@/lib/emrEncountersApi": {
+      upsertEncounterPrescription: async (_id, payload) => ({
+        id: "rx-mock",
+        encounter_id: "enc-100",
+        patient_id: "pat-1",
+        prescribed_by_id: null,
+        prescribed_by_name: "Dr. Meera Nair",
+        prescribed_by_qualification: null,
+        prescribed_by_registration_no: null,
+        general_instructions: payload.general_instructions || null,
+        items: (payload.items || []).map((item, idx) => ({ ...item, id: `rx-item-${idx}`, sort_order: idx })),
+        created_at: "2026-12-24T10:00:00Z",
+        updated_at: "2026-12-24T10:01:00Z",
+      }),
+      getLastPatientPrescription: async () => ({
+        has_previous: false,
+        source_encounter_id: null,
+        visit_date: null,
+        general_instructions: null,
+        items: [],
+      }),
+      autocompleteMedicines: async (q) => ({ q, items: [], total: 0 }),
+      ...apiMocks,
+    },
     "@/lib/emrVitalsUtils": vitalsUtilsMod,
     "@/lib/logger": { logger: createFakeLogger() },
   };
@@ -432,6 +455,7 @@ function createVisitWorkspaceHarness(apiMocks) {
   const notesMod = loadTsModule("components/dashboard/emr/ClinicalNotesSection.tsx", sharedUi);
   const amendMod = loadTsModule("components/dashboard/emr/AmendVoidModals.tsx", sharedUi);
   const chromeMod = loadTsModule("components/dashboard/emr/VisitWorkspaceChrome.tsx", sharedUi);
+  const rxRowMod = loadTsModule("components/dashboard/emr/PrescriptionRowCard.tsx", sharedUi);
 
   function loadWithHookReact(rel, extra) {
     const src = readRel(rel);
@@ -455,6 +479,11 @@ function createVisitWorkspaceHarness(apiMocks) {
     "components/dashboard/emr/useEncounterNotesAutosave.ts",
     {}
   );
+  const prescriptionMod = loadTsModule("components/dashboard/emr/PrescriptionBuilder.tsx", {
+    ...sharedUi,
+    "./PrescriptionRowCard": rxRowMod,
+    "./useEncounterNotesAutosave": autosaveHookMod,
+  });
   const workspaceMod = loadWithHookReact(
     "components/dashboard/emr/VisitWorkspace.tsx",
     {
@@ -463,6 +492,7 @@ function createVisitWorkspaceHarness(apiMocks) {
       "./ClinicalNotesSection": notesMod,
       "./AmendVoidModals": amendMod,
       "./VisitWorkspaceChrome": chromeMod,
+      "./PrescriptionBuilder": prescriptionMod,
       "./useEncounterNotesAutosave": autosaveHookMod,
     }
   );

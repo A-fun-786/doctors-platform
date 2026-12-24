@@ -31,11 +31,11 @@ import {
 import {
   DefaultAttachmentsCard,
   DefaultPastVisitsCard,
-  DefaultPrescriptionPlaceholder,
   PastVisitsDrawer,
   VisitAutosaveFooter,
   VisitConflictModal,
 } from "./VisitWorkspaceChrome";
+import PrescriptionBuilder, { PrescriptionSyncState } from "./PrescriptionBuilder";
 import { getHttpStatus, useEncounterNotesAutosave } from "./useEncounterNotesAutosave";
 
 export interface PastVisitsSlotContext {
@@ -95,8 +95,9 @@ export default function VisitWorkspace({
   const [showAmendModal, setShowAmendModal] = useState(false);
   const [showVoidModal, setShowVoidModal] = useState(false);
   const [showPastVisitsDrawer, setShowPastVisitsDrawer] = useState(false);
+  const [rxSyncState, setRxSyncState] = useState<PrescriptionSyncState>({ dirty: false, saving: false, error: null });
+  const rxFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const mountedRef = useRef<boolean>(true);
-
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -124,39 +125,37 @@ export default function VisitWorkspace({
     encounter,
     canEditClinical,
     onEncounterSaved: setEncounter,
+    extraUnsaved: rxSyncState.dirty || rxSyncState.saving,
   });
 
-  const syncEncounter = useCallback(
-    (data: EncounterDetailResponse, forceResetNotes: boolean) => {
-      setEncounter(data);
-      syncNotesFromServer(data, forceResetNotes);
+  const handlePrescriptionSaved = useCallback(
+    (saved: EncounterDetailResponse["prescription"], targetEncounterId: string) => {
+      setEncounter((prev) => (prev && prev.id === targetEncounterId ? { ...prev, prescription: saved } : prev));
+      onEncounterUpdated?.();
     },
-    [syncNotesFromServer]
+    [onEncounterUpdated]
   );
 
-  const loadEncounter = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const data = await getEncounter(encounterId, { signal });
-        if (!mountedRef.current) return;
-        syncEncounter(data, true);
-      } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        logger.warn("VisitWorkspace", "Failed to load encounter", {
-          encounterId,
-          status: getHttpStatus(err),
-        });
-        if (mountedRef.current) {
-          setLoadError(err instanceof Error ? err.message : "Failed to load visit.");
-        }
-      } finally {
-        if (mountedRef.current && !signal?.aborted) setLoading(false);
-      }
-    },
-    [encounterId, syncEncounter]
-  );
+  const syncEncounter = useCallback((data: EncounterDetailResponse, forceResetNotes: boolean) => {
+    setEncounter(data);
+    syncNotesFromServer(data, forceResetNotes);
+  }, [syncNotesFromServer]);
+
+  const loadEncounter = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await getEncounter(encounterId, { signal });
+      if (!mountedRef.current) return;
+      syncEncounter(data, true);
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      logger.warn("VisitWorkspace", "Failed to load encounter", { encounterId, status: getHttpStatus(err) });
+      if (mountedRef.current) setLoadError(err instanceof Error ? err.message : "Failed to load visit.");
+    } finally {
+      if (mountedRef.current && !signal?.aborted) setLoading(false);
+    }
+  }, [encounterId, syncEncounter]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -170,13 +169,9 @@ export default function VisitWorkspace({
     setRefreshing(true);
     try {
       const fresh = await getEncounter(encounterId);
-      if (!mountedRef.current) return;
-      syncEncounter(fresh, false);
+      if (mountedRef.current) syncEncounter(fresh, false);
     } catch (err: unknown) {
-      logger.warn("VisitWorkspace", "Encounter refresh failed", {
-        encounterId,
-        status: getHttpStatus(err),
-      });
+      logger.warn("VisitWorkspace", "Encounter refresh failed", { encounterId, status: getHttpStatus(err) });
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }
@@ -212,9 +207,10 @@ export default function VisitWorkspace({
     setLocking(true);
     setActionError(null);
     try {
-      const flushed = await flushPendingSaves();
-      if (!flushed) {
-        setActionError("Please resolve unsaved clinical notes before locking.");
+      const notesFlushed = await flushPendingSaves();
+      const rxFlushed = rxFlushRef.current ? await rxFlushRef.current() : true;
+      if (!notesFlushed || !rxFlushed) {
+        setActionError("Please resolve unsaved clinical notes or prescription before locking.");
         return;
       }
       const locked = await lockEncounter(encounter.id);
@@ -266,13 +262,7 @@ export default function VisitWorkspace({
   };
 
   const handleBackClick = () => {
-    if (
-      hasUnsavedChanges &&
-      typeof window !== "undefined" &&
-      !window.confirm("You have unsaved clinical notes. Leave without saving?")
-    ) {
-      return;
-    }
+    if (hasUnsavedChanges && typeof window !== "undefined" && !window.confirm("You have unsaved clinical notes. Leave without saving?")) return;
     onBackToCalendar();
   };
 
@@ -353,7 +343,7 @@ export default function VisitWorkspace({
             <button
               type="button"
               onClick={handleLockVisit}
-              disabled={locking || saveStatus === "saving" || saveStatus === "conflict"}
+              disabled={locking || saveStatus === "saving" || saveStatus === "conflict" || rxSyncState.saving}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
             >
               {locking ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -406,7 +396,14 @@ export default function VisitWorkspace({
             (renderPrescriptionSlot ? (
               renderPrescriptionSlot({ encounter, canEditClinical, onEncounterRefresh: refreshVitalsAndFiles })
             ) : (
-              <DefaultPrescriptionPlaceholder encounter={encounter} />
+              <PrescriptionBuilder
+                encounter={encounter}
+                canEditClinical={canEditClinical}
+                onPrescriptionSaved={handlePrescriptionSaved}
+                onEncounterRefresh={refreshVitalsAndFiles}
+                onDirtyStateChange={setRxSyncState}
+                flushRef={rxFlushRef}
+              />
             ))}
           {renderAttachmentsSlot ? (
             renderAttachmentsSlot(attachmentsCtx)
