@@ -14,6 +14,7 @@ from app.api.routes import (
     owner,
     tenant,
     inventory,
+    patient,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -30,6 +31,7 @@ api_router.include_router(doctor.router, dependencies=[Depends(require_tenant_sc
 api_router.include_router(appointment.router, dependencies=[Depends(require_tenant_scope)])
 api_router.include_router(calendar.router, dependencies=[Depends(require_tenant_scope)])
 api_router.include_router(staff.router, dependencies=[Depends(require_tenant_scope)])
+api_router.include_router(patient.router, dependencies=[Depends(require_tenant_scope)])
 api_router.include_router(
     inventory.router,
     dependencies=[Depends(require_tenant_scope), Depends(require_inventory_access)],
