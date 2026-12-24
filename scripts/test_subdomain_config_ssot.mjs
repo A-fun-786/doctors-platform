@@ -482,6 +482,9 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/legal/LegalDocumentLayout.tsx",
   "components/legal/privacyContent.ts",
   "components/legal/termsContent.ts",
+  "components/emr/emrAttachmentConstants.ts",
+  "components/emr/EmrAttachmentLightbox.tsx",
+  "components/emr/EmrAttachmentsPanel.tsx",
 ];
 
 const SUBDOMAIN_PALETTE_STRICT_FILES = [
@@ -538,6 +541,9 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/legal/LegalDocumentLayout.tsx",
   "components/legal/privacyContent.ts",
   "components/legal/termsContent.ts",
+  "components/emr/emrAttachmentConstants.ts",
+  "components/emr/EmrAttachmentLightbox.tsx",
+  "components/emr/EmrAttachmentsPanel.tsx",
 ];
 
 const HARDCODED_PALETTE_RE = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;

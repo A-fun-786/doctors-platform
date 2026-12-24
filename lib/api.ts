@@ -797,14 +797,10 @@ export class ApiError extends Error {
   }
 }
 
-/**
- * Production-ready instrumented HTTP client that automatically tracks latency,
- * correlation IDs, response status codes, sanitized error details, and Sentry breadcrumbs.
- */
-export async function apiFetch<T = unknown>(
+async function executeApiRequest(
   endpoint: string,
   options: ApiFetchOptions = {}
-): Promise<T> {
+): Promise<Response> {
   const {
     requireAuth = false,
     silentAuth = false,
@@ -926,7 +922,7 @@ export async function apiFetch<T = unknown>(
               seenCrossTabRefreshFailedSeq
             );
             if (refreshed) {
-              return apiFetch<T>(endpoint, {
+              return executeApiRequest(endpoint, {
                 ...options,
                 _retriedAfterRefresh: true,
               });
@@ -1027,11 +1023,7 @@ export async function apiFetch<T = unknown>(
         requestId,
       });
 
-      if (response.status === 204) {
-        return undefined as unknown as T;
-      }
-
-      return (await response.json()) as T;
+      return response;
     }
 
     throw new Error("Request failed after maximum retry attempts");
@@ -1041,7 +1033,8 @@ export async function apiFetch<T = unknown>(
       err instanceof Error &&
       !(err instanceof ApiError) &&
       !(err instanceof SilentAuthError) &&
-      !err.message.includes("Session expired")
+      !err.message.includes("Session expired") &&
+      !customInit.signal?.aborted
     ) {
       logger.error(
         "ApiClient",
@@ -1052,6 +1045,21 @@ export async function apiFetch<T = unknown>(
     }
     throw err;
   }
+}
+
+/**
+ * Production-ready instrumented HTTP client that automatically tracks latency,
+ * correlation IDs, response status codes, sanitized error details, and Sentry breadcrumbs.
+ */
+export async function apiFetch<T = unknown>(
+  endpoint: string,
+  options: ApiFetchOptions = {}
+): Promise<T> {
+  const response = await executeApiRequest(endpoint, options);
+  if (response.status === 204) {
+    return undefined as unknown as T;
+  }
+  return (await response.json()) as T;
 }
 
 /**
@@ -2692,6 +2700,143 @@ export function canUploadEmrAttachments(
   if (canUseEmrTriage(doctor)) return true;
   if (!isTenantScopedActor(doctor)) return false;
   return doctor?.user_type === "staff" && isLabTechRole(doctor.role);
+}
+
+export type EmrAttachmentCategory =
+  | "LAB_REPORT"
+  | "SCAN_IMAGING"
+  | "OLD_PRESCRIPTION"
+  | "DISCHARGE_SUMMARY"
+  | "OTHER";
+
+export interface EmrAttachmentItem {
+  id: string;
+  encounter_id: string;
+  patient_id: string;
+  category: EmrAttachmentCategory;
+  title?: string | null;
+  original_filename?: string | null;
+  mime_type?: string | null;
+  file_size_bytes?: number | null;
+  uploaded_by_id?: string | null;
+  uploaded_by_role?: string | null;
+  created_at: string;
+  can_download: boolean;
+  can_delete: boolean;
+}
+
+export interface EmrAttachmentListResponse {
+  items: EmrAttachmentItem[];
+  total: number;
+  max_attachments: number;
+}
+
+export interface EmrAttachmentDeleteResponse {
+  id: string;
+  encounter_id: string;
+  deleted_at: string;
+  delete_reason?: string | null;
+}
+
+function parseContentDispositionFilename(header: string | null): string {
+  if (!header) return "";
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(
+        utf8Match[1].trim().replace(/^["']|["']$/g, "")
+      );
+      if (decoded) return decoded;
+    } catch {
+      // Fall back to standard filename parameter
+    }
+  }
+  const quotedMatch = header.match(/filename\s*=\s*"([^"\r\n]+)"/i);
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1].trim();
+  }
+  const unquotedMatch = header.match(/filename\s*=\s*([^;\r\n]+)/i);
+  if (unquotedMatch?.[1]) {
+    return unquotedMatch[1].trim().replace(/^["']|["']$/g, "");
+  }
+  return "";
+}
+
+/** List non-deleted private EMR attachments for an encounter. */
+export async function listEmrAttachments(
+  encounterId: string
+): Promise<EmrAttachmentListResponse> {
+  return apiFetch<EmrAttachmentListResponse>(
+    `/api/v1/emr/encounters/${encodeURIComponent(encounterId)}/attachments`,
+    {
+      method: "GET",
+      requireAuth: true,
+    }
+  );
+}
+
+/** Upload a private EMR attachment (PDF/JPG/PNG/WEBP, <= 10 MB) to a DRAFT encounter. */
+export async function uploadEmrAttachment(
+  encounterId: string,
+  payload: { file: File; category: EmrAttachmentCategory; title?: string }
+): Promise<EmrAttachmentItem> {
+  const formData = new FormData();
+  formData.append("file", payload.file);
+  formData.append("category", payload.category);
+  const trimmedTitle = payload.title?.trim();
+  if (trimmedTitle) {
+    formData.append("title", trimmedTitle);
+  }
+  return apiFetch<EmrAttachmentItem>(
+    `/api/v1/emr/encounters/${encodeURIComponent(encounterId)}/attachments`,
+    {
+      method: "POST",
+      body: formData,
+      requireAuth: true,
+    }
+  );
+}
+
+/** Soft-delete a private EMR attachment; non-draft deletions require a deleteReason. */
+export async function deleteEmrAttachment(
+  attachmentId: string,
+  deleteReason?: string
+): Promise<EmrAttachmentDeleteResponse> {
+  const options: ApiFetchOptions = {
+    method: "DELETE",
+    requireAuth: true,
+  };
+  if (deleteReason !== undefined) {
+    options.body = JSON.stringify({ delete_reason: deleteReason });
+  }
+  return apiFetch<EmrAttachmentDeleteResponse>(
+    `/api/v1/emr/attachments/${encodeURIComponent(attachmentId)}`,
+    options
+  );
+}
+
+/** Fetch an authenticated binary EMR attachment stream as a Blob with 401 refresh parity. */
+export async function fetchEmrAttachmentBlob(
+  attachmentId: string,
+  options?: { disposition?: "inline" | "attachment"; signal?: AbortSignal }
+): Promise<{ blob: Blob; contentType: string; filename: string }> {
+  const disposition = options?.disposition ?? "inline";
+  const qs = new URLSearchParams({ disposition, mode: "stream" });
+  const endpoint = `/api/v1/emr/attachments/${encodeURIComponent(attachmentId)}/download?${qs.toString()}`;
+  const response = await executeApiRequest(endpoint, {
+    method: "GET",
+    requireAuth: true,
+    signal: options?.signal,
+  });
+  const blob = await response.blob();
+  const contentType =
+    response.headers.get("Content-Type")?.split(";")[0]?.trim() ||
+    blob.type ||
+    "application/octet-stream";
+  const filename =
+    parseContentDispositionFilename(response.headers.get("Content-Disposition")) ||
+    "attachment";
+  return { blob, contentType, filename };
 }
 
 export async function getInventoryCatalogue(params?: {

@@ -115,7 +115,7 @@ const nextConfig = {
               ).join(" ")}`,
               "font-src 'self' data:",
               `connect-src ${Array.from(new Set(connectSrcList)).join(" ")}`,
-              "frame-src 'self' https://accounts.google.com",
+              "frame-src 'self' blob: https://accounts.google.com",
               "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self'",
