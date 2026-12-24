@@ -39,6 +39,7 @@ export function useCalendarModals() {
   const [modalSubmitting, setModalSubmitting] = useState(false);
 
   // New Appointment Form states
+  const [newPatientId, setNewPatientId] = useState<string | null>(null);
   const [newPatientName, setNewPatientName] = useState("");
   const [newPatientContact, setNewPatientContact] = useState("");
   const [newApptReason, setNewApptReason] = useState("");
@@ -56,6 +57,7 @@ export function useCalendarModals() {
       setModalStartTime(start);
       setModalEndTime(end);
       setSelectedStaffId(staffId);
+      setNewPatientId(null);
       setNewPatientName("");
       setNewPatientContact("");
       setNewApptReason("");
@@ -138,6 +140,7 @@ export function useCalendarModals() {
       try {
         await createAppointment({
           staff_id: selectedStaffId,
+          patient_id: newPatientId || undefined,
           patient_name: newPatientName,
           patient_contact: newPatientContact || undefined,
           date: modalDate,
@@ -147,6 +150,7 @@ export function useCalendarModals() {
         });
         showToast(`Appointment booked for ${newPatientName} (${modalStartTime} – ${modalEndTime})!`);
         setShowAddAppointmentModal(false);
+        setNewPatientId(null);
         setNewPatientName("");
         setNewPatientContact("");
         setNewApptReason("");
@@ -158,6 +162,7 @@ export function useCalendarModals() {
       }
     },
     [
+      newPatientId,
       newPatientName,
       newPatientContact,
       modalDate,
@@ -249,12 +254,14 @@ export function useCalendarModals() {
 
       setModalSubmitting(true);
       try {
+        const trimmedAge = String(data.patientAge ?? "").trim();
         await createAppointment({
           staff_id: data.staffId,
+          patient_id: data.patientId || undefined,
           patient_name: data.patientName,
           patient_contact: data.patientContact,
           patient_gender: data.patientGender,
-          patient_age: Number(data.patientAge),
+          patient_age: trimmedAge !== "" ? Number(trimmedAge) : undefined,
           patient_height: data.patientHeight,
           patient_weight: data.patientWeight,
           patient_blood_group: data.patientBloodGroup,
@@ -339,6 +346,8 @@ export function useCalendarModals() {
     modalEndTime,
     setModalEndTime,
     modalSubmitting,
+    newPatientId,
+    setNewPatientId,
     newPatientName,
     setNewPatientName,
     newPatientContact,

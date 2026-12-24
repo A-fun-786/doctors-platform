@@ -16,11 +16,20 @@ import {
   Stethoscope,
 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
-import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
+import {
+  CalendarEvent,
+  DoctorMeResponse,
+  PatientLookupItem,
+  Practitioner,
+  getClinicPractitioners,
+} from "@/lib/api";
+import PatientLookupField from "@/components/dashboard/patients/PatientLookupField";
+import { computePatientAge } from "@/components/dashboard/patients/patientUtils";
 import { format12Hour, findConflictingEvents, isSlotInPast } from "../calendarUtils";
 
 export interface SlotBookingFormData {
   staffId?: string;
+  patientId?: string | null;
   patientName: string;
   patientContact: string;
   patientGender: string;
@@ -51,6 +60,7 @@ interface SlotActionModalProps {
   practitioners?: Practitioner[];
   selectedStaffId?: string;
   setSelectedStaffId?: (id: string) => void;
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope" | "role"> | null;
 }
 
 const COMMON_VISIT_REASONS = [
@@ -87,6 +97,7 @@ export default function SlotActionModal({
   practitioners: initialPractitioners,
   selectedStaffId,
   setSelectedStaffId,
+  doctor,
 }: SlotActionModalProps) {
   const [activeTab, setActiveTab] = useState<"booking" | "leave">(initialTab);
   const [internalStaffId, setInternalStaffId] = useState<string>("");
@@ -127,6 +138,7 @@ export default function SlotActionModal({
   }, [isOpen, initialTab]);
 
   // Booking Form State
+  const [selectedPatient, setSelectedPatient] = useState<PatientLookupItem | null>(null);
   const [patientName, setPatientName] = useState("");
   const [patientContact, setPatientContact] = useState("");
   const [patientGender, setPatientGender] = useState("");
@@ -145,6 +157,7 @@ export default function SlotActionModal({
 
   const resetForm = useCallback(() => {
     setInternalStaffId("");
+    setSelectedPatient(null);
     setPatientName("");
     setPatientContact("");
     setPatientGender("");
@@ -231,12 +244,40 @@ export default function SlotActionModal({
     leaveReason === "Other" ? customLeaveReason.trim() : leaveReason.trim();
   const isLeaveValid = effectiveLeaveReason.length >= 1 && !hasConflict;
 
+  const handleSelectPatient = useCallback((patient: PatientLookupItem) => {
+    setSelectedPatient(patient);
+    setPatientName(patient.full_name);
+    setPatientContact(patient.phone);
+    if (
+      patient.gender === "Male" ||
+      patient.gender === "Female" ||
+      patient.gender === "Other"
+    ) {
+      setPatientGender(patient.gender);
+    }
+    const age = computePatientAge(patient);
+    if (age !== null) {
+      setPatientAge(String(age));
+    }
+    if (patient.blood_group) {
+      setPatientBloodGroup(patient.blood_group);
+    }
+    if (patient.address) {
+      setPatientAddress(patient.address);
+    }
+  }, []);
+
+  const handleClearPatient = useCallback(() => {
+    setSelectedPatient(null);
+  }, []);
+
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isBookingValid || submitting) return;
 
     await onBookPatient({
       staffId: staffId || undefined,
+      patientId: selectedPatient?.id ?? null,
       patientName: patientName.trim(),
       patientContact: patientContact.trim(),
       patientGender,
@@ -388,6 +429,17 @@ export default function SlotActionModal({
                 </p>
               </div>
             )}
+
+            {/* Patient Registry Lookup / Quick Create */}
+            <PatientLookupField
+              doctor={doctor}
+              selectedPatient={selectedPatient}
+              onSelectPatient={handleSelectPatient}
+              onClearPatient={handleClearPatient}
+              phoneValue={patientContact}
+              nameValue={patientName}
+              disabled={submitting}
+            />
 
             {/* Mandatory Fields Notice */}
             <div className="flex items-center justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">

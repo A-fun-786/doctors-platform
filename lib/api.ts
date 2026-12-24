@@ -300,6 +300,7 @@ export interface AppointmentEntry {
 
 export interface AppointmentCreatePayload {
   staff_id: string;
+  patient_id?: string | null;
   patient_name: string;
   patient_contact?: string;
   patient_gender?: string;
@@ -2939,6 +2940,364 @@ export async function getInventoryTransactions(
     {
       method: "GET",
       requireAuth: true,
+    }
+  );
+}
+
+// ==========================================
+// Patient Registry & EMR Timeline API
+// ==========================================
+
+export type PatientAllergyStatus = "UNASSESSED" | "NKDA" | "RECORDED";
+export type PatientGender = "Male" | "Female" | "Other";
+
+export interface PatientLookupItem {
+  id: string;
+  patient_code: string;
+  full_name: string;
+  phone: string;
+  age_years?: number | null;
+  date_of_birth?: string | null;
+  gender?: string | null;
+  blood_group?: string | null;
+  address?: string | null;
+}
+
+export interface PatientLookupResponse {
+  items: PatientLookupItem[];
+  has_exact_duplicate: boolean;
+}
+
+export interface PatientSummary {
+  id: string;
+  patient_code: string;
+  full_name: string;
+  phone: string;
+  gender?: string | null;
+  date_of_birth?: string | null;
+  age_years?: number | null;
+  blood_group?: string | null;
+  allergies_status: PatientAllergyStatus;
+  allergies: string[];
+  chronic_conditions: string[];
+  is_active: boolean;
+  last_visit_date?: string | null;
+  has_open_draft: boolean;
+  total_visits: number;
+  created_at: string;
+}
+
+export interface PatientDirectoryStats {
+  total_patients: number;
+  visits_today: number;
+  open_drafts_count: number;
+}
+
+export interface PatientDirectoryResponse {
+  items: PatientSummary[];
+  page: number;
+  page_size: number;
+  total: number;
+  stats: PatientDirectoryStats;
+}
+
+export interface PatientDetail {
+  id: string;
+  tenant_id: string;
+  doctor_id: string;
+  patient_code: string;
+  full_name: string;
+  phone: string;
+  gender?: string | null;
+  date_of_birth?: string | null;
+  age_years?: number | null;
+  blood_group?: string | null;
+  address?: string | null;
+  emergency_contact?: string | null;
+  allergies_status: PatientAllergyStatus;
+  allergies: string[];
+  chronic_conditions: string[];
+  medical_history_notes?: string | null;
+  is_active: boolean;
+  created_by_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  total_visits: number;
+  last_visit_date?: string | null;
+  has_open_draft: boolean;
+  duplicate_warning?: string | null;
+  can_edit_demographics: boolean;
+  can_edit_clinical_background: boolean;
+  can_view_timeline: boolean;
+  can_deactivate: boolean;
+}
+
+export interface PatientCreatePayload {
+  full_name: string;
+  phone: string;
+  gender?: string | null;
+  date_of_birth?: string | null;
+  age_years?: number | null;
+  blood_group?: string | null;
+  address?: string | null;
+  emergency_contact?: string | null;
+  allergies_status?: PatientAllergyStatus;
+  allergies?: string[];
+  chronic_conditions?: string[];
+  medical_history_notes?: string | null;
+}
+
+export interface PatientUpdatePayload {
+  full_name?: string;
+  phone?: string;
+  gender?: string | null;
+  date_of_birth?: string | null;
+  age_years?: number | null;
+  blood_group?: string | null;
+  address?: string | null;
+  emergency_contact?: string | null;
+  allergies_status?: PatientAllergyStatus;
+  allergies?: string[];
+  chronic_conditions?: string[];
+  medical_history_notes?: string | null;
+}
+
+export interface TimelineVitals {
+  id: string;
+  bp_systolic?: number | null;
+  bp_diastolic?: number | null;
+  pulse_bpm?: number | null;
+  temperature_c?: number | null;
+  spo2_pct?: number | null;
+  weight_kg?: number | null;
+  height_cm?: number | null;
+  bmi?: number | null;
+  respiratory_rate?: number | null;
+  recorded_by_id?: string | null;
+  recorded_by_role?: string | null;
+  recorded_at: string;
+  updated_at: string;
+}
+
+export interface TimelinePrescriptionItem {
+  id: string;
+  inventory_item_id?: string | null;
+  medicine_name: string;
+  dosage?: string | null;
+  frequency?: string | null;
+  meal_timing?: string | null;
+  duration?: string | null;
+  notes?: string | null;
+  sort_order: number;
+}
+
+export interface TimelinePrescription {
+  id: string;
+  prescribed_by_id?: string | null;
+  prescribed_by_name?: string | null;
+  prescribed_by_qualification?: string | null;
+  prescribed_by_registration_no?: string | null;
+  general_instructions?: string | null;
+  created_at: string;
+  updated_at: string;
+  items: TimelinePrescriptionItem[];
+}
+
+export interface TimelineAttachment {
+  id: string;
+  category: string;
+  title?: string | null;
+  original_filename?: string | null;
+  mime_type?: string | null;
+  file_size_bytes?: number | null;
+  uploaded_by_id?: string | null;
+  uploaded_by_role?: string | null;
+  created_at: string;
+}
+
+export interface TimelineAmendment {
+  id: string;
+  action: string;
+  actor_id: string;
+  reason: string;
+  before_snapshot?: Record<string, unknown> | null;
+  after_snapshot?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface TimelineEncounter {
+  id: string;
+  tenant_id: string;
+  doctor_id: string;
+  patient_id: string;
+  appointment_id?: string | null;
+  attending_staff_id?: string | null;
+  attending_doctor_name?: string | null;
+  attending_doctor_speciality?: string | null;
+  visit_type: string;
+  visit_date: string;
+  status: string;
+  chief_complaint?: string | null;
+  clinical_findings?: string | null;
+  diagnosis?: string | null;
+  advice?: string | null;
+  follow_up_date?: string | null;
+  appointment_start_time?: string | null;
+  appointment_end_time?: string | null;
+  locked_at?: string | null;
+  last_amended_at?: string | null;
+  amendment_reason?: string | null;
+  voided_at?: string | null;
+  void_reason?: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  vitals?: TimelineVitals | null;
+  prescription?: TimelinePrescription | null;
+  attachments: TimelineAttachment[];
+  amendments: TimelineAmendment[];
+}
+
+export interface PatientTimelineResponse {
+  items: TimelineEncounter[];
+  page: number;
+  page_size: number;
+  total: number;
+  vitals_temp_unit: "F" | "C";
+}
+
+export async function listPatients(
+  params?: {
+    q?: string;
+    has_open_draft?: boolean;
+    include_inactive?: boolean;
+    chronic_condition?: string;
+    page?: number;
+    page_size?: number;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<PatientDirectoryResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  if (params?.has_open_draft !== undefined) {
+    qs.set("has_open_draft", String(params.has_open_draft));
+  }
+  if (params?.include_inactive !== undefined) {
+    qs.set("include_inactive", String(params.include_inactive));
+  }
+  if (params?.chronic_condition) {
+    qs.set("chronic_condition", params.chronic_condition);
+  }
+  if (params?.page !== undefined) qs.set("page", String(params.page));
+  if (params?.page_size !== undefined) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<PatientDirectoryResponse>(
+    `/api/v1/patients${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+      signal: options?.signal,
+    }
+  );
+}
+
+export async function lookupPatients(
+  params?: {
+    phone?: string;
+    name?: string;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<PatientLookupResponse> {
+  const qs = new URLSearchParams();
+  if (params?.phone) qs.set("phone", params.phone);
+  if (params?.name) qs.set("name", params.name);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  const query = qs.toString();
+  return apiFetch<PatientLookupResponse>(
+    `/api/v1/patients/lookup${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+      signal: options?.signal,
+    }
+  );
+}
+
+export async function createPatient(
+  payload: PatientCreatePayload
+): Promise<PatientDetail> {
+  return apiFetch<PatientDetail>("/api/v1/patients", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    requireAuth: true,
+  });
+}
+
+export async function getPatient(
+  patientId: string,
+  options?: { signal?: AbortSignal }
+): Promise<PatientDetail> {
+  return apiFetch<PatientDetail>(
+    `/api/v1/patients/${encodeURIComponent(patientId)}`,
+    {
+      method: "GET",
+      requireAuth: true,
+      signal: options?.signal,
+    }
+  );
+}
+
+export async function updatePatient(
+  patientId: string,
+  payload: PatientUpdatePayload
+): Promise<PatientDetail> {
+  return apiFetch<PatientDetail>(
+    `/api/v1/patients/${encodeURIComponent(patientId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      requireAuth: true,
+    }
+  );
+}
+
+export async function deactivatePatient(
+  patientId: string
+): Promise<PatientDetail> {
+  return apiFetch<PatientDetail>(
+    `/api/v1/patients/${encodeURIComponent(patientId)}/deactivate`,
+    {
+      method: "PATCH",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function getPatientTimeline(
+  patientId: string,
+  params?: {
+    include_voided?: boolean;
+    page?: number;
+    page_size?: number;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<PatientTimelineResponse> {
+  const qs = new URLSearchParams();
+  if (params?.include_voided !== undefined) {
+    qs.set("include_voided", String(params.include_voided));
+  }
+  if (params?.page !== undefined) qs.set("page", String(params.page));
+  if (params?.page_size !== undefined) qs.set("page_size", String(params.page_size));
+  const query = qs.toString();
+  return apiFetch<PatientTimelineResponse>(
+    `/api/v1/patients/${encodeURIComponent(patientId)}/timeline${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      requireAuth: true,
+      signal: options?.signal,
     }
   );
 }

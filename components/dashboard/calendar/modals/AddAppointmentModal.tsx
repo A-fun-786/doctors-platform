@@ -3,7 +3,14 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { Loader2, AlertTriangle, Clock, CheckCircle2, User, Stethoscope } from "lucide-react";
 import Modal from "@/components/ui/Modal";
-import { CalendarEvent, Practitioner, getClinicPractitioners } from "@/lib/api";
+import {
+  CalendarEvent,
+  DoctorMeResponse,
+  PatientLookupItem,
+  Practitioner,
+  getClinicPractitioners,
+} from "@/lib/api";
+import PatientLookupField from "@/components/dashboard/patients/PatientLookupField";
 import { TIME_OPTIONS_30M } from "../constants";
 import {
   format12Hour,
@@ -34,6 +41,9 @@ interface AddAppointmentModalProps {
   selectedStaffId?: string;
   setSelectedStaffId?: (id: string) => void;
   practitioners?: Practitioner[];
+  doctor?: Pick<DoctorMeResponse, "user_type" | "scope" | "role"> | null;
+  selectedPatientId?: string | null;
+  setSelectedPatientId?: (id: string | null) => void;
 }
 
 export default function AddAppointmentModal({
@@ -57,9 +67,19 @@ export default function AddAppointmentModal({
   selectedStaffId,
   setSelectedStaffId,
   practitioners: initialPractitioners,
+  doctor,
+  selectedPatientId,
+  setSelectedPatientId,
 }: AddAppointmentModalProps) {
   const [internalStaffId, setInternalStaffId] = useState<string>("");
   const [practitioners, setPractitioners] = useState<Practitioner[]>(initialPractitioners || []);
+  const [selectedPatient, setSelectedPatient] = useState<PatientLookupItem | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || selectedPatientId === null) {
+      setSelectedPatient(null);
+    }
+  }, [isOpen, selectedPatientId]);
 
   const staffId = selectedStaffId !== undefined ? selectedStaffId : internalStaffId;
   const setStaffId = setSelectedStaffId || setInternalStaffId;
@@ -143,6 +163,25 @@ export default function AddAppointmentModal({
             </p>
           </div>
         )}
+
+        {/* Patient Registry Lookup / Quick Create */}
+        <PatientLookupField
+          doctor={doctor}
+          selectedPatient={selectedPatient}
+          onSelectPatient={(patient) => {
+            setSelectedPatient(patient);
+            setPatientName(patient.full_name);
+            setPatientContact(patient.phone);
+            setSelectedPatientId?.(patient.id);
+          }}
+          onClearPatient={() => {
+            setSelectedPatient(null);
+            setSelectedPatientId?.(null);
+          }}
+          phoneValue={patientContact}
+          nameValue={patientName}
+          disabled={submitting}
+        />
 
         {/* Patient Name */}
         <div>
