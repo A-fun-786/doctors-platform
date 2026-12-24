@@ -286,6 +286,10 @@ check("Unit: isStaffMemberDirty detects real edits and ignores whitespace-only/n
   assert.equal(isStaffMemberDirty(null, original, "", ""), false);
   assert.equal(isStaffMemberDirty(original, undefined, "", ""), false);
   assert.equal(isStaffMemberDirty({ ...original, full_name: "  Dr. A Sharma  " }, original, "", ""), false);
+  assert.equal(isStaffMemberDirty({ ...original, qualification: "  MBBS  ", registration_number: "  NMC-12  " }, { ...original, qualification: "MBBS", registration_number: "NMC-12" }, "", ""), false);
+  assert.equal(isStaffMemberDirty({ ...original, qualification: "MBBS, MD" }, { ...original, qualification: "MBBS" }, "", ""), true);
+  assert.equal(isStaffMemberDirty({ ...original, qualification: "" }, { ...original, qualification: "MBBS" }, "", ""), true);
+  assert.equal(isStaffMemberDirty({ ...original, registration_number: "NMC-999" }, { ...original, registration_number: null }, "", ""), true);
   assert.equal(isStaffMemberDirty({ ...original }, original, "", "NewPass123!"), true);
   assert.equal(isStaffMemberDirty({ ...original, role: "Other" }, original, "Physiotherapist", ""), true);
   assert.equal(isStaffMemberDirty({ ...original, base_salary_paise: 6000000 }, original, "", ""), true);
@@ -322,6 +326,44 @@ check("Issue #108: derivePreviewUsername handles honorifics, truncation, and len
     assert(longPreview.length >= 3 && longPreview.length <= 150, `Expected 3..150 chars, got ${longPreview.length}`);
     assert(longPreview.endsWith(".gosmartclinic.com"));
   });
+});
+
+check("AC-2.3: StaffTab conditionally renders, clears on role switch, submits, and displays doctor credentials", () => {
+  assert(staffTabSrc.includes("DoctorCredentialFields"));
+  assert(staffTabSrc.includes("maxLength={120}"));
+  assert(staffTabSrc.includes("maxLength={80}"));
+  assert(staffTabSrc.includes("h-10 pl-11 pr-3.5"));
+  // Verify create role select and custom_role input clear credentials when switching to non-doctor
+  const createClearMatches = staffTabSrc.match(
+    /qualification:\s*isDoc\s*\?\s*staffForm\.qualification\s*:\s*"",\s*registration_number:\s*isDoc\s*\?\s*staffForm\.registration_number\s*:\s*"",/g
+  );
+  assert(
+    createClearMatches && createClearMatches.length === 2,
+    "Create modal role select and custom_role input must both clear qualification and registration_number on non-doctor role switch"
+  );
+  // Verify edit role select and editCustomRole input clear credentials when switching to non-doctor
+  const editClearMatches = staffTabSrc.match(
+    /qualification:\s*isDoc\s*\?\s*\(editingStaff\.qualification\s*\|\|\s*""\)\s*:\s*"",\s*registration_number:\s*isDoc\s*\?\s*\(editingStaff\.registration_number\s*\|\|\s*""\)\s*:\s*"",/g
+  );
+  assert(
+    editClearMatches && editClearMatches.length === 2,
+    "Edit modal role select and editCustomRole input must both clear qualification and registration_number on non-doctor role switch"
+  );
+  assert.match(
+    staffTabSrc,
+    /createStaffMember\(\{[\s\S]*?qualification:\s*isDoc\s*\?\s*\(staffForm\.qualification\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,[\s\S]*?registration_number:\s*isDoc\s*\?\s*\(staffForm\.registration_number\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,/,
+    "createStaffMember must send trimmed credentials or null for non-doctors"
+  );
+  assert.match(
+    staffTabSrc,
+    /updateStaffMember\(editingStaff\.id,\s*\{[\s\S]*?qualification:\s*isDoc\s*\?\s*\(editingStaff\.qualification\?\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,[\s\S]*?registration_number:\s*isDoc\s*\?\s*\(editingStaff\.registration_number\?\.trim\(\)\s*\|\|\s*null\)\s*:\s*null,/,
+    "updateStaffMember must send trimmed credentials or null for non-doctors"
+  );
+  assert.match(
+    staffTabSrc,
+    /isDoctorRole\(selectedStaff\.role\)[\s\S]*?selectedStaff\.qualification[\s\S]*?selectedStaff\.registration_number/,
+    "Staff detail drawer must display qualification and registration_number for doctor roles"
+  );
 });
 
 console.log(`Scorecard: ${passed}/${total} checks passed`);

@@ -81,6 +81,8 @@ export interface ProfileViewCardProps {
   clinicName: string;
   location: string;
   speciality: string;
+  qualification: string;
+  registrationNumber: string;
   bio: string;
   phone: string;
   avatarUrl: string;
@@ -96,6 +98,8 @@ export interface ProfileEditFormProps {
   clinicName: string;
   location: string;
   speciality: string;
+  qualification: string;
+  registrationNumber: string;
   bio: string;
   phone: string;
   displayAvatar: string;
@@ -105,6 +109,8 @@ export interface ProfileEditFormProps {
   onClinicNameChange: (val: string) => void;
   onLocationChange: (val: string) => void;
   onSpecialityChange: (val: string) => void;
+  onQualificationChange: (val: string) => void;
+  onRegistrationNumberChange: (val: string) => void;
   onBioChange: (val: string) => void;
   onPhoneChange: (val: string) => void;
   onToggleService: (key: keyof ServicesConfig) => void;

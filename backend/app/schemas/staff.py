@@ -1,7 +1,7 @@
 import re
 import uuid
 from datetime import date, datetime
-from typing import Optional, Literal
+from typing import Any, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.storage import resolve_storage_url
 from app.models.staff import is_doctor_role
@@ -87,6 +87,16 @@ def validate_non_blank_text(val: Optional[str], field_name: str) -> Optional[str
     return cleaned
 
 
+def normalize_optional_credential(val: Any) -> Optional[str]:
+    """Strip whitespace from optional doctor credential strings; blank normalizes to None."""
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise ValueError("Credential must be a string.")
+    cleaned = val.strip()
+    return cleaned if cleaned else None
+
+
 def validate_staff_email(val: Optional[str]) -> Optional[str]:
     """Validate email ensuring proper RFC format when provided."""
     if val is None:
@@ -110,6 +120,8 @@ class StaffMemberCreate(BaseModel):
     phone: Optional[str] = Field(None, min_length=5, max_length=30)
     role: str = Field(..., min_length=1, max_length=50)
     speciality: Optional[str] = Field(None, max_length=100, description="Mandatory medical speciality for doctors (e.g. Cardiologist, General Physician)")
+    qualification: Optional[str] = Field(None, max_length=120)
+    registration_number: Optional[str] = Field(None, max_length=80)
     department: str = Field("Clinical", max_length=50)
     employment_type: EmploymentType = "full_time"
     status: StaffStatus = "active"
@@ -143,6 +155,11 @@ class StaffMemberCreate(BaseModel):
     def check_email(cls, v):
         return validate_staff_email(v)
 
+    @field_validator("qualification", "registration_number", mode="before")
+    @classmethod
+    def check_credentials(cls, v):
+        return normalize_optional_credential(v)
+
     @model_validator(mode="after")
     def validate_doctor_speciality(self):
         if self.role is not None:
@@ -156,6 +173,8 @@ class StaffMemberCreate(BaseModel):
                     self.speciality = None
                 else:
                     self.speciality = self.speciality.strip()
+                self.qualification = None
+                self.registration_number = None
         elif self.speciality:
             self.speciality = self.speciality.strip()
         return self
@@ -169,6 +188,8 @@ class StaffMemberUpdate(BaseModel):
     phone: Optional[str] = Field(None, min_length=5, max_length=30)
     role: Optional[str] = Field(None, min_length=1, max_length=50)
     speciality: Optional[str] = Field(None, max_length=100)
+    qualification: Optional[str] = Field(None, max_length=120)
+    registration_number: Optional[str] = Field(None, max_length=80)
     department: Optional[str] = Field(None, max_length=50)
     employment_type: Optional[EmploymentType] = None
     status: Optional[StaffStatus] = None
@@ -204,6 +225,11 @@ class StaffMemberUpdate(BaseModel):
     def check_email(cls, v):
         return validate_staff_email(v)
 
+    @field_validator("qualification", "registration_number", mode="before")
+    @classmethod
+    def check_credentials(cls, v):
+        return normalize_optional_credential(v)
+
     @model_validator(mode="after")
     def validate_doctor_speciality(self):
         if self.role is not None:
@@ -217,6 +243,8 @@ class StaffMemberUpdate(BaseModel):
                     self.speciality = None
                 else:
                     self.speciality = self.speciality.strip()
+                self.qualification = None
+                self.registration_number = None
         elif self.speciality:
             self.speciality = self.speciality.strip()
         return self
@@ -233,6 +261,8 @@ class StaffMemberResponse(BaseModel):
     phone: Optional[str] = None
     role: str
     speciality: Optional[str] = None
+    qualification: Optional[str] = None
+    registration_number: Optional[str] = None
     department: str
     employment_type: str
     status: str

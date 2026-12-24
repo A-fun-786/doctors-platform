@@ -41,7 +41,15 @@ export default function ProfileTab({
   );
   const [clinicName, setClinicName] = useState(initialProfile?.clinic_name || "");
   const [location, setLocation] = useState(initialProfile?.location || "");
-  const [speciality, setSpeciality] = useState(initialProfile?.speciality || "");
+  const [speciality, setSpeciality] = useState(
+    initialProfile?.speciality ?? doctor.speciality ?? ""
+  );
+  const [qualification, setQualification] = useState(
+    initialProfile?.qualification ?? doctor.qualification ?? ""
+  );
+  const [registrationNumber, setRegistrationNumber] = useState(
+    initialProfile?.registration_number ?? doctor.registration_number ?? ""
+  );
   const [bio, setBio] = useState(initialProfile?.bio || "");
   const [phone, setPhone] = useState(initialProfile?.phone || doctor.phone || "");
   const [avatarUrl, setAvatarUrl] = useState<string>(
@@ -79,7 +87,11 @@ export default function ProfileTab({
     setFullName(initialProfile?.full_name || doctor.full_name || "");
     setClinicName(initialProfile?.clinic_name || "");
     setLocation(initialProfile?.location || "");
-    setSpeciality(initialProfile?.speciality || "");
+    setSpeciality(initialProfile?.speciality ?? doctor.speciality ?? "");
+    setQualification(initialProfile?.qualification ?? doctor.qualification ?? "");
+    setRegistrationNumber(
+      initialProfile?.registration_number ?? doctor.registration_number ?? ""
+    );
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");
     setAvatarUrl(
@@ -174,7 +186,11 @@ export default function ProfileTab({
     setFullName(initialProfile?.full_name || doctor.full_name || "");
     setClinicName(initialProfile?.clinic_name || "");
     setLocation(initialProfile?.location || "");
-    setSpeciality(initialProfile?.speciality || "");
+    setSpeciality(initialProfile?.speciality ?? doctor.speciality ?? "");
+    setQualification(initialProfile?.qualification ?? doctor.qualification ?? "");
+    setRegistrationNumber(
+      initialProfile?.registration_number ?? doctor.registration_number ?? ""
+    );
     setBio(initialProfile?.bio || "");
     setPhone(initialProfile?.phone || doctor.phone || "");
     setAvatarUrl(
@@ -217,6 +233,8 @@ export default function ProfileTab({
         clinic_name: clinicName.trim(),
         location: location.trim(),
         speciality: speciality.trim(),
+        qualification: qualification.trim(),
+        registration_number: registrationNumber.trim(),
         bio: bio.trim(),
         phone: phone.trim(),
         services,
@@ -264,6 +282,8 @@ export default function ProfileTab({
           clinicName={clinicName}
           location={location}
           speciality={speciality}
+          qualification={qualification}
+          registrationNumber={registrationNumber}
           bio={bio}
           phone={phone}
           avatarUrl={avatarUrl}
@@ -281,6 +301,8 @@ export default function ProfileTab({
           clinicName={clinicName}
           location={location}
           speciality={speciality}
+          qualification={qualification}
+          registrationNumber={registrationNumber}
           bio={bio}
           phone={phone}
           displayAvatar={currentDisplayAvatar}
@@ -290,6 +312,8 @@ export default function ProfileTab({
           onClinicNameChange={setClinicName}
           onLocationChange={setLocation}
           onSpecialityChange={setSpeciality}
+          onQualificationChange={setQualification}
+          onRegistrationNumberChange={setRegistrationNumber}
           onBioChange={setBio}
           onPhoneChange={setPhone}
           onToggleService={toggleService}

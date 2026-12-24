@@ -311,7 +311,11 @@ def can_download_emr_attachment(
         if has_active_visit is not None:
             return has_active_visit
         staff_id = _get_staff_id(current_doctor)
-        return staff_id is not None and has_active_assigned_visit(
+        if staff_id is None:
+            return False
+        if has_active_visit is not None and attachment.patient_id == encounter.patient_id:
+            return has_active_visit
+        return has_active_assigned_visit(
             db, encounter.tenant_id, staff_id, attachment.patient_id, clinic_today
         )
     if role in (EmrActorRole.TRIAGE, EmrActorRole.LAB_TECH):
@@ -322,4 +326,65 @@ def can_download_emr_attachment(
             and encounter.visit_date == clinic_today
             and attachment.uploaded_by_id == staff_id
         )
+    return False
+
+
+def can_delete_emr_attachment(
+    current_doctor: Doctor,
+    attachment: EmrAttachment,
+    encounter: EmrEncounter,
+    clinic_today: date,
+) -> bool:
+    """Return True if caller may soft-delete a non-deleted private EMR attachment."""
+    if attachment.deleted_at is not None:
+        return False
+    if attachment.encounter_id != encounter.id:
+        return False
+    if not _same_tenant(current_doctor, encounter.tenant_id):
+        return False
+    if attachment.tenant_id != encounter.tenant_id:
+        return False
+
+    role = resolve_emr_actor_role(current_doctor)
+    if role == EmrActorRole.OWNER:
+        return True
+    if role == EmrActorRole.STAFF_DOCTOR:
+        staff_id = _get_staff_id(current_doctor)
+        return (
+            staff_id is not None
+            and encounter.status == "DRAFT"
+            and encounter.visit_date == clinic_today
+            and encounter.attending_staff_id == staff_id
+        )
+    if role in (EmrActorRole.TRIAGE, EmrActorRole.LAB_TECH):
+        staff_id = _get_staff_id(current_doctor)
+        return (
+            staff_id is not None
+            and encounter.status == "DRAFT"
+            and encounter.visit_date == clinic_today
+            and attachment.uploaded_by_id == staff_id
+        )
+    return False
+
+
+def can_list_encounter_attachments(
+    db: Session,
+    current_doctor: Doctor,
+    encounter: EmrEncounter,
+    clinic_today: date,
+) -> bool:
+    """Return True if caller may list attachments belonging to `encounter`."""
+    if not _same_tenant(current_doctor, encounter.tenant_id):
+        return False
+
+    role = resolve_emr_actor_role(current_doctor)
+    if role == EmrActorRole.OWNER:
+        return True
+    if role == EmrActorRole.STAFF_DOCTOR:
+        staff_id = _get_staff_id(current_doctor)
+        return staff_id is not None and has_active_assigned_visit(
+            db, encounter.tenant_id, staff_id, encounter.patient_id, clinic_today
+        )
+    if role in (EmrActorRole.TRIAGE, EmrActorRole.LAB_TECH):
+        return encounter.status == "DRAFT" and encounter.visit_date == clinic_today
     return False

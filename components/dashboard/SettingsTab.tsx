@@ -17,8 +17,13 @@ import ClinicViewCard from "./settings/ClinicViewCard";
 import ClinicEditForm from "./settings/ClinicEditForm";
 import WorkingHoursSection from "./settings/WorkingHoursSection";
 import ClinicSubdomainSection from "./settings/ClinicSubdomainSection";
+import EmrPreferencesSection from "./settings/EmrPreferencesSection";
 
-export type SettingsSectionId = "clinic" | "working-hours" | "subdomain";
+export type SettingsSectionId =
+  | "clinic"
+  | "emr-preferences"
+  | "working-hours"
+  | "subdomain";
 
 export interface SettingsSectionDefinition {
   id: SettingsSectionId;
@@ -31,6 +36,11 @@ export const SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "clinic",
     label: "Clinic Profile",
     description: "Clinic identity, contact details, and public overview.",
+  },
+  {
+    id: "emr-preferences",
+    label: "EMR & Print Preferences",
+    description: "Clinic timezone, vitals temperature unit, and Rx print layout.",
   },
   {
     id: "working-hours",
@@ -424,6 +434,21 @@ export default function SettingsTab({
           onEditClick={handleEnterEditMode}
         />
       )}
+
+      <hr className="border-0 border-t border-slate-200/80" />
+
+      <EmrPreferencesSection
+        clinicSettings={clinicSettings}
+        fallbackTenant={doctor.tenant}
+        loading={isLoadingSettings}
+        isStaff={isStaff}
+        onSettingsUpdated={(updated) => {
+          setClinicSettings(updated);
+          onClinicSettingsUpdated?.(updated);
+        }}
+        onSuccess={showSaveSuccess}
+        onError={setSaveError}
+      />
 
       <hr className="border-0 border-t border-slate-200/80" />
 
