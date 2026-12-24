@@ -34,7 +34,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 | :--- | :--- |
 | [`docs/ui-progress/`](./ui-progress/) | Desktop dashboard redesign — full-height sidebar with expandable Inventory submenu, analytics Overview & typography (`DESKTOP_DASHBOARD_REDESIGN.md`), Stitch-aligned Appointments, Manage Staff, Settings, Clinic Portal (`/portal` with Clinic Dashboard Overview parity & EMR Service) & Clinic Inventory 5-viewport redesigns + extracted shared `components/ui/*` primitives (`RESPONSIVE_UI_TRANSFORMATION.md`), landing page plan (`LANDING_PAGE_PLAN.md`), floating header architecture (`FLOATING_HEADER_ARCHITECTURE.md`), dashboard menu & settings (`menu-ui.md`), DashboardShell refactor, theme SSOT progress (`theme_ui_progress.md`), and responsive QA. |
 | [`docs/refactor/`](./refactor/) | Refactoring implementation plan and progress logs. |
-| [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`, `inventory/ADD_ITEM_CATALOGUE_SEARCH_FLINCH.md`). |
+| [`docs/bugs/`](./bugs/) | Root-cause analyses and architecture fixes (e.g., `REUSABLE_ICON_COPY_BUTTON.md`, `AUTH_WELCOME_PANEL_BRANDING_REMOVAL.md`, `MOBILE_BACK_NAVIGATION_ARCHITECTURE.md`, `inventory/ADD_ITEM_CATALOGUE_SEARCH_FLINCH.md`). |
 
 ---
 
@@ -43,6 +43,7 @@ This directory contains the architecture guides, feature specifications, UI prog
 | Document | Description |
 | :--- | :--- |
 | [`docs/production/deployment.md`](./production/deployment.md) | Production deployment guide and environment configuration. |
+| [`docs/production/staging_pipeline.md`](./production/staging_pipeline.md) | Staging deployment and verification pipeline (`staging` branch, Neon RLS, CI smoke checks). |
 | [`docs/production/dr_and_cutover_runbook.md`](./production/dr_and_cutover_runbook.md) | Disaster recovery, Neon PostgreSQL RLS provisioning, and production cutover runbook. |
 | [`docs/production/architecture_hardening_log.md`](./production/architecture_hardening_log.md) | Architectural hardening log (calendar N+1 fixes, moving-window rate limiting, scheduling row locks, `apiFetch` resilience). |
 | [`docs/production/pre_prod_audit_and_hardening.md`](./production/pre_prod_audit_and_hardening.md) | Pre-production security audit and hardening checklist. |

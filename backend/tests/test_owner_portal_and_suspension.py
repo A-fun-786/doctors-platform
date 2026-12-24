@@ -258,3 +258,95 @@ def test_transactional_email_urls_split_apex_vs_subdomain():
         assert "http://apollo.localhost:3000/" in mem.outbox[-1]["text"]
     finally:
         email_service.set_backend(prev)
+
+
+def test_owner_portal_clinic_logo_upload_and_onboarding_validation(client, tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from app.core.storage import LocalStorage
+
+    local_storage = LocalStorage(base_dir=str(tmp_path))
+    monkeypatch.setattr("app.api.routes.owner.get_storage", lambda: local_storage)
+    monkeypatch.setattr("app.services.owner_portal_service.get_storage", lambda: local_storage)
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": "logo.owner@clinic.com", "password": "StrongPassword123!", "full_name": "Dr. Logo"},
+    )
+    assert reg.status_code == 201
+    portal_tok = reg.json()["access_token"]
+    tenant_id = reg.json()["tenant"]["id"]
+    hdr = {"Authorization": f"Bearer {portal_tok}"}
+
+    # Invalid file type rejected
+    bad_file = client.post(
+        "/api/v1/owner/clinic-logo",
+        files={"file": ("logo.svg", b"<svg></svg>", "image/svg+xml")},
+        headers=hdr,
+    )
+    assert bad_file.status_code == 400
+
+    # Valid PNG upload succeeds with owner_portal token
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), color="green").save(buf, format="PNG")
+    buf.seek(0)
+    up_res = client.post(
+        "/api/v1/owner/clinic-logo",
+        files={"file": ("logo.png", buf.getvalue(), "image/png")},
+        headers=hdr,
+    )
+    assert up_res.status_code == 200
+    storage_path = up_res.json()["storage_path"]
+    assert storage_path.startswith(f"clinic_logos/clinic_logo_{tenant_id}_")
+
+    # Malformed / traversal / javascript: URLs rejected at schema validation (422)
+    for bad_logo in [
+        "javascript:alert(1)",
+        f"clinic_logos/clinic_logo_{tenant_id}_../../etc/passwd",
+        "data:image/svg+xml;base64,PHN2Zz4=",
+    ]:
+        bad_onb = client.post(
+            "/api/v1/owner/onboarding",
+            json={
+                "clinic_name": "Logo Care",
+                "location": "Bengaluru",
+                "clinic_phone": "+91 98765 11111",
+                "slug": "logo-care",
+                "clinic_logo_url": bad_logo,
+            },
+            headers=hdr,
+        )
+        assert bad_onb.status_code == 422
+
+    # Foreign tenant storage key rejected (403)
+    foreign_id = str(uuid.uuid4())
+    foreign_onb = client.post(
+        "/api/v1/owner/onboarding",
+        json={
+            "clinic_name": "Logo Care",
+            "location": "Bengaluru",
+            "clinic_phone": "+91 98765 11111",
+            "slug": "logo-care",
+            "clinic_logo_url": f"clinic_logos/clinic_logo_{foreign_id}_abc.png",
+        },
+        headers=hdr,
+    )
+    assert foreign_onb.status_code == 403
+
+    # Valid onboarding persists clinic_logo_url
+    ok_onb = client.post(
+        "/api/v1/owner/onboarding",
+        json={
+            "clinic_name": "Logo Care",
+            "location": "Bengaluru",
+            "clinic_phone": "+91 98765 11111",
+            "slug": "logo-care",
+            "clinic_logo_url": storage_path,
+        },
+        headers=hdr,
+    )
+    assert ok_onb.status_code == 200
+    portal_res = client.get("/api/v1/owner/portal", headers=hdr)
+    assert portal_res.status_code == 200
+    assert storage_path in (portal_res.json()["clinic"]["clinic_logo_url"] or "")
+

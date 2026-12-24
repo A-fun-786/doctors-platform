@@ -257,5 +257,43 @@ check("EmailAuthForm renders isolated controls for login, register, and verify m
   assert.ok(verifyHtml.includes("Verify &amp; Activate Practice"));
 });
 
+check("EmailAuthForm renders Google Sign-In section on login and register when NEXT_PUBLIC_GOOGLE_CLIENT_ID is set", () => {
+  const EmailAuthForm = emailAuthFormMod.default;
+  const prevClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  try {
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID = "test-google-client-id.apps.googleusercontent.com";
+
+    const loginHtml = renderToStaticMarkup(
+      React.createElement(EmailAuthForm, { mode: "login" })
+    );
+    assert.ok(
+      loginHtml.includes("Continue with Google") && loginHtml.includes("or login with social platforms"),
+      "Login mode must render Continue with Google UI when NEXT_PUBLIC_GOOGLE_CLIENT_ID is configured"
+    );
+
+    const registerHtml = renderToStaticMarkup(
+      React.createElement(EmailAuthForm, { mode: "register" })
+    );
+    assert.ok(
+      registerHtml.includes("Continue with Google") && registerHtml.includes("or register with social platforms"),
+      "Register mode must render Continue with Google UI when NEXT_PUBLIC_GOOGLE_CLIENT_ID is configured"
+    );
+
+    const verifyHtml = renderToStaticMarkup(
+      React.createElement(EmailAuthForm, { mode: "verify", initialEmail: "owner@clinic.com" })
+    );
+    assert.ok(
+      !verifyHtml.includes("Continue with Google"),
+      "Verify mode must not render Google Sign-In section"
+    );
+  } finally {
+    if (prevClientId === undefined) {
+      delete process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+    } else {
+      process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID = prevClientId;
+    }
+  }
+});
+
 console.log(`\nScorecard: ${passed}/${passed + failed} checks passed`);
 if (failed > 0) process.exit(1);

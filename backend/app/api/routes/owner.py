@@ -1,10 +1,12 @@
 """Main-domain Owner Portal, Clinic Setup, and Plan/Status endpoints (Phase 2.1)."""
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_owner_portal_scope
 from app.core.database import get_db
 from app.core.rate_limit import limiter
+from app.core.storage import get_storage
+from app.core.uploads import save_clinic_logo
 from app.models.doctor import Doctor
 from app.schemas.tenant import (
     OwnerPortalResponse,
@@ -18,6 +20,7 @@ from app.schemas.tenant import (
 from app.services.owner_portal_service import (
     complete_owner_onboarding,
     get_owner_portal,
+    require_owner_tenant,
     update_owner_clinic_status,
     update_owner_services,
 )
@@ -107,3 +110,27 @@ def post_owner_status(
         payload=payload,
         request=request,
     )
+
+
+@router.post("/clinic-logo")
+@limiter.limit("15/minute")
+def upload_owner_clinic_logo(
+    request: Request,
+    file: UploadFile = File(...),
+    current_doctor: Doctor = Depends(require_owner_portal_scope),
+    db: Session = Depends(get_db),
+):
+    """Upload a clinic logo image from `/portal` using an owner_portal-scoped token."""
+    tenant = require_owner_tenant(db, current_doctor)
+    if tenant.status == "deleted":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Deleted clinic workspaces cannot upload a clinic logo.",
+        )
+    file_url, storage_path = save_clinic_logo(tenant.id, file, storage=get_storage())
+
+    return {
+        "message": "Clinic logo uploaded.",
+        "clinic_logo_url": file_url,
+        "storage_path": storage_path,
+    }

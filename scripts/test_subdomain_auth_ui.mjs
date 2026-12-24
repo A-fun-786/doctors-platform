@@ -294,6 +294,7 @@ check("OwnerPortal, handoff callers & STAFF_USERNAME_REGEX align with backend co
     "components/portal/PortalHeader.tsx",
     "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalSetupPreviewCard.tsx",
     "components/portal/PortalOverviewTab.tsx",
     "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
@@ -333,10 +334,12 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "components/portal/PortalHeader.tsx",
     "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalSetupPreviewCard.tsx",
     "components/portal/PortalOverviewTab.tsx",
     "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
     "components/portal/portalConfig.ts",
+    "components/ui/CopyButton.tsx",
   ];
   const portalSrc = fs.readFileSync(path.join(root, "components/portal/OwnerPortal.tsx"), "utf8");
   const portalAllSrc = portalFiles
@@ -387,8 +390,11 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     getOwnerPortal: async () => null,
     logoutSession: async () => {},
     submitOwnerOnboarding: async () => ({}),
+    updateClinicSettings: async () => ({}),
     updateOwnerClinicStatus: async () => ({}),
     updateOwnerServices: async () => ({}),
+    uploadClinicLogo: async () => ({ message: "ok", clinic_logo_url: "/uploads/logo.png" }),
+    uploadOwnerClinicLogo: async () => ({ message: "ok", clinic_logo_url: "/uploads/logo.png", storage_path: "clinic_logos/clinic_logo_1_abc.png" }),
   };
   const brandLogoMock = {
     __esModule: true,
@@ -411,6 +417,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/lib/api": apiMock,
   });
   const portalSidebarMod = loadComponent("components/portal/PortalSidebar.tsx", {
+    "@/components/brand/BrandLogo": brandLogoMock,
     "./portalConfig": portalConfigMod,
   });
   const portalHeaderMod = loadComponent("components/portal/PortalHeader.tsx", {
@@ -420,19 +427,59 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "./PortalSidebar": portalSidebarMod,
     "./portalConfig": portalConfigMod,
   });
-  const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
+  const imageUploaderMod = loadComponent("components/ui/ImageUploader.tsx", {});
+  const countryPhoneInputMock = {
+    CountryPhoneInput: ({ id, value, onChange, ariaLabel }) =>
+      React.createElement("input", {
+        id,
+        "aria-label": ariaLabel,
+        value,
+        onChange: (e) => onChange(e.target.value),
+      }),
+  };
+  const bufferedUploadMock = {
+    useBufferedImageUpload: () => ({
+      pendingFile: null,
+      previewUrl: null,
+      selectFile: () => {},
+      clearPending: () => {},
+    }),
+  };
+  const phoneMock = {
+    validateStaffPhoneValue: (val) =>
+      String(val || "").replace(/\D/g, "").length >= 10 ? null : "Enter valid phone",
+  };
+  const modalMock = {
+    __esModule: true,
+    default: ({ isOpen, children }) =>
+      isOpen ? React.createElement("div", { role: "dialog" }, children) : null,
+  };
+  const portalSetupPreviewMod = loadComponent("components/portal/PortalSetupPreviewCard.tsx", {
+    "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+  });
+  const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+    "@/components/ui/CountryPhoneInput": countryPhoneInputMock,
+    "@/components/ui/ImageUploader": imageUploaderMod,
+    "@/components/ui/Modal": modalMock,
+    "@/hooks/useBufferedImageUpload": bufferedUploadMock,
     "@/lib/api": apiMock,
+    "@/lib/phone": phoneMock,
     "@/lib/slugUtils": slugUtilsMod,
+    "./PortalSetupPreviewCard": portalSetupPreviewMod,
   });
   const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
     "@/components/ui/MobileCarousel": mobileCarouselMock,
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -675,9 +722,16 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     const slots = [];
     let cursor = 0;
     const mod = loadComponent("components/portal/PortalSetupTab.tsx", {
+      "@/components/ui/Badge": badgeMod,
       "@/components/ui/Card": cardMod,
+      "@/components/ui/CountryPhoneInput": countryPhoneInputMock,
+      "@/components/ui/ImageUploader": imageUploaderMod,
+      "@/components/ui/Modal": modalMock,
+      "@/hooks/useBufferedImageUpload": bufferedUploadMock,
       "@/lib/api": apiMock,
+      "@/lib/phone": phoneMock,
       "@/lib/slugUtils": slugUtilsMod,
+      "./PortalSetupPreviewCard": portalSetupPreviewMod,
       react: {
         ...React,
         __esModule: true,
@@ -721,7 +775,8 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     portal: { ...samplePortal, status: "pending" },
     activeTab: "setup",
   }).render();
-  assert.ok(pendingPortalHtml.includes("bg-slate-50 text-slate-600 border-slate-200"), "Pending status Badge must use outline variant");
+  assert.ok(pendingPortalHtml.includes("Setup Pending"), "Pending status pill must render Setup Pending");
+  assert.ok(pendingPortalHtml.includes("bg-amber-50 text-amber-700 border-amber-200"), "Pending status pill must use Badge warning variant");
 
   const setupAvailableHtml = renderSetupWithState({
     slug: "apollo-care",
@@ -781,9 +836,11 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,

@@ -1,7 +1,10 @@
 import io
+import uuid
 from typing import Tuple
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
+
+from app.core.storage import get_storage
 
 # Guard against decompression bomb attacks
 Image.MAX_IMAGE_PIXELS = 4096 * 4096
@@ -115,3 +118,23 @@ def validate_and_sanitize_image(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or corrupted image file content.",
         ) from exc
+
+
+def save_clinic_logo(
+    tenant_id: int,
+    file: UploadFile,
+    storage=None,
+) -> Tuple[str, str]:
+    """Validate, sanitize, and persist a clinic logo image, returning (public_url, storage_path)."""
+    sanitized_bytes, ext, canonical_mime = validate_and_sanitize_image(file)
+
+    active_storage = storage or get_storage()
+    filename = f"clinic_logo_{tenant_id}_{uuid.uuid4().hex[:6]}{ext}"
+    storage_path = f"clinic_logos/{filename}"
+
+    active_storage.save_file(
+        sanitized_bytes,
+        destination_path=storage_path,
+        content_type=canonical_mime,
+    )
+    return active_storage.get_url(storage_path), storage_path

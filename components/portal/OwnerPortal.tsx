@@ -42,7 +42,6 @@ export default function OwnerPortal() {
   const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [launchingDashboard, setLaunchingDashboard] = useState(false);
   const [reactivating, setReactivating] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
 
   const baseDomain = getClientTenantBaseDomain();
 
@@ -122,16 +121,6 @@ export default function OwnerPortal() {
       );
     } finally {
       setReactivating(false);
-    }
-  };
-
-  const handleCopyUrl = async (urlText: string) => {
-    try {
-      await navigator.clipboard.writeText(urlText);
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2000);
-    } catch {
-      // Clipboard fallback ignored
     }
   };
 
@@ -255,6 +244,7 @@ export default function OwnerPortal() {
               portal.clinic.clinic_phone || ownerPhoneFallback
             }
             initialSlug={portal.suggested_slugs?.[0] || ""}
+            initialClinicLogoUrl={portal.clinic.clinic_logo_url || null}
             baseDomain={baseDomain}
             onSetupComplete={(refreshed, successMessage) => {
               setPortal(refreshed);
@@ -269,9 +259,7 @@ export default function OwnerPortal() {
           <PortalOverviewTab
             portal={portal}
             metrics={metrics}
-            copiedUrl={copiedUrl}
             launchingDashboard={launchingDashboard}
-            onCopyUrl={(urlText) => void handleCopyUrl(urlText)}
             onOpenClinicDashboard={() => void handleOpenClinicDashboard()}
             onNavigateSetup={() => setActiveTab("setup")}
             onNavigateAccount={() => setActiveTab("billing")}

@@ -3,13 +3,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Key,
-  Copy,
-  Check,
   RefreshCw,
   AlertCircle,
   ShieldCheck,
   EyeOff,
 } from "lucide-react";
+import CopyButton from "@/components/ui/CopyButton";
 import {
   StaffMember,
   StaffResetCodeResponse,
@@ -46,7 +45,6 @@ export default function StaffResetCodeCard({
   const [error, setError] = useState<string | null>(null);
   const [codeData, setCodeData] = useState<StaffResetCodeResponse | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(0);
-  const [copiedKey, setCopiedKey] = useState<"code" | "instructions" | null>(null);
 
   const activeStaffIdRef = useRef(staff.id);
   const isOpenRef = useRef(isOpen);
@@ -98,7 +96,6 @@ export default function StaffResetCodeCard({
     setCodeData(null);
     setError(null);
     setSecondsLeft(0);
-    setCopiedKey(null);
     lastAutoRefetchedExpiryRef.current = null;
     setIsOpen(defaultOpen);
     isOpenRef.current = defaultOpen;
@@ -146,20 +143,7 @@ export default function StaffResetCodeCard({
     setCodeData(null);
     setError(null);
     setSecondsLeft(0);
-    setCopiedKey(null);
     lastAutoRefetchedExpiryRef.current = null;
-  };
-
-  const handleCopy = async (text: string, key: "code" | "instructions") => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => {
-        setCopiedKey((prev) => (prev === key ? null : prev));
-      }, 2500);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
   };
 
   const stepSeconds = codeData?.step_seconds || 300;
@@ -297,23 +281,15 @@ export default function StaffResetCodeCard({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(codeData.code, "code")}
-                    className="h-10 px-3.5 inline-flex items-center gap-1.5 bg-white hover:bg-brand-50 text-brand-800 text-xs font-semibold rounded-xl border border-brand-300 shadow-2xs transition-colors cursor-pointer"
-                  >
-                    {copiedKey === "code" ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-brand-600" />
-                        <span className="font-bold text-brand-700">Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-brand-600" />
-                        <span>Copy code</span>
-                      </>
-                    )}
-                  </button>
+                  <CopyButton
+                    value={codeData.code}
+                    tooltip="Copy setup/reset code"
+                    copiedTooltip="Copied code"
+                    variant="outline"
+                    size="md"
+                    resetDelayMs={2500}
+                    className="h-10 w-10 border-brand-300 text-brand-800"
+                  />
                 </div>
               </div>
 
@@ -329,23 +305,15 @@ export default function StaffResetCodeCard({
                   </code>
                   .
                 </p>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(shareText, "instructions")}
-                  className="h-10 px-3 inline-flex items-center gap-1.5 bg-white hover:bg-brand-50 text-brand-700 text-xs font-semibold rounded-xl border border-brand-200 transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
-                >
-                  {copiedKey === "instructions" ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-brand-600" />
-                      <span className="text-brand-700 font-bold">Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy instructions</span>
-                    </>
-                  )}
-                </button>
+                <CopyButton
+                  value={shareText}
+                  tooltip="Copy instructions"
+                  copiedTooltip="Copied instructions"
+                  variant="outline"
+                  size="md"
+                  resetDelayMs={2500}
+                  className="h-10 w-10 border-brand-200 text-brand-700 self-start sm:self-auto"
+                />
               </div>
 
               <p className="text-[11px] text-slate-500">
