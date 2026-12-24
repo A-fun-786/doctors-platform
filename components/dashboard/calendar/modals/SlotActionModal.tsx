@@ -248,23 +248,17 @@ export default function SlotActionModal({
     setSelectedPatient(patient);
     setPatientName(patient.full_name);
     setPatientContact(patient.phone);
-    if (
+    setPatientGender(
       patient.gender === "Male" ||
-      patient.gender === "Female" ||
-      patient.gender === "Other"
-    ) {
-      setPatientGender(patient.gender);
-    }
+        patient.gender === "Female" ||
+        patient.gender === "Other"
+        ? patient.gender
+        : ""
+    );
     const age = computePatientAge(patient);
-    if (age !== null) {
-      setPatientAge(String(age));
-    }
-    if (patient.blood_group) {
-      setPatientBloodGroup(patient.blood_group);
-    }
-    if (patient.address) {
-      setPatientAddress(patient.address);
-    }
+    setPatientAge(age !== null ? String(age) : "");
+    setPatientBloodGroup(patient.blood_group || "");
+    setPatientAddress(patient.address || "");
   }, []);
 
   const handleClearPatient = useCallback(() => {

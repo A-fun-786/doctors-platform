@@ -2,29 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity,
-  AlertCircle,
-  AlertTriangle,
-  ArrowLeft,
-  Calendar,
-  FileText,
-  Paperclip,
-  Phone,
-  Pill,
-  RefreshCw,
-  ShieldAlert,
-  UserCheck,
-  UserX,
+  Activity, AlertCircle, AlertTriangle, ArrowLeft, Calendar, FileText,
+  Paperclip, Phone, Pill, RefreshCw, ShieldAlert, UserCheck, UserX,
 } from "lucide-react";
 import {
-  DoctorMeResponse,
-  PatientDetail,
-  PatientTimelineResponse,
-  TimelineAttachment,
-  canAccessPatientsDirectory,
-  deactivatePatient,
-  getPatient,
-  getPatientTimeline,
+  DoctorMeResponse, PatientDetail, PatientTimelineResponse, TimelineAttachment,
+  canAccessPatientsDirectory, deactivatePatient, getPatient, getPatientTimeline,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
@@ -61,6 +44,25 @@ const SUB_TABS: { id: PatientChartSubTabId; label: string; icon: React.Component
   { id: "profile", label: "Profile & Health Info", icon: UserCheck },
 ];
 
+function renderChartErrorAlert(message: string, onRetry: () => void) {
+  return (
+    <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2 min-w-0">
+        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+        <span className="truncate font-medium">{message}</span>
+      </div>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-hospital-card border border-rose-200 text-rose-800 hover:bg-rose-100 text-xs font-semibold shrink-0 cursor-pointer"
+      >
+        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+        <span>Retry</span>
+      </button>
+    </div>
+  );
+}
+
 export default function PatientChartView({
   patientId,
   doctor,
@@ -74,6 +76,7 @@ export default function PatientChartView({
   const [loadingPatient, setLoadingPatient] = useState(true);
   const [loadingTimeline, setLoadingTimeline] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ variant: "success" | "error"; message: string } | null>(null);
   const [isDeactivateOpen, setIsDeactivateOpen] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
@@ -81,9 +84,17 @@ export default function PatientChartView({
 
   const patientSeqRef = useRef(0);
   const timelineSeqRef = useRef(0);
+  const patientAbortRef = useRef<AbortController | null>(null);
+  const timelineAbortRef = useRef<AbortController | null>(null);
   const isOwner = canAccessPatientsDirectory(doctor);
 
   useEffect(() => {
+    setPatient(null);
+    setTimeline(null);
+    setErrorMsg(null);
+    setTimelineError(null);
+    setLoadingPatient(true);
+    setLoadingTimeline(true);
     setActiveSubTab("timeline");
     setIncludeVoided(false);
     setBanner(null);
@@ -92,8 +103,10 @@ export default function PatientChartView({
   }, [patientId]);
 
   const fetchPatient = useCallback(async () => {
-    const seq = ++patientSeqRef.current;
+    patientAbortRef.current?.abort();
     const controller = new AbortController();
+    patientAbortRef.current = controller;
+    const seq = ++patientSeqRef.current;
     setLoadingPatient(true);
     setErrorMsg(null);
     try {
@@ -106,16 +119,18 @@ export default function PatientChartView({
       logger.warn("PatientChartView", "Patient detail load failed", { patientId, error: msg });
       setErrorMsg(msg);
     } finally {
-      if (seq === patientSeqRef.current && !controller.signal.aborted) {
-        setLoadingPatient(false);
-      }
+      if (patientAbortRef.current === controller) patientAbortRef.current = null;
+      if (seq === patientSeqRef.current && !controller.signal.aborted) setLoadingPatient(false);
     }
   }, [patientId]);
 
   const fetchTimeline = useCallback(async () => {
-    const seq = ++timelineSeqRef.current;
+    timelineAbortRef.current?.abort();
     const controller = new AbortController();
+    timelineAbortRef.current = controller;
+    const seq = ++timelineSeqRef.current;
     setLoadingTimeline(true);
+    setTimelineError(null);
     try {
       const res = await getPatientTimeline(
         patientId,
@@ -128,15 +143,21 @@ export default function PatientChartView({
       if (controller.signal.aborted || seq !== timelineSeqRef.current) return;
       const msg = err instanceof Error ? err.message : "Failed to load clinical timeline.";
       logger.warn("PatientChartView", "Timeline load failed", { patientId, error: msg });
+      setTimelineError(msg);
     } finally {
-      if (seq === timelineSeqRef.current && !controller.signal.aborted) {
-        setLoadingTimeline(false);
-      }
+      if (timelineAbortRef.current === controller) timelineAbortRef.current = null;
+      if (seq === timelineSeqRef.current && !controller.signal.aborted) setLoadingTimeline(false);
     }
   }, [patientId, includeVoided, isOwner]);
 
-  useEffect(() => { void fetchPatient(); }, [fetchPatient]);
-  useEffect(() => { void fetchTimeline(); }, [fetchTimeline]);
+  useEffect(() => {
+    void fetchPatient();
+    return () => { patientAbortRef.current?.abort(); };
+  }, [fetchPatient]);
+  useEffect(() => {
+    void fetchTimeline();
+    return () => { timelineAbortRef.current?.abort(); };
+  }, [fetchTimeline]);
 
   const handleDeactivateConfirm = async () => {
     if (!patient) return;
@@ -184,20 +205,7 @@ export default function PatientChartView({
     return (
       <div className="space-y-4" data-testid="patient-chart-slot">
         {backButton}
-        <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
-            <span className="truncate font-medium">{errorMsg}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => { void fetchPatient(); void fetchTimeline(); }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-hospital-card border border-rose-200 text-rose-800 hover:bg-rose-100 text-xs font-semibold shrink-0 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Retry</span>
-          </button>
-        </div>
+        {renderChartErrorAlert(errorMsg, () => { void fetchPatient(); void fetchTimeline(); })}
       </div>
     );
   }
@@ -290,6 +298,9 @@ export default function PatientChartView({
         </div>
       </div>
 
+      {timelineError && activeSubTab !== "profile" &&
+        renderChartErrorAlert(timelineError, () => { void fetchTimeline(); })}
+
       {activeSubTab === "timeline" && (
         <PatientTimelineSubTab
           encounters={encounters}
@@ -305,33 +316,17 @@ export default function PatientChartView({
       {activeSubTab === "attachments" && <PatientAttachmentsSubTab encounters={encounters} onPreviewAttachment={onPreviewAttachment} />}
       {activeSubTab === "profile" && <PatientProfileSubTab patient={patient} onPatientUpdated={(updated) => setPatient(updated)} />}
 
-      <Modal
-        isOpen={isDeactivateOpen}
-        onClose={() => !deactivating && setIsDeactivateOpen(false)}
-        title="Deactivate Patient Record"
-        icon={<AlertTriangle className="w-4 h-4 text-rose-600" />}
-        maxWidth="sm"
-      >
+      <Modal isOpen={isDeactivateOpen} onClose={() => !deactivating && setIsDeactivateOpen(false)} title="Deactivate Patient Record" icon={<AlertTriangle className="w-4 h-4 text-rose-600" />} maxWidth="sm">
         <div className="space-y-4">
           <p className="text-xs text-hospital-textMuted leading-relaxed">
             Deactivating <span className="font-semibold text-hospital-textMain">{patient.full_name}</span> ({patient.patient_code}) hides them from active booking lookups while preserving all historical clinical records. Patients with active booked appointments or open draft visits cannot be deactivated.
           </p>
           {deactivateError && <StatusBanner variant="error" message={deactivateError} onDismiss={() => setDeactivateError(null)} />}
           <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              disabled={deactivating}
-              onClick={() => setIsDeactivateOpen(false)}
-              className="px-4 py-2 rounded-xl border border-hospital-border bg-hospital-card text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface cursor-pointer"
-            >
+            <button type="button" disabled={deactivating} onClick={() => setIsDeactivateOpen(false)} className="px-4 py-2 rounded-xl border border-hospital-border bg-hospital-card text-xs font-semibold text-hospital-textMain hover:bg-hospital-surface cursor-pointer">
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={deactivating}
-              onClick={() => void handleDeactivateConfirm()}
-              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-            >
+            <button type="button" disabled={deactivating} onClick={() => void handleDeactivateConfirm()} className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer">
               {deactivating ? "Deactivating..." : "Confirm Deactivate"}
             </button>
           </div>

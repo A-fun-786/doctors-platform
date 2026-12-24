@@ -2,23 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  CalendarCheck,
-  ChevronLeft,
-  ChevronRight,
-  FileEdit,
-  Plus,
-  RefreshCw,
-  Search,
-  Users,
-  X,
+  AlertCircle, CalendarCheck, ChevronLeft, ChevronRight,
+  FileEdit, Plus, RefreshCw, Search, Users, X,
 } from "lucide-react";
 import {
-  DoctorMeResponse,
-  PatientDetail,
-  PatientDirectoryStats,
-  PatientSummary,
-  listPatients,
+  DoctorMeResponse, PatientDetail, PatientDirectoryStats,
+  PatientSummary, listPatients,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { Card } from "@/components/ui/Card";
@@ -60,12 +49,10 @@ export default function PatientsTab({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
-  const [toast, setToast] = useState<{
-    message: string;
-    type: "success" | "error" | "info";
-  } | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
 
   const reqSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback(
@@ -79,6 +66,7 @@ export default function PatientsTab({
 
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    abortControllerRef.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -93,8 +81,10 @@ export default function PatientsTab({
 
   const loadPatients = useCallback(async () => {
     if (selectedPatientId) return;
-    const seq = ++reqSeqRef.current;
+    abortControllerRef.current?.abort();
     const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -111,25 +101,23 @@ export default function PatientsTab({
       if (seq !== reqSeqRef.current || controller.signal.aborted) return;
       setPatients(res.items || []);
       setTotal(res.total || 0);
-      setStats(
-        res.stats || {
-          total_patients: res.total || 0,
-          visits_today: 0,
-          open_drafts_count: 0,
-        }
-      );
+      setStats(res.stats || { total_patients: res.total || 0, visits_today: 0, open_drafts_count: 0 });
     } catch (err: unknown) {
       if (controller.signal.aborted || seq !== reqSeqRef.current) return;
       const msg = err instanceof Error ? err.message : "Failed to load patient directory.";
       logger.warn("PatientsTab", "Directory load failed", { doctorId: doctor.id, error: msg });
       setErrorMsg(msg);
     } finally {
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
       if (seq === reqSeqRef.current && !controller.signal.aborted) setLoading(false);
     }
   }, [selectedPatientId, debouncedSearch, activeFilter, page, doctor.id]);
 
   useEffect(() => {
     void loadPatients();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadPatients]);
 
   if (selectedPatientId) {

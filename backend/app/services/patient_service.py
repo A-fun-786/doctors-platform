@@ -838,6 +838,13 @@ def get_patient_detail(
     request: Optional[Request] = None,
 ) -> PatientDetailResponse:
     """Fetch a tenant-scoped patient profile applying §2 RBAC and TRIAGE clinical redaction."""
+    role = resolve_emr_actor_role(current_doctor)
+    if role not in (EmrActorRole.OWNER, EmrActorRole.TRIAGE, EmrActorRole.STAFF_DOCTOR):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this patient profile.",
+        )
+
     tenant_id = _resolve_tenant_id(db, current_doctor)
     patient = (
         db.query(Patient)
@@ -855,9 +862,16 @@ def get_patient_detail(
             detail="You do not have permission to view this patient profile.",
         )
 
-    role = resolve_emr_actor_role(current_doctor)
     total_visits, last_visit_date, has_open_draft = _get_patient_encounter_stats(
         db, tenant_id, patient.id
+    )
+    # Build response before committing audit event so commit() does not expire `patient`.
+    response = _build_patient_detail_response(
+        patient=patient,
+        role=role,
+        total_visits=total_visits,
+        last_visit_date=last_visit_date,
+        has_open_draft=has_open_draft,
     )
 
     if role in (EmrActorRole.OWNER, EmrActorRole.STAFF_DOCTOR):
@@ -876,13 +890,7 @@ def get_patient_detail(
             commit=True,
         )
 
-    return _build_patient_detail_response(
-        patient=patient,
-        role=role,
-        total_visits=total_visits,
-        last_visit_date=last_visit_date,
-        has_open_draft=has_open_draft,
-    )
+    return response
 
 
 def update_patient(
@@ -893,6 +901,13 @@ def update_patient(
     request: Optional[Request] = None,
 ) -> PatientDetailResponse:
     """Update a patient profile enforcing field-level RBAC via payload.model_fields_set."""
+    role = resolve_emr_actor_role(current_doctor)
+    if role not in (EmrActorRole.OWNER, EmrActorRole.TRIAGE, EmrActorRole.STAFF_DOCTOR):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to update this patient profile.",
+        )
+
     tenant_id = _resolve_tenant_id(db, current_doctor)
     patient = (
         db.query(Patient)
@@ -901,13 +916,6 @@ def update_patient(
     )
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found.")
-
-    role = resolve_emr_actor_role(current_doctor)
-    if role not in (EmrActorRole.OWNER, EmrActorRole.TRIAGE, EmrActorRole.STAFF_DOCTOR):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to update this patient profile.",
-        )
 
     tenant = _resolve_tenant(db, current_doctor, tenant_id)
     clinic_today = get_clinic_today(tenant)
@@ -946,7 +954,7 @@ def update_patient(
     )
     if effective_allergies and effective_status != "RECORDED":
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="allergies must be empty unless allergies_status is RECORDED.",
         )
 

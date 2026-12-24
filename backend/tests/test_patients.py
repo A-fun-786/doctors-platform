@@ -356,7 +356,8 @@ def test_five_role_rbac_matrix_field_patch_and_triage_redaction(client, db_sessi
         resp = getattr(client, method)(url, headers=clinic["owner_portal_headers"], **kw)
         assert resp.status_code == 403
 
-    # LAB_TECH and PHARMACIST -> 403 on all endpoints
+    # LAB_TECH and PHARMACIST -> 403 on all endpoints (including nonexistent UUIDs: no existence oracle)
+    nonexistent_pid = str(uuid.uuid4())
     for bad_headers in (clinic["lab_headers"], clinic["pharmacist_headers"]):
         assert client.get("/api/v1/patients", headers=bad_headers).status_code == 403
         assert (
@@ -372,9 +373,18 @@ def test_five_role_rbac_matrix_field_patch_and_triage_redaction(client, db_sessi
             == 403
         )
         assert client.get(f"/api/v1/patients/{pid}", headers=bad_headers).status_code == 403
+        assert client.get(f"/api/v1/patients/{nonexistent_pid}", headers=bad_headers).status_code == 403
         assert (
             client.patch(
                 f"/api/v1/patients/{pid}",
+                json={"blood_group": "A+"},
+                headers=bad_headers,
+            ).status_code
+            == 403
+        )
+        assert (
+            client.patch(
+                f"/api/v1/patients/{nonexistent_pid}",
                 json={"blood_group": "A+"},
                 headers=bad_headers,
             ).status_code

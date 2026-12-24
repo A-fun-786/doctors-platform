@@ -167,38 +167,39 @@ export default function PatientProfileSubTab({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = form.fullName.trim();
-    const cleanPhone = form.phone.trim();
-    const digits = cleanPhone.replace(/\D/g, "");
-    if (!cleanName) {
-      setBanner({ variant: "error", message: "Patient full name is required." });
-      return;
-    }
-    if (digits.length < 7 || digits.length > 20) {
-      setBanner({ variant: "error", message: "Enter a valid phone number (7–20 digits)." });
-      return;
-    }
-    if (form.ageYears.trim() !== "") {
-      const parsedAge = Number(form.ageYears);
-      if (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 130) {
-        setBanner({ variant: "error", message: "Age must be between 0 and 130." });
-        return;
-      }
-    }
+    if (!patient.can_edit_demographics && !patient.can_edit_clinical_background) return;
 
-    const finalAllergies =
-      allergiesStatus === "RECORDED" ? appendUniqueTags(allergies, allergyInput) : [];
-    if (allergiesStatus === "RECORDED" && finalAllergies.length === 0) {
-      setBanner({
-        variant: "error",
-        message: "Add at least one allergy or switch allergy status to NKDA / Unassessed.",
-      });
-      return;
-    }
-
-    const finalChronics = appendUniqueTags(chronicConditions, chronicInput);
     const payload: PatientUpdatePayload = {};
     if (patient.can_edit_demographics) {
+      const cleanName = form.fullName.trim();
+      const cleanPhone = form.phone.trim();
+      const digits = cleanPhone.replace(/\D/g, "");
+      if (!cleanName) {
+        setBanner({ variant: "error", message: "Patient full name is required." });
+        return;
+      }
+      if (digits.length < 7 || digits.length > 20) {
+        setBanner({ variant: "error", message: "Enter a valid phone number (7–20 digits)." });
+        return;
+      }
+      if (form.ageYears.trim() !== "") {
+        const parsedAge = Number(form.ageYears);
+        if (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 130) {
+          setBanner({ variant: "error", message: "Age must be between 0 and 130." });
+          return;
+        }
+      }
+
+      const finalAllergies =
+        allergiesStatus === "RECORDED" ? appendUniqueTags(allergies, allergyInput) : [];
+      if (allergiesStatus === "RECORDED" && finalAllergies.length === 0) {
+        setBanner({
+          variant: "error",
+          message: "Add at least one allergy or switch allergy status to NKDA / Unassessed.",
+        });
+        return;
+      }
+
       payload.full_name = cleanName;
       payload.phone = cleanPhone;
       payload.gender = form.gender || null;
@@ -211,7 +212,7 @@ export default function PatientProfileSubTab({
       payload.allergies = finalAllergies;
     }
     if (patient.can_edit_clinical_background) {
-      payload.chronic_conditions = finalChronics;
+      payload.chronic_conditions = appendUniqueTags(chronicConditions, chronicInput);
       payload.medical_history_notes = form.medicalHistoryNotes.trim() || null;
     }
 

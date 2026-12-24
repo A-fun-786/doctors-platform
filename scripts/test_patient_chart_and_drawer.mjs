@@ -709,12 +709,160 @@ await testCase("AC-5.2d: PatientProfileSubTab clears allergies when switched to 
   }
 });
 
+await testCase("AC-5.2e: PatientProfileSubTab skips demographic/allergy validation when can_edit_demographics is false (Staff Doctor)", async () => {
+  const { statefulReact, renderCycle, cleanupEffects } = createStatefulReactHarness();
+  const patchCalls = [];
+  const updatedList = [];
+  const mockApi = {
+    ...api,
+    updatePatient: async (id, payload) => {
+      patchCalls.push({ id, payload });
+      return makeBasePatient({
+        can_edit_demographics: false,
+        can_edit_clinical_background: true,
+        chronic_conditions: payload.chronic_conditions || [],
+        medical_history_notes: payload.medical_history_notes || null,
+      });
+    },
+  };
+  const { PatientProfileSubTab } = loadSubTabs(statefulReact, mockApi);
+  // Intentionally invalid/empty demographics + RECORDED with empty allergies — must not block clinical-only edit
+  const staffDocPatient = makeBasePatient({
+    full_name: "",
+    phone: "123",
+    allergies_status: "RECORDED",
+    allergies: [],
+    chronic_conditions: ["Hypertension"],
+    medical_history_notes: "Initial note",
+    can_edit_demographics: false,
+    can_edit_clinical_background: true,
+  });
+
+  try {
+    const renderArgs = () =>
+      PatientProfileSubTab({
+        patient: staffDocPatient,
+        onPatientUpdated: (u) => updatedList.push(u),
+      });
+    let tree = await renderCycle(renderArgs);
+    const form = findElements(tree, (el) => el.type === "form")[0];
+    await form.props.onSubmit({ preventDefault: () => {} });
+    tree = await renderCycle(renderArgs);
+
+    assert.equal(patchCalls.length, 1);
+    assert.deepEqual(patchCalls[0].payload, {
+      chronic_conditions: ["Hypertension"],
+      medical_history_notes: "Initial note",
+    });
+    assert.equal(updatedList.length, 1);
+    assert.ok(renderToStaticMarkup(tree).includes("Patient profile saved."));
+  } finally {
+    cleanupEffects();
+  }
+});
+
+await testCase("AC-5.1b: PatientChartView clears prior patient on switch, surfaces timeline error/retry, and aborts superseded requests", async () => {
+  const { statefulReact, renderCycle, cleanupEffects } = createStatefulReactHarness();
+  let currentPatientId = "patient-1";
+  let failTimeline = false;
+  let holdSecondPatient = false;
+  const patientSignals = [];
+  const timelineSignals = [];
+  const mockApi = {
+    ...api,
+    getPatient: (id, opts) => {
+      if (opts?.signal) patientSignals.push({ id, signal: opts.signal });
+      if (id === "patient-1") {
+        return Promise.resolve(makeBasePatient({ id: "patient-1", patient_code: "PT-0001", full_name: "First Patient" }));
+      }
+      if (id === "patient-fail") {
+        return Promise.reject(new Error("New patient not found"));
+      }
+      if (holdSecondPatient) {
+        return new Promise(() => {});
+      }
+      return Promise.resolve(makeBasePatient({ id, patient_code: "PT-0002", full_name: "Second Patient" }));
+    },
+    getPatientTimeline: (id, _params, opts) => {
+      if (opts?.signal) timelineSignals.push({ id, signal: opts.signal });
+      if (failTimeline) {
+        return Promise.reject(new Error("Timeline service unavailable"));
+      }
+      return Promise.resolve({
+        items: makeBaseEncounters(),
+        page: 1,
+        page_size: 100,
+        total: 1,
+        vitals_temp_unit: "F",
+      });
+    },
+  };
+
+  try {
+    const ChartView = loadChartView(statefulReact, mockApi);
+    const renderArgs = () =>
+      ChartView({
+        patientId: currentPatientId,
+        doctor: ownerDoctor,
+        onBack: () => {},
+      });
+
+    let tree = await renderCycle(renderArgs);
+    let html = renderToStaticMarkup(tree);
+    assert.ok(html.includes("First Patient"));
+
+    // Switching to failing patient must clear First Patient and show error alert
+    currentPatientId = "patient-fail";
+    tree = await renderCycle(renderArgs);
+    html = renderToStaticMarkup(tree);
+    assert.equal(html.includes("First Patient"), false, "Prior patient must not remain visible after switch failure");
+    assert.ok(html.includes("New patient not found"));
+
+    // Switching to valid patient with failing timeline must surface timeline error + working Retry
+    currentPatientId = "patient-2";
+    failTimeline = true;
+    tree = await renderCycle(renderArgs);
+    html = renderToStaticMarkup(tree);
+    assert.ok(html.includes("Second Patient"));
+    assert.ok(html.includes("Timeline service unavailable"));
+
+    failTimeline = false;
+    const retryBtn = findElements(
+      tree,
+      (el) => el.type === "button" && collectText(el).includes("Retry")
+    )[0];
+    assert.ok(retryBtn);
+    await retryBtn.props.onClick();
+    tree = await renderCycle(renderArgs);
+    html = renderToStaticMarkup(tree);
+    assert.equal(html.includes("Timeline service unavailable"), false);
+    assert.ok(html.includes("Viral URI"));
+
+    // Superseded in-flight requests and unmount abort signals
+    holdSecondPatient = true;
+    currentPatientId = "patient-3";
+    await renderCycle(renderArgs);
+    const p3Signal = patientSignals[patientSignals.length - 1].signal;
+    assert.equal(p3Signal.aborted, false);
+    currentPatientId = "patient-4";
+    await renderCycle(renderArgs);
+    assert.equal(p3Signal.aborted, true, "Switching patientId must abort in-flight getPatient request");
+    const p4Signal = patientSignals[patientSignals.length - 1].signal;
+    cleanupEffects();
+    assert.equal(p4Signal.aborted, true, "Unmounting PatientChartView must abort active getPatient request");
+  } finally {
+    cleanupEffects();
+  }
+});
+
 await testCase("AC-5.3: PatientPastVisitsDrawer supports sidebar/drawer modes, guards stale patientId races, and is strictly read-only", async () => {
   let resolveOldPatient;
   let resolveOldTimeline;
+  const drawerSignals = [];
   const mockApi = {
     ...api,
-    getPatient: (id) => {
+    getPatient: (id, opts) => {
+      if (opts?.signal) drawerSignals.push({ id, signal: opts.signal });
       if (id === "patient-old") {
         return new Promise((resolve) => {
           resolveOldPatient = resolve;
@@ -722,7 +870,8 @@ await testCase("AC-5.3: PatientPastVisitsDrawer supports sidebar/drawer modes, g
       }
       return Promise.resolve(makeBasePatient({ id, full_name: "New Current Patient", patient_code: "PT-0099" }));
     },
-    getPatientTimeline: (id) => {
+    getPatientTimeline: (id, _params, opts) => {
+      if (opts?.signal) drawerSignals.push({ id, signal: opts.signal });
       if (id === "patient-old") {
         return new Promise((resolve) => {
           resolveOldTimeline = resolve;
@@ -769,9 +918,13 @@ await testCase("AC-5.3: PatientPastVisitsDrawer supports sidebar/drawer modes, g
 
     // Kick off slow old request
     await renderCycle(renderArgs);
-    // Switch to new patientId before old resolves
+    const oldSignals = drawerSignals.filter((s) => s.id === "patient-old").map((s) => s.signal);
+    assert.ok(oldSignals.length >= 2);
+    assert.equal(oldSignals.some((s) => s.aborted), false);
+    // Switch to new patientId before old resolves — must abort old AbortController
     activeId = "patient-new";
     let tree = await renderCycle(renderArgs);
+    assert.ok(oldSignals.every((s) => s.aborted === true), "Switching patientId must abort superseded drawer requests");
 
     // Resolve stale old request late
     resolveOldPatient(makeBasePatient({ id: "patient-old", full_name: "Old Stale Patient" }));

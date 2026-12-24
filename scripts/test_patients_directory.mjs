@@ -35,6 +35,10 @@ const newPatientModalSource = fs.readFileSync(
   path.join(root, "components/dashboard/patients/NewPatientModal.tsx"),
   "utf8"
 );
+const patientTagChipInputSource = fs.readFileSync(
+  path.join(root, "components/dashboard/patients/PatientTagChipInput.tsx"),
+  "utf8"
+);
 const patientsTabSource = fs.readFileSync(
   path.join(root, "components/dashboard/patients/PatientsTab.tsx"),
   "utf8"
@@ -174,15 +178,29 @@ function loadPatientsTable(reactInstance, utilsMod) {
   return mod.exports.default;
 }
 
+function loadPatientTagChipInput(reactInstance) {
+  const mod = { exports: {} };
+  const sandboxRequire = (id) => {
+    if (id === "react") return reactInstance;
+    if (id === "lucide-react") return lucideReact;
+    return nodeRequire(id);
+  };
+  const fn = new Function("exports", "require", "module", transpileCjs(patientTagChipInputSource));
+  fn(mod.exports, sandboxRequire, mod);
+  return mod.exports;
+}
+
 function loadNewPatientModal(reactInstance, apiMod, utilsMod) {
   const mod = { exports: {} };
   const { Modal } = loadUiPrimitives();
+  const tagChipMod = loadPatientTagChipInput(reactInstance);
   const sandboxRequire = (id) => {
     if (id === "react") return reactInstance;
     if (id === "lucide-react") return lucideReact;
     if (id === "@/lib/api") return apiMod;
     if (id === "@/lib/logger") return { logger: fakeLogger };
     if (id === "@/components/ui/Modal") return { __esModule: true, default: Modal };
+    if (id === "./PatientTagChipInput") return { __esModule: true, ...tagChipMod };
     if (id === "./patientUtils") return utilsMod;
     return nodeRequire(id);
   };
@@ -742,34 +760,42 @@ await testCase("AC-4.3: PatientsTable enforces fixed-width 100% layout, semantic
 await testCase("AC-4.3: PatientsTab renders KPI cards, search/filter pills, directory rows, and chart view slot", async () => {
   const { statefulReact, renderCycle, cleanupEffects } = createStatefulReactHarness();
   let listCalls = 0;
+  const listSignals = [];
+  let holdPending = false;
+  const pendingResolvers = [];
+  const sampleDirectoryResponse = {
+    items: [
+      {
+        id: "550e8400-e29b-41d4-a716-446655440000",
+        patient_code: "PT-0007",
+        full_name: "Rohan Verma",
+        phone: "+919811122233",
+        gender: "Male",
+        age_years: 41,
+        allergies_status: "UNASSESSED",
+        allergies: [],
+        chronic_conditions: [],
+        is_active: true,
+        last_visit_date: "2026-12-23",
+        has_open_draft: false,
+        total_visits: 2,
+        created_at: "2026-12-01T10:00:00Z",
+      },
+    ],
+    page: 1,
+    page_size: 25,
+    total: 1,
+    stats: { total_patients: 14, visits_today: 4, open_drafts_count: 2 },
+  };
   const mockApi = {
     ...api,
-    listPatients: async () => {
+    listPatients: (_params, opts) => {
       listCalls += 1;
-      return {
-        items: [
-          {
-            id: "550e8400-e29b-41d4-a716-446655440000",
-            patient_code: "PT-0007",
-            full_name: "Rohan Verma",
-            phone: "+919811122233",
-            gender: "Male",
-            age_years: 41,
-            allergies_status: "UNASSESSED",
-            allergies: [],
-            chronic_conditions: [],
-            is_active: true,
-            last_visit_date: "2026-12-23",
-            has_open_draft: false,
-            total_visits: 2,
-            created_at: "2026-12-01T10:00:00Z",
-          },
-        ],
-        page: 1,
-        page_size: 25,
-        total: 1,
-        stats: { total_patients: 14, visits_today: 4, open_drafts_count: 2 },
-      };
+      if (opts?.signal) listSignals.push(opts.signal);
+      if (holdPending) {
+        return new Promise((resolve) => pendingResolvers.push(() => resolve(sampleDirectoryResponse)));
+      }
+      return Promise.resolve(sampleDirectoryResponse);
     },
     lookupPatients: async () => ({ items: [], has_exact_duplicate: false }),
     createPatient: async () => ({}),
@@ -778,15 +804,16 @@ await testCase("AC-4.3: PatientsTab renders KPI cards, search/filter pills, dire
   try {
     const PatientsTab = loadPatientsTab(statefulReact, mockApi, patientUtils);
     const selectedIds = [];
-    const tree = await renderCycle(() =>
+    const renderTab = () =>
       PatientsTab({
         doctor: { id: "d1", full_name: "Dr. Owner", onboarding_completed: true, auth_provider: "email", user_type: "doctor" },
         selectedPatientId: null,
         onSelectPatient: (id) => selectedIds.push(id),
-      })
-    );
+      });
+    let tree = await renderCycle(renderTab);
     const html = renderToStaticMarkup(tree);
     assert.ok(listCalls >= 1);
+    assert.equal(listSignals.length, 1);
     assert.ok(html.includes("Total Patients"));
     assert.ok(html.includes("Visits Today"));
     assert.ok(html.includes("Active Drafts"));
@@ -794,6 +821,29 @@ await testCase("AC-4.3: PatientsTab renders KPI cards, search/filter pills, dire
     assert.ok(html.includes("Inactive"));
     assert.ok(html.includes("PT-0007"));
     assert.ok(html.includes("Rohan Verma"));
+
+    // Changing filter pill aborts in-flight prior fetch controller and starts a fresh request
+    holdPending = true;
+    const openDraftsBtn = findElements(
+      tree,
+      (el) => el.type === "button" && renderToStaticMarkup(el).includes("Open Drafts")
+    )[0];
+    assert.ok(openDraftsBtn);
+    openDraftsBtn.props.onClick();
+    tree = await renderCycle(renderTab);
+    assert.equal(listSignals.length, 2);
+    assert.equal(listSignals[1].aborted, false);
+
+    const inactiveBtn = findElements(
+      tree,
+      (el) => el.type === "button" && renderToStaticMarkup(el).includes("Inactive")
+    )[0];
+    assert.ok(inactiveBtn);
+    inactiveBtn.props.onClick();
+    tree = await renderCycle(renderTab);
+    assert.equal(listSignals.length, 3);
+    assert.equal(listSignals[1].aborted, true, "Superseded in-flight directory fetch must abort");
+    assert.equal(listSignals[2].aborted, false);
 
     // Chart slot when selectedPatientId is set
     const { statefulReact: react2, renderCycle: render2, cleanupEffects: cleanup2 } = createStatefulReactHarness();
@@ -815,25 +865,31 @@ await testCase("AC-4.3: PatientsTab renders KPI cards, search/filter pills, dire
   } finally {
     cleanupEffects();
   }
+  assert.equal(listSignals[2].aborted, true, "Unmounting PatientsTab must abort active directory fetch");
+  pendingResolvers.forEach((resolve) => resolve());
 });
 
 await testCase("AC-4.3: NewPatientModal validates inputs, enforces allergy invariant, surfaces duplicate warning, and submits", async () => {
   const { statefulReact, renderCycle, cleanupEffects } = createStatefulReactHarness();
   let createdPayloads = [];
   let createdCallbacks = [];
+  let lookupCalls = 0;
   const mockApi = {
     ...api,
-    lookupPatients: async () => ({
-      items: [
-        {
-          id: "existing-1",
-          patient_code: "PT-0001",
-          full_name: "Aarav Sharma",
-          phone: "+919876543210",
-        },
-      ],
-      has_exact_duplicate: true,
-    }),
+    lookupPatients: async () => {
+      lookupCalls += 1;
+      return {
+        items: [
+          {
+            id: "existing-1",
+            patient_code: "PT-0001",
+            full_name: "Aarav Sharma",
+            phone: "+919876543210",
+          },
+        ],
+        has_exact_duplicate: true,
+      };
+    },
     createPatient: async (payload) => {
       createdPayloads.push(payload);
       return {
@@ -864,6 +920,7 @@ await testCase("AC-4.3: NewPatientModal validates inputs, enforces allergy invar
         isOpen: true,
         onClose: () => {},
         onCreated: (patient, opts) => createdCallbacks.push({ patient, opts }),
+        onOpenExistingPatient: () => {},
       });
 
     let tree = await renderCycle(renderModal);
@@ -900,6 +957,14 @@ await testCase("AC-4.3: NewPatientModal validates inputs, enforces allergy invar
     phoneInput2.props.onChange({ target: { value: "+91 98765 43210" } });
     allergySelect.props.onChange({ target: { value: "RECORDED" } });
     tree = await renderCycle(renderModal);
+
+    // Wait for 300ms duplicate lookup debounce timer and verify soft-duplicate banner renders
+    await new Promise((r) => setTimeout(r, 350));
+    tree = await renderCycle(renderModal);
+    assert.ok(lookupCalls >= 1, "Expected debounced lookupPatients to execute");
+    const dupHtml = renderToStaticMarkup(tree);
+    assert.ok(dupHtml.includes("Possible duplicate patient found"), "Duplicate warning banner must render");
+    assert.ok(dupHtml.includes("Open PT-0001"), "Duplicate banner must link existing patient");
 
     const allergyChipList = findElements(
       tree,
@@ -939,12 +1004,20 @@ await testCase("AC-4.3: Phase 4 patient directory files pass SSOT brand & palett
     "components/dashboard/patients/PatientsTab.tsx",
     "components/dashboard/patients/PatientsTable.tsx",
     "components/dashboard/patients/NewPatientModal.tsx",
+    "components/dashboard/patients/PatientTagChipInput.tsx",
   ]) {
     assert.ok(ssotSource.includes(`"${rel}"`), `${rel} must be registered in test_subdomain_config_ssot.mjs`);
     const src = fs.readFileSync(path.join(root, rel), "utf8");
     assert.equal(src.match(HARDCODED_PALETTE_RE), null, `${rel} uses off-theme palette`);
     assert.equal(src.match(HARDCODED_HEX_RE), null, `${rel} uses raw hex color`);
     assert.equal(src.match(HARDCODED_BRAND_RE), null, `${rel} hardcodes brand literal`);
+  }
+  for (const modFile of [
+    "components/dashboard/patients/PatientsTab.tsx",
+    "components/dashboard/patients/NewPatientModal.tsx",
+  ]) {
+    const lineCount = fs.readFileSync(path.join(root, modFile), "utf8").split(/\r?\n/).length;
+    assert.ok(lineCount <= 350, `${modFile} must stay <= 350 lines (got ${lineCount})`);
   }
 });
 

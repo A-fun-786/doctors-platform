@@ -19,6 +19,10 @@ const lookupFieldSource = fs.readFileSync(
   path.join(root, "components/dashboard/patients/PatientLookupField.tsx"),
   "utf8"
 );
+const quickCreateFormSource = fs.readFileSync(
+  path.join(root, "components/dashboard/patients/PatientQuickCreateForm.tsx"),
+  "utf8"
+);
 const slotModalSource = fs.readFileSync(
   path.join(root, "components/dashboard/calendar/modals/SlotActionModal.tsx"),
   "utf8"
@@ -103,6 +107,21 @@ function loadPatientUtils(apiMod) {
   return mod.exports;
 }
 
+function loadQuickCreateForm(apiMod, utilsMod, fakeLogger) {
+  const mod = { exports: {} };
+  const sandboxRequire = (id) => {
+    if (id === "react") return React;
+    if (id === "lucide-react") return lucideReact;
+    if (id === "@/lib/api") return apiMod;
+    if (id === "@/lib/logger") return { logger: fakeLogger };
+    if (id === "./patientUtils") return utilsMod;
+    return nodeRequire(id);
+  };
+  const fn = new Function("exports", "require", "module", transpileCjs(quickCreateFormSource));
+  fn(mod.exports, sandboxRequire, mod);
+  return mod.exports.default;
+}
+
 function loadLookupField(apiMod, utilsMod, loggerCalls = []) {
   const mod = { exports: {} };
   const fakeLogger = {
@@ -113,12 +132,14 @@ function loadLookupField(apiMod, utilsMod, loggerCalls = []) {
     debug: () => {},
     getSessionId: () => "test-session",
   };
+  const QuickCreateForm = loadQuickCreateForm(apiMod, utilsMod, fakeLogger);
   const sandboxRequire = (id) => {
     if (id === "react") return React;
     if (id === "lucide-react") return lucideReact;
     if (id === "@/lib/api") return apiMod;
     if (id === "@/lib/logger") return { logger: fakeLogger };
     if (id === "./patientUtils") return utilsMod;
+    if (id === "./PatientQuickCreateForm") return { __esModule: true, default: QuickCreateForm };
     return nodeRequire(id);
   };
   const fn = new Function("exports", "require", "module", transpileCjs(lookupFieldSource));
@@ -188,11 +209,14 @@ await testCase("patientUtils converts Celsius <-> Fahrenheit, computes BMI, age,
 
   const unassessed = patientUtils.getAllergyBannerTone("UNASSESSED", []);
   const nkda = patientUtils.getAllergyBannerTone("NKDA", []);
+  const singleRecorded = patientUtils.getAllergyBannerTone("RECORDED", ["Penicillin"]);
   const recorded = patientUtils.getAllergyBannerTone("RECORDED", ["Penicillin", "Sulfa"]);
   assert.equal(unassessed.tone, "warning");
   assert.ok(unassessed.badgeClass.includes("amber-"));
   assert.equal(nkda.tone, "success");
   assert.ok(nkda.badgeClass.includes("brand-"));
+  assert.equal(singleRecorded.shortLabel, "1 Allergy");
+  assert.equal(recorded.shortLabel, "2 Allergies");
   assert.equal(recorded.tone, "danger");
   assert.ok(recorded.badgeClass.includes("rose-"));
   assert.ok(recorded.label.includes("Penicillin, Sulfa"));
@@ -394,7 +418,12 @@ await testCase("PatientLookupField gates rendering by canUseEmrTriage, displays 
   assert.ok(lookupFieldSource.includes("hasExactDuplicate"), "Must render soft-duplicate amber banner");
   assert.ok(lookupFieldSource.includes("duplicateWarning"), "Must surface duplicate_warning from quick-create");
   assert.equal(/<form[\s>]/i.test(lookupFieldSource), false, "Must never nest <form> inside modal forms");
+  assert.equal(/<form[\s>]/i.test(quickCreateFormSource), false, "PatientQuickCreateForm must never nest <form>");
   assert.equal(/logger\.\w+\([^)]*(full_name|phoneValue|nameValue|query\b)/i.test(lookupFieldSource), false);
+  assert.ok(
+    lookupFieldSource.split(/\r?\n/).length <= 320,
+    `PatientLookupField.tsx should stay <= 320 lines (got ${lookupFieldSource.split(/\r?\n/).length})`
+  );
 });
 
 await testCase("SlotActionModal & AddAppointmentModal render PatientLookupField for authorized users and wire prefill/patient_id", () => {
@@ -477,12 +506,167 @@ await testCase("SlotActionModal & AddAppointmentModal render PatientLookupField 
   );
   assert.ok(calendarTabSource.includes("selectedPatientId={newPatientId}"));
   assert.ok(calendarTabSource.includes("doctor={doctor}"));
+
+  // Switching from populated patient to patient with null optional fields must clear prior optional values
+  const stateValues = [];
+  let hookIdx = 0;
+  let capturedLookupProps = null;
+  let capturedBookingPayload = null;
+  const statefulReact = {
+    ...React,
+    useState(init) {
+      const idx = hookIdx++;
+      if (!(idx in stateValues)) {
+        stateValues[idx] = typeof init === "function" ? init() : init;
+      }
+      const setState = (val) => {
+        stateValues[idx] = typeof val === "function" ? val(stateValues[idx]) : val;
+      };
+      return [stateValues[idx], setState];
+    },
+    useEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
+    useRef(init) {
+      return { current: init };
+    },
+  };
+  const CaptureLookup = (props) => {
+    capturedLookupProps = props;
+    return null;
+  };
+  const statefulModalMod = { exports: {} };
+  const statefulModalSandbox = (id) => {
+    if (id === "react") return statefulReact;
+    if (id === "lucide-react") return lucideReact;
+    if (id === "@/components/ui/Modal") {
+      return {
+        __esModule: true,
+        default: ({ isOpen, children }) =>
+          isOpen ? React.createElement("div", null, children) : null,
+      };
+    }
+    if (id === "@/lib/api") return api;
+    if (id === "@/components/dashboard/patients/PatientLookupField") {
+      return { __esModule: true, default: CaptureLookup };
+    }
+    if (id === "@/components/dashboard/patients/patientUtils") return patientUtils;
+    if (id === "../calendarUtils") {
+      return {
+        format12Hour: (t) => t,
+        addMinutesToTime: (t) => t,
+        findConflictingEvents: () => [],
+        formatDateToYYYYMMDD: () => "2026-12-24",
+        isSlotInPast: () => ({ isPastDate: false, isElapsedSlot: false, isPast: false }),
+      };
+    }
+    if (id === "../constants") {
+      return { TIME_OPTIONS_30M: [{ value: "10:00", label: "10:00 AM" }] };
+    }
+    return nodeRequire(id);
+  };
+  new Function("exports", "require", "module", transpileCjs(slotModalSource))(
+    statefulModalMod.exports,
+    statefulModalSandbox,
+    statefulModalMod
+  );
+  const StatefulSlotModal = statefulModalMod.exports.default;
+  const renderStatefulSlot = () => {
+    hookIdx = 0;
+    const tree = StatefulSlotModal({
+      isOpen: true,
+      onClose: () => {},
+      date: "2026-12-25",
+      startTime: "10:00",
+      endTime: "10:30",
+      doctor: owner,
+      practitioners,
+      selectedStaffId: "primary",
+      onBookPatient: (payload) => {
+        capturedBookingPayload = payload;
+      },
+      onMarkLeave: () => {},
+    });
+    const visit = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (typeof node.type === "function") {
+        visit(node.type(node.props));
+        return;
+      }
+      if (node.props?.children) {
+        const kids = Array.isArray(node.props.children)
+          ? node.props.children
+          : [node.props.children];
+        kids.forEach(visit);
+      }
+    };
+    visit(tree);
+    return tree;
+  };
+  renderStatefulSlot();
+  capturedLookupProps.onSelectPatient({
+    id: "pat-full",
+    patient_code: "PT-0001",
+    full_name: "Riya Full",
+    phone: "9876543210",
+    gender: "Female",
+    age_years: 34,
+    blood_group: "B+",
+    address: "221B Baker Street",
+  });
+  renderStatefulSlot();
+  const findById = (tree, id) => {
+    let found = null;
+    const walk = (node) => {
+      if (!node || typeof node !== "object" || found) return;
+      if (node.props?.id === id) {
+        found = node;
+        return;
+      }
+      if (node.props?.children) {
+        const kids = Array.isArray(node.props.children)
+          ? node.props.children
+          : [node.props.children];
+        kids.forEach(walk);
+      }
+    };
+    walk(tree);
+    return found;
+  };
+  const treePopulated = renderStatefulSlot();
+  assert.equal(findById(treePopulated, "slot-patient-gender")?.props?.value, "Female");
+  assert.equal(findById(treePopulated, "slot-patient-age")?.props?.value, "34");
+  assert.equal(findById(treePopulated, "slot-blood-group")?.props?.value, "B+");
+  assert.equal(findById(treePopulated, "slot-address")?.props?.value, "221B Baker Street");
+
+  capturedLookupProps.onSelectPatient({
+    id: "pat-minimal",
+    patient_code: "PT-0002",
+    full_name: "Aman Minimal",
+    phone: "9876543211",
+    gender: null,
+    age_years: null,
+    date_of_birth: null,
+    blood_group: null,
+    address: null,
+  });
+  const treeAfterSwitch = renderStatefulSlot();
+  assert.equal(findById(treeAfterSwitch, "slot-patient-gender")?.props?.value, "");
+  assert.equal(findById(treeAfterSwitch, "slot-patient-age")?.props?.value, "");
+  assert.equal(findById(treeAfterSwitch, "slot-blood-group")?.props?.value, "");
+  assert.equal(findById(treeAfterSwitch, "slot-address")?.props?.value, "");
+  assert.equal(capturedBookingPayload, null);
 });
 
 await testCase("Phase 3 patient files pass SSOT brand & palette registration checks", () => {
   const newFiles = [
     "components/dashboard/patients/patientUtils.ts",
     "components/dashboard/patients/PatientLookupField.tsx",
+    "components/dashboard/patients/PatientQuickCreateForm.tsx",
   ];
   const paletteRe = /(emerald-|teal-|cyan-|sky-|blue-|indigo-)/;
   const hexRe = /#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;

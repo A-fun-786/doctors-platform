@@ -183,7 +183,10 @@ export function getAllergyBannerTone(
     return {
       status: "RECORDED",
       tone: "danger",
-      shortLabel: cleanList.length > 0 ? `${cleanList.length} Allergy` : "Allergies",
+      shortLabel:
+        cleanList.length > 0
+          ? `${cleanList.length} ${cleanList.length === 1 ? "Allergy" : "Allergies"}`
+          : "Allergies",
       label:
         cleanList.length > 0
           ? `Allergies: ${cleanList.join(", ")}`

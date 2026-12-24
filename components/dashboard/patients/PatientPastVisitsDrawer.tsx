@@ -2,23 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  Calendar,
-  ChevronDown,
-  ChevronUp,
-  Paperclip,
-  Pill,
-  RefreshCw,
-  ShieldAlert,
-  Stethoscope,
-  X,
+  AlertCircle, Calendar, ChevronDown, ChevronUp, Paperclip,
+  Pill, RefreshCw, ShieldAlert, Stethoscope, X,
 } from "lucide-react";
 import {
-  PatientDetail,
-  PatientTimelineResponse,
-  TimelineAttachment,
-  getPatient,
-  getPatientTimeline,
+  PatientDetail, PatientTimelineResponse, TimelineAttachment,
+  getPatient, getPatientTimeline,
 } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import Badge from "@/components/ui/Badge";
@@ -60,11 +49,14 @@ export default function PatientPastVisitsDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedVisitIds, setExpandedVisitIds] = useState<Record<string, boolean>>({});
   const reqSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadContext = useCallback(async () => {
     if (!isOpen || !patientId) return;
-    const seq = ++reqSeqRef.current;
+    abortControllerRef.current?.abort();
     const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     setPatient(null);
@@ -89,6 +81,7 @@ export default function PatientPastVisitsDrawer({
       });
       setErrorMsg(msg);
     } finally {
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
       if (seq === reqSeqRef.current && !controller.signal.aborted) {
         setLoading(false);
       }
@@ -96,8 +89,14 @@ export default function PatientPastVisitsDrawer({
   }, [isOpen, patientId]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      abortControllerRef.current?.abort();
+      return;
+    }
     void loadContext();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [isOpen, loadContext]);
 
   useEffect(() => {
