@@ -109,3 +109,20 @@
 - **Files**: `scripts/test_emr_attachments_ui.mjs`, `backend/tests/core/test_phase6_ops_and_dr.py`, `docs/features/plan-and-implement-emr-track-c-priva/plan-and-implement-emr-track-c-priva_progress.md`
 - **Tests**: 14 passed (11 in `npm run test:emr` / `scripts/test_emr_attachments_ui.mjs` + 3 targeted in `backend/tests/core/test_phase6_ops_and_dr.py`), 0 failed.
 - QA P3 R2 (PASS): [HIGH] Observed failing test not reported by QA: npm run test:subdomains | Tests: 7 passed, 2 failed: `npm run test:subdomains`; `npm run test:subdomains`
+
+## Issue Sweep — Fixes
+- **RCA**:
+  - `P1-002`: `test_emr_private_storage.py` lacked a `PrivateLocalStorage.__init__` parent-of-`STORAGE_LOCAL_DIR` overlap test and `validate_and_sanitize_emr_attachment` tests for `EMR_ATTACHMENT_MAX_PIXELS` / `Image.DecompressionBombError`.
+  - `P2-002`: `list_encounter_attachments` called `can_download_emr_attachment` per item without reusing the encounter-level `has_active_assigned_visit` check for `STAFF_DOCTOR`.
+  - `QA-P3-002`: `EmrAttachmentLightbox.handleDownload` revoked `downloadUrl` synchronously in `finally` right after `link.click()`, risking cancelled downloads in Safari/Firefox.
+  - `QA-P3-003`: `EmrAttachmentsPanel` retained `selectedFile`, `title`, `banner`, `confirmDeleteId`, `deleteReason`, and `previewItem` when `encounterId` changed without a new React `key`.
+  - `p3-r2-failed-test-9ed7132c`: `scripts/test_subdomain_middleware.mjs` kept idle HTTP/1.1 keep-alive connections open across a ~11s `spawnSync` child run (>5s server `keepAliveTimeout`), triggering `ECONNRESET` (`backendUnavailable: true` -> `/service-unavailable`) in `test_evaluate_edge_request_strips_host_only_on_backend_proxy`, while `flakyOpts.timeoutMs: 80` risked loopback timeouts under load.
+- **Fix**:
+  - Added parent-directory overlap assertion and `4097x4097` pixel-cap + `6000x6000` `DecompressionBombError` tests in `test_emr_private_storage.py`.
+  - Added optional `has_active_visit` parameter to `can_download_emr_attachment` and `_to_attachment_response`, passed `has_active_visit=True` from `list_encounter_attachments` (guarded by `attachment.patient_id == encounter.patient_id`), and added a 5-item `STAFF_DOCTOR` call-count regression test in `test_emr_attachments.py`.
+  - Deferred `URL.revokeObjectURL(downloadUrl)` via `setTimeout(..., 60_000)` in `EmrAttachmentLightbox.tsx`.
+  - Added `encounterId` change reset `useEffect` and async `targetEncounterId` state guards in `EmrAttachmentsPanel.tsx` (335 lines), plus regression assertions in `scripts/test_emr_attachments_ui.mjs`.
+  - Sent `Connection: close` on `mockServer`/`flakyMockServer`, replaced `spawnSync` with async `spawn`, and adjusted `flakyOpts.timeoutMs` (`200`) / timeout delay (`500`) in `scripts/test_subdomain_middleware.mjs`.
+- **Files**: `backend/tests/test_emr_private_storage.py`, `backend/app/core/emr_access.py`, `backend/app/services/emr_attachment_service.py`, `backend/tests/test_emr_attachments.py`, `components/emr/EmrAttachmentLightbox.tsx`, `components/emr/EmrAttachmentsPanel.tsx`, `scripts/test_emr_attachments_ui.mjs`, `scripts/test_subdomain_middleware.mjs`, `docs/features/plan-and-implement-emr-track-c-priva/plan-and-implement-emr-track-c-priva_progress.md`
+- **Tests**: 89 passed (26 backend EMR tests, 11 `npm run test:emr`, 52 `npm run test:subdomains`), 0 failed; `npx tsc --noEmit` passed.
+- QA P3 R4 (PASS): [MEDIUM] kvServer in test_kv_rest_edge_cache_read_write_purge_and_timeout_fail_open lacks Connection: close and uses a tight 100ms timeout, causing a transient failure inside the spawned child process when npm run test:subdomains runs under heavy concurrent load (passes 52/52 in isolation and inside npm test). | Tests: 694 passed, 1 failed: `npm run test:subdomains`

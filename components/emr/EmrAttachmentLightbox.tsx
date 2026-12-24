@@ -132,7 +132,10 @@ export default function EmrAttachmentLightbox({
       link.click();
       document.body.removeChild(link);
     } finally {
-      URL.revokeObjectURL(downloadUrl);
+      // Defer revocation so Safari/Firefox can initiate the download before the blob URL is invalidated.
+      setTimeout(() => {
+        URL.revokeObjectURL(downloadUrl);
+      }, 60_000);
     }
   };
 

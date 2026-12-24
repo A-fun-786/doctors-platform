@@ -1055,3 +1055,66 @@ def test_app_main_imports_and_orphan_cleanup_logger_works(
     assert call_args[0] == "orphan_emr_attachment_cleanup_failed"
     assert "storage_key" in call_kwargs
     assert "attachment_id" in call_kwargs
+
+
+def test_list_encounter_attachments_avoids_n_plus_1_for_staff_doctor(
+    client, db_session, _isolated_private_storage
+):
+    """Regression test for P2-002: STAFF_DOCTOR listing N attachments performs only 1 active-visit check."""
+    from app.core import emr_access
+
+    clinic = _seed_clinic_data(db_session, "clinic-no-n-plus-1")
+    enc = clinic["draft_assigned"]
+    h_doc = _auth_headers(clinic["owner"], clinic["tenant"], clinic["staff_doc"])
+    pdf_bytes = _make_minimal_pdf()
+
+    for idx in range(5):
+        res = client.post(
+            f"/api/v1/emr/encounters/{enc.id}/attachments",
+            headers=h_doc,
+            data={"category": "LAB_REPORT", "title": f"Report {idx}"},
+            files={"file": (f"r{idx}.pdf", pdf_bytes, "application/pdf")},
+        )
+        assert res.status_code == 201
+
+    with patch.object(
+        emr_access,
+        "has_active_assigned_visit",
+        wraps=emr_access.has_active_assigned_visit,
+    ) as mock_active_check:
+        list_res = client.get(
+            f"/api/v1/emr/encounters/{enc.id}/attachments",
+            headers=h_doc,
+        )
+
+    assert list_res.status_code == 200
+    payload = list_res.json()
+    assert payload["total"] == 5
+    assert all(item["can_download"] is True for item in payload["items"])
+    assert mock_active_check.call_count == 1
+
+    # Guard: if an attachment's patient_id differs from encounter.patient_id,
+    # can_download_emr_attachment must NOT trust encounter-level has_active_visit=True.
+    mismatched_att = EmrAttachment(
+        tenant_id=clinic["tenant"].id,
+        encounter_id=enc.id,
+        patient_id=clinic["patient_b"].id,
+        category="LAB_REPORT",
+        original_filename="other.pdf",
+        mime_type="application/pdf",
+        file_size_bytes=123,
+        storage_key=f"emr/{clinic['tenant'].id}/{enc.id}/other.pdf",
+        uploaded_by_id=clinic["staff_doc"].id,
+        uploaded_by_role="Doctor",
+    )
+    assert (
+        emr_access.can_download_emr_attachment(
+            db_session,
+            clinic["staff_doc"],
+            mismatched_att,
+            enc,
+            clinic["clinic_today"],
+            has_active_visit=True,
+        )
+        is False
+    )

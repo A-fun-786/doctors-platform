@@ -23,6 +23,7 @@ from app.core.storage import (
 from app.core.uploads import (
     EMR_ATTACHMENT_MAX_BYTES,
     EMR_ATTACHMENT_MAX_DIMENSION_PX,
+    EMR_ATTACHMENT_MAX_PIXELS,
     sanitize_attachment_filename,
     validate_and_sanitize_emr_attachment,
     validate_and_sanitize_image,
@@ -243,6 +244,9 @@ def test_private_local_storage_rejects_overlap_and_traversal(tmp_path):
 
         with pytest.raises(ValueError, match="must not equal or overlap"):
             PrivateLocalStorage(base_dir=str(pub_dir / "nested"))
+
+        with pytest.raises(ValueError, match="must not equal or overlap"):
+            PrivateLocalStorage(base_dir=str(tmp_path))
 
         with pytest.raises(ValueError, match="must not be blank"):
             PrivateLocalStorage(base_dir="   ")
@@ -497,6 +501,33 @@ def test_validate_emr_attachment_rejects_excessive_dimensions():
     with pytest.raises(HTTPException) as exc_wide:
         validate_and_sanitize_emr_attachment(_make_upload_file(wide_png, "wide.png", "image/png"))
     assert exc_wide.value.status_code == 400
+
+
+def test_validate_emr_attachment_rejects_total_pixel_cap_and_decompression_bomb():
+    # Total pixel cap: both dimensions <= EMR_ATTACHMENT_MAX_DIMENSION_PX (8192)
+    # but width * height (4097 * 4097) exceeds EMR_ATTACHMENT_MAX_PIXELS (4096 * 4096).
+    pixel_cap_buf = io.BytesIO()
+    Image.new("1", (4097, 4097), 0).save(pixel_cap_buf, format="PNG")
+    assert 4097 <= EMR_ATTACHMENT_MAX_DIMENSION_PX
+    assert 4097 * 4097 > EMR_ATTACHMENT_MAX_PIXELS
+    with pytest.raises(HTTPException) as exc_pixels:
+        validate_and_sanitize_emr_attachment(
+            _make_upload_file(pixel_cap_buf.getvalue(), "huge_pixels.png", "image/png")
+        )
+    assert exc_pixels.value.status_code == 400
+    assert "exceed allowed limits" in exc_pixels.value.detail
+
+    # DecompressionBombError: width * height (6000 * 6000) > 2 * Image.MAX_IMAGE_PIXELS
+    bomb_buf = io.BytesIO()
+    Image.new("1", (6000, 6000), 0).save(bomb_buf, format="PNG")
+    assert 6000 <= EMR_ATTACHMENT_MAX_DIMENSION_PX
+    assert 6000 * 6000 > 2 * (Image.MAX_IMAGE_PIXELS or 0)
+    with pytest.raises(HTTPException) as exc_bomb:
+        validate_and_sanitize_emr_attachment(
+            _make_upload_file(bomb_buf.getvalue(), "bomb.png", "image/png")
+        )
+    assert exc_bomb.value.status_code == 400
+    assert "Invalid or corrupted image" in exc_bomb.value.detail
 
 
 def test_sanitize_attachment_filename_and_existing_avatar_validator():

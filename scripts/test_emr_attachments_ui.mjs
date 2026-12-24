@@ -501,6 +501,13 @@ testCase("CSP, lifecycle cleanup guards, and <350 line limits hold across Phase 
   assert.ok(lightboxSource.includes("URL.revokeObjectURL"));
   assert.ok(lightboxSource.includes("new AbortController()"));
   assert.ok(panelSource.includes("deleteReason.trim()"));
+  // QA-P3-002: handleDownload defers blob URL revocation via setTimeout instead of revoking synchronously in finally
+  assert.match(
+    lightboxSource,
+    /finally\s*\{[\s\S]*setTimeout\(\s*\(\)\s*=>\s*\{\s*URL\.revokeObjectURL\(downloadUrl\)/
+  );
+  // QA-P3-003: EmrAttachmentsPanel resets encounter-scoped local state when encounterId changes
+  assert.match(panelSource, /useEffect\([\s\S]*prevEncounterIdRef\.current === encounterId[\s\S]*setSelectedFile\(null\)[\s\S]*setTitle\(""\)[\s\S]*setBanner\(null\)[\s\S]*setConfirmDeleteId\(null\)[\s\S]*setDeleteReason\(""\)[\s\S]*setPreviewItem\(null\)[\s\S]*\[encounterId\]/);
 
   for (const [name, src] of [
     ["emrAttachmentConstants.ts", constantsSource],

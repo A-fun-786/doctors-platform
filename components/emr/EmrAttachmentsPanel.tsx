@@ -1,16 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import {
-  Eye,
-  FileImage,
-  FileText,
-  Loader2,
-  Paperclip,
-  RefreshCw,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Eye, FileImage, FileText, Loader2, Paperclip, RefreshCw, Trash2, Upload } from "lucide-react";
 import {
   deleteEmrAttachment,
   fetchEmrAttachmentBlob,
@@ -66,6 +57,7 @@ export default function EmrAttachmentsPanel({
   fetchBlobFn = fetchEmrAttachmentBlob,
 }: EmrAttachmentsPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const prevEncounterIdRef = useRef<string>(encounterId);
   const [category, setCategory] = useState<EmrAttachmentCategory>("LAB_REPORT");
   const [title, setTitle] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -75,6 +67,21 @@ export default function EmrAttachmentsPanel({
   const [deleteReason, setDeleteReason] = useState<string>("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<EmrAttachmentItem | null>(null);
+
+  useEffect(() => {
+    if (prevEncounterIdRef.current === encounterId) return;
+    prevEncounterIdRef.current = encounterId;
+    setCategory("LAB_REPORT");
+    setSelectedFile(null);
+    setTitle("");
+    setIsUploading(false);
+    setBanner(null);
+    setConfirmDeleteId(null);
+    setDeleteReason("");
+    setDeletingId(null);
+    setPreviewItem(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, [encounterId]);
 
   const isDraft = encounterStatus === "DRAFT";
   const limitReached = attachments.length >= maxAttachments;
@@ -103,23 +110,22 @@ export default function EmrAttachmentsPanel({
       setBanner({ variant: "error", message: validationError });
       return;
     }
+    const targetEncounterId = encounterId;
     setIsUploading(true);
     setBanner(null);
     try {
-      const created = await uploadFn(encounterId, {
-        file: selectedFile,
-        category,
-        title: title.trim() || undefined,
-      });
-      setSelectedFile(null);
-      setTitle("");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setBanner({ variant: "success", message: "Attachment uploaded securely." });
+      const created = await uploadFn(targetEncounterId, { file: selectedFile, category, title: title.trim() || undefined });
+      if (prevEncounterIdRef.current === targetEncounterId) {
+        setSelectedFile(null);
+        setTitle("");
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        setBanner({ variant: "success", message: "Attachment uploaded securely." });
+      }
       onUploaded?.(created);
     } catch (err: unknown) {
-      setBanner({ variant: "error", message: err instanceof Error && err.message ? err.message : "Failed to upload attachment." });
+      if (prevEncounterIdRef.current === targetEncounterId) setBanner({ variant: "error", message: err instanceof Error && err.message ? err.message : "Failed to upload attachment." });
     } finally {
-      setIsUploading(false);
+      if (prevEncounterIdRef.current === targetEncounterId) setIsUploading(false);
     }
   };
 
@@ -128,18 +134,21 @@ export default function EmrAttachmentsPanel({
       setBanner({ variant: "error", message: "A deletion reason is required for locked encounters." });
       return;
     }
+    const targetEncounterId = encounterId;
     setDeletingId(item.id);
     setBanner(null);
     try {
       const deleted = await deleteFn(item.id, !isDraft ? deleteReason.trim() : undefined);
-      setConfirmDeleteId(null);
-      setDeleteReason("");
-      setBanner({ variant: "success", message: "Attachment removed." });
+      if (prevEncounterIdRef.current === targetEncounterId) {
+        setConfirmDeleteId(null);
+        setDeleteReason("");
+        setBanner({ variant: "success", message: "Attachment removed." });
+      }
       onDeleted?.(deleted);
     } catch (err: unknown) {
-      setBanner({ variant: "error", message: err instanceof Error && err.message ? err.message : "Failed to remove attachment." });
+      if (prevEncounterIdRef.current === targetEncounterId) setBanner({ variant: "error", message: err instanceof Error && err.message ? err.message : "Failed to remove attachment." });
     } finally {
-      setDeletingId(null);
+      if (prevEncounterIdRef.current === targetEncounterId) setDeletingId(null);
     }
   };
 

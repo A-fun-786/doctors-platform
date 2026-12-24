@@ -287,6 +287,8 @@ def can_download_emr_attachment(
     attachment: EmrAttachment,
     encounter: EmrEncounter,
     clinic_today: date,
+    *,
+    has_active_visit: Optional[bool] = None,
 ) -> bool:
     """Return True if caller may download/view a non-deleted private EMR attachment."""
     if attachment.deleted_at is not None:
@@ -303,7 +305,11 @@ def can_download_emr_attachment(
         return True
     if role == EmrActorRole.STAFF_DOCTOR:
         staff_id = _get_staff_id(current_doctor)
-        return staff_id is not None and has_active_assigned_visit(
+        if staff_id is None:
+            return False
+        if has_active_visit is not None and attachment.patient_id == encounter.patient_id:
+            return has_active_visit
+        return has_active_assigned_visit(
             db, encounter.tenant_id, staff_id, attachment.patient_id, clinic_today
         )
     if role in (EmrActorRole.TRIAGE, EmrActorRole.LAB_TECH):

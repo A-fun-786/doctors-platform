@@ -135,6 +135,8 @@ def _to_attachment_response(
     attachment: EmrAttachment,
     encounter: EmrEncounter,
     clinic_today: date,
+    *,
+    has_active_visit: Optional[bool] = None,
 ) -> EmrAttachmentResponse:
     return EmrAttachmentResponse(
         id=attachment.id,
@@ -149,7 +151,12 @@ def _to_attachment_response(
         uploaded_by_role=attachment.uploaded_by_role,
         created_at=attachment.created_at,
         can_download=can_download_emr_attachment(
-            db, current_doctor, attachment, encounter, clinic_today
+            db,
+            current_doctor,
+            attachment,
+            encounter,
+            clinic_today,
+            has_active_visit=has_active_visit,
         ),
         can_delete=can_delete_emr_attachment(
             current_doctor, attachment, encounter, clinic_today
@@ -182,8 +189,16 @@ def list_encounter_attachments(
         .order_by(EmrAttachment.created_at.asc(), EmrAttachment.id.asc())
         .all()
     )
+    # Encounter-level active visit access was already verified above for STAFF_DOCTOR.
     items = [
-        _to_attachment_response(db, current_doctor, att, encounter, clinic_today)
+        _to_attachment_response(
+            db,
+            current_doctor,
+            att,
+            encounter,
+            clinic_today,
+            has_active_visit=True,
+        )
         for att in attachments
     ]
     return EmrAttachmentListResponse(
