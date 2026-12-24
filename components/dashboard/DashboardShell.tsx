@@ -18,6 +18,7 @@ import {
   BarChart3,
   ExternalLink,
   Package,
+  Contact,
 } from "lucide-react";
 import {
   DoctorMeResponse,
@@ -26,6 +27,7 @@ import {
   buildApexDomainUrl,
   createAuthHandoff,
   hasInventoryAccess,
+  canAccessPatientsDirectory,
 } from "@/lib/api";
 import BrandLogo from "@/components/brand/BrandLogo";
 import UserAvatar from "./UserAvatar";
@@ -35,6 +37,7 @@ import { resolveProfileIdentity } from "./profileIdentity";
 export type DashboardTabId =
   | "overview"
   | "appointment"
+  | "patients"
   | "inventory"
   | "staff"
   | "settings"
@@ -62,6 +65,7 @@ export function buildDashboardNavItems(
   const isStaff = doctor.user_type === "staff";
   const canManageStaff = doctor.can_manage_staff !== false;
   const canManageInventory = hasInventoryAccess(doctor);
+  const canViewPatientsDirectory = canAccessPatientsDirectory(doctor);
 
   // Desktop sidebar navigation: Android App is excluded
   const desktopNavItems: {
@@ -72,6 +76,10 @@ export function buildDashboardNavItems(
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "appointment", label: "Appointments", icon: Calendar },
   ];
+
+  if (canViewPatientsDirectory) {
+    desktopNavItems.push({ id: "patients", label: "Patients", icon: Contact });
+  }
 
   if (canManageInventory) {
     desktopNavItems.push({ id: "inventory", label: "Inventory", icon: Package });
