@@ -64,3 +64,18 @@
 
 ### Open Gaps / Assumptions
 - None (Component 1 EMR foundation models, RLS policies, `emr_access.py`, `require_emr_attachment_uploader`, and `audit_service.py` are already present and verified; `VisitWorkspace` / `PatientChartView` wiring is intentionally deferred to Track D/E).
+
+## Phase 1: Isolated Private Storage Backend & Medical File Sanitizer
+- **Arch decisions**: Added isolated private storage config (`PRIVATE_STORAGE_BACKEND`, `PRIVATE_STORAGE_LOCAL_DIR`, `EMR_S3_BUCKET`, `EMR_PRESIGNED_URL_TTL_SECONDS`) validated in `Settings.validate_production_security`; added `PrivateLocalStorage`, `PrivateS3Storage`, and independent `get_private_storage()`/`reset_private_storage()` singleton; added `validate_and_sanitize_emr_attachment()` and `sanitize_attachment_filename()` in `uploads.py` preserving `Image.MAX_IMAGE_PIXELS = 4096 * 4096` and `validate_and_sanitize_image()`.
+- **Files changed**: `backend/app/core/config.py`, `backend/app/core/storage.py`, `backend/app/core/uploads.py`, `backend/tests/test_emr_private_storage.py`.
+- **Patterns followed**: `Settings` validation preserves legacy `STORAGE_BACKEND="s3"` tests without `EMR_S3_BUCKET` while failing closed in `PrivateS3Storage.__init__()`; `PrivateS3Storage.get_url()` caps `ExpiresIn <= 300`, forces `ResponseCacheControl="private, no-store"`, and omits `None` response params; image sanitizer enforces `width/height <= 8192` + `width*height <= 4096*4096`, `ImageOps.exif_transpose`, EXIF metadata clearing, MIME-magic parity, and PDF `%%EOF` check.
+- **Contracts for next phase**: Phase 2 (`emr_attachment_service.py`) imports `get_private_storage`, `PrivateLocalStorage`, `PrivateS3Storage` from `app.core.storage` and `EMR_ATTACHMENT_MAX_BYTES`, `sanitize_attachment_filename`, `validate_and_sanitize_emr_attachment` from `app.core.uploads`.
+- **Tests**: Not run in Phase 1 (deferred to QA); `python3 -m py_compile` passed on all 4 Phase 1 files.
+- QA P1 R1 (FAIL): [CRITICAL] Required AC-1.3 test test_validate_emr_attachment_strips_exif_and_honors_orientation fails with TypeError in Pillow's exif.tobytes() because GPS rational coordinates in exif[0x8825] use (12, 1) tuples instead of float, Fraction, or IFDRational.; [MEDIUM] Minor edge-case test gaps: PrivateLocalStorage.__init__ does not test parent-of-STORAGE_LOCAL_DIR overlap (only equal and nested), and validate_and_sanitize_emr_attachment tests do not cover DecompressionBombError / total pixel cap.; [HIGH] Observed failing test not reported by QA: tests/test_emr_private_storage.py::test_validate_emr_attachment_strips_exif_and_honors_orientation | Tests: 55 passed, 1 failed: `tests/test_emr_private_storage.py::test_validate_emr_attachment_strips_exif_and_honors_orientation`
+
+### Fix — Phase 1
+- **RCA**: Pillow's `Image.Exif.tobytes()` (`TiffImagePlugin._limit_rational`) requires `float`, `Fraction`, or `IFDRational` for rational EXIF tags, causing `TypeError: bad operand type for abs(): 'tuple'` when `exif[0x8825]` GPS coordinates were constructed with `(12, 1)` integer tuples.
+- **Fix**: Replaced `(int, int)` GPS rational tuples in `exif[0x8825]` with `fractions.Fraction` instances and asserted both input GPS presence and complete GPS IFD removal after sanitization.
+- **Files**: `backend/tests/test_emr_private_storage.py`, `docs/features/plan-and-implement-emr-track-c-priva/plan-and-implement-emr-track-c-priva_progress.md`
+- **Tests**: 17 passed (in `backend/tests/test_emr_private_storage.py`), 0 failed.
+- QA P1 R2 (PASS): None | Tests: 26 passed

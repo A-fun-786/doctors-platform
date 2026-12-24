@@ -1,3 +1,3 @@
 # Feature Issues: Plan and implement EMR Track C: Private File ...
 
-_No open issues._
+- [DEFERRED] [MEDIUM] `[feat:plan-and-implement-emr-track-c-priva:35844205]` (Phase 1): Minor edge-case test gaps: PrivateLocalStorage.__init__ does not test parent-of-STORAGE_LOCAL_DIR overlap (only equal and nested), and validate_and_sanitize_emr_attachment tests do not cover DecompressionBombError / total pixel cap.
