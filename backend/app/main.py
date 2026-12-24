@@ -146,7 +146,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] if is_production else ["*"],
     allow_headers=["*"],
-    expose_headers=["X-Total-Count", "X-Request-Id"],
+    expose_headers=["X-Total-Count", "X-Request-Id", "Content-Disposition"],
 )
 
 

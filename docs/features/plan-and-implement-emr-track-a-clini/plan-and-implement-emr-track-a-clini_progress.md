@@ -97,3 +97,7 @@
 - Files: `backend/app/schemas/staff.py`, `backend/app/schemas/profile.py`, `backend/app/api/routes/doctor.py`, `backend/tests/test_clinic_settings.py`, `backend/tests/core/test_phase6_ops_and_dr.py`, `components/dashboard/settings/EmrPreferencesSection.tsx`, `scripts/test_staff_tab_suite.mjs`, `scripts/test_settings_tab.mjs`, `docs/features/plan-and-implement-emr-track-a-clini/plan-and-implement-emr-track-a-clini_progress.md`
 - Tests: 119 passed (64 backend pytest, 55 frontend checks across staff/settings/emr/ssot; `tsc --noEmit` exited 0)
 - QA P3 R4 (PASS): None | Tests: 68 passed
+
+## Merge Conflict Resolution (`emr` -> `feat/plan-and-implement-emr-track-a-clini-branched-2`)
+- Resolved `backend/tests/core/test_phase6_ops_and_dr.py` by keeping `HEAD` in both hunks so `test_ci_and_dr_workflow_yaml_validation` and `test_ci_workflow_pushes_docker_on_main_and_production` delegate to `_assert_ci_triggers_and_alembic(ci_data, ci_text)`; resolved `package.json` by combining both branches' `test:emr` scripts (`test_emr_role_helpers.mjs`, `test_emr_track_a_credentials.mjs`, and `test_emr_pdf_controls.mjs`).
+- Verified with `ALLOW_MOCK_AUTH=true ../../backend/.venv/bin/pytest backend/tests/core/test_phase6_ops_and_dr.py` (13 passed) and `npm run test:emr` (all checks passed).

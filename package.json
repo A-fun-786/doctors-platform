@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "npm run test:calendar:all && npm run test:onboarding && npm run test:dashboard && npm run test:settings && npm run test:staff && npm run test:issues && npm run test:session-sync && npm run test:api-resilience && npm run test:public-isr && npm run test:subdomains && npm run test:legal && npm run test:inventory && npm run test:emr",
-    "test:emr": "node scripts/test_emr_role_helpers.mjs && node scripts/test_emr_track_a_credentials.mjs",
+    "test:emr": "node scripts/test_emr_role_helpers.mjs && node scripts/test_emr_track_a_credentials.mjs && node scripts/test_emr_pdf_controls.mjs",
     "test:inventory": "node scripts/test_inventory_phase3.mjs && node scripts/test_inventory_phase4.mjs",
     "test:legal": "node scripts/test_legal_pages.mjs",
     "test:subdomains": "node scripts/test_subdomain_config_ssot.mjs && node scripts/test_subdomain_middleware.mjs && node scripts/test_subdomain_auth_ui.mjs && node scripts/test_verify_edge_proxy_upstream_host.mjs",
