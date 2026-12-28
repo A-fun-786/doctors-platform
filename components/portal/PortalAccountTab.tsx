@@ -173,7 +173,7 @@ export default function PortalAccountTab({
                           {enabled ? "Active" : "Off"}
                         </Badge>
                       </div>
-                      <p className="text-[11px] text-hospital-textMuted leading-snug line-clamp-2 sm:truncate mt-0.5">
+                      <p className="text-[11px] text-hospital-textMuted leading-snug line-clamp-2 sm:line-clamp-1 mt-0.5">
                         {item.benefit}
                       </p>
                     </div>

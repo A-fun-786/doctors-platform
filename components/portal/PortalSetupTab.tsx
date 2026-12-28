@@ -330,8 +330,8 @@ export default function PortalSetupTab({
                   placeholder="carewell-heart-clinic"
                   className="flex-1 min-w-0 h-10 px-3.5 bg-transparent text-sm font-mono text-hospital-textMain focus:outline-none"
                 />
-                <span className="px-2.5 sm:px-3.5 h-10 bg-slate-100/80 border-l border-hospital-border inline-flex items-center text-[11px] sm:text-xs font-mono text-hospital-textMuted max-w-[58%] sm:max-w-none truncate shrink-0">
-                  .{baseDomain}
+                <span className="px-2.5 sm:px-3.5 h-10 bg-slate-100/80 border-l border-hospital-border inline-flex items-center text-[11px] sm:text-xs font-mono text-hospital-textMuted max-w-[58%] sm:max-w-none shrink-0">
+                  <span className="truncate">.{baseDomain}</span>
                 </span>
               </div>
 

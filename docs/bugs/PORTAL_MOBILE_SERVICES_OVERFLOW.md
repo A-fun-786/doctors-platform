@@ -20,8 +20,8 @@ On narrow mobile viewports (e.g., `360px` CSS width) in the Owner Portal **Plan 
 
 1. **Fixed Service Card Grid & Text Containment (`components/portal/PortalAccountTab.tsx`)**
    - Added `grid-cols-1` to `grid grid-cols-1 sm:grid-cols-2`, `min-w-0 overflow-hidden` to outer `Card`s and each service card item, and `min-w-0 flex-1` + `break-all` on the `workspaceDomain` span and confirmation slug codes.
-   - Replaced `truncate` with `leading-snug line-clamp-2 sm:truncate` on service benefit copy so mobile users can read the full description without overflow, added `shrink-0 whitespace-nowrap` on status badges, adjusted top alignment (`items-start sm:items-center`) for wrapped rows, and made mobile workspace status buttons `w-full sm:w-auto justify-center`.
+   - Replaced `truncate` with `leading-snug line-clamp-2 sm:line-clamp-1` on service benefit copy so mobile users can read the full description without overflow and `sm+` viewports render single-line ellipsis cleanly, added `shrink-0 whitespace-nowrap` on status badges, adjusted top alignment (`items-start sm:items-center`) for wrapped rows, and made mobile workspace status buttons `w-full sm:w-auto justify-center`.
 2. **Hardened Portal Viewport & Sibling Views (`PortalHeader.tsx`, `OwnerPortal.tsx`, `PortalOverviewTab.tsx`, `PortalSetupTab.tsx`, `PortalSetupPreviewCard.tsx`, `StatusBanner.tsx`)**
    - Added `overflow-x-hidden` on `<main>` in `PortalHeader.tsx` and `min-w-0` / `grid-cols-1` / `break-words` containment across Owner Portal tabs, setup subdomain suffix, and `StatusBanner`.
 3. **Added Regression Gate (`scripts/test_subdomain_auth_ui.mjs`)**
-   - Verified `overflow-x-hidden`, `grid grid-cols-1 sm:grid-cols-2`, `min-w-0 overflow-hidden`, and `line-clamp-2 sm:truncate` in rendered `PortalAccountTab` markup.
+   - Verified `overflow-x-hidden`, `grid grid-cols-1 sm:grid-cols-2`, `min-w-0 overflow-hidden`, and `line-clamp-2 sm:line-clamp-1` in rendered `PortalAccountTab` markup.

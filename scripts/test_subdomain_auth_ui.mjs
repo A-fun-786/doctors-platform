@@ -723,7 +723,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     billingHtml.includes("overflow-x-hidden") &&
       billingHtml.includes("grid grid-cols-1 sm:grid-cols-2") &&
       billingHtml.includes("min-w-0 overflow-hidden") &&
-      billingHtml.includes("line-clamp-2 sm:truncate"),
+      billingHtml.includes("line-clamp-2 sm:line-clamp-1"),
     "Plan & Services mobile layout must constrain grid tracks, prevent horizontal overflow, and wrap benefit copy cleanly"
   );
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(billingHtml), "Billing tab HTML must have zero emerald/teal/cyan/sky/blue tokens");
