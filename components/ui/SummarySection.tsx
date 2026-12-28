@@ -59,10 +59,18 @@ export function SummarySection({
   const renderCard = (item: SummarySectionItem, compactMobile = false) => {
     const inner = (
       <>
-        <div className="flex items-center justify-between gap-2 w-full">
+        <div
+          className={cn(
+            "flex justify-between gap-2 w-full",
+            compactMobile ? "items-start" : "items-center"
+          )}
+        >
           <span
             className={cn(
-              "text-[11px] font-semibold uppercase tracking-wide truncate",
+              "text-[11px] font-semibold uppercase",
+              compactMobile
+                ? "leading-tight line-clamp-2 tracking-normal"
+                : "tracking-wide truncate",
               item.labelClass ?? "text-hospital-textSubtle"
             )}
           >
@@ -169,7 +177,7 @@ export function SummarySection({
               dotsAriaLabel="Summary card indicators"
               itemLabelPrefix="Show summary card"
               snapAlign="start"
-              trackClassName="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
+              trackClassName="flex items-stretch gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
             >
               {items.map((item) => renderCard(item, true))}
             </MobileCarousel>

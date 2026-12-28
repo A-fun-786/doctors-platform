@@ -666,3 +666,16 @@ Refactored the Clinic Inventory workspace across Desktop, Tablet Portrait, Table
 - `npm run test:inventory`: `Phase 3 Scorecard: 7/7 checks passed`, `Phase 4 Scorecard: 49/49 checks passed`.
 - `npm run test:subdomains`: `14/14`, `22/22`, `8/8`, and `8/8` checks passed.
 - `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build`: all passed with zero errors.
+
+---
+
+## 📱 24. Owner Portal Mobile Alignment & Reusable `FilterDropdown` (Issue #174, Dec 28, 2026)
+
+Optimized the Owner Portal Overview mobile layout (`< sm`, 320px–639px) and introduced a reusable accessible filter dropdown primitive:
+- **[`FilterDropdown.tsx`](../../components/ui/FilterDropdown.tsx) (exported from [`components/ui/index.ts`](../../components/ui/index.ts))**: Reusable `aria-haspopup="listbox"` + `role="listbox"` selector backed by [`useDismissable.ts`](../../hooks/useDismissable.ts), supporting optional `prefixLabel`, leading `icon`, item counts, and `brand-*` / `hospital-*` SSOT tokens.
+- **[`PortalOverviewTab.tsx`](../../components/portal/PortalOverviewTab.tsx)**:
+  - Switched the top workspace card to `flex-col sm:flex-row` with `items-start sm:items-center` on the clinic identity block and `min-w-0` + `truncate` (`title={workspaceDomain}`) on domain/location metadata so long subdomains never distort vertical alignment on 360px screens.
+  - Added a subtle mobile separator (`pt-2.5 border-t border-hospital-border/60 sm:pt-0 sm:border-t-0`) and paired a full-width `FilterDropdown` (`flex-1 min-w-0 sm:hidden`, `prefixLabel="Period"`) with `CopyButton` (`h-10 w-10 sm:h-9 sm:w-9`) on mobile while preserving `SegmentedTabs` (`hidden sm:inline-flex`) on `sm+` viewports.
+  - Hardened `Service Benefits` module rows (`items-center`) and badges (`shrink-0 whitespace-nowrap`) against wrapping on narrow screens.
+- **[`SummarySection.tsx`](../../components/ui/SummarySection.tsx)**: Updated `compactMobile` KPI cards to use `items-start`, `leading-tight line-clamp-2 tracking-normal`, and `items-stretch` on the carousel track so `"Appointments Today"` renders cleanly without mid-word clipping.
+- **Verification**: Registered `FilterDropdown.tsx` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs), added `FilterDropdown` SSR/selection assertions in [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs), and verified `npm run test:subdomains`, `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.

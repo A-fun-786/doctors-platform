@@ -406,6 +406,14 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
       React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
   };
   const userAvatarMod = loadComponent("components/dashboard/UserAvatar.tsx", {});
+  const dismissableMock = {
+    useDismissable: () => {},
+    default: () => {},
+  };
+  const filterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": dismissableMock,
+  });
   const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", {
     "@/lib/utils": cnMock,
   });
@@ -454,6 +462,9 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     default: ({ isOpen, children }) =>
       isOpen ? React.createElement("div", { role: "dialog" }, children) : null,
   };
+  const portalLogoUploadFieldMod = loadComponent("components/portal/PortalLogoUploadField.tsx", {
+    "@/components/ui/ImageUploader": imageUploaderMod,
+  });
   const portalSetupPreviewMod = loadComponent("components/portal/PortalSetupPreviewCard.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
@@ -468,6 +479,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/lib/api": apiMock,
     "@/lib/phone": phoneMock,
     "@/lib/slugUtils": slugUtilsMod,
+    "./PortalLogoUploadField": portalLogoUploadFieldMod,
     "./PortalSetupPreviewCard": portalSetupPreviewMod,
   });
   const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
@@ -480,6 +492,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
     "@/components/ui/CopyButton": copyButtonMod,
+    "@/components/ui/FilterDropdown": filterDropdownMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -731,6 +744,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
       "@/lib/api": apiMock,
       "@/lib/phone": phoneMock,
       "@/lib/slugUtils": slugUtilsMod,
+      "./PortalLogoUploadField": portalLogoUploadFieldMod,
       "./PortalSetupPreviewCard": portalSetupPreviewMod,
       react: {
         ...React,
@@ -817,6 +831,10 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     default: ({ children, ariaLabel }) =>
       React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
   };
+  const filterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": { useDismissable: () => {}, default: () => {} },
+  });
   const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", { "@/lib/utils": cnMock });
   const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
     "@/lib/utils": cnMock,
@@ -841,6 +859,7 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
     "@/components/ui/CopyButton": copyButtonMod,
+    "@/components/ui/FilterDropdown": filterDropdownMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -958,9 +977,57 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
   assert.ok(zeroOverviewHtml.includes("Your Clinic Workspace"));
   assert.ok(zeroOverviewHtml.includes("Service Benefits (0/4)"));
   assert.ok(zeroOverviewHtml.includes("Activate setup to unlock staff login"));
+  assert.ok(zeroOverviewHtml.includes('aria-haspopup="listbox"'), "Mobile timeframe filter dropdown trigger must render");
+  assert.ok(zeroOverviewHtml.includes("Period:"), "Mobile timeframe filter dropdown must display Period prefix");
+  assert.ok(zeroOverviewHtml.includes("hidden sm:inline-flex"), "Desktop SegmentedTabs must remain visible on sm+ viewports");
+  assert.ok(zeroOverviewHtml.includes("line-clamp-2"), "Mobile summary card labels must wrap cleanly without mid-word truncation");
   assert.ok(!zeroOverviewHtml.includes("(88%)") && !zeroOverviewHtml.includes("(78%)"));
   assert.ok(!zeroOverviewHtml.includes("Records synced") && !zeroOverviewHtml.includes("Batch tracked"));
   assert.ok(!zeroOverviewHtml.includes("NaN") && !zeroOverviewHtml.includes("undefined"));
+
+  // 4b. FilterDropdown open listbox rendering & option selection callback
+  let dropdownOpen = true;
+  let selectedPeriod = "week";
+  const openFilterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": { useDismissable: () => {}, default: () => {} },
+    react: {
+      ...React,
+      __esModule: true,
+      default: React,
+      useState: (init) => {
+        const val = typeof init === "boolean" ? dropdownOpen : init;
+        return [val, (next) => { dropdownOpen = typeof next === "function" ? next(dropdownOpen) : next; }];
+      },
+      useCallback: (fn) => fn,
+      useRef: (init) => ({ current: init }),
+    },
+  });
+  const openDropdownTree = openFilterDropdownMod.default({
+    options: portalConfigMod.PORTAL_PERIOD_OPTIONS,
+    value: selectedPeriod,
+    onChange: (nextVal) => { selectedPeriod = nextVal; },
+    ariaLabel: "Portal timeframe filter",
+    prefixLabel: "Period",
+  });
+  const openDropdownHtml = renderToStaticMarkup(openDropdownTree);
+  assert.ok(openDropdownHtml.includes('role="listbox"'), "Open FilterDropdown must render listbox menu");
+  assert.ok(openDropdownHtml.includes('aria-selected="true"'), "Open FilterDropdown must mark active option");
+  const findNodes = (node, pred, acc = []) => {
+    if (!node || typeof node !== "object") return acc;
+    if (Array.isArray(node)) {
+      node.forEach((child) => findNodes(child, pred, acc));
+      return acc;
+    }
+    if (pred(node)) acc.push(node);
+    if (node.props?.children) findNodes(node.props.children, pred, acc);
+    return acc;
+  };
+  const optionButtons = findNodes(openDropdownTree, (n) => n.type === "button" && n.props?.role === "option");
+  assert.equal(optionButtons.length, 3, "FilterDropdown must render all 3 period options");
+  optionButtons[2].props.onClick();
+  assert.equal(selectedPeriod, "month", "Selecting Month option must invoke onChange('month')");
+  assert.equal(dropdownOpen, false, "Selecting an option must close the dropdown");
 
   const dayAnalyticsHtml = renderToStaticMarkup(
     React.createElement(portalAnalyticsMod.default, {
