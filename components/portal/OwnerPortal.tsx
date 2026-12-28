@@ -192,14 +192,14 @@ export default function OwnerPortal() {
       onOpenClinicDashboard={() => void handleOpenClinicDashboard()}
       onSignOut={() => void handleSignOut()}
     >
-      <div className="space-y-4 sm:space-y-5">
+      <div className="space-y-4 sm:space-y-5 min-w-0">
         {portal.status === "suspended" && (
           <div className="p-4 sm:p-5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
-            <div className="flex items-start gap-3">
+            <div className="flex items-start gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold text-amber-950">
                   Your clinic workspace is currently suspended
                 </p>

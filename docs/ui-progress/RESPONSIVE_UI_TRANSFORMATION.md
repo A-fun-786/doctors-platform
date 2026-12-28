@@ -679,3 +679,12 @@ Optimized the Owner Portal Overview mobile layout (`< sm`, 320px–639px) and in
   - Hardened `Service Benefits` module rows (`items-center`) and badges (`shrink-0 whitespace-nowrap`) against wrapping on narrow screens.
 - **[`SummarySection.tsx`](../../components/ui/SummarySection.tsx)**: Updated `compactMobile` KPI cards to use `items-start`, `leading-tight line-clamp-2 tracking-normal`, and `items-stretch` on the carousel track so `"Appointments Today"` renders cleanly without mid-word clipping.
 - **Verification**: Registered `FilterDropdown.tsx` in [`scripts/test_subdomain_config_ssot.mjs`](../../scripts/test_subdomain_config_ssot.mjs), added `FilterDropdown` SSR/selection assertions in [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs), and verified `npm run test:subdomains`, `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
+
+---
+
+## 📱 25. Owner Portal Plan & Services Mobile Overflow & Alignment Fix (Issue #175, Dec 28, 2026)
+
+Resolved mobile horizontal overflow, left-edge clipping, and tight text/button alignment in the Owner Portal (`Plan & Services` tab and shell):
+- **[`PortalAccountTab.tsx`](../../components/portal/PortalAccountTab.tsx)**: Constrained the service cards grid to `grid-cols-1 sm:grid-cols-2`, added `min-w-0 overflow-hidden` on cards and module items, changed mobile benefit text from `truncate` to `leading-snug line-clamp-2 sm:truncate`, enforced `shrink-0 whitespace-nowrap` on status badges and `break-all` on long workspace subdomains/slugs, aligned mobile card icons/chevrons/checkboxes (`items-start sm:items-center`), and made workspace status CTAs `w-full sm:w-auto justify-center`.
+- **[`PortalHeader.tsx`](../../components/portal/PortalHeader.tsx) & Sibling Views**: Added `overflow-x-hidden` on `<main>` in `PortalHeader.tsx`, `min-w-0` / `grid-cols-1` containment in `OwnerPortal.tsx`, `PortalOverviewTab.tsx`, `PortalSetupTab.tsx`, `PortalSetupPreviewCard.tsx`, and `break-words` + `min-w-0 flex-1` in [`StatusBanner.tsx`](../../components/ui/StatusBanner.tsx).
+- **Root-Cause Doc & Tests**: Documented in [`docs/bugs/PORTAL_MOBILE_SERVICES_OVERFLOW.md`](../bugs/PORTAL_MOBILE_SERVICES_OVERFLOW.md) and covered by mobile containment assertions in [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs).

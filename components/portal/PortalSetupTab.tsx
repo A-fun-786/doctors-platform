@@ -206,8 +206,8 @@ export default function PortalSetupTab({
   );
 
   return (
-    <div className="grid lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-      <Card className="lg:col-span-7 rounded-2xl border-hospital-border bg-hospital-card shadow-2xs">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+      <Card className="lg:col-span-7 min-w-0 rounded-2xl border-hospital-border bg-hospital-card shadow-2xs">
         <CardHeader className="p-5 sm:p-6 pb-0 sm:pb-0 space-y-1.5">
           <Badge
             variant="default"
@@ -272,7 +272,7 @@ export default function PortalSetupTab({
               />
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
                   htmlFor="setup-location"
@@ -330,7 +330,7 @@ export default function PortalSetupTab({
                   placeholder="carewell-heart-clinic"
                   className="flex-1 min-w-0 h-10 px-3.5 bg-transparent text-sm font-mono text-hospital-textMain focus:outline-none"
                 />
-                <span className="px-3.5 h-10 bg-slate-100/80 border-l border-hospital-border inline-flex items-center text-xs font-mono text-hospital-textMuted shrink-0">
+                <span className="px-2.5 sm:px-3.5 h-10 bg-slate-100/80 border-l border-hospital-border inline-flex items-center text-[11px] sm:text-xs font-mono text-hospital-textMuted max-w-[58%] sm:max-w-none truncate shrink-0">
                   .{baseDomain}
                 </span>
               </div>

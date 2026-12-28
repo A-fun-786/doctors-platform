@@ -72,7 +72,7 @@ export default function PortalSetupPreviewCard({
   ];
 
   return (
-    <Card className="rounded-2xl border-hospital-border bg-hospital-card p-5 shadow-2xs space-y-5">
+    <Card className="min-w-0 rounded-2xl border-hospital-border bg-hospital-card p-5 shadow-2xs space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-0.5 min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-700">
@@ -119,7 +119,7 @@ export default function PortalSetupPreviewCard({
           </div>
         </div>
 
-        <div className="border-t border-hospital-border/70 pt-2.5 flex items-center justify-between gap-2 text-xs text-hospital-textMuted">
+        <div className="border-t border-hospital-border/70 pt-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs text-hospital-textMuted">
           <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
             <MapPin
               className="w-3.5 h-3.5 shrink-0 text-hospital-textSubtle"

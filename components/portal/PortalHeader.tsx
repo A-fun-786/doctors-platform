@@ -385,8 +385,8 @@ export default function PortalHeader({
         />
 
         {/* Main Scrollable Viewport (matches DashboardShell) */}
-        <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden">
-          <main className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain auto-hide-scrollbar px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8">
+        <div className="w-full flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          <main className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain auto-hide-scrollbar px-3 sm:px-6 lg:px-8 pt-[72px] md:pt-6 pb-8">
             {children}
           </main>
         </div>

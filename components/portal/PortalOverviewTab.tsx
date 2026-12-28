@@ -191,9 +191,9 @@ export default function PortalOverviewTab({
                 </span>
               )}
               {portal.clinic.clinic_phone && (
-                <span className="inline-flex items-center gap-1 shrink-0">
+                <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
                   <Phone className="w-3 h-3 text-hospital-textSubtle shrink-0" aria-hidden="true" />
-                  <span>{portal.clinic.clinic_phone}</span>
+                  <span className="truncate">{portal.clinic.clinic_phone}</span>
                 </span>
               )}
             </div>
@@ -266,9 +266,9 @@ export default function PortalOverviewTab({
         aria-label="Team Utilisation and Service Benefits"
         className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch"
       >
-        <Card className="rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
+        <Card className="min-w-0 rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-hospital-textMain">
                 Team &amp; Practitioner Utilisation
               </h2>
@@ -315,8 +315,8 @@ export default function PortalOverviewTab({
             ))}
           </div>
 
-          <div className="mt-auto pt-3 border-t border-hospital-border flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-mono text-hospital-textMuted truncate">
+          <div className="mt-auto pt-3 border-t border-hospital-border flex items-center justify-between gap-2 text-[11px] min-w-0">
+            <span className="font-mono text-hospital-textMuted truncate min-w-0 flex-1">
               {staffLoginUrl || "Activate setup to unlock staff login"}
             </span>
             {staffLoginUrl && (
@@ -332,9 +332,9 @@ export default function PortalOverviewTab({
           </div>
         </Card>
 
-        <Card className="rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
+        <Card className="min-w-0 rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-hospital-textMain">
                 Service Benefits ({enabledModulesCount}/{SERVICE_MODULES.length})
               </h2>
@@ -364,9 +364,9 @@ export default function PortalOverviewTab({
               return (
                 <div
                   key={mod.key}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-hospital-border bg-hospital-surface/40 px-3 py-2"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-hospital-border bg-hospital-surface/40 px-3 py-2 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <span
                       className={`text-[11px] font-medium block truncate ${
                         active
