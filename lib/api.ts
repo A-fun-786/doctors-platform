@@ -1160,7 +1160,11 @@ export async function apiFetch<T = unknown>(
     return undefined as unknown as T;
   }
   try {
-    return (await response.json()) as T;
+    const text = await response.text();
+    if (!text) {
+      return undefined as unknown as T;
+    }
+    return JSON.parse(text) as T;
   } catch (err: unknown) {
     if (err instanceof Error) {
       logger.error(

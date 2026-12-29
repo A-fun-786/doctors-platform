@@ -374,15 +374,15 @@ check("Issue #108: derivePreviewUsername handles honorifics, truncation, and len
 
 check("AC-2.3: StaffProfileContactCard, StaffMemberForm, EditStaffModal & StaffTab conditionally render, clear on role switch, submit, and display doctor credentials", () => {
   const contactCardSrc = fs.readFileSync(
-    path.resolve(rootDir, "components/dashboard/StaffProfileContactCard.tsx"),
+    path.join(root, "components/dashboard/StaffProfileContactCard.tsx"),
     "utf-8"
   );
   const memberFormSrc = fs.readFileSync(
-    path.resolve(rootDir, "components/dashboard/StaffMemberForm.tsx"),
+    path.join(root, "components/dashboard/StaffMemberForm.tsx"),
     "utf-8"
   );
   const editModalSrc = fs.readFileSync(
-    path.resolve(rootDir, "components/dashboard/EditStaffModal.tsx"),
+    path.join(root, "components/dashboard/EditStaffModal.tsx"),
     "utf-8"
   );
   assert(contactCardSrc.includes("maxLength={120}"));

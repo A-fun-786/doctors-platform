@@ -157,6 +157,11 @@ function loadCalendarModal(source, apiMod, LookupComp, utilsMod) {
     findConflictingEvents: () => [],
     formatDateToYYYYMMDD: () => "2026-12-24",
     isSlotInPast: () => ({ isPastDate: false, isElapsedSlot: false, isPast: false }),
+    isValidYYYYMMDD: () => true,
+    timeToMinutes: (t) => {
+      const [h, m] = String(t || "00:00").split(":").map(Number);
+      return (h || 0) * 60 + (m || 0);
+    },
   };
   const sandboxRequire = (id) => {
     if (id === "react") return React;
@@ -562,6 +567,11 @@ await testCase("SlotActionModal & AddAppointmentModal render PatientLookupField 
         findConflictingEvents: () => [],
         formatDateToYYYYMMDD: () => "2026-12-24",
         isSlotInPast: () => ({ isPastDate: false, isElapsedSlot: false, isPast: false }),
+        isValidYYYYMMDD: () => true,
+        timeToMinutes: (t) => {
+          const [h, m] = String(t || "00:00").split(":").map(Number);
+          return (h || 0) * 60 + (m || 0);
+        },
       };
     }
     if (id === "../constants") {

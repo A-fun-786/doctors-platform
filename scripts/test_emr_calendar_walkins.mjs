@@ -283,6 +283,7 @@ await testCase("emrEncountersApi builds expected endpoints and never retries POS
       ok: true,
       status: 200,
       headers: new Map([["content-type", "application/json"]]),
+      text: async () => JSON.stringify({ id: "enc-1", items: [], total: 0 }),
       json: async () => ({ id: "enc-1", items: [], total: 0 }),
     };
   };
@@ -361,6 +362,10 @@ function loadCalendarTabInSandbox({ visitState = null, walkIns = [] } = {}) {
   const headerMod = loadTsModule("components/dashboard/calendar/views/CalendarHeader.tsx", {
     "@/lib/api": baseApi,
     "@/hooks/useBackOverlay": { useBackOverlay: () => {} },
+    "@/components/ui/DatePickerPopover": {
+      __esModule: true,
+      DatePickerPopover: () => null,
+    },
   });
 
   const mod = { exports: {} };
@@ -377,6 +382,9 @@ function loadCalendarTabInSandbox({ visitState = null, walkIns = [] } = {}) {
         };
     }
     if (id === "@/components/ui/Toast") return { __esModule: true, default: () => null };
+    if (id === "@/components/ui/FloatingActionButton") {
+      return { __esModule: true, FloatingActionButton: () => null };
+    }
     if (id === "@/hooks/useUrlTabState") {
       return {
         useUrlTabState: ({ parse }) => {
@@ -488,6 +496,13 @@ function loadCalendarTabInSandbox({ visitState = null, walkIns = [] } = {}) {
         saveDoctorWorkingHours: () => {},
         parseYYYYMMDD: () => new Date(2026, 11, 24),
         formatDateToYYYYMMDD: () => "2026-12-24",
+        getWorkingHoursTimeRows: () => [],
+        getTimeRowRange: () => ({ start: "09:00", end: "09:30" }),
+        getShiftsForDay: () => [],
+        doesEventOverlapSlot: () => false,
+        isBlockingScheduleEvent: () => false,
+        isSlotWithinWorkingHours: () => false,
+        findDefaultOpenSlot: () => ({ start: "10:00", end: "10:30" }),
       };
     }
     if (id === "@/lib/api") return baseApi;

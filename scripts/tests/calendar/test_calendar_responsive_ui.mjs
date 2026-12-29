@@ -94,7 +94,11 @@ function loadTsModule(relPath, mocks = {}) {
 const calendarUtils = loadTsModule("components/dashboard/calendar/calendarUtils.ts");
 
 const commonMocks = {
-  "@/lib/api": {},
+  "@/lib/api": {
+    canUseEmrTriage: () => false,
+    lookupPatients: async () => ({ items: [] }),
+    createPatient: async () => ({}),
+  },
   "@/hooks/useBackOverlay": { useBackOverlay: () => {} },
   "../calendarUtils": calendarUtils,
   "../constants": loadTsModule("components/dashboard/calendar/constants.ts"),
@@ -407,6 +411,7 @@ describe("AgendaView Filtering, Controlled Mode, Sorting & Edge Cases", () => {
       {
         ...commonMocks,
         "@/lib/api": {
+          ...commonMocks["@/lib/api"],
           getClinicPractitioners: async () => [],
           getDoctorCalendar: async () => ({ dates: [] }),
         },
@@ -1393,7 +1398,10 @@ describe("Frontend Calendar Edge Cases, RBAC Parity & Global Theme SSOT", () => 
       "components/dashboard/calendar/modals/AddAppointmentModal.tsx",
       {
         ...commonMocks,
-        "@/lib/api": { getClinicPractitioners: async () => [] },
+        "@/lib/api": {
+          ...commonMocks["@/lib/api"],
+          getClinicPractitioners: async () => [],
+        },
         "@/components/ui/Modal": loadTsModule("components/ui/Modal.tsx", {
           "@/hooks/useOverlayBehavior": { useOverlayBehavior: () => {} },
         }),

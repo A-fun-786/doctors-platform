@@ -555,8 +555,6 @@ def cancel_appointment(
             detail="Only BOOKED appointments can be cancelled",
         )
 
-    lock_doctor_for_scheduling(db, doctor_id)
-
     tenant_id = appointment.tenant_id
     if tenant_id is not None:
         set_db_tenant_context(db, tenant_id)

@@ -51,6 +51,7 @@ export const DASHBOARD_TAB_REGISTRY: Record<
 > = {
   overview: { label: "Overview", icon: LayoutDashboard },
   appointment: { label: "Appointments", icon: Calendar },
+  patients: { label: "Patients", icon: Contact },
   inventory: { label: "Inventory", icon: Package },
   staff: { label: "Manage Staff", icon: Users },
   settings: { label: "Settings", icon: Settings },
@@ -60,6 +61,7 @@ export const DASHBOARD_TAB_REGISTRY: Record<
 
 export const MOBILE_TAB_TITLES: Record<Exclude<DashboardTabId, "overview">, string> = {
   appointment: DASHBOARD_TAB_REGISTRY.appointment.label,
+  patients: DASHBOARD_TAB_REGISTRY.patients.label,
   inventory: "Clinic Inventory",
   staff: DASHBOARD_TAB_REGISTRY.staff.label,
   settings: DASHBOARD_TAB_REGISTRY.settings.label,
@@ -101,7 +103,7 @@ export function buildDashboardNavItems(
   ];
 
   if (canViewPatientsDirectory) {
-    desktopNavItems.push({ id: "patients", label: "Patients", icon: Contact });
+    desktopNavItems.push({ id: "patients", ...DASHBOARD_TAB_REGISTRY.patients });
   }
 
   if (canManageInventory) {

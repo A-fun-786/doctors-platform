@@ -140,6 +140,18 @@ function loadDashboardShell(apiMod) {
     if (id === "lucide-react") return lucideReact;
     if (id === "@/lib/api") return apiMod;
     if (id === "@/components/brand/BrandLogo") return { __esModule: true, default: Stub };
+    if (id === "@/components/ui/MobileTopBar") return { __esModule: true, MobileTopBar: Stub };
+    if (id === "./DashboardSidebar") {
+      return {
+        __esModule: true,
+        default: ({ navItems = [] }) =>
+          React.createElement(
+            "aside",
+            { "data-testid": "dashboard-sidebar" },
+            navItems.map((item) => React.createElement("span", { key: item.id }, item.label))
+          ),
+      };
+    }
     if (id === "./UserAvatar") return { __esModule: true, default: Stub };
     if (id === "@/hooks/useBackOverlay") return { useBackOverlay: () => {} };
     if (id === "./profileIdentity") {
@@ -532,6 +544,7 @@ await testCase("AC-4.2: app/dashboard/page.tsx lazy-loads PatientsTab, restores 
             clearLegacyAuthStorage: () => {},
             getCurrentDoctor: async () => doctorPayload,
             getDoctorProfile: async () => null,
+            getDoctorAppointments: async () => ({ items: [], total: 0 }),
             logoutSession: async () => {},
             subscribeToAuthSessionChanges: () => () => {},
             subscribeToForbiddenResponses: () => () => {},
