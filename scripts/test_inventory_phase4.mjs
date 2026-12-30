@@ -5437,7 +5437,8 @@ await check("PR #166 review regressions: pure selection state updater, controlle
     h.unmount();
   }
 
-  // 4. InventoryMobileFab renders bottom-20 when offsetBottom=true and bottom-5 by default
+  // 4. InventoryMobileFab renders bottom-20 when offsetBottom=true, bottom-5 by default,
+  //    and displays an icon-only menu (no visible text labels or descriptions) when opened
   const fabMod = loadTsx("components/dashboard/inventory/InventoryMobileFab.tsx");
   const fabDefaultHtml = renderToStaticMarkup(
     React.createElement(fabMod.default, { activeTab: "dispatch", showIntake: true, onSelectTab: () => {} })
@@ -5447,6 +5448,82 @@ await check("PR #166 review regressions: pure selection state updater, controlle
   );
   assert.ok(fabDefaultHtml.includes("bottom-5"));
   assert.ok(fabOffsetHtml.includes("bottom-20"));
+
+  const selectedTabs = [];
+  const fabHarness = createStatefulComponentHarness(
+    "components/dashboard/inventory/InventoryMobileFab.tsx",
+    {},
+    { "@/hooks/useDismissable": { useDismissable: () => {} } }
+  );
+  const findButtons = (node, acc = []) => {
+    if (!node || typeof node !== "object") return acc;
+    if (Array.isArray(node)) {
+      for (const child of node) findButtons(child, acc);
+      return acc;
+    }
+    if (node.type === "button") acc.push(node);
+    if (node.props?.children) findButtons(node.props.children, acc);
+    return acc;
+  };
+  try {
+    const closedTree = fabHarness.renderTree({
+      activeTab: "dispatch",
+      showIntake: true,
+      onSelectTab: (tab) => selectedTabs.push(tab),
+    });
+    const triggerBtn = findButtons(closedTree).find(
+      (btn) => btn.props["aria-label"] === "Switch inventory section"
+    );
+    assert.ok(triggerBtn, "FAB trigger button should be rendered");
+    triggerBtn.props.onClick();
+
+    const openTree = fabHarness.renderTree({
+      activeTab: "dispatch",
+      showIntake: true,
+      onSelectTab: (tab) => selectedTabs.push(tab),
+    });
+    const openHtml = renderToStaticMarkup(openTree);
+    assert.ok(openHtml.includes('role="menu"'), "Open FAB should render menu container");
+    assert.ok(openHtml.includes('aria-label="Dispatch"'));
+    assert.ok(openHtml.includes('aria-label="Stock Intake"'));
+    assert.ok(openHtml.includes('aria-label="History"'));
+    assert.ok(!openHtml.includes(">Dispatch<"), "Menu items must not render visible Dispatch text");
+    assert.ok(!openHtml.includes(">Stock Intake<"), "Menu items must not render visible Stock Intake text");
+    assert.ok(!openHtml.includes(">History<"), "Menu items must not render visible History text");
+    assert.ok(!openHtml.includes("Deduct and dispense stock"), "Menu items must not render descriptions");
+
+    const menuButtons = findButtons(openTree).filter((btn) => btn.props.role === "menuitem");
+    assert.equal(menuButtons.length, 3, "Owner should see 3 icon-only menu items");
+    const historyBtn = menuButtons.find((btn) => btn.props["aria-label"] === "History");
+    assert.ok(historyBtn, "History menu item should be present");
+    historyBtn.props.onClick();
+    assert.deepEqual(selectedTabs, ["history"], "Clicking menuitem should invoke onSelectTab");
+
+    const reopenedClosedTree = fabHarness.renderTree({
+      activeTab: "history",
+      showIntake: false,
+      onSelectTab: (tab) => selectedTabs.push(tab),
+    });
+    assert.ok(!renderToStaticMarkup(reopenedClosedTree).includes('role="menu"'), "Menu should close after selecting an item");
+
+    findButtons(reopenedClosedTree)
+      .find((btn) => btn.props["aria-label"] === "Switch inventory section")
+      .props.onClick();
+    const staffOpenTree = fabHarness.renderTree({
+      activeTab: "history",
+      showIntake: false,
+      onSelectTab: (tab) => selectedTabs.push(tab),
+    });
+    const staffMenuHtml = renderToStaticMarkup(staffOpenTree);
+    assert.ok(!staffMenuHtml.includes('aria-label="Stock Intake"'), "Non-owner should not see Stock Intake item");
+    assert.equal(
+      findButtons(staffOpenTree).filter((btn) => btn.props.role === "menuitem").length,
+      2,
+      "Non-owner should see 2 icon-only menu items"
+    );
+  } finally {
+    fabHarness.unmount();
+  }
 
   // 5. InventoryHistoryTab formats ISO timestamps using local Date components (not unanchored UTC slice)
   const localMidnightTestIso = "2026-06-15T23:45:00Z";

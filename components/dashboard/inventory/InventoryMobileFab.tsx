@@ -15,28 +15,24 @@ export interface InventoryMobileFabProps {
 const FAB_ITEMS: ReadonlyArray<{
   id: InventoryWorkspaceTabId;
   label: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
   ownerOnly: boolean;
 }> = [
   {
     id: "dispatch",
     label: "Dispatch",
-    description: "Deduct and dispense stock",
     icon: Truck,
     ownerOnly: false,
   },
   {
     id: "intake",
     label: "Stock Intake",
-    description: "Receive or register stock",
     icon: PackagePlus,
     ownerOnly: true,
   },
   {
     id: "history",
     label: "History",
-    description: "Audit movements & reversals",
     icon: History,
     ownerOnly: false,
   },
@@ -44,7 +40,7 @@ const FAB_ITEMS: ReadonlyArray<{
 
 /**
  * Mobile (< md) floating action button matching Stitch mobile Dispatch & History views.
- * Opens a compact popover to switch between Inventory sections.
+ * Opens a compact icon-only popover to switch between Inventory sections.
  */
 export default function InventoryMobileFab({
   activeTab,
@@ -69,7 +65,7 @@ export default function InventoryMobileFab({
         <div
           role="menu"
           aria-label="Switch inventory section"
-          className="absolute bottom-16 right-0 w-56 rounded-2xl bg-white border border-hospital-border shadow-xl p-1.5 space-y-0.5"
+          className="absolute bottom-14 right-0 w-12 rounded-full bg-white border border-hospital-border shadow-xl p-1 flex flex-col items-center gap-1.5"
         >
           {visibleItems.map((item) => {
             const Icon = item.icon;
@@ -79,30 +75,20 @@ export default function InventoryMobileFab({
                 key={item.id}
                 type="button"
                 role="menuitem"
+                aria-label={item.label}
+                title={item.label}
                 aria-current={active ? "page" : undefined}
                 onClick={() => {
                   onSelectTab(item.id);
                   setOpen(false);
                 }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
+                className={`w-10 h-10 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                   active
-                    ? "bg-brand-50 text-brand-800"
-                    : "text-hospital-textMain hover:bg-hospital-surface"
+                    ? "bg-brand-700 text-white shadow-2xs"
+                    : "bg-hospital-surface text-hospital-textMuted hover:bg-brand-50 hover:text-brand-700"
                 }`}
               >
-                <span
-                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0 ${
-                    active ? "bg-brand-700 text-white" : "bg-hospital-surface text-hospital-textMuted"
-                  }`}
-                >
-                  <Icon className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-bold leading-tight">{item.label}</span>
-                  <span className="block text-[10px] text-hospital-textSubtle truncate">
-                    {item.description}
-                  </span>
-                </span>
+                <Icon className="w-5 h-5" aria-hidden="true" />
               </button>
             );
           })}
@@ -115,7 +101,7 @@ export default function InventoryMobileFab({
         aria-label={open ? "Close inventory menu" : "Switch inventory section"}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="w-12 h-12 rounded-full bg-brand-700 hover:bg-brand-800 active:scale-95 text-white shadow-lg shadow-brand-900/25 flex items-center justify-center transition-all cursor-pointer"
+        className="w-12 h-12 rounded-full bg-brand-700 hover:bg-brand-800 active:scale-95 text-white shadow-lg shadow-brand-900/25 flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
         {open ? (
           <X className="w-5 h-5" aria-hidden="true" />

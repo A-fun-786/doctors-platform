@@ -688,3 +688,13 @@ Resolved mobile horizontal overflow, left-edge clipping, and tight text/button a
 - **[`PortalAccountTab.tsx`](../../components/portal/PortalAccountTab.tsx)**: Constrained the service cards grid to `grid-cols-1 sm:grid-cols-2`, added `min-w-0 overflow-hidden` on cards and module items, changed mobile benefit text from `truncate` to `leading-snug line-clamp-2 sm:line-clamp-1`, enforced `shrink-0 whitespace-nowrap` on status badges and `break-all` on long workspace subdomains/slugs, aligned mobile card icons/chevrons/checkboxes (`items-start sm:items-center`), and made workspace status CTAs `w-full sm:w-auto justify-center`.
 - **[`PortalHeader.tsx`](../../components/portal/PortalHeader.tsx) & Sibling Views**: Added `overflow-x-hidden` on `<main>` in `PortalHeader.tsx`, `min-w-0` / `grid-cols-1` containment in `OwnerPortal.tsx`, `PortalOverviewTab.tsx`, `PortalSetupTab.tsx`, `PortalSetupPreviewCard.tsx`, and `break-words` + `min-w-0 flex-1` in [`StatusBanner.tsx`](../../components/ui/StatusBanner.tsx).
 - **Root-Cause Doc & Tests**: Documented in [`docs/bugs/PORTAL_MOBILE_SERVICES_OVERFLOW.md`](../bugs/PORTAL_MOBILE_SERVICES_OVERFLOW.md) and covered by mobile containment assertions in [`scripts/test_subdomain_auth_ui.mjs`](../../scripts/test_subdomain_auth_ui.mjs).
+
+---
+
+## 📱 26. Icon-Only Mobile Inventory Menu (`InventoryMobileFab`, Issue #179, Dec 30, 2026)
+
+Updated the mobile (`< md`) floating Inventory section switcher to display an icon-only menu instead of text labels and descriptions:
+- **[`InventoryMobileFab.tsx`](../../components/dashboard/inventory/InventoryMobileFab.tsx)**:
+  - Replaced the `w-56` label + description popover with a compact vertical icon-only pill (`w-12`, `rounded-full`, `p-1`, `gap-1.5`) aligned flush above the `w-12 h-12` FAB trigger (`bottom-14 right-0`), preserving `bottom-20` vs `bottom-5` `offsetBottom` clearance above `DispatchSelectionBar`.
+  - Rendered each visible section (`Dispatch`, owner-only `Stock Intake`, `History`) as a `w-10 h-10 rounded-full` `role="menuitem"` button with `w-5 h-5` Lucide icons, `aria-label`, `title`, `aria-current="page"` on the active section, and `focus-visible:ring-2 focus-visible:ring-brand-500`.
+- **Verification**: Extended [`scripts/test_inventory_phase4.mjs`](../../scripts/test_inventory_phase4.mjs) to assert icon-only rendering (no visible label or description text), `aria-label` / `role="menuitem"` accessibility, owner vs. non-owner `showIntake` filtering, and menu dismissal upon selection; verified via `npm test`, `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
