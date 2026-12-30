@@ -7,8 +7,6 @@ import {
   BarChart3,
   Building2,
   Calendar,
-  Check,
-  Copy,
   ExternalLink,
   Globe,
   Loader2,
@@ -18,6 +16,8 @@ import {
 } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import CopyButton from "@/components/ui/CopyButton";
+import FilterDropdown from "@/components/ui/FilterDropdown";
 import SegmentedTabs from "@/components/ui/SegmentedTabs";
 import SummarySection, {
   type SummarySectionItem,
@@ -35,9 +35,9 @@ import {
 export interface PortalOverviewTabProps {
   portal: OwnerPortalResponse;
   metrics: PortalComputedMetrics;
-  copiedUrl: boolean;
+  copiedUrl?: boolean;
   launchingDashboard: boolean;
-  onCopyUrl: (urlText: string) => void;
+  onCopyUrl?: (urlText: string) => void;
   onOpenClinicDashboard: () => void;
   onNavigateSetup: () => void;
   onNavigateAccount: () => void;
@@ -49,7 +49,6 @@ const PILL_ACTION_CLASS =
 export default function PortalOverviewTab({
   portal,
   metrics,
-  copiedUrl,
   launchingDashboard,
   onCopyUrl,
   onOpenClinicDashboard,
@@ -149,8 +148,8 @@ export default function PortalOverviewTab({
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Compact Workspace Context & Timeframe Bar (replaces large hero banner) */}
-      <Card className="rounded-xl border-hospital-border bg-hospital-card px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <Card className="rounded-xl border-hospital-border bg-hospital-card px-3.5 py-3 sm:px-4 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-700 flex items-center justify-center shrink-0 overflow-hidden">
             {portal.clinic.clinic_logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -163,7 +162,7 @@ export default function PortalOverviewTab({
               <Building2 className="w-4 h-4" aria-hidden="true" />
             )}
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-sm sm:text-base font-bold text-hospital-textMain truncate">
                 {portal.clinic.clinic_name || "Your Clinic Workspace"}
@@ -175,61 +174,79 @@ export default function PortalOverviewTab({
                 {statusBadgeText}
               </Badge>
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-hospital-textMuted mt-0.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-hospital-textMuted mt-1 sm:mt-0.5 min-w-0">
               {workspaceDomain && (
-                <span className="inline-flex items-center gap-1 font-mono text-hospital-textMain">
-                  <Globe className="w-3 h-3 text-brand-600 shrink-0" />
-                  <span>{workspaceDomain}</span>
+                <span
+                  className="inline-flex items-center gap-1 font-mono text-hospital-textMain min-w-0 max-w-full"
+                  title={workspaceDomain}
+                >
+                  <Globe className="w-3 h-3 text-brand-600 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{workspaceDomain}</span>
                 </span>
               )}
               {portal.clinic.location && (
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-hospital-textSubtle shrink-0" />
-                  <span>{portal.clinic.location}</span>
+                <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                  <MapPin className="w-3 h-3 text-hospital-textSubtle shrink-0" aria-hidden="true" />
+                  <span className="truncate">{portal.clinic.location}</span>
                 </span>
               )}
               {portal.clinic.clinic_phone && (
-                <span className="inline-flex items-center gap-1">
-                  <Phone className="w-3 h-3 text-hospital-textSubtle shrink-0" />
-                  <span>{portal.clinic.clinic_phone}</span>
+                <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                  <Phone className="w-3 h-3 text-hospital-textSubtle shrink-0" aria-hidden="true" />
+                  <span className="truncate">{portal.clinic.clinic_phone}</span>
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="w-full sm:w-auto flex flex-wrap sm:flex-nowrap items-center gap-2 pt-2.5 border-t border-hospital-border/60 sm:pt-0 sm:border-t-0 shrink-0">
           {portal.status === "pending" && (
             <button
               type="button"
               onClick={onNavigateSetup}
-              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 h-10 sm:h-9 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <span>Complete Clinic Setup</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}
-          {staffLoginUrl && (
-            <button
-              type="button"
-              onClick={() => onCopyUrl(staffLoginUrl)}
-              className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-hospital-border bg-hospital-surface hover:bg-brand-50 text-xs font-semibold text-hospital-textMain hover:text-brand-700 transition-colors cursor-pointer"
-            >
-              {copiedUrl ? (
-                <Check className="w-3.5 h-3.5 text-brand-600" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 text-brand-600" />
-              )}
-              <span>{copiedUrl ? "Copied URL" : "Copy Staff URL"}</span>
-            </button>
-          )}
-          <SegmentedTabs
-            options={PORTAL_PERIOD_OPTIONS}
-            value={period}
-            onChange={setPeriod}
-            ariaLabel="Portal timeframe filter"
-            fullWidthOnMobile={false}
-          />
+          <div className="w-full sm:w-auto flex items-center gap-2">
+            <FilterDropdown
+              options={PORTAL_PERIOD_OPTIONS}
+              value={period}
+              onChange={setPeriod}
+              ariaLabel="Portal timeframe filter"
+              prefixLabel="Period"
+              icon={
+                <Calendar
+                  className="w-3.5 h-3.5 text-brand-700 shrink-0"
+                  aria-hidden="true"
+                />
+              }
+              align="left"
+              className="flex-1 min-w-0 sm:hidden"
+            />
+            {staffLoginUrl && (
+              <CopyButton
+                value={staffLoginUrl}
+                tooltip="Copy Staff URL"
+                copiedTooltip="Copied Staff URL"
+                variant="outline"
+                size="md"
+                className="h-10 w-10 sm:h-9 sm:w-9"
+                onCopy={onCopyUrl}
+              />
+            )}
+            <SegmentedTabs
+              options={PORTAL_PERIOD_OPTIONS}
+              value={period}
+              onChange={setPeriod}
+              ariaLabel="Portal timeframe filter"
+              fullWidthOnMobile={false}
+              className="hidden sm:inline-flex"
+            />
+          </div>
         </div>
       </Card>
 
@@ -249,9 +266,9 @@ export default function PortalOverviewTab({
         aria-label="Team Utilisation and Service Benefits"
         className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch"
       >
-        <Card className="rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
+        <Card className="min-w-0 rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-hospital-textMain">
                 Team &amp; Practitioner Utilisation
               </h2>
@@ -298,30 +315,26 @@ export default function PortalOverviewTab({
             ))}
           </div>
 
-          <div className="mt-auto pt-3 border-t border-hospital-border flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-mono text-hospital-textMuted truncate">
+          <div className="mt-auto pt-3 border-t border-hospital-border flex items-center justify-between gap-2 text-[11px] min-w-0">
+            <span className="font-mono text-hospital-textMuted truncate min-w-0 flex-1">
               {staffLoginUrl || "Activate setup to unlock staff login"}
             </span>
             {staffLoginUrl && (
-              <button
-                type="button"
-                onClick={() => onCopyUrl(staffLoginUrl)}
-                className="inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-800 shrink-0 cursor-pointer"
-              >
-                {copiedUrl ? (
-                  <Check className="w-3.5 h-3.5 text-brand-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedUrl ? "Copied" : "Copy"}</span>
-              </button>
+              <CopyButton
+                value={staffLoginUrl}
+                tooltip="Copy Staff URL"
+                copiedTooltip="Copied!"
+                variant="ghost"
+                size="sm"
+                onCopy={onCopyUrl}
+              />
             )}
           </div>
         </Card>
 
-        <Card className="rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
+        <Card className="min-w-0 rounded-xl border-hospital-border bg-hospital-card p-4 shadow-2xs flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-hospital-textMain">
                 Service Benefits ({enabledModulesCount}/{SERVICE_MODULES.length})
               </h2>
@@ -351,9 +364,9 @@ export default function PortalOverviewTab({
               return (
                 <div
                   key={mod.key}
-                  className="flex items-start justify-between gap-3 rounded-lg border border-hospital-border bg-hospital-surface/40 px-3 py-2"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-hospital-border bg-hospital-surface/40 px-3 py-2 min-w-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <span
                       className={`text-[11px] font-medium block truncate ${
                         active
@@ -367,7 +380,10 @@ export default function PortalOverviewTab({
                       {mod.benefit}
                     </p>
                   </div>
-                  <Badge variant={active ? "success" : "outline"}>
+                  <Badge
+                    variant={active ? "success" : "outline"}
+                    className="shrink-0 whitespace-nowrap"
+                  >
                     {statusLabel}
                   </Badge>
                 </div>

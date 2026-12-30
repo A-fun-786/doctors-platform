@@ -449,6 +449,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/portal/PortalHeader.tsx",
   "components/portal/PortalSidebar.tsx",
   "components/portal/PortalSetupTab.tsx",
+  "components/portal/PortalSetupPreviewCard.tsx",
   "components/portal/PortalOverviewTab.tsx",
   "components/portal/PortalAnalyticsRow.tsx",
   "components/portal/PortalAccountTab.tsx",
@@ -478,6 +479,7 @@ const SUBDOMAIN_BRAND_SCOPED_FILES = [
   "components/dashboard/settings/WorkingHoursSection.tsx",
   "components/dashboard/settings/ClinicSubdomainSection.tsx",
   "components/ui/EmptyState.tsx",
+  "components/ui/FilterDropdown.tsx",
   "components/ui/PaginationBar.tsx",
   "components/ui/QuantityStepper.tsx",
   "components/ui/SearchFilterPopover.tsx",
@@ -560,6 +562,7 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/portal/PortalHeader.tsx",
   "components/portal/PortalSidebar.tsx",
   "components/portal/PortalSetupTab.tsx",
+  "components/portal/PortalSetupPreviewCard.tsx",
   "components/portal/PortalOverviewTab.tsx",
   "components/portal/PortalAnalyticsRow.tsx",
   "components/portal/PortalAccountTab.tsx",
@@ -584,6 +587,7 @@ const SUBDOMAIN_PALETTE_STRICT_FILES = [
   "components/dashboard/StaffProfileContactCard.tsx",
   "components/dashboard/PortalLoginAccessCard.tsx",
   "components/ui/EmptyState.tsx",
+  "components/ui/FilterDropdown.tsx",
   "components/ui/PaginationBar.tsx",
   "components/ui/QuantityStepper.tsx",
   "components/ui/SearchFilterPopover.tsx",
@@ -795,6 +799,7 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
   };
 
   const slugUtilsMod = loadComponent("lib/slugUtils.ts", {});
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
 
   function createHookHarness(relPath, initialOverrides = {}) {
     const src = fs.readFileSync(path.join(root, relPath), "utf8");
@@ -805,6 +810,7 @@ await testCase("test_clinic_subdomain_ssr_render_smoke", () => {
     const mod = loadComponent(relPath, {
       "@/lib/api": apiMock,
       "@/lib/slugUtils": slugUtilsMod,
+      "@/components/ui/CopyButton": copyButtonMod,
       react: {
         ...React,
         __esModule: true,

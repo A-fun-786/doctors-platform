@@ -294,6 +294,7 @@ check("OwnerPortal, handoff callers & STAFF_USERNAME_REGEX align with backend co
     "components/portal/PortalHeader.tsx",
     "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalSetupPreviewCard.tsx",
     "components/portal/PortalOverviewTab.tsx",
     "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
@@ -333,10 +334,12 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "components/portal/PortalHeader.tsx",
     "components/portal/PortalSidebar.tsx",
     "components/portal/PortalSetupTab.tsx",
+    "components/portal/PortalSetupPreviewCard.tsx",
     "components/portal/PortalOverviewTab.tsx",
     "components/portal/PortalAnalyticsRow.tsx",
     "components/portal/PortalAccountTab.tsx",
     "components/portal/portalConfig.ts",
+    "components/ui/CopyButton.tsx",
   ];
   const portalSrc = fs.readFileSync(path.join(root, "components/portal/OwnerPortal.tsx"), "utf8");
   const portalAllSrc = portalFiles
@@ -387,8 +390,11 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     getOwnerPortal: async () => null,
     logoutSession: async () => {},
     submitOwnerOnboarding: async () => ({}),
+    updateClinicSettings: async () => ({}),
     updateOwnerClinicStatus: async () => ({}),
     updateOwnerServices: async () => ({}),
+    uploadClinicLogo: async () => ({ message: "ok", clinic_logo_url: "/uploads/logo.png" }),
+    uploadOwnerClinicLogo: async () => ({ message: "ok", clinic_logo_url: "/uploads/logo.png", storage_path: "clinic_logos/clinic_logo_1_abc.png" }),
   };
   const brandLogoMock = {
     __esModule: true,
@@ -400,6 +406,14 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
       React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
   };
   const userAvatarMod = loadComponent("components/dashboard/UserAvatar.tsx", {});
+  const dismissableMock = {
+    useDismissable: () => {},
+    default: () => {},
+  };
+  const filterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": dismissableMock,
+  });
   const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", {
     "@/lib/utils": cnMock,
   });
@@ -411,6 +425,7 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "@/lib/api": apiMock,
   });
   const portalSidebarMod = loadComponent("components/portal/PortalSidebar.tsx", {
+    "@/components/brand/BrandLogo": brandLogoMock,
     "./portalConfig": portalConfigMod,
   });
   const portalHeaderMod = loadComponent("components/portal/PortalHeader.tsx", {
@@ -420,19 +435,64 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "./PortalSidebar": portalSidebarMod,
     "./portalConfig": portalConfigMod,
   });
-  const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
+  const imageUploaderMod = loadComponent("components/ui/ImageUploader.tsx", {});
+  const countryPhoneInputMock = {
+    CountryPhoneInput: ({ id, value, onChange, ariaLabel }) =>
+      React.createElement("input", {
+        id,
+        "aria-label": ariaLabel,
+        value,
+        onChange: (e) => onChange(e.target.value),
+      }),
+  };
+  const bufferedUploadMock = {
+    useBufferedImageUpload: () => ({
+      pendingFile: null,
+      previewUrl: null,
+      selectFile: () => {},
+      clearPending: () => {},
+    }),
+  };
+  const phoneMock = {
+    validateStaffPhoneValue: (val) =>
+      String(val || "").replace(/\D/g, "").length >= 10 ? null : "Enter valid phone",
+  };
+  const modalMock = {
+    __esModule: true,
+    default: ({ isOpen, children }) =>
+      isOpen ? React.createElement("div", { role: "dialog" }, children) : null,
+  };
+  const portalLogoUploadFieldMod = loadComponent("components/portal/PortalLogoUploadField.tsx", {
+    "@/components/ui/ImageUploader": imageUploaderMod,
+  });
+  const portalSetupPreviewMod = loadComponent("components/portal/PortalSetupPreviewCard.tsx", {
+    "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+  });
+  const portalSetupMod = loadComponent("components/portal/PortalSetupTab.tsx", {
+    "@/components/ui/Badge": badgeMod,
+    "@/components/ui/Card": cardMod,
+    "@/components/ui/CountryPhoneInput": countryPhoneInputMock,
+    "@/components/ui/ImageUploader": imageUploaderMod,
+    "@/components/ui/Modal": modalMock,
+    "@/hooks/useBufferedImageUpload": bufferedUploadMock,
     "@/lib/api": apiMock,
+    "@/lib/phone": phoneMock,
     "@/lib/slugUtils": slugUtilsMod,
+    "./PortalLogoUploadField": portalLogoUploadFieldMod,
+    "./PortalSetupPreviewCard": portalSetupPreviewMod,
   });
   const portalAnalyticsMod = loadComponent("components/portal/PortalAnalyticsRow.tsx", {
     "@/components/ui/MobileCarousel": mobileCarouselMock,
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
+    "@/components/ui/FilterDropdown": filterDropdownMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -659,6 +719,13 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     "Plan & Services tab must display EMR Service instead of Video Consultation"
   );
   assert.ok(billingHtml.includes("accent-brand-600"), "Service checkboxes must use accent-brand-600");
+  assert.ok(
+    billingHtml.includes("overflow-x-hidden") &&
+      billingHtml.includes("grid grid-cols-1 sm:grid-cols-2") &&
+      billingHtml.includes("min-w-0 overflow-hidden") &&
+      billingHtml.includes("line-clamp-2 sm:line-clamp-1"),
+    "Plan & Services mobile layout must constrain grid tracks, prevent horizontal overflow, and wrap benefit copy cleanly"
+  );
   assert.ok(!/(emerald-|teal-|cyan-|sky-|blue-)/.test(billingHtml), "Billing tab HTML must have zero emerald/teal/cyan/sky/blue tokens");
 
   const suspendedHtml = createPortalHarness({
@@ -675,9 +742,17 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     const slots = [];
     let cursor = 0;
     const mod = loadComponent("components/portal/PortalSetupTab.tsx", {
+      "@/components/ui/Badge": badgeMod,
       "@/components/ui/Card": cardMod,
+      "@/components/ui/CountryPhoneInput": countryPhoneInputMock,
+      "@/components/ui/ImageUploader": imageUploaderMod,
+      "@/components/ui/Modal": modalMock,
+      "@/hooks/useBufferedImageUpload": bufferedUploadMock,
       "@/lib/api": apiMock,
+      "@/lib/phone": phoneMock,
       "@/lib/slugUtils": slugUtilsMod,
+      "./PortalLogoUploadField": portalLogoUploadFieldMod,
+      "./PortalSetupPreviewCard": portalSetupPreviewMod,
       react: {
         ...React,
         __esModule: true,
@@ -721,7 +796,8 @@ check("OwnerPortal uses theme SSOT tokens and shared UI primitives (Badge, Card,
     portal: { ...samplePortal, status: "pending" },
     activeTab: "setup",
   }).render();
-  assert.ok(pendingPortalHtml.includes("bg-slate-50 text-slate-600 border-slate-200"), "Pending status Badge must use outline variant");
+  assert.ok(pendingPortalHtml.includes("Setup Pending"), "Pending status pill must render Setup Pending");
+  assert.ok(pendingPortalHtml.includes("bg-amber-50 text-amber-700 border-amber-200"), "Pending status pill must use Badge warning variant");
 
   const setupAvailableHtml = renderSetupWithState({
     slug: "apollo-care",
@@ -762,6 +838,10 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     default: ({ children, ariaLabel }) =>
       React.createElement("div", { role: "region", "aria-label": ariaLabel }, children),
   };
+  const filterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": { useDismissable: () => {}, default: () => {} },
+  });
   const segmentedTabsMod = loadComponent("components/ui/SegmentedTabs.tsx", { "@/lib/utils": cnMock });
   const summarySectionMod = loadComponent("components/ui/SummarySection.tsx", {
     "@/lib/utils": cnMock,
@@ -781,9 +861,12 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
     "@/components/ui/Card": cardMod,
     "./portalConfig": portalConfigMod,
   });
+  const copyButtonMod = loadComponent("components/ui/CopyButton.tsx", {});
   const portalOverviewMod = loadComponent("components/portal/PortalOverviewTab.tsx", {
     "@/components/ui/Badge": badgeMod,
     "@/components/ui/Card": cardMod,
+    "@/components/ui/CopyButton": copyButtonMod,
+    "@/components/ui/FilterDropdown": filterDropdownMod,
     "@/components/ui/SegmentedTabs": segmentedTabsMod,
     "@/components/ui/SummarySection": summarySectionMod,
     "./PortalAnalyticsRow": portalAnalyticsMod,
@@ -901,9 +984,57 @@ check("OwnerPortal & portalConfig edge cases: zero KPIs, clamping, period series
   assert.ok(zeroOverviewHtml.includes("Your Clinic Workspace"));
   assert.ok(zeroOverviewHtml.includes("Service Benefits (0/4)"));
   assert.ok(zeroOverviewHtml.includes("Activate setup to unlock staff login"));
+  assert.ok(zeroOverviewHtml.includes('aria-haspopup="listbox"'), "Mobile timeframe filter dropdown trigger must render");
+  assert.ok(zeroOverviewHtml.includes("Period:"), "Mobile timeframe filter dropdown must display Period prefix");
+  assert.ok(zeroOverviewHtml.includes("hidden sm:inline-flex"), "Desktop SegmentedTabs must remain visible on sm+ viewports");
+  assert.ok(zeroOverviewHtml.includes("line-clamp-2"), "Mobile summary card labels must wrap cleanly without mid-word truncation");
   assert.ok(!zeroOverviewHtml.includes("(88%)") && !zeroOverviewHtml.includes("(78%)"));
   assert.ok(!zeroOverviewHtml.includes("Records synced") && !zeroOverviewHtml.includes("Batch tracked"));
   assert.ok(!zeroOverviewHtml.includes("NaN") && !zeroOverviewHtml.includes("undefined"));
+
+  // 4b. FilterDropdown open listbox rendering & option selection callback
+  let dropdownOpen = true;
+  let selectedPeriod = "week";
+  const openFilterDropdownMod = loadComponent("components/ui/FilterDropdown.tsx", {
+    "@/lib/utils": cnMock,
+    "@/hooks/useDismissable": { useDismissable: () => {}, default: () => {} },
+    react: {
+      ...React,
+      __esModule: true,
+      default: React,
+      useState: (init) => {
+        const val = typeof init === "boolean" ? dropdownOpen : init;
+        return [val, (next) => { dropdownOpen = typeof next === "function" ? next(dropdownOpen) : next; }];
+      },
+      useCallback: (fn) => fn,
+      useRef: (init) => ({ current: init }),
+    },
+  });
+  const openDropdownTree = openFilterDropdownMod.default({
+    options: portalConfigMod.PORTAL_PERIOD_OPTIONS,
+    value: selectedPeriod,
+    onChange: (nextVal) => { selectedPeriod = nextVal; },
+    ariaLabel: "Portal timeframe filter",
+    prefixLabel: "Period",
+  });
+  const openDropdownHtml = renderToStaticMarkup(openDropdownTree);
+  assert.ok(openDropdownHtml.includes('role="listbox"'), "Open FilterDropdown must render listbox menu");
+  assert.ok(openDropdownHtml.includes('aria-selected="true"'), "Open FilterDropdown must mark active option");
+  const findNodes = (node, pred, acc = []) => {
+    if (!node || typeof node !== "object") return acc;
+    if (Array.isArray(node)) {
+      node.forEach((child) => findNodes(child, pred, acc));
+      return acc;
+    }
+    if (pred(node)) acc.push(node);
+    if (node.props?.children) findNodes(node.props.children, pred, acc);
+    return acc;
+  };
+  const optionButtons = findNodes(openDropdownTree, (n) => n.type === "button" && n.props?.role === "option");
+  assert.equal(optionButtons.length, 3, "FilterDropdown must render all 3 period options");
+  optionButtons[2].props.onClick();
+  assert.equal(selectedPeriod, "month", "Selecting Month option must invoke onChange('month')");
+  assert.equal(dropdownOpen, false, "Selecting an option must close the dropdown");
 
   const dayAnalyticsHtml = renderToStaticMarkup(
     React.createElement(portalAnalyticsMod.default, {

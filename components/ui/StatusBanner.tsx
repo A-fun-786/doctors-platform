@@ -29,19 +29,19 @@ export default function StatusBanner({
           : "bg-rose-50 border-rose-200 text-rose-700"
       }`}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-start gap-2 min-w-0 flex-1">
         {isSuccess ? (
-          <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
         ) : (
-          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
         )}
-        <span>{message}</span>
+        <span className="min-w-0 break-words">{message}</span>
       </div>
       <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss notification"
-        className={`cursor-pointer ${
+        className={`shrink-0 cursor-pointer ${
           isSuccess
             ? "text-brand-700 hover:text-brand-900"
             : "text-rose-700 hover:text-rose-900"

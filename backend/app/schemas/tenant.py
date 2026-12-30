@@ -3,7 +3,8 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.profile import validate_clinic_logo_url_value
 
 
 class TenantBrandingInfo(BaseModel):
@@ -104,6 +105,12 @@ class OwnerOnboardingRequest(BaseModel):
     location: str = Field(..., min_length=2, max_length=500)
     clinic_phone: str = Field(..., min_length=5, max_length=50)
     slug: str = Field(..., min_length=3, max_length=40)
+    clinic_logo_url: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("clinic_logo_url")
+    @classmethod
+    def validate_clinic_logo_url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_clinic_logo_url_value(v)
 
 
 class OwnerOnboardingResponse(BaseModel):

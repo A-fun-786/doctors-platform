@@ -71,9 +71,6 @@ export default function AuthSplitShell({
         <aside
           className={`${panelOrderClass} md:col-span-6 bg-gradient-to-br from-brand-700 to-brand-900 text-white pt-6 pb-10 px-6 sm:pt-8 sm:pb-12 sm:px-10 md:p-10 lg:p-14 flex flex-col items-center justify-center text-center gap-2.5 md:gap-4`}
         >
-          <div className="mb-1">
-            <BrandLogo size="sm" variant="dark" href="/" />
-          </div>
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-white text-balance">
             {panelHeading}
           </h2>

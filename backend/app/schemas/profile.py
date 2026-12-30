@@ -93,6 +93,28 @@ class ClinicSettingsResponse(BaseModel):
     services: ServicesConfig
 
 
+def validate_clinic_logo_url_value(v: Optional[str]) -> Optional[str]:
+    """Validate that a clinic logo URL is a safe upload path or HTTP(S) URL."""
+    if v is None:
+        return None
+    cleaned = v.strip()
+    if not cleaned:
+        return ""
+    if any(ch.isspace() for ch in cleaned):
+        raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+    decoded = unquote(cleaned)
+    if "\\" in decoded or ".." in decoded.split("/"):
+        raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+    if cleaned.startswith("/uploads/clinic_logos/") and len(cleaned) > len("/uploads/clinic_logos/"):
+        return cleaned
+    if cleaned.startswith("clinic_logos/") and len(cleaned) > len("clinic_logos/"):
+        return cleaned
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc):
+        return cleaned
+    raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+
+
 class ClinicSettingsUpdateRequest(BaseModel):
     """
     Partial update payload for clinic-centric settings (owner only).
@@ -140,24 +162,7 @@ class ClinicSettingsUpdateRequest(BaseModel):
     @field_validator("clinic_logo_url")
     @classmethod
     def validate_clinic_logo_url(cls, v: Optional[str]) -> Optional[str]:
-        if v is None:
-            return None
-        cleaned = v.strip()
-        if not cleaned:
-            return ""
-        if any(ch.isspace() for ch in cleaned):
-            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
-        decoded = unquote(cleaned)
-        if "\\" in decoded or ".." in decoded.split("/"):
-            raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
-        if cleaned.startswith("/uploads/clinic_logos/") and len(cleaned) > len("/uploads/clinic_logos/"):
-            return cleaned
-        if cleaned.startswith("clinic_logos/") and len(cleaned) > len("clinic_logos/"):
-            return cleaned
-        parsed = urlparse(cleaned)
-        if parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc):
-            return cleaned
-        raise ValueError("Clinic logo URL must be a valid upload path or HTTP(S) URL.")
+        return validate_clinic_logo_url_value(v)
 
 
 class PublicDoctorProfileResponse(BaseModel):

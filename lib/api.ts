@@ -2110,6 +2110,7 @@ export interface OwnerOnboardingPayload {
   location: string;
   clinic_phone: string;
   slug: string;
+  clinic_logo_url?: string | null;
 }
 
 export interface OwnerOnboardingResponse {
@@ -2164,6 +2165,22 @@ export async function submitOwnerOnboarding(
     requireAuth: true,
     body: JSON.stringify(payload),
   });
+}
+
+export async function uploadOwnerClinicLogo(
+  file: File
+): Promise<{ message: string; clinic_logo_url: string; storage_path?: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  return apiFetch<{ message: string; clinic_logo_url: string; storage_path?: string }>(
+    "/api/v1/owner/clinic-logo",
+    {
+      method: "POST",
+      requireAuth: true,
+      body: formData,
+    }
+  );
 }
 
 export async function updateOwnerServices(

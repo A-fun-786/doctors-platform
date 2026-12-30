@@ -9,6 +9,11 @@ export {
 } from "./Card";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export {
+  FilterDropdown,
+  type FilterDropdownProps,
+  type FilterDropdownOption,
+} from "./FilterDropdown";
+export {
   PaginationBar,
   DEFAULT_PAGE_SIZE_OPTIONS,
   type PaginationBarProps,

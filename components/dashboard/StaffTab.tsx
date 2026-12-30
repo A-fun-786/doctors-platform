@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useBackOverlay } from "@/hooks/useBackOverlay";
 import StatusBanner from "@/components/ui/StatusBanner";
+import CopyButton from "@/components/ui/CopyButton";
 import StaffMemberForm from "@/components/dashboard/StaffMemberForm";
 import EditStaffModal from "@/components/dashboard/EditStaffModal";
 import {
@@ -19,8 +20,6 @@ import {
   Key,
   ShieldCheck,
   Lock,
-  Copy,
-  Check,
   ArrowLeft,
   User,
   Briefcase,
@@ -94,7 +93,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   const [credentialsModal, setCredentialsModal] = useState<{
     staff: StaffMember;
   } | null>(null);
-  const [copiedStaffId, setCopiedStaffId] = useState<string | null>(null);
   const [editCustomRole, setEditCustomRole] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [togglingStaffId, setTogglingStaffId] = useState<string | null>(null);
@@ -154,19 +152,6 @@ export default function StaffTab({ doctor }: StaffTabProps) {
   });
   useBackOverlay(isAddStaffOpen, closeAddStaffForm);
   useBackOverlay(Boolean(credentialsModal), () => setCredentialsModal(null));
-
-  const copyToClipboard = async (text: string, idKey: string) => {
-    if (!text || !navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedStaffId(idKey);
-      setTimeout(() => {
-        setCopiedStaffId((prev) => (prev === idKey ? null : prev));
-      }, 2000);
-    } catch {
-      // Clipboard API may be unavailable in non-secure contexts
-    }
-  };
 
   const validatePhoneAndEmail = (phone: string, email?: string | null): string | null =>
     validatePhoneAndEmailHelper(phone, email, validateStaffPhoneValue);
@@ -771,23 +756,14 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(selectedStaff.username || "", "fullscreen-profile-id")}
-                      className="h-10 inline-flex items-center gap-1.5 px-3.5 bg-white hover:bg-brand-50 text-brand-800 text-xs font-semibold rounded-xl border border-brand-300 shadow-2xs transition-all cursor-pointer hover:shadow-xs"
-                    >
-                      {copiedStaffId === "fullscreen-profile-id" ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-brand-600" />
-                          <span className="font-bold text-brand-700">Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 text-brand-600" />
-                          <span>Copy ID</span>
-                        </>
-                      )}
-                    </button>
+                    <CopyButton
+                      value={selectedStaff.username || ""}
+                      tooltip="Copy Staff User ID"
+                      copiedTooltip="Copied ID"
+                      variant="outline"
+                      size="md"
+                      className="h-10 w-10 border-brand-300 text-brand-800"
+                    />
                   </div>
 
                   {/* Owner-only One-Time Setup / Reset Code Card */}
@@ -996,26 +972,14 @@ export default function StaffTab({ doctor }: StaffTabProps) {
                   <span className="font-bold text-slate-900 font-mono bg-white px-2 py-0.5 rounded border border-slate-200">
                     {credentialsModal.staff.username || credentialsModal.staff.email}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const uid = credentialsModal.staff.username || credentialsModal.staff.email || "";
-                      copyToClipboard(uid, "modal-id");
-                    }}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-800 bg-white hover:bg-brand-50 px-2 py-0.5 rounded border border-brand-300 shadow-2xs transition-colors cursor-pointer"
-                  >
-                    {copiedStaffId === "modal-id" ? (
-                      <>
-                        <Check className="w-3 h-3 text-brand-600" />
-                        <span className="text-brand-700 font-bold">Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3 text-brand-700" />
-                        <span>Copy ID</span>
-                      </>
-                    )}
-                  </button>
+                  <CopyButton
+                    value={credentialsModal.staff.username || credentialsModal.staff.email || ""}
+                    tooltip="Copy Staff User ID"
+                    copiedTooltip="Copied ID"
+                    variant="outline"
+                    size="xs"
+                    className="border-brand-300 text-brand-700"
+                  />
                 </div>
               </div>
             </div>

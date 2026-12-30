@@ -102,28 +102,31 @@ export default function PortalAccountTab({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5">
+    <div className="space-y-4 sm:space-y-5 min-w-0">
       {/* Clinic Services & Modules (Matches Stitch #tab-services expandable cards) */}
-      <Card className="rounded-xl border-hospital-border bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
+      <Card className="rounded-xl border-hospital-border bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold text-hospital-textMain">
               Clinic Services &amp; Modules
             </h2>
-            <p className="text-xs text-hospital-textMuted mt-0.5">
+            <p className="text-xs text-hospital-textMuted mt-0.5 break-words">
               Control which internal workflows and clinical capabilities are active in{" "}
-              {workspaceDomain || `*.${baseDomain}`}.
+              <span className="font-mono text-hospital-textMain break-all">
+                {workspaceDomain || `*.${baseDomain}`}
+              </span>
+              .
             </p>
           </div>
           <Badge
             variant="default"
-            className="rounded-full px-3 py-1 font-semibold self-start sm:self-auto"
+            className="rounded-full px-3 py-1 font-semibold self-start sm:self-auto shrink-0 whitespace-nowrap"
           >
             {enabledModulesCount} of {SERVICE_MODULES.length} enabled
           </Badge>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3.5 items-start">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5 items-start">
           {SERVICE_MODULES.map((item) => {
             const enabled = portal.services[item.key];
             const isExpanded = expandedModuleKey === item.key;
@@ -132,13 +135,13 @@ export default function PortalAccountTab({
             return (
               <div
                 key={item.key}
-                className={`rounded-xl border transition-colors ${
+                className={`min-w-0 overflow-hidden rounded-xl border transition-colors ${
                   enabled
                     ? "bg-brand-50/40 border-brand-200"
                     : "bg-white border-hospital-border"
                 }`}
               >
-                <div className="flex items-center justify-between gap-3 p-3.5">
+                <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-3.5 min-w-0">
                   <button
                     type="button"
                     onClick={() =>
@@ -147,7 +150,7 @@ export default function PortalAccountTab({
                       )
                     }
                     aria-expanded={isExpanded}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded-lg"
+                    className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded-lg"
                   >
                     <div
                       className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
@@ -159,25 +162,25 @@ export default function PortalAccountTab({
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-semibold text-hospital-textMain">
+                      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        <p className="text-sm font-semibold text-hospital-textMain leading-snug">
                           {item.label}
                         </p>
                         <Badge
                           variant={enabled ? "default" : "outline"}
-                          className="rounded-full text-[10px]"
+                          className="rounded-full text-[10px] shrink-0 whitespace-nowrap"
                         >
                           {enabled ? "Active" : "Off"}
                         </Badge>
                       </div>
-                      <p className="text-[11px] text-hospital-textMuted truncate mt-0.5">
+                      <p className="text-[11px] text-hospital-textMuted leading-snug line-clamp-2 sm:line-clamp-1 mt-0.5">
                         {item.benefit}
                       </p>
                     </div>
                     {isExpanded ? (
-                      <ChevronUp className="w-4 h-4 text-hospital-textSubtle shrink-0" />
+                      <ChevronUp className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-2.5 sm:mt-0" />
                     ) : (
-                      <ChevronDown className="w-4 h-4 text-hospital-textSubtle shrink-0" />
+                      <ChevronDown className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-2.5 sm:mt-0" />
                     )}
                   </button>
 
@@ -189,16 +192,18 @@ export default function PortalAccountTab({
                     onChange={(e) =>
                       void handleToggleService(item.key, e.target.checked)
                     }
-                    className="h-4 w-4 accent-brand-600 shrink-0 cursor-pointer"
+                    className="h-4 w-4 accent-brand-600 shrink-0 mt-2.5 sm:mt-0 cursor-pointer"
                   />
                 </div>
 
                 {isExpanded && (
-                  <div className="px-3.5 pb-3.5 pt-2.5 border-t border-hospital-border/70 space-y-1.5 text-xs">
-                    <p className="font-medium text-hospital-textMain">
+                  <div className="px-3 pb-3 sm:px-3.5 sm:pb-3.5 pt-2.5 border-t border-hospital-border/70 space-y-1.5 text-xs break-words">
+                    <p className="font-medium text-hospital-textMain leading-snug">
                       {item.desc}
                     </p>
-                    <p className="text-hospital-textMuted">{item.detail}</p>
+                    <p className="text-hospital-textMuted leading-relaxed">
+                      {item.detail}
+                    </p>
                   </div>
                 )}
               </div>
@@ -208,14 +213,14 @@ export default function PortalAccountTab({
 
         <div className="flex items-start gap-2.5 p-3 rounded-xl bg-hospital-surface border border-hospital-border text-xs text-hospital-textMuted">
           <Clock className="w-4 h-4 text-hospital-textSubtle shrink-0 mt-0.5" />
-          <span>
+          <span className="min-w-0 leading-relaxed">
             Changes apply immediately across your clinic dashboard and staff workspace.
           </span>
         </div>
       </Card>
 
       {/* Clinic Workspace Status (Suspend / Reactivate / Delete) */}
-      <Card className="rounded-xl border-rose-200/80 bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4">
+      <Card className="rounded-xl border-rose-200/80 bg-hospital-card shadow-2xs p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
         <div>
           <h2 className="text-base font-bold text-hospital-textMain">
             Clinic Workspace Status
@@ -231,9 +236,9 @@ export default function PortalAccountTab({
               <button
                 type="button"
                 onClick={() => setShowSuspendConfirm(true)}
-                className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 transition-colors cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 h-10 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-900 transition-colors cursor-pointer"
               >
-                <PauseCircle className="w-4 h-4" />
+                <PauseCircle className="w-4 h-4 shrink-0" />
                 <span>Suspend Clinic</span>
               </button>
             ) : (
@@ -248,7 +253,7 @@ export default function PortalAccountTab({
                   placeholder="Optional reason (e.g. seasonal maintenance)"
                   className="w-full h-10 px-3.5 rounded-xl border border-amber-200 bg-white text-xs text-hospital-textMain"
                 />
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={updatingStatus}
@@ -275,9 +280,9 @@ export default function PortalAccountTab({
             type="button"
             disabled={updatingStatus}
             onClick={() => void handleStatusChange("active")}
-            className="inline-flex items-center gap-2 px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
-            <PlayCircle className="w-4 h-4" />
+            <PlayCircle className="w-4 h-4 shrink-0" />
             <span>Reactivate Clinic</span>
           </button>
         )}
@@ -287,17 +292,17 @@ export default function PortalAccountTab({
             <button
               type="button"
               onClick={() => setShowDeleteConfirm(true)}
-              className="inline-flex items-center gap-2 px-4 h-10 rounded-xl border border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 h-10 rounded-xl border border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-100 text-xs font-semibold transition-colors cursor-pointer"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-4 h-4 shrink-0" />
               <span>Delete Clinic Account</span>
             </button>
           ) : (
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-3">
-              <p className="text-xs font-semibold text-rose-900">
+              <p className="text-xs font-semibold text-rose-900 break-words">
                 This archives your clinic account and holds{" "}
-                <code className="font-mono">{portal.clinic.slug}</code> for 90 days. Type{" "}
-                <code className="font-mono">{portal.clinic.slug}</code> to confirm.
+                <code className="font-mono break-all">{portal.clinic.slug}</code> for 90 days. Type{" "}
+                <code className="font-mono break-all">{portal.clinic.slug}</code> to confirm.
               </p>
               <input
                 type="text"
@@ -306,7 +311,7 @@ export default function PortalAccountTab({
                 placeholder={portal.clinic.slug}
                 className="w-full h-10 px-3.5 rounded-xl border border-rose-200 bg-white text-xs font-mono text-hospital-textMain"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={

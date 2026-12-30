@@ -77,7 +77,10 @@ check("Best Practices: StaffTab.tsx uses accessible StatusBanner alerts, safe cl
   assert(staffTabSrc.includes('variant="success"'));
   assert(statusBannerSrc.includes('role={isSuccess ? "status" : "alert"}'));
   assert(statusBannerSrc.includes("aria-live="));
-  assert(staffTabSrc.includes("navigator.clipboard?.writeText"));
+  const copyButtonSrc = fs.readFileSync(path.join(root, "components/ui/CopyButton.tsx"), "utf8");
+  assert(staffTabSrc.includes('from "@/components/ui/CopyButton"'));
+  assert(staffTabSrc.includes("<CopyButton"));
+  assert(copyButtonSrc.includes("navigator.clipboard?.writeText"));
   assert(staffTabSrc.includes("suggestStaffUsername"));
   assert(STAFF_ROLE_OPTIONS.includes("Doctor"));
   assert(STAFF_SPECIALITY_OPTIONS.includes("General Physician"));

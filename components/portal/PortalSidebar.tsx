@@ -7,13 +7,15 @@ import {
   ExternalLink,
   Globe,
   LayoutDashboard,
+  LayoutGrid,
   Loader2,
+  Lock,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
-  Sparkles,
   X,
 } from "lucide-react";
+import BrandLogo from "@/components/brand/BrandLogo";
 import type { OwnerPortalResponse } from "@/lib/api";
 import { SERVICE_MODULES, type PortalTab } from "./portalConfig";
 
@@ -25,8 +27,8 @@ export interface PortalNavItem {
 }
 
 export const PORTAL_NAV_ITEMS: readonly PortalNavItem[] = [
-  { id: "setup", label: "Clinic Setup", icon: Sparkles, pendingOnly: true },
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "setup", label: "Clinic Setup", icon: Building2, pendingOnly: true },
+  { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "billing", label: "Plan & Services", icon: CreditCard },
 ] as const;
 
@@ -39,7 +41,13 @@ export function ClinicBrandEmblem({
   clinicName: string;
   sizeClass?: string;
 }) {
-  if (clinicLogoUrl) {
+  const [imgError, setImgError] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgError(false);
+  }, [clinicLogoUrl]);
+
+  if (clinicLogoUrl && !imgError) {
     return (
       <span
         className={`shrink-0 ${sizeClass} rounded-xl border border-hospital-border bg-white p-0.5 shadow-2xs flex items-center justify-center overflow-hidden`}
@@ -48,6 +56,7 @@ export function ClinicBrandEmblem({
         <img
           src={clinicLogoUrl}
           alt={clinicName}
+          onError={() => setImgError(true)}
           className="w-full h-full object-contain"
         />
       </span>
@@ -81,8 +90,6 @@ export interface PortalSidebarProps {
 
 export function PortalSidebar({
   clinicName,
-  clinicLogoUrl,
-  workspaceDomain,
   status,
   activeTab,
   visibleNavItems,
@@ -111,28 +118,7 @@ export function PortalSidebar({
           aria-label={`${clinicName} overview`}
           className="flex items-center gap-2.5 min-w-0 text-left rounded-xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
-          <ClinicBrandEmblem
-            clinicLogoUrl={clinicLogoUrl}
-            clinicName={clinicName}
-          />
-          {!isCollapsed && (
-            <span className="min-w-0 flex flex-col leading-tight">
-              <span
-                className="text-sm font-bold text-hospital-textMain truncate"
-                title={clinicName}
-              >
-                {clinicName}
-              </span>
-              {workspaceDomain && (
-                <span
-                  className="text-[11px] font-medium text-hospital-textMuted truncate"
-                  title={workspaceDomain}
-                >
-                  {workspaceDomain}
-                </span>
-              )}
-            </span>
-          )}
+          <BrandLogo size="sm" href={null} showText={!isCollapsed} />
         </button>
       </div>
 
@@ -143,7 +129,7 @@ export function PortalSidebar({
       >
         {!isCollapsed && (
           <span className="text-[11px] font-semibold uppercase tracking-wider text-hospital-textMuted">
-            Workspace
+            Owner Portal
           </span>
         )}
         <button
@@ -168,7 +154,8 @@ export function PortalSidebar({
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
-          const showModuleCount = item.id === "billing" && !isCollapsed;
+          const showModuleCount =
+            item.id === "billing" && status !== "pending" && !isCollapsed;
           return (
             <button
               key={item.id}
@@ -230,12 +217,18 @@ export function PortalSidebar({
             )}
             {!isCollapsed && <span className="truncate">Clinic Dashboard</span>}
           </span>
-          {!isCollapsed && (
-            <ExternalLink
-              className="w-3.5 h-3.5 shrink-0 text-brand-600"
-              aria-hidden="true"
-            />
-          )}
+          {!isCollapsed &&
+            (status === "active" ? (
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0 text-brand-600"
+                aria-hidden="true"
+              />
+            ) : (
+              <Lock
+                className="w-3.5 h-3.5 shrink-0 text-amber-500"
+                aria-hidden="true"
+              />
+            ))}
         </button>
 
         <button
@@ -305,7 +298,7 @@ export function PortalMobileDrawer({
       <div className="fixed inset-y-0 left-0 max-w-xs w-full bg-white shadow-2xl flex flex-col z-10">
         <div className="px-5 py-3.5 border-b border-hospital-border/60 flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-hospital-textSubtle">
-            Workspace
+            Owner Portal
           </span>
           <button
             type="button"
@@ -372,7 +365,7 @@ export function PortalMobileDrawer({
                   />
                   <span>{item.label}</span>
                 </span>
-                {item.id === "billing" && (
+                {item.id === "billing" && status !== "pending" && (
                   <span className="px-2 py-0.5 rounded-full bg-brand-100 text-brand-700 text-[11px] font-semibold tabular-nums">
                     {enabledModulesCount}/{SERVICE_MODULES.length}
                   </span>

@@ -5,10 +5,8 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
-  Copy,
   ExternalLink,
   Globe,
   Loader2,
@@ -23,6 +21,7 @@ import {
   type SlugRenameResponse,
 } from "@/lib/api";
 import { normalizeSlugValue, sanitizeSlugInput } from "@/lib/slugUtils";
+import CopyButton from "@/components/ui/CopyButton";
 
 export interface ClinicSubdomainSectionProps {
   currentSlug: string;
@@ -45,7 +44,6 @@ export default function ClinicSubdomainSection({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameResult, setRenameResult] = useState<SlugRenameResponse | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
 
   useEffect(() => {
@@ -94,16 +92,6 @@ export default function ClinicSubdomainSection({
   }
 
   const currentUrl = buildClinicSubdomainUrl(activeSlug, "/");
-
-  const copyValue = async (text: string, key: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
-    } catch {
-      // Clipboard unsupported
-    }
-  };
 
   const handleConfirmRename = async () => {
     if (!trimmedCandidate || !availability?.available) return;
@@ -190,18 +178,13 @@ export default function ClinicSubdomainSection({
                 <span>{subdomainHost}</span>
                 <ExternalLink className="w-3 h-3 text-brand-700 shrink-0" />
               </a>
-              <button
-                type="button"
-                onClick={() => void copyValue(currentUrl, "current-url")}
-                className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
-              >
-                {copiedKey === "current-url" ? (
-                  <Check className="w-3.5 h-3.5 text-brand-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 text-slate-500" />
-                )}
-                <span>{copiedKey === "current-url" ? "Copied" : "Copy URL"}</span>
-              </button>
+              <CopyButton
+                value={currentUrl}
+                tooltip="Copy Clinic URL"
+                copiedTooltip="Copied URL"
+                variant="outline"
+                size="md"
+              />
             </div>
           </div>
 
@@ -292,18 +275,14 @@ export default function ClinicSubdomainSection({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void copyValue(renameResult.new_url, "new-url")}
-                className="px-3 h-9 rounded-lg bg-white border border-brand-300 text-xs font-semibold text-brand-800 inline-flex items-center gap-1 cursor-pointer"
-              >
-                {copiedKey === "new-url" ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                <span>{copiedKey === "new-url" ? "Copied URL" : "Copy New URL"}</span>
-              </button>
+              <CopyButton
+                value={renameResult.new_url}
+                tooltip="Copy New URL"
+                copiedTooltip="Copied URL"
+                variant="outline"
+                size="md"
+                className="bg-white border-brand-300 text-brand-800 rounded-lg"
+              />
               <a
                 href={`${renameResult.new_url}/login`}
                 className="px-3 h-9 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold inline-flex items-center gap-1"
@@ -320,20 +299,15 @@ export default function ClinicSubdomainSection({
                 <span className="text-[11px] font-bold text-slate-700">
                   Updated Staff User IDs ({renameResult.staff_rewrites.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyValue(
-                      renameResult.staff_rewrites
-                        .map((s) => `${s.full_name}: ${s.new_username || ""}`)
-                        .join("\n"),
-                      "staff-ids"
-                    )
-                  }
-                  className="text-[11px] font-semibold text-brand-700 hover:underline cursor-pointer"
-                >
-                  {copiedKey === "staff-ids" ? "Copied all IDs" : "Copy all IDs"}
-                </button>
+                <CopyButton
+                  value={renameResult.staff_rewrites
+                    .map((s) => `${s.full_name}: ${s.new_username || ""}`)
+                    .join("\n")}
+                  tooltip="Copy all updated Staff User IDs"
+                  copiedTooltip="Copied all IDs"
+                  variant="ghost"
+                  size="sm"
+                />
               </div>
               <ul className="space-y-1 text-[11px] font-mono text-slate-700">
                 {renameResult.staff_rewrites.map((item) => (
