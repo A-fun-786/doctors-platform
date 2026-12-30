@@ -84,7 +84,7 @@ export default function InventoryMobileFab({
                 }}
                 className={`w-10 h-10 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
                   active
-                    ? "bg-brand-700 text-white shadow-2xs"
+                    ? "bg-brand-700 text-white shadow-sm"
                     : "bg-hospital-surface text-hospital-textMuted hover:bg-brand-50 hover:text-brand-700"
                 }`}
               >
